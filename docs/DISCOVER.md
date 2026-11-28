@@ -27,8 +27,8 @@ that look adjusted. Exercise handling and dividends are outside this calculation
 
 Expand **Quote details and price assumptions** to download the versioned JSON. It contains the exact
 contract IDs, dates, bid and ask, source, stored timestamps, stock-price scenario, fee, multiplier
-assumption and both payoff calculations. **Open saved replay** restores the original inputs and
-recalculates the expiration results. Later-session history comes from the local archive.
+assumption and both payoff calculations. New files also include the recorded timeline, timestamps,
+and gap rows. **Open saved replay** restores those inputs. Older files can load later quotes from the local archive.
 
 ### Replay timeline and reader controls
 
@@ -39,19 +39,33 @@ recalculates the expiration results. Later-session history comes from the local 
 - **What happened before expiration?** compares contracts on the same recorded date before the first
   expiry. The simulated early exit starts from the entry ask and uses the later recorded bid. The
   breakdown shows the midpoint change, the bid–ask cost, and both fees. Dates with missing quotes or
-  changed providers stay visible and break the chart line.
+  changed providers stay visible and break the chart line. The shares column shows the same starting
+  dollars in fractional shares before share costs or dividends. A split recorded in the local price evidence
+  pauses the comparison from the split date.
 - **Archive coverage by date** displays capture attempts and gaps on dates present in the local market
   calendar. A comparison with one captured session can show the expiration scenario and will gain a
   timeline when later quotes are present.
 - **Archive health** checks the latest completed exchange session independently of the equity cache. It
   shows the selected entry session's usable contracts with a later two-sided quote from the same provider
   before their own expiration. Contracts with later quotes only from another provider are counted separately.
-- **Historical example** reads two expired SPY calls from the existing local OPRA cache and compares them
+- **Historical example** reads three teaching cases from the existing local OPRA cache and compares expired SPY calls
   across February 4 and 11, 2026. It pairs each 15:45 ET option snapshot with the stock bar that ends at
-  that time. It uses a case with different outcomes to explain the recorded price change and costs.
+  that time. The cases illustrate opposite outcomes, the bid–ask gap flipping a result, and a missing snapshot.
 - **Breakout research** shows the held-out aggregate evidence for the EMA windows and lets readers
   inspect the uncertainty and sample behind each result. The range-compression study uses the same baseline.
   [EMA study](EMA_BREAKOUT_STUDY.md) · [Range-compression study](RANGE_COMPRESSION_STUDY.md)
+
+### Windows collection
+
+`scripts/install_archive_task.ps1` installs `OptionsDesk_ChainArchive` on an Eastern Windows system.
+It uses the configured universe and local Python environment. The first trigger is 18:15 ET, with same-session
+retries at 18:45, 19:15, and 19:40. The launcher skips holidays and stops storing responses at 20:00 ET.
+The archive panel shows the last run receipt for the completed session. `python -m src.daily_archive --check`
+validates the clock and archive path without fetching.
+
+Run the installer with `-Research` to register the separate research job at 20:15 and 21:15 ET.
+It refreshes the frozen study's symbols and updates the two forward study records. The forward-study view shows
+resolved and missing observations while the readouts are locked. [Sector study protocol](SECTOR_RELATIVE_FORWARD_STUDY.md)
 
 ### Delivery plan
 

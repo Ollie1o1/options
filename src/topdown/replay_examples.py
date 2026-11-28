@@ -16,17 +16,23 @@ OPRA_DB = "data/databento_opra.db"
 INTRADAY_DIR = "data/intraday"
 _SYMBOL = "SPY"
 _SESSIONS = ("2026-02-04", "2026-02-11")
-_LEGS = (("SPY260217C00688000", "2026-02-17"), ("SPY260306C00688000", "2026-03-06"))
+LESSONS = {
+    "Shares rose while one call lost value": (688, ("2026-02-17", "2026-03-06"), _SESSIONS[1]),
+    "The bid–ask gap changed the result": (689, ("2026-02-27", "2026-03-06"), _SESSIONS[1]),
+    "A missing quote leaves a gap": (688, ("2026-02-17", "2026-03-06"), "2026-02-05"),
+}
 _SOURCE = "OPRA consolidated quotes"
 _CLOCK = "15:45"
 
 
-def load_rising_stock_example(
-    *, opra_db: str = OPRA_DB, intraday_dir: str = INTRADAY_DIR,
+def load_historical_example(
+    lesson: str, *, opra_db: str = OPRA_DB, intraday_dir: str = INTRADAY_DIR,
 ) -> tuple[tuple[ReplayQuote, ...], tuple[ReplayMark, ...]]:
     """Resolve an expired, fixed pair and the last stock minute ending at each snapshot."""
     entry = dt.date.fromisoformat(_SESSIONS[0])
     end = dt.date.fromisoformat(_SESSIONS[1])
+    strike_value, expirations, _ = LESSONS[lesson]
+    legs = tuple((f"{_SYMBOL}{dt.date.fromisoformat(expiry):%y%m%d}C{strike_value * 1000:08d}", expiry) for expiry in expirations)
     bars = pd.read_parquet(Path(repo_path(intraday_dir)) / _SYMBOL / f"{entry:%Y-%m}.parquet", columns=["t", "c"])
     stamps = pd.to_datetime(bars["t"], utc=True, errors="coerce")
     stocks: dict[str, float] = {}
@@ -43,12 +49,12 @@ def load_rising_stock_example(
             "SELECT date,ts_event,contract,expiration,strike,bid,ask FROM opra_chain "
             "WHERE symbol=? AND date IN (?,?) AND clock_et=? AND contract IN (?,?) "
             "AND dataset='OPRA.PILLAR' AND schema='cbbo-1m' AND LOWER(type)='call'",
-            (_SYMBOL, *_SESSIONS, _CLOCK, _LEGS[0][0], _LEGS[1][0]),
+            (_SYMBOL, *_SESSIONS, _CLOCK, legs[0][0], legs[1][0]),
         ).fetchall()
     quotes_by_key = {(day, contract): (stamp, expiry, strike, bid, ask) for day, stamp, contract, expiry, strike, bid, ask in rows}
     quotes = []
     marks = []
-    for contract, expiry in _LEGS:
+    for contract, expiry in legs:
         for i in range((end - entry).days + 1):
             date = entry + dt.timedelta(days=i)
             day = date.isoformat()
@@ -59,13 +65,14 @@ def load_rising_stock_example(
             stamp, stored_expiry, strike, raw_bid, raw_ask = quotes_by_key.get((day, contract), (None,) * 5)
             bid, ask = _number(raw_bid), _number(raw_ask)
             clock = pd.Timestamp(f"{day} {_CLOCK}", tz="America/New_York")
-            if (stored_expiry != expiry or strike != 688 or bid is None or ask is None or not 0 < bid <= ask
+            if (stored_expiry != expiry or strike != strike_value or bid is None or ask is None or not 0 < bid <= ask
                     or pd.Timestamp(stamp) != clock):
                 raise ValueError("The matching OPRA snapshot is missing or unusable")
             if date == entry:
                 quotes.append(ReplayQuote(
                     _SYMBOL, day, contract, "call", expiry, (dt.date.fromisoformat(expiry) - entry).days,
-                    688.0, bid, ask, _SOURCE, str(stamp), None, stocks[day],
+                    float(strike_value), bid, ask, _SOURCE, str(stamp), None, stocks[day],
                 ))
-            marks.append(ReplayMark(day, expiry, "Entry snapshot" if date == entry else "Archived quote", stocks[day], bid, ask))
+            marks.append(ReplayMark(day, expiry, "Entry snapshot" if date == entry else "Archived quote",
+                                    stocks[day], bid, ask, snapshot_at=str(stamp)))
     return tuple(quotes), tuple(sorted(marks, key=lambda mark: (mark.day, mark.expiration)))

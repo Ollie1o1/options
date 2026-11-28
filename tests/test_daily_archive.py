@@ -1,0 +1,78 @@
+import datetime as dt
+
+from src.chain_archive import archive_symbols
+from src.daily_archive import capture_session, receipt, recent_receipts, run
+from src.research_capture import run as run_research
+from src import research_capture
+from src.selector_study import workflow
+from src.topdown import expiry_replay
+
+
+def test_scheduler_skips_closed_market_and_outside_capture_window(tmp_path):
+    db = tmp_path / "new.db"
+    assert capture_session(dt.datetime(2026, 11, 26, 18, 15)) is None  # Thanksgiving.
+    assert capture_session(dt.datetime(2026, 11, 27, 20, 0)) is None
+    assert run(db_path=str(db), clock=lambda: dt.datetime(2026, 11, 28, 18, 15))["status"] == "outside_window"
+    assert run_research(dt.datetime(2026, 11, 28, 20, 15))["status"] == "outside_window"
+    assert not db.exists()
+
+
+def test_scheduled_run_receipt_and_idempotent_capture(tmp_path):
+    db = str(tmp_path / "chain.db")
+    fetched = []
+
+    def fetch(symbol):
+        fetched.append(symbol)
+        return [{"contract": "ABC270115C00100000", "strike": 100, "type": "call", "expiration": "2027-01-15",
+                 "spot": 100, "bid": 1, "ask": 2, "open_interest": 10}]
+
+    def archive(*, today, db_path, can_continue):
+        stats = {}
+        stats["rows"] = archive_symbols(["ABC"], db_path=db_path, today=today, fetcher=fetch,
+                                       stats=stats, can_continue=can_continue)
+        stats["complete"] = True
+        return stats
+
+    assert run(db_path=db, clock=lambda: dt.datetime(2026, 11, 30, 18, 15), archive=archive)["rows"] == 1
+    assert run(db_path=db, clock=lambda: dt.datetime(2026, 11, 30, 18, 45), archive=archive)["rows"] == 0
+    assert fetched == ["ABC"]
+    assert receipt("2026-11-30", db_path=db)[:3] == ("complete", 1, 1)
+    assert recent_receipts("2026-11-30", db_path=db)[:3] == [
+        ("2026-11-30", "complete"), ("2026-11-27", "no receipt"), ("2026-11-25", "no receipt"),
+    ]
+
+
+def test_late_provider_response_cannot_be_saved_after_cutoff(tmp_path):
+    db = str(tmp_path / "chain.db")
+    moments = iter([dt.datetime(2026, 11, 30, 19, 59)] * 2 + [dt.datetime(2026, 11, 30, 20)] * 2)
+
+    def archive(*, today, db_path, can_continue):
+        stats = {}
+        stats["rows"] = archive_symbols(["ABC"], db_path=db_path, today=today, fetcher=lambda _: [], stats=stats,
+                                       can_continue=can_continue)
+        return stats
+
+    assert run(db_path=db, clock=lambda: next(moments), archive=archive)["status"] == "window_closed"
+
+
+def test_research_job_waits_for_archive_then_advances_both_studies(monkeypatch, tmp_path):
+    monkeypatch.setattr(research_capture.sector_forward, "PRICES", str(tmp_path / "ohlcv.db"))
+    monkeypatch.setattr(research_capture.sector_forward, "load_protocol", lambda: {"members": {"ABC": "XLK"}})
+    monkeypatch.setattr(research_capture, "refresh_universe", lambda *a, **kw: {"symbols": {}})
+    monkeypatch.setattr(research_capture.sector_forward, "record", lambda day, protocol: {"status": "recorded"})
+    monkeypatch.setattr(research_capture, "_selector_study_enabled", lambda: True)
+    selector_calls = []
+
+    def run_selector(**kwargs):
+        selector_calls.append(kwargs)
+        return {"readout": {"paired": {"cross": {"resolved_pairs": 0}}}}
+
+    monkeypatch.setattr(workflow, "run", run_selector)
+    monkeypatch.setattr(expiry_replay, "load_archived_earnings", lambda *args: None)
+    monday = dt.datetime(2026, 11, 30, 20, 15)
+    monkeypatch.setattr(research_capture, "receipt", lambda _: None)
+    assert run_research(monday)["selector"] == "waiting_for_archive"
+    assert selector_calls == []
+    monkeypatch.setattr(research_capture, "receipt", lambda _: ("complete", 40, 40, "18:30"))
+    assert run_research(monday)["sector"]["status"] == "recorded"
+    assert selector_calls == [{"sessions": ["2026-11-30"], "today": "2026-11-30", "earnings": {}}]

@@ -14,7 +14,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.chain_archive import archive_symbols
 from src.topdown.expiry_replay import (
-    ArchivedEarnings, archive_days, expiry_outcome, load_archive_health, load_archived_earnings, load_replay_quotes,
+    ArchivedEarnings, ReplayMark, archive_days, expiry_outcome, load_archive_health, load_archived_earnings, load_replay_quotes,
     load_replay_timeline, mark_outcome,
     read_replay_record, replay_record, replay_sessions,
 )
@@ -121,6 +121,24 @@ def test_replay_import_recomputes_outcomes_and_rejects_mixed_dates(archive):
         read_replay_record(json.dumps(saved).encode())
 
 
+def test_v2_preserves_history_and_missing_dates(archive):
+    first, _, second = load_replay_quotes("ABC", "2026-11-02", "call", chain_db=archive)
+    history = tuple(
+        ReplayMark(q.snapshot_date, q.expiration, "Entry snapshot", q.recorded_stock_price, q.bid, q.ask, q.stored_timestamp)
+        for q in (first, second)
+    ) + (
+        ReplayMark("2026-11-04", first.expiration, "Archived quote", 102, 2.4, 2.6, "2026-11-04T20:45:00Z"),
+        ReplayMark("2026-11-04", second.expiration, "No archived quote"),
+    )
+    record = replay_record((first, second), 103, 1, marks=history, view_day="2026-11-04")
+    assert record["schema_version"] == 2
+    loaded = read_replay_record(json.dumps(record).encode())
+    assert loaded.marks == history and loaded.view_day == "2026-11-04"
+    record["timeline"].pop()
+    with pytest.raises(ValueError, match="missing a contract row"):
+        read_replay_record(json.dumps(record).encode())
+
+
 def test_common_date_timeline_keeps_gaps_and_provider_changes(archive, tmp_path):
     calendar = str(tmp_path / "calendar.db")
     with closing(sqlite3.connect(calendar)) as conn, conn:
@@ -169,6 +187,12 @@ def test_common_date_timeline_keeps_gaps_and_provider_changes(archive, tmp_path)
     next(widget for widget in app.selectbox if widget.label == "Session to compare").set_value("2026-11-04").run()
     table = next(df.value for df in app.dataframe if "Quote status" in df.value.columns)
     assert list(table["Quote status"]) == ["Archived quote", "No two-sided quote"]
+    assert any("Some dates missing" in item.value for item in app.markdown)
+    with closing(sqlite3.connect(calendar)) as conn, conn:
+        conn.execute("CREATE TABLE ohlcv_evidence (ticker,date,split)")
+        conn.execute("INSERT INTO ohlcv_evidence VALUES ('ABC','2026-11-04',2)")
+    split_history = load_replay_timeline(quotes, chain_db=archive, equity_db=calendar)
+    assert all(mark.status == "Stock split recorded" and mark.bid is None for mark in split_history if mark.day >= "2026-11-04")
 
 
 def test_breakout_research_does_not_build_market_hub():
@@ -183,7 +207,7 @@ def test_breakout_research_does_not_build_market_hub():
     assert not app.exception
     assert "None of the tested EMA windows met the threshold" in app.info[0].value
     assert len(app.dataframe[0].value) == 6
-    next(widget for widget in app.radio if widget.label == "Historical study").set_value("Range compression").run()
+    next(widget for widget in app.radio if widget.label == "Study").set_value("Range compression").run()
     assert not app.exception
     assert "all three horizons" in app.info[0].value
     assert len(app.dataframe[0].value) == 3

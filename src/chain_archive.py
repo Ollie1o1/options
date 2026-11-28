@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS archive_quote_times (
     contract TEXT NOT NULL, snap_date TEXT NOT NULL, quote_at TEXT, fetched_at TEXT NOT NULL,
     PRIMARY KEY (contract, snap_date)
 );
+CREATE TABLE IF NOT EXISTS archive_runs (
+    id INTEGER PRIMARY KEY, session TEXT NOT NULL, started_at TEXT NOT NULL,
+    finished_at TEXT, status TEXT NOT NULL, requested INTEGER,
+    covered INTEGER, rows_written INTEGER, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_archive_run_session ON archive_runs (session, id);
 """
 
 _COLUMNS = ["symbol", "snap_date", "contract", "type", "strike", "expiration",
@@ -336,7 +342,8 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                     min_open_interest: float = 1,
                     stats: Optional[Dict[str, Any]] = None,
                     max_consecutive_failures: int = 6,
-                    earnings_db: str = "data/dolt_options.db") -> int:
+                    earnings_db: str = "data/dolt_options.db",
+                    can_continue: Optional[Callable[[], bool]] = None) -> int:
     """Snapshot each symbol once for `today`. Idempotent per (symbol, day);
     per-symbol failures are isolated. Returns rows written.
 
@@ -365,6 +372,9 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
     conn = sqlite3.connect(db_path)
     try:
         for sym in symbols:
+            if can_continue is not None and not can_continue():
+                st.update(aborted=True, window_closed=True)
+                break
             sym = sym.upper()
             if max_consecutive_failures and streak >= max_consecutive_failures:
                 st["aborted"] = True
@@ -387,6 +397,9 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                 rows = filter_rows(fetcher(sym) or [], today,
                                    max_dte=max_dte, moneyness_band=moneyness_band,
                                    min_open_interest=min_open_interest)
+                if can_continue is not None and not can_continue():
+                    st.update(aborted=True, window_closed=True)
+                    break
                 fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 for r in rows:
                     values = [sym, today] + [r.get(c) for c in _COLUMNS[2:]]
