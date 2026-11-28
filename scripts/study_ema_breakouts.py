@@ -1,4 +1,4 @@
-"""Offline, aggregate-only test specified in docs/EMA_BREAKOUT_STUDY.md."""
+"""Offline breakout feature tests specified in the EMA and range-compression study docs."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,13 @@ HOLDOUT_START = "2024-01-01"
 DATA_END = "2026-11-30"
 
 
-def observation_frame(close: pd.Series, anchor: np.ndarray, horizon: int) -> pd.DataFrame:
+def range_compression(close: pd.Series) -> pd.Series:
+    short = close.rolling(5).max() - close.rolling(5).min()
+    long = close.rolling(20).max() - close.rolling(20).min()
+    return (long > 0) & (short <= long / 2)
+
+
+def observation_frame(close: pd.Series, anchor: np.ndarray, horizon: int, *, feature: str = "ema") -> pd.DataFrame:
     """Use a fixed trailing level and require complete forecast horizons."""
     level = close.shift().rolling(20).max()
     distance = level / close - 1
@@ -26,16 +32,19 @@ def observation_frame(close: pd.Series, anchor: np.ndarray, horizon: int) -> pd.
     future = pd.concat([close.shift(-i) for i in range(1, horizon + 1)], axis=1)
     observed = future.notna().all(axis=1)
     bucket = 3 * np.searchsorted([.02, .05], distance, side="left") + np.searchsorted([.01, .02], vol)
+    overlays = {"compression": range_compression(close)} if feature == "range" else {
+        str(span): close > close.ewm(span=span, adjust=False, ignore_na=True).mean() for span in ARMS[horizon]
+    }
     frame = pd.DataFrame({
         "bucket": bucket,
         "observed": observed,
         "hit": future.max(axis=1) >= level * 1.01,
-        **{str(span): close > close.ewm(span=span, adjust=False, ignore_na=True).mean() for span in ARMS[horizon]},
+        **overlays,
     }, index=close.index)
     return frame.loc[eligible]
 
 
-def _result(frame: pd.DataFrame, sessions: pd.Index, horizon: int) -> dict:
+def _result(frame: pd.DataFrame, sessions: pd.Index, horizon: int, feature: str) -> dict:
     maturity = pd.Series(sessions, index=sessions).shift(-horizon).fillna("9999-12-31").reindex(frame.index)
     train = frame.loc[(frame.index >= "2010-01-01") & (maturity.to_numpy() <= TRAIN_END) & frame.observed]
     holdout = frame.loc[frame.index >= HOLDOUT_START]
@@ -51,12 +60,14 @@ def _result(frame: pd.DataFrame, sessions: pd.Index, horizon: int) -> dict:
     baseline_brier = float(errors.mean())
 
     arms = []
-    for span in ARMS[horizon]:
-        keys = 2 * bins + train[str(span)].to_numpy()
+    columns = ("compression",) if feature == "range" else tuple(map(str, ARMS[horizon]))
+    tail = 1 / (120 if feature == "range" else 240)
+    for column in columns:
+        keys = 2 * bins + train[column].to_numpy()
         n = np.bincount(keys, minlength=18)
         k = np.bincount(keys, weights=train.hit.to_numpy(), minlength=18)
         rates = np.where(n >= 100, (k + 1) / (n + 2), np.repeat(baseline, 2))
-        estimates = rates[2 * test.bucket.to_numpy() + test[str(span)].to_numpy()]
+        estimates = rates[2 * test.bucket.to_numpy() + test[column].to_numpy()]
         gain = errors - (test.hit.to_numpy() - estimates) ** 2
         weeks = pd.Series(gain, index=test.index).groupby(level=0).agg(["sum", "size"])
         # Keep the session grid intact even if a week has no eligible outcomes.
@@ -67,12 +78,13 @@ def _result(frame: pd.DataFrame, sessions: pd.Index, horizon: int) -> dict:
         starts = rng.integers(len(blocks), size=(3000, (len(blocks) + 3) // 4, 1))
         draw = ((starts + np.arange(4)) % len(blocks)).reshape(3000, -1)[:, :len(blocks)]
         totals = blocks[draw].sum(axis=1)
-        lower, upper = np.quantile(totals[totals[:, 1] > 0, 0] / totals[totals[:, 1] > 0, 1], [1/240, 239/240])
+        lower, upper = np.quantile(totals[totals[:, 1] > 0, 0] / totals[totals[:, 1] > 0, 1], [tail, 1 - tail])
         skill = float(gain.mean() / baseline_brier)
         split = test.index < "2025-01-01"
         early, late = float(gain[split].mean()), float(gain[~split].mean())
         arms.append({
-            "ema_sessions": span, "brier_skill": skill, "brier_gain_interval": [float(lower), float(upper)],
+            **({"feature": "range_compression"} if feature == "range" else {"ema_sessions": int(column)}),
+            "brier_skill": skill, "brier_gain_interval": [float(lower), float(upper)],
             "gain_2024": early, "gain_2025_26": late,
             "follow_up": bool(lower > 0 and skill >= .01 and early > 0 and late > 0),
         })
@@ -81,7 +93,7 @@ def _result(frame: pd.DataFrame, sessions: pd.Index, horizon: int) -> dict:
             "baseline_brier": baseline_brier, "comparisons": arms}
 
 
-def study(db_path: Path) -> dict:
+def study(db_path: Path, *, feature: str = "ema") -> dict:
     uri = db_path.resolve().as_uri() + "?mode=ro"
     params = ("2009-01-01", DATA_END)
     frames: dict[int, list[pd.DataFrame]] = {h: [] for h in ARMS}
@@ -101,17 +113,18 @@ def study(db_path: Path) -> dict:
                 continue
             symbols += 1
             for horizon in frames:
-                frames[horizon].append(observation_frame(prices, anchor, horizon))
+                frames[horizon].append(observation_frame(prices, anchor, horizon, feature=feature))
     return {"last_cached_session": sessions[-1], "symbols_with_history": symbols,
-            "horizons": [_result(pd.concat(frames[h]), sessions, h) for h in frames]}
+            "horizons": [_result(pd.concat(frames[h]), sessions, h, feature) for h in frames]}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/equity_ohlcv.db"))
+    parser.add_argument("--feature", choices=("ema", "range"), default="ema")
     parser.add_argument("--out", type=Path, help="Write the historical aggregate report to JSON")
     options = parser.parse_args()
-    report = json.dumps(study(options.db), indent=2, allow_nan=False) + "\n"
+    report = json.dumps(study(options.db, feature=options.feature), indent=2, allow_nan=False) + "\n"
     if options.out:
         options.out.write_text(report, encoding="utf-8")
     else:

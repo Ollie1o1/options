@@ -36,15 +36,22 @@ recalculates the expiration results. Later-session history comes from the local 
   either the archived earnings date or the cost of the bid–ask gap. A scheduled date appears only
   when the capture saved a future date already present in the local earnings calendar. Older captures
   show earnings history as unavailable. Later calendar refreshes leave prior snapshots intact.
-- **What happened before expiration?** compares contracts on the same recorded date through the first
+- **What happened before expiration?** compares contracts on the same recorded date before the first
   expiry. The simulated early exit starts from the entry ask and uses the later recorded bid. The
   breakdown shows the midpoint change, the bid–ask cost, and both fees. Dates with missing quotes or
   changed providers stay visible and break the chart line.
 - **Archive coverage by date** displays capture attempts and gaps on dates present in the local market
   calendar. A comparison with one captured session can show the expiration scenario and will gain a
   timeline when later quotes are present.
+- **Archive health** checks the latest completed exchange session independently of the equity cache. It
+  shows the selected entry session's usable contracts with a later two-sided quote from the same provider
+  before their own expiration. Contracts with later quotes only from another provider are counted separately.
+- **Historical example** reads two expired SPY calls from the existing local OPRA cache and compares them
+  across February 4 and 11, 2026. It pairs each 15:45 ET option snapshot with the stock bar that ends at
+  that time. It uses a case with different outcomes to explain the recorded price change and costs.
 - **Breakout research** shows the held-out aggregate evidence for the EMA windows and lets readers
-  inspect the uncertainty and sample behind each result. [Study protocol and results](EMA_BREAKOUT_STUDY.md)
+  inspect the uncertainty and sample behind each result. The range-compression study uses the same baseline.
+  [EMA study](EMA_BREAKOUT_STUDY.md) · [Range-compression study](RANGE_COMPRESSION_STUDY.md)
 
 ### Delivery plan
 

@@ -1,0 +1,69 @@
+{
+  "last_cached_session": "2026-11-24",
+  "symbols_with_history": 375,
+  "horizons": [
+    {
+      "horizon_sessions": 5,
+      "holdout_observations": 46360,
+      "training_observations": 185405,
+      "unresolved_observations": 367,
+      "holdout_breakout_rate": 0.17234685073339084,
+      "baseline_brier": 0.12086567919450562,
+      "comparisons": [
+        {
+          "feature": "range_compression",
+          "brier_skill": 9.139044280391032e-05,
+          "brier_gain_interval": [
+            -8.039693825056748e-05,
+            9.761356806937175e-05
+          ],
+          "gain_2024": 6.821195201365911e-05,
+          "gain_2025_26": -1.9317442979101376e-05,
+          "follow_up": false
+        }
+      ]
+    },
+    {
+      "horizon_sessions": 10,
+      "holdout_observations": 46021,
+      "training_observations": 185032,
+      "unresolved_observations": 706,
+      "holdout_breakout_rate": 0.29221442384998153,
+      "baseline_brier": 0.17346079085789334,
+      "comparisons": [
+        {
+          "feature": "range_compression",
+          "brier_skill": 0.0003492392173407018,
+          "brier_gain_interval": [
+            -9.122924969460709e-05,
+            0.00021317978792939152
+          ],
+          "gain_2024": 0.00012655827967693624,
+          "gain_2025_26": 2.51381211909073e-05,
+          "follow_up": false
+        }
+      ]
+    },
+    {
+      "horizon_sessions": 20,
+      "holdout_observations": 45451,
+      "training_observations": 184343,
+      "unresolved_observations": 1276,
+      "holdout_breakout_rate": 0.43790015621218453,
+      "baseline_brier": 0.21220659613106183,
+      "comparisons": [
+        {
+          "feature": "range_compression",
+          "brier_skill": 0.0006469259944838139,
+          "brier_gain_interval": [
+            -5.754933503619879e-05,
+            0.0003505489898539647
+          ],
+          "gain_2024": 8.44251571125782e-05,
+          "gain_2025_26": 0.00016622551446937093,
+          "follow_up": false
+        }
+      ]
+    }
+  ]
+}
