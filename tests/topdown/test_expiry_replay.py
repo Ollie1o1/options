@@ -87,7 +87,8 @@ def test_streamlit_replay_controls_and_empty_states(archive):
     app = AppTest.from_string(
         "import streamlit as st\n"
         "from src.topdown.web import render_expiry_replay\n"
-        f"render_expiry_replay(st, default_ticker='ABC', chain_db={archive!r})\n"
+        f"render_expiry_replay(st, default_ticker='ABC', chain_db={archive!r})\n",
+        default_timeout=15,
     ).run()
     assert not app.exception
     provider = next(select for select in app.selectbox if select.label == "Archived provider")

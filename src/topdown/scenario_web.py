@@ -5,13 +5,13 @@ import datetime as dt
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from src.breakout.refresh import completed_session
 from src.data_quality import is_trading_day
 from src.paths import repo_path
 
-from .expiry_replay import ARCHIVE_DB, EQUITY_DB, ReplayQuote, expiry_outcome, load_replay_quotes, replay_sessions
+from .expiry_replay import ARCHIVE_DB, EQUITY_DB, ReplayMark, ReplayQuote, expiry_outcome, load_replay_quotes, replay_sessions
 from .replay_examples import worked_example
 from .scenario_review import (
     BOOK_DB, PaperOutcome, PaperScenario, load_paper_outcome, mark_reviewed, save_scenario, saved_scenarios, shared_stock,
@@ -108,6 +108,9 @@ def _archived_selection(
     st: Any, ticker: str, draft: dict[str, Any], *, chain_db: str,
 ) -> tuple[tuple[ReplayQuote, ...], str, int | None]:
     symbol = st.text_input("Stock or ETF ticker", value=ticker, key="scenario-symbol").strip().upper()
+    if symbol != draft.get("ticker"):
+        for field in ("comparison", "quote_day", "strike", "expirations"):
+            draft.pop(field, None)
     draft["ticker"] = symbol
     if not symbol:
         return (), "", None
@@ -116,17 +119,27 @@ def _archived_selection(
     except sqlite3.Error:
         st.info("The option archive is unavailable. The worked example has its own saved quotes.")
         return (), "", None
-    latest = dt.date.fromisoformat(sessions[0]) if sessions else dt.date.today() - dt.timedelta(days=1)
-    default_day = latest + dt.timedelta(days=1)
+    if not sessions:
+        st.info(f"No archived option quotes for {symbol}.")
+        return (), "", 0
+    latest = dt.date.fromisoformat(sessions[0])
+    completed = completed_session()
+    st.caption(f"{symbol} · Latest archived quotes {latest} · Latest completed exchange session {completed or 'unavailable'}")
+    default_day = latest if len(sessions) > 1 else latest + dt.timedelta(days=1)
+    if len(sessions) == 1 and completed and completed > sessions[0]:
+        default_day = dt.date.fromisoformat(completed)
     while not is_trading_day(default_day):
         default_day += dt.timedelta(days=1)
     day = st.date_input(
-        "Date to compare results", value=draft.get("comparison") or default_day, key="scenario-comparison",
+        "Date to compare results", value=draft.get("comparison") or default_day, key=f"scenario-comparison-{symbol}",
         help="Pick one date for every option and the shares comparison. A date with no capture will show a gap.",
     ).isoformat()
     draft["comparison"] = dt.date.fromisoformat(day)
     if not is_trading_day(day):
         st.caption("US markets are closed on this date. Pick an open session for a chance of finding matching quotes.")
+    elif day not in sessions and completed and day <= completed:
+        st.info(f"No {symbol} quote capture for {day}. The replay can show the starting cost and break-even. "
+                "The option result on this date will be unavailable.")
     earlier = [date for date in sessions if date < day]
     if not earlier:
         st.info(f"No archived quote date for {symbol} before {day}. Try a later date or open the worked example.")
@@ -176,16 +189,17 @@ def _archived_selection(
     return tuple(matching[date] for date in sorted(selected_dates)), day, len(sessions)
 
 
-def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, book_db: str = BOOK_DB) -> str | None:
+def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, book_db: str = BOOK_DB,
+                           on_saved: Callable[[], None] | None = None) -> None:
     st.header("Review a scenario")
     st.caption("Explore how two or three options and the same starting dollars in shares would behave in a paper replay.")
     draft = st.session_state.setdefault(DRAFT_KEY, {"ticker": ticker})
     questions = st.container()
     modes = ("Search the archive", "Worked example")
-    mode = st.radio("Choose a case", modes, index=draft.get("mode", 0), horizontal=True)
+    mode = st.radio("Choose a case", modes, index=draft.get("mode", 0), horizontal=True, key="scenario-source")
     draft["mode"] = modes.index(mode)
     sessions = None
-    marks = ()
+    marks: tuple[ReplayMark, ...] = ()
     if mode == modes[1]:
         quotes, marks, day = worked_example()
         st.write(f"**Date to compare results** · {day}")
@@ -193,6 +207,11 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
                    "Historical example · 1 case selected for teaching.")
     else:
         quotes, day, sessions = _archived_selection(st, draft.get("ticker") or ticker, draft, chain_db=chain_db)
+        if not quotes or sessions is None or sessions < 2:
+            def open_example() -> None:
+                st.session_state["scenario-source"] = modes[1]
+
+            st.button("Open worked example", on_click=open_example)
 
     with st.expander("Set paper costs"):
         option_fee = st.number_input(
@@ -210,14 +229,25 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
     with questions:
         _render_questions(st, scenario, sessions=sessions)
     if scenario is None:
-        return None
+        return
     _render_inputs(st, scenario)
-    if st.button("Save paper replay", type="primary"):
+
+    def save() -> None:
         try:
-            return save_scenario(scenario, db_path=book_db)
+            save_scenario(scenario, db_path=book_db)
         except (OSError, sqlite3.Error, ValueError):
-            st.error("Book could not save this replay. Your current inputs are still on this page.")
-    return None
+            st.session_state["scenario-save-error"] = True
+        else:
+            if on_saved:
+                on_saved()
+            else:
+                st.session_state["scenario-saved"] = True
+
+    if st.session_state.pop("scenario-save-error", False):
+        st.error("Book could not save this replay. Your current inputs are still on this page.")
+    if st.session_state.pop("scenario-saved", False):
+        st.success("Paper replay saved to Book.")
+    st.button("Save paper replay", type="primary", on_click=save)
 
 
 def _render_inputs(st: Any, scenario: PaperScenario) -> None:
@@ -258,7 +288,7 @@ def _render_outcome(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> 
             left, middle, right = st.columns(3)
             left.metric("Option after costs", _money(option.net, signed=True) if option else "Unavailable")
             middle.metric("Same dollars in shares", _money(result.shares_net, signed=True))
-            right.metric("Money left uninvested", "$0.00")
+            right.metric("Cash P&L", "$0.00")
             if option is None:
                 st.caption(f"Option outcome unavailable · {result.mark.status}.")
             else:

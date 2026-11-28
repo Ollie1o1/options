@@ -1,6 +1,7 @@
 import datetime as dt
 
 from src.chain_archive import archive_symbols
+from src.capture_health import capture_health
 from src.daily_archive import capture_session, receipt, recent_receipts, run
 from src.research_capture import run as run_research
 from src import research_capture
@@ -76,3 +77,27 @@ def test_research_job_waits_for_archive_then_advances_both_studies(monkeypatch, 
     monkeypatch.setattr(research_capture, "receipt", lambda _: ("complete", 40, 40, "18:30"))
     assert run_research(monday)["sector"]["status"] == "recorded"
     assert selector_calls == [{"sessions": ["2026-11-30"], "today": "2026-11-30", "earnings": {}}]
+
+
+def test_preflight_refuses_invalid_archive_without_fetching(tmp_path):
+    path = tmp_path / "bad.db"
+    path.write_text("not a database", encoding="utf-8")
+    result = run(db_path=str(path), check=True)
+    assert result["status"] == "failed"
+    assert path.read_text(encoding="utf-8") == "not a database"
+
+
+def test_capture_health_distinguishes_receipts_no_data_and_unavailable_db(monkeypatch, tmp_path):
+    db = str(tmp_path / "chain.db")
+    missing = str(tmp_path / "missing.db")
+    now = dt.datetime(2026, 11, 30, 20, 15)
+    monkeypatch.setattr(research_capture, "run", lambda _: {
+        "session": "2026-11-30", "status": "partial", "price_failures": 1, "selector": "waiting_for_archive",
+    })
+    assert research_capture.run_scheduled(now, db_path=db)["status"] == "partial"
+    report = capture_health(now=now, days=3, chain_db=db, equity_db=missing, study_db=missing)
+    assert [row["session"] for row in report["sessions"]] == ["2026-11-30", "2026-11-27", "2026-11-25"]
+    row = report["sessions"][0]
+    assert row["archive_run"] is None and row["chain_symbols"] == 0
+    assert row["research_run"] == "partial" and row["selector_state"] == "waiting_for_archive"
+    assert row["spy_session_present"] is None and row["selector_usable_marks"] is None

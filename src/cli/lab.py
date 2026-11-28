@@ -21,6 +21,35 @@ def lab_group() -> None:
     """Quarantined ops, playbook audit registry, forward readouts & real-fill harness."""
 
 
+@lab_group.command("capture-health")
+@click.option("--days", type=click.IntRange(1, 30), default=5, show_default=True)
+@click.pass_context
+def lab_capture_health(ctx: click.Context, days: int) -> None:
+    """Compare scheduled receipts, archive coverage and paper marks by exchange session."""
+    from src.capture_health import capture_health
+
+    report = capture_health(days=days)
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(report, indent=2))
+        return
+    if not report["sessions"]:
+        click.echo("Exchange session calendar unavailable.")
+        return
+    table = Table("Session", "Chain job", "Chain symbols", "Price symbols", "SPY close", "Research job", "Marks / gaps")
+    table.columns[0].no_wrap = True
+    table.columns[0].min_width = 10
+    for row in report["sessions"]:
+        counts = [str(row[key]) if row[key] is not None else "—" for key in (
+            "chain_symbols", "equity_symbols", "selector_usable_marks", "selector_gaps",
+        )]
+        spy = {True: "Recorded", False: "Missing", None: "Unavailable"}[row["spy_session_present"]]
+        table.add_row(row["session"], row["archive_run"] or "No receipt", counts[0], counts[1], spy,
+                      row["research_run"] or "No receipt", f"{counts[2]} / {counts[3]}")
+    make_console(no_color=bool((ctx.obj or {}).get("no_color"))).print(table)
+    if report["unavailable_tables"]:
+        click.echo("Unavailable tables · " + ", ".join(report["unavailable_tables"]))
+
+
 @lab_group.command("scan-audit")
 @click.option("--ticker", "tickers", multiple=True, help="Limit the scan to one or more tickers.")
 @click.option("--live", is_flag=True, help="Fetch Yahoo chains. Default: read local chain snapshots.")
@@ -219,6 +248,38 @@ def lab_study_history(ctx: click.Context, fetch: bool, out_dir: str, as_json: bo
         return
     click.echo(f"Converted {out['convert'].get('chains')} chains · settle {out['settle']}")
     _emit_study(ctx, out["readout"], False)
+
+
+@lab_study.command("call-comparison")
+@click.option("--out", type=click.File("w", encoding="utf-8", atomic=True), help="Save the full candidate and outcome audit.")
+@click.pass_context
+def lab_call_comparison(ctx: click.Context, out: TextIO | None) -> None:
+    """Replay the historical long-call experiment on local OPRA and stock bars."""
+    import sqlite3
+
+    from scripts.paper_call_comparison import evaluate
+
+    try:
+        report = evaluate()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise click.ClickException(f"Historical sources unavailable. {exc}") from exc
+    if out is not None:
+        click.echo(json.dumps(report, indent=2, allow_nan=False), file=out)
+        if out.name == "<stdout>":
+            return
+    brief = {key: value for key, value in report.items() if key != "cases"}
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(brief, indent=2, allow_nan=False))
+        return
+    summary = brief["summary"]
+    primary = summary["paired_crossed"]
+    click.echo(f"Historical paper comparison · {' / '.join(brief['symbols'])} · {brief['clock_et']} ET")
+    click.echo(f"Coverage {summary['coverage']} · {summary['identical']} identical picks")
+    if primary["ci95"] is not None:
+        low, high = primary["ci95"]
+        click.echo(f"Tighter spread minus nearest strike · {primary['mean']:+.2%} [{low:+.2%}, {high:+.2%}] "
+                   f"of baseline entry cost across {primary['weeks']} marked weeks")
+    click.echo("See docs/PAPER_CALL_COMPARISON.md for the protocol. Use --json for all aggregate metrics.")
 
 
 @lab_study.command("demo")

@@ -245,17 +245,17 @@ def _regime_directive(posture: str, rv20: Optional[float]) -> str:
 def _best_action_morning_field(
     best_action: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Build compact '0 · Best Action Today' Discord field when a BestActionBundle is supplied."""
+    """Build the historical study summary when a research bundle is supplied."""
     if best_action is None:
         return None
     try:
-        from src.topdown.best_action import format_morning_brief_lines
+        from src.topdown.best_action import STUDY_OVERVIEW, format_morning_brief_lines
 
         lines = format_morning_brief_lines(best_action)
         if not lines:
             return None
         return {
-            "name": "0 · Best Action Today (Sizing · Calibrated Odds · O1 Fill Meter)",
+            "name": STUDY_OVERVIEW,
             "value": "\n".join(f"• {ln}" for ln in lines[:5])[:1000],
             "inline": False,
         }

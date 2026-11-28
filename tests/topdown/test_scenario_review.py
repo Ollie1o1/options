@@ -43,7 +43,7 @@ def test_today_to_book_and_reopen_as_a_first_time_user(monkeypatch, tmp_path):
     assert not app.exception and app.header[0].value == "Review a scenario"
     assert any("The option archive is unavailable" in item.value for item in app.info)
     assert any("No comparable study" in item.value for item in app.markdown)
-    app.radio[0].set_value("Worked example").run()
+    next(button for button in app.button if button.label == "Open worked example").click().run()
     app.number_input(key="scenario-option-fee").set_value(1.0).run()
     app.number_input(key="scenario-shares-fee").set_value(0.5).run()
     assert not app.exception
@@ -109,6 +109,7 @@ def test_partial_archive_keeps_original_entry_and_exact_comparison_day(tmp_path)
         f"render_scenario_review(st, ticker='SPY', chain_db={archive!r}, book_db={db!r})",
         default_timeout=15,
     ).run()
+    assert app.date_input[0].value == dt.date(2026, 2, 11)
     app.date_input[0].set_value(dt.date(2026, 2, 10)).run()
     app.selectbox[0].set_value("2026-02-04").run()
     assert not app.exception

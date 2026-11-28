@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import json
 import sqlite3
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -12,8 +13,8 @@ from zoneinfo import ZoneInfo
 
 from src.chain_archive import DEFAULT_DB, ensure_db
 from src.data_quality import holiday_calendar_covers, is_trading_day
-from src.maintenance import _run_chain_archive
-from src.paths import repo_path
+from src.maintenance import _chain_archive_settings, _run_chain_archive
+from src.paths import load_project_env, repo_path
 
 ET = ZoneInfo("America/New_York")
 
@@ -26,17 +27,38 @@ def capture_session(now: dt.datetime) -> Optional[str]:
     return None
 
 
+def check_database_path(db_path: str) -> None:
+    """Check SQLite access and a temporary write in the directory used for journals."""
+    path = Path(repo_path(db_path))
+    if path.exists():
+        if not path.is_file():
+            raise ValueError(f"Expected a database file at {path}")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as conn:
+            conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+    parent = next(directory for directory in path.parents if directory.exists())
+    with tempfile.TemporaryFile(dir=parent) as probe:
+        probe.write(b"archive preflight")
+
+
 def run(
     *, db_path: str = DEFAULT_DB, clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc),
     archive: Callable[..., Any] = _run_chain_archive, check: bool = False,
 ) -> dict[str, Any]:
     now = clock()
     session = capture_session(now)
-    if check or session is None:
-        return {"status": "check" if check else "outside_window", "session": session,
-                "archive": repo_path(db_path), "as_of": now.isoformat()}
-
     db_path = repo_path(db_path)
+    if check:
+        preflight = {"status": "check", "session": session, "archive": db_path, "as_of": now.isoformat()}
+        try:
+            check_database_path(db_path)
+            if not _chain_archive_settings().get("enabled"):
+                raise ValueError("Chain collection is disabled in config.json")
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            preflight.update(status="failed", detail=str(exc))
+        return preflight
+    if session is None:
+        return {"status": "outside_window", "session": None, "archive": db_path, "as_of": now.isoformat()}
+
     ensure_db(db_path)
     with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.execute(
@@ -93,10 +115,13 @@ def recent_receipts(session: str, *, db_path: str = DEFAULT_DB) -> list[tuple[st
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check the clock and archive location without fetching")
-    result = run(check=parser.parse_args().check)
+    parser.add_argument("--check", action="store_true", help="Check archive configuration and path without fetching")
+    check = parser.parse_args().check
+    if not check:
+        load_project_env()
+    result = run(check=check)
     print(json.dumps(result))
-    return int(result["status"] in {"failed", "partial", "window_closed"})
+    return int(result["status"] in {"failed", "partial", "window_closed", "disabled_or_empty"})
 
 
 if __name__ == "__main__":

@@ -325,7 +325,7 @@ class DeskApp(App[None]):
             with TabPane("[6] DISCOVER", id="discover"):
                 with Vertical(id="disc-root"):
                     yield Static("① MARKET › ② SECTORS › ③ IDEAS › ④ EVIDENCE", id="disc-crumb")
-                    yield Static("0 · BEST ACTION TODAY — loading…", id="disc-best-action")
+                    yield Static("Historical studies and market snapshots · Loading…", id="disc-best-action")
                     yield Static("① MARKET — loading…", id="disc-market")
                     with Horizontal(id="disc-split"):
                         with Vertical(id="disc-left"):

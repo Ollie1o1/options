@@ -335,13 +335,13 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
             st.session_state.pop("scenario-page", None)
             st.rerun()
         if scenario_page == "review":
-            saved = render_scenario_review(st, ticker=st.session_state.get("focused_ticker", "SPY"),
-                                           chain_db=provider.chain_db, book_db=scenario_book_db)
-            if saved:
+            def open_book() -> None:
                 st.session_state["scenario-page"] = "book"
                 st.session_state["scenario-just-saved"] = True
                 st.session_state.pop("open_paper_replay", None)
-                st.rerun()
+
+            render_scenario_review(st, ticker=st.session_state.get("focused_ticker", "SPY"),
+                                   chain_db=provider.chain_db, book_db=scenario_book_db, on_saved=open_book)
         else:
             st.header("Book")
             if st.button("Return to scenario", key="scenario-back-from-book"):
@@ -355,7 +355,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
         draft = st.session_state.setdefault(DRAFT_KEY, {})
         if ticker != draft.get("ticker"):
             draft.update(ticker=ticker, mode=0)
-            for field in ("quote_day", "strike", "expirations"):
+            for field in ("comparison", "quote_day", "strike", "expirations"):
                 draft.pop(field, None)
         st.session_state["scenario-page"] = "review"
 

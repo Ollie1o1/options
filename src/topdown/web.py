@@ -685,18 +685,17 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     if hub is None:
         st.info("The market view is unavailable.")
         return
-    f = hub.freshness()
+    from .render import freshness_line
+
     st.caption(
-        f"① Market › ② Sectors › ③ Ideas › ④ Evidence card — top-down, each step labelled by its evidence. "
-        f"Data: {f['symbols']} symbols, SPY through {f['spy_last']}"
-        + (f" · {f['behind']} symbols behind — run `opt refresh`" if f["behind"] else " · all current")
+        "① Market › ② Sectors › ③ Ideas › ④ Evidence card · " + freshness_line(hub).plain
     )
     st.markdown(" ".join(f"{chip_html(k)} <span style='color:#8b949e;font-size:0.8rem'>{v}</span>"
                          for k, v in LABEL_MEANING.items()), unsafe_allow_html=True)
 
-    from .best_action import build_best_action, load_calibrated_evidence
+    from .best_action import STUDY_OVERVIEW, build_best_action, load_calibrated_evidence
 
-    st.subheader("Historical studies and market snapshots")
+    st.subheader(STUDY_OVERVIEW)
     study = (load_calibrated_evidence() or {}).get("options_dte") or {}
     if study.get("n_total_trades"):
         dates = study.get("entry_window") or []

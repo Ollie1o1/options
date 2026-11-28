@@ -61,11 +61,25 @@ and gap rows. **Open saved replay** restores those inputs. Older files can load 
 It uses the configured universe and local Python environment. The first trigger is 18:15 ET, with same-session
 retries at 18:45, 19:15, and 19:40. The launcher skips holidays and stops storing responses at 20:00 ET.
 The archive panel shows the last run receipt for the completed session. `python -m src.daily_archive --check`
-validates the clock and archive path without fetching.
+checks the configured archive and verifies local database access without fetching. Use the installer
+with `-Check` to verify the Eastern timezone and project interpreter before registering a task. The
+installer checks `.venv` first, then `venv`. `-PythonPath` selects an explicit environment.
 
 Run the installer with `-Research` to register the separate research job at 20:15 and 21:15 ET.
 It refreshes the frozen study's symbols and updates the two forward study records. The forward-study view shows
 resolved and missing observations while the readouts are locked. [Sector study protocol](SECTOR_RELATIVE_FORWARD_STUDY.md)
+
+`opt lab capture-health` checks the last five completed exchange sessions. It shows option archive receipts
+and symbol counts, SPY price coverage, research receipts, and the marks and gaps recorded for the paper study.
+Add `--days` for a longer window or run `opt --json lab capture-health` for the underlying counts.
+
+### Guided paper comparison
+
+From **Today** or **Discover**, open **Review a scenario** and enter a ticker. Search the option archive or choose
+**Worked example**. The scenario shows the modeled cost and break-even for each contract and compares the
+same starting dollars in shares over the same window. A completed session with no quote capture stays visible.
+When a ticker has at least two archive dates, the latest recorded session is the default comparison date.
+**Save paper replay** keeps the inputs in **Book** for later review.
 
 ### Delivery plan
 
@@ -150,6 +164,11 @@ The next step after a reproducible selection is a paired paper comparison:
 pick and a matched liquidity-first alternative from the same quotes, records
 later archived marks for both, and prints the readout. Rules, read date and
 evidence threshold: [PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md).
+
+`opt lab study call-comparison` tests a tighter-spread call against a nearest-strike call using historical OPRA
+snapshots with aligned stock bars. It includes after-cost results, equal-dollar and delta-matched shares
+benchmarks, and a wider-spread scenario. Use `--out` to preserve the individual paper cases and candidates.
+[Protocol and historical readout](PAPER_CALL_COMPARISON.md)
 
 ## Card verdicts
 

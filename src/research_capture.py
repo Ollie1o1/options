@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from src.breakout.refresh import completed_session, refresh_universe
 from src.breakout import sector_forward
-from src.daily_archive import receipt
+from src.chain_archive import DEFAULT_DB, ensure_db
+from src.daily_archive import check_database_path, receipt
 from src.maintenance import _selector_study_enabled
 from src.paths import repo_path
 
@@ -24,6 +25,10 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
     day = local.date().isoformat()
     due = 20 <= local.hour < 23 and completed_session(local) == day
     if check:
+        from src.selector_study.db import DEFAULT_DB as SELECTOR_DB
+
+        for path in (DEFAULT_DB, sector_forward.PRICES, sector_forward.DATABASE, SELECTOR_DB):
+            check_database_path(path)
         return {"status": "check", "session": day if due else None,
                 "sector_symbols": len(sector_forward.load_protocol()["members"])}
     if not due:
@@ -63,16 +68,52 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
             if event:
                 earnings[symbol] = (dt.date.fromisoformat(event.day) - local.date()).days
         study = selector_run(sessions=[day], today=day, earnings=earnings)
-        result["selector"] = study["readout"]["paired"]["cross"]["resolved_pairs"]
+        if any(capture["run_status"] == "partial" for capture in study.get("captures", ())):
+            result.update(status="partial", selector="capture_partial")
+        else:
+            result["selector"] = study["readout"]["paired"]["cross"]["resolved_pairs"]
+    return result
+
+
+def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, Any]:
+    """Keep a receipt even when an evening attempt stops before the study can advance."""
+    eastern = ZoneInfo("America/New_York")
+    local = now.replace(tzinfo=eastern) if now.tzinfo is None else now.astimezone(eastern)
+    session = local.date().isoformat()
+    if not 20 <= local.hour < 23 or completed_session(local) != session:
+        return {"status": "outside_window", "session": None}
+    db_path = repo_path(db_path)
+    ensure_db(db_path)
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        run_id = conn.execute(
+            "INSERT INTO research_runs (session,started_at,status) VALUES (?,?,?)",
+            (session, now.isoformat(), "running"),
+        ).lastrowid
+    try:
+        result = run(now)
+    except Exception as exc:
+        result = {"status": "failed", "session": session, "detail": str(exc)}
+    selector = result.get("selector")
+    selector_state = f"{selector} resolved pairs" if isinstance(selector, int) else selector
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE research_runs SET finished_at=?,status=?,price_failures=?,selector_state=?,detail=? WHERE id=?",
+            (dt.datetime.now(dt.timezone.utc).isoformat(), result["status"], result.get("price_failures"),
+             selector_state, result.get("detail"), run_id),
+        )
     return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    result = run(check=parser.parse_args().check)
+    check = parser.parse_args().check
+    try:
+        result = run(check=True) if check else run_scheduled(dt.datetime.now(dt.timezone.utc))
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        result = {"status": "failed", "session": None, "detail": str(exc)}
     print(json.dumps(result))
-    return int(result["status"] == "partial")
+    return int(result["status"] in {"partial", "failed"})
 
 
 if __name__ == "__main__":

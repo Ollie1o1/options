@@ -541,16 +541,21 @@ def _cohort_min_dte(config_path: str = "config.json", default: int = 30) -> int:
 _MORNING_CMD = [VENV_PY, "-m", "src.morning"]
 
 
-def _run_chain_archive(*, today=None, db_path=None, can_continue=None):
-    """Snapshot today's option chains (free CBOE) per config → data_archive."""
+def _chain_archive_settings() -> dict:
     import json as _json
 
-    from src import chain_archive
     try:
-        with open("config.json") as f:
-            cfg = (_json.load(f).get("data_archive") or {})
+        with open("config.json", encoding="utf-8") as f:
+            return _json.load(f).get("data_archive") or {}
     except (OSError, ValueError):
-        cfg = {}
+        return {}
+
+
+def _run_chain_archive(*, today=None, db_path=None, can_continue=None):
+    """Snapshot today's option chains (free CBOE) per config → data_archive."""
+    from src import chain_archive
+
+    cfg = _chain_archive_settings()
     if not cfg.get("enabled", False):
         return 0
     configured = list(cfg.get("symbols") or [])

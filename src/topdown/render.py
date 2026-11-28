@@ -105,11 +105,18 @@ def freshness_line(hub: DiscoveryHub) -> Text:
     f = hub.freshness()
     t = Text("Data: ", style="bold")
     t.append(f"{f['symbols']} symbols, SPY through {f['spy_last'] or '—'}")
+    session = f.get("latest_completed_session")
+    stale_reference = bool(session and (f["spy_last"] or "") < session)
+    if stale_reference:
+        t.append(f" · latest completed exchange session {session} · SPY close missing", style=AMBER)
+    elif not session:
+        t.append(" · latest completed exchange session unavailable", style=AMBER)
     if f["behind"]:
-        t.append(f" · {f['behind']} symbols a session or more behind (e.g. {', '.join(f['behind_sample'])})",
+        t.append(f" · {f['behind']} symbols behind SPY (e.g. {', '.join(f['behind_sample'])})",
                  style=AMBER)
+    if stale_reference or f["behind"]:
         t.append(" → run `opt refresh`", style="bold")
-    else:
+    elif session:
         t.append(" · all current", style=GREEN)
     t.append(f" · built {hub.built_at}", style="dim")
     return t
@@ -646,7 +653,9 @@ def fit_panel(card: EvidenceCard) -> Panel:
 
 
 def best_action_panel(bundle: Any, *, compact: bool = False) -> Panel:
-    """0 · BEST ACTION TODAY — face-value picks by account, exact sizing, fill meter & backtested odds."""
+    """Show the same study context as the web view and morning brief."""
+    from .best_action import STUDY_OVERVIEW
+
     parts: List[Any] = []
     if getattr(bundle, "profile_summary", "") and not compact:
         parts.append(Text(f"Profile · {bundle.profile_summary}", style="dim"))
@@ -675,16 +684,14 @@ def best_action_panel(bundle: Any, *, compact: bool = False) -> Panel:
         source_line(
             f"as of {bundle.as_of or '—'}",
             f"options clock: {bundle.execution_window}",
-            "calibrated odds: configs/calibrated_evidence.json (Study 4A/4B)",
+            "Historical group results · Study 4A/4B",
         )
     )
     return Panel(
         Group(*parts),
-        title="0 · BEST ACTION TODAY — face-value picks, sizing & backtested odds",
+        title=STUDY_OVERVIEW,
         title_align="left",
         border_style=GREEN,
-        subtitle="TFSA vs TAXABLE_ONLY separated",
-        subtitle_align="right",
     )
 
 

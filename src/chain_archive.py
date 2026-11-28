@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS archive_runs (
     covered INTEGER, rows_written INTEGER, detail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_archive_run_session ON archive_runs (session, id);
+CREATE TABLE IF NOT EXISTS research_runs (
+    id INTEGER PRIMARY KEY, session TEXT NOT NULL, started_at TEXT NOT NULL,
+    finished_at TEXT, status TEXT NOT NULL, price_failures INTEGER,
+    selector_state TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_research_run_session ON research_runs (session, id);
 """
 
 _COLUMNS = ["symbol", "snap_date", "contract", "type", "strike", "expiration",

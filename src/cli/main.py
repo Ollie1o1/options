@@ -133,7 +133,7 @@ def commands_cmd(ctx: click.Context) -> None:
         (
             "Discovery, Research & Trade Planning",
             [
-                ("opt discover [--sector XLE | --lens opt_skew | --diversify | --dte]", "0 Best Action Today + ① Market → ② Sectors → ③ Ideas (+ 0DTE→6M+ strip)"),
+                ("opt discover [--sector XLE | --lens opt_skew | --diversify | --dte]", "Historical studies, market snapshots, and research lenses"),
                 ("opt discover --ledger", "Inspect NULL_LEDGER of ideas tested here that failed"),
                 ("opt card NVDA", "④ Evidence Card: verdict, peers, options odds & provenance"),
                 ("opt radar [--clean | --live-options]", "Unified Stock + Option Opportunity Radar"),
@@ -168,7 +168,7 @@ def commands_cmd(ctx: click.Context) -> None:
         (
             "Alerts & Mission Lab",
             [
-                ("opt notify --morning [--brief | --dry-run]", "5-line Best Action Today brief / Discord Morning Dispatch embed"),
+                ("opt notify --morning [--brief | --dry-run]", "Five-line market and studies brief / Discord Morning Dispatch embed"),
                 ("opt notify --check / --pill", "Signal-only Discord + single-slot macOS alert / menu-bar pill"),
                 ("opt notify --test-macos / --test-discord", "Send a quick test alert to verify setup"),
                 ("opt lab health | playbooks | fills", "Per-pipe freshness LEDs, strategy registry & Test O1 fill k"),

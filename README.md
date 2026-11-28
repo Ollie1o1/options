@@ -122,12 +122,11 @@ are generated, not written by hand.
 | Does anything predict **expected profit** per contract? | **No.** | Predicting return directly: slope 0.368, CI [−0.252, 0.987]. Decomposed as `p·W + (1−p)·L`: slope 0.442, CI [−0.891, 1.774]. Both **refused** by the guard; neither is displayed. |
 | Does anything **order the board**? | **Not established.** | Pre-declared race, 2026-08-24, 612 out-of-sample closed trades, rank IC vs return on risk with days as bootstrap clusters: `cal_pop` +0.1431 [−0.0420, +0.3277], `exp_return` +0.0087, `quality_score` −0.0194, `abs_delta` −0.0821. Every interval contains zero. |
 | Does a **liquidity-first** contract pick beat the generic bull-put selector? | **No difference — historical, one crossing.** Forward test reads ≥ 2027-03-01. | DoltHub 2019-26, 2,206 weekly pairs, 370 weeks: +0.03% [−0.17%, +0.22%] of capital at risk, crossed. 89% of picks identical. `docs/RESULT_SELECTOR_BASELINE_DOLT_HISTORY_INTERIM_20261126.md` · `opt lab study readout` |
-| Does **EV** order the board? | **Frozen — reads out 2026-11-19.** | `docs/PREREG_RANKER_TEST.md`, one look at n=1,424 closed gate survivors (currently 312). Do not run early or route around it. |
+| Does modeled **EV** predict returns among gate survivors? | **FAIL** in the registered test. | Rank IC −0.098, 95% CI [−0.203, +0.012]. See [the recorded result](docs/PREREG_RANKER_TEST.md#result). |
 
-**What `#1` on the board means.** The highest EV *after its own trading costs*,
-among candidates that survived the gates. It is **not** a claim that #1 wins
-most often — no key has earned that, and the one the board sorts by is under a
-frozen pre-registration. The board prints this under every comparison table.
+**What `#1` on the board means.** Among gate survivors, the screen orders by modeled
+EV after costs per dollar at risk. The predictive test above failed, so this order
+describes the model’s assumptions and supports paper research.
 
 **Win rate is not profit, and on this book they disagree.** Out-of-sample, the
 calibrated probability orders win rate cleanly and monotonically while money
