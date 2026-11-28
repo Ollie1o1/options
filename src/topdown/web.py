@@ -15,16 +15,23 @@ from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
 
 from .card import EvidenceCard
+from src.breakout.refresh import completed_session
+from src.breakout import sector_forward
+from src.daily_archive import receipt as archive_receipt, recent_receipts
 from src.paths import repo_path
+from src.selector_study import readout as selector_readout
+from src.selector_study.db import DEFAULT_DB as SELECTOR_DB
 
 from .expiry_replay import (
-    ARCHIVE_DB, EQUITY_DB, ArchivedEarnings, ReplayQuote, archive_days, archive_version, expiry_outcome,
-    load_archived_earnings, load_replay_quotes, load_replay_timeline, mark_outcome, read_replay_record, replay_record,
+    ARCHIVE_DB, EQUITY_DB, ArchivedEarnings, ReplayMark, ReplayQuote, archive_days, archive_version, expiry_outcome,
+    load_archive_health, load_archived_earnings, load_replay_quotes, load_replay_timeline, mark_outcome,
+    read_replay_record, replay_record,
     replay_sessions,
 )
 from .hub import DiscoveryHub
 from .lenses import LENSES, LENS_TAG_MEANING, NULL_LEDGER, LensResult, tags_by_ticker
 from .render import LABEL_MEANING
+from .replay_examples import INTRADAY_DIR, LESSONS, OPRA_DB, load_historical_example
 
 CHIP_BG = {
     "PROVEN": "#5ec98d", "PROMISING": "#82aad2", "TESTING": "#c678dd", "WATCHLIST": "#d6a452",
@@ -152,10 +159,15 @@ def _replay_cache(st: Any, slot: str, key: tuple, loader: Callable[[], Any]) -> 
 
 def render_expiry_replay(
     st: Any, *, default_ticker: Optional[str] = None, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB,
+    example_db: str = OPRA_DB, intraday_dir: str = INTRADAY_DIR,
 ) -> None:
     st.subheader("Compare expirations")
     st.caption("Compare the same strike across expiration dates using archived quotes.")
-    mode = st.radio("Comparison source", ("Option archive", "Open saved replay"), horizontal=True, key="expiry-replay-mode")
+    mode = st.radio("Comparison source", ("Option archive", "Historical example", "Open saved replay"),
+                    horizontal=True, key="expiry-replay-mode")
+    if mode == "Historical example":
+        _render_historical_example(st, example_db, intraday_dir)
+        return
     if mode == "Open saved replay":
         upload = st.file_uploader("Replay JSON", type=["json"], key="expiry-replay-upload")
         if upload is None:
@@ -169,7 +181,7 @@ def render_expiry_replay(
         st.text(f"{first.symbol} · {first.snapshot_date} · {first.option_type.title()} · ${first.strike:g} strike")
         key = f"saved-{hashlib.sha256(upload.getvalue()).hexdigest()}"
         _render_replay_results(st, saved.quotes, saved.expiration_price, saved.fee, key,
-                               chain_db, equity_db, earnings=saved.earnings)
+                               chain_db, equity_db, earnings=saved.earnings, history=saved.marks, default_day=saved.view_day)
         return
 
     c1, c2, c3 = st.columns(3)
@@ -184,11 +196,13 @@ def render_expiry_replay(
         return
     if not sessions:
         st.info(f"No archive sessions were found for {symbol}.")
+        _render_archive_health(st, symbol, None, chain_db, archive_key)
         with st.expander("Archive coverage by date"):
             _render_archive_coverage(st, symbol, dt.date.today().isoformat(), chain_db, equity_db, archive_key)
         return
     session = c2.selectbox("Archived session", sessions, key=f"expiry-replay-session-{symbol}")
     option_type = c3.radio("Contract type", ("Call", "Put"), horizontal=True, key="expiry-replay-type").lower()
+    _render_archive_health(st, symbol, session, chain_db, archive_key)
     try:
         quotes = _replay_cache(st, "quotes", (*archive_key, session, option_type),
                                lambda: load_replay_quotes(symbol, session, option_type, chain_db=chain_db))
@@ -253,9 +267,19 @@ def render_expiry_replay(
 def _render_replay_results(
     st: Any, selected_quotes: tuple[ReplayQuote, ...], saved_price: Optional[float], initial_fee: float,
     selection_key: str, chain_db: str, equity_db: str, *, earnings: Optional[ArchivedEarnings],
+    history: Optional[tuple[ReplayMark, ...]] = None, default_day: Optional[str] = None,
 ) -> None:
     first = selected_quotes[0]
     symbol, session, strike = first.symbol, first.snapshot_date, first.strike
+    if history is None:
+        key = (chain_db, archive_version(chain_db), equity_db, archive_version(equity_db), selected_quotes)
+        try:
+            history = _replay_cache(st, "timeline", key, lambda: tuple(
+                load_replay_timeline(selected_quotes, chain_db=chain_db, equity_db=equity_db)
+            ))
+        except sqlite3.Error:
+            pass
+    _replay_readiness(st, session, history)
     source = first.source or "Unknown"
     recorded_prices = {q.recorded_stock_price for q in selected_quotes}
     recorded_spot = next(iter(recorded_prices)) if len(recorded_prices) == 1 else None
@@ -301,7 +325,7 @@ def _render_replay_results(
            "The earnings date comes from the calendar visible during capture and can change.")
     )
     with st.expander("What happened before expiration?", expanded=True):
-        _render_replay_timeline(st, selected_quotes, fee, selection_key, chain_db, equity_db)
+        view_day = _render_replay_timeline(st, selected_quotes, fee, selection_key, history=history, default_day=default_day)
     with st.expander("See the payoff across stock prices"):
         thresholds = [outcome.break_even for _, outcome in outcomes if outcome.break_even is not None]
         anchors = [strike, expiration_price, *thresholds]
@@ -331,9 +355,47 @@ def _render_replay_results(
         st.caption("The midpoint is an alternate price assumption. The archive contains no measured fills for this replay.")
         st.download_button(
             "Download replay inputs and results",
-            data=json.dumps(replay_record(selected_quotes, expiration_price, fee, earnings=earnings), indent=2),
+            data=json.dumps(replay_record(selected_quotes, expiration_price, fee, earnings=earnings, marks=history,
+                                          view_day=view_day)),
             file_name=f"{symbol}-{session}-expiry-replay.json", mime="application/json",
         )
+
+
+def _render_archive_health(st: Any, symbol: str, entry: Optional[str], chain_db: str, key: tuple) -> None:
+    completed = completed_session()
+    try:
+        health = _replay_cache(st, "health", (*key, entry, completed),
+                               lambda: load_archive_health(symbol, entry, completed, chain_db=chain_db))
+    except sqlite3.Error:
+        st.caption("Archive health is unavailable.")
+        return
+    with st.container(border=True):
+        st.markdown("**Archive health**")
+        left, middle, right = st.columns(3)
+        left.metric("Last completed session", health.completed_session or "Unknown")
+        middle.caption("Capture on that session")
+        middle.markdown(f"**{health.capture_status}**")
+        count = health.contracts_with_later_quote
+        right.metric("Entry contracts with a later quote", f"{count:,} of {health.usable_contracts:,}" if count is not None else "Unknown")
+        detail = f"Latest stored capture for {symbol} · {health.last_capture or 'None'}"
+        if entry:
+            detail += f" · Entry {entry} · Matching provider before expiry"
+        if health.only_changed_provider:
+            detail += f" · {health.only_changed_provider:,} only have quotes from a different provider"
+        st.caption(detail)
+        if completed:
+            job = _replay_cache(st, "capture-receipt", (*key, completed), lambda: archive_receipt(completed, db_path=chain_db))
+            if job:
+                status, covered, requested, when = job
+                scope = f" · {covered} of {requested} symbols" if covered is not None else ""
+                st.caption(f"Scheduled capture · {status.replace('_', ' ').title()}{scope} · {when}")
+            else:
+                st.caption("No scheduled capture receipt for this session.")
+            recent = _replay_cache(st, "recent-captures", (*key, completed),
+                                   lambda: recent_receipts(completed, db_path=chain_db))
+            with st.expander("Last five capture receipts"):
+                st.dataframe([{"Session": day, "Scheduled outcome": status.replace("_", " ").title()}
+                              for day, status in recent], width="stretch", hide_index=True)
 
 
 def _render_archive_coverage(st: Any, symbol: str, session: str, chain_db: str, equity_db: str, key: tuple) -> None:
@@ -356,26 +418,62 @@ def _render_archive_coverage(st: Any, symbol: str, session: str, chain_db: str, 
     ], width="stretch", hide_index=True)
 
 
+def _render_historical_example(st: Any, opra_db: str, intraday_dir: str) -> None:
+    lesson = st.selectbox("Historical example", tuple(LESSONS), key="historical-replay-lesson")
+    strike, _, day = LESSONS[lesson]
+    st.subheader(lesson)
+    st.caption(f"Selected to illustrate a past outcome · SPY shares and two expired ${strike} calls · February 4–11, 2026")
+    try:
+        quotes, history = _replay_cache(
+            st, "example", (lesson, opra_db, archive_version(opra_db), archive_version(
+                str(Path(repo_path(intraday_dir)) / "SPY" / "2026-02.parquet")
+            )), lambda: load_historical_example(lesson, opra_db=opra_db, intraday_dir=intraday_dir),
+        )
+    except (OSError, sqlite3.Error, ValueError, ImportError):
+        st.info("This example needs the local OPRA archive and the matching February stock-bar file.")
+        return
+    st.caption("Options use the 15:45 ET OPRA snapshot. Shares use the preceding one-minute bar close from the local Alpaca cache.")
+    fee = float(st.number_input("Simulated fee per contract per side", min_value=0.0, value=0.0, step=0.5,
+                                key="expiry-example-fee"))
+    view_day = _render_replay_timeline(st, quotes, fee, f"historical-example-{lesson}", history=history, default_day=day)
+    starting_price = quotes[0].recorded_stock_price or quotes[0].strike
+    st.download_button("Download this replay", data=json.dumps(replay_record(quotes, starting_price, fee, marks=history,
+                                                                             view_day=view_day)),
+                       file_name="historical-option-replay.json", mime="application/json")
+
+
+def _replay_readiness(st: Any, entry: str, history: Optional[tuple[ReplayMark, ...]]) -> None:
+    later = [mark for mark in (history or ()) if mark.day > entry]
+    priced = sum(mark.bid is not None for mark in later)
+    with st.container(border=True):
+        if not priced:
+            st.markdown("**Expiration scenarios only**")
+            st.caption("There are no usable later quotes for this selection. Try another archived session or open a historical example.")
+        elif priced < len(later):
+            st.markdown("**Some dates missing**")
+            st.caption(f"{priced} of {len(later)} later contract quotes are usable. Open the timeline to see which dates and contracts have gaps.")
+        else:
+            st.markdown("**Ready to replay**")
+            st.caption("All later dates in this comparison have usable quotes. Open the timeline to compare a date.")
+
+
 def _render_replay_timeline(
-    st: Any, quotes: tuple[ReplayQuote, ...], fee: float, selection_key: str, chain_db: str, equity_db: str,
-) -> None:
+    st: Any, quotes: tuple[ReplayQuote, ...], fee: float, selection_key: str,
+    *, history: Optional[tuple[ReplayMark, ...]], default_day: Optional[str] = None,
+) -> Optional[str]:
     import altair as alt
 
-    key = (chain_db, archive_version(chain_db), equity_db, archive_version(equity_db), quotes)
-    try:
-        marks = _replay_cache(st, "timeline", key,
-                              lambda: load_replay_timeline(quotes, chain_db=chain_db, equity_db=equity_db))
-    except sqlite3.Error:
+    if history is None:
         st.info("The local archive is unavailable for later quotes. The saved expiration scenarios are available above.")
-        return
+        return None
     entry = quotes[0].snapshot_date
     by_expiration = {q.expiration: q for q in quotes}
-    outcomes = [(mark, mark_outcome(by_expiration[mark.expiration], mark, fee)) for mark in marks]
+    outcomes = [(mark, mark_outcome(by_expiration[mark.expiration], mark, fee)) for mark in history]
     dates = sorted({mark.day for mark, _ in outcomes if mark.day > entry})
     if not dates:
         st.info("The archive has the entry snapshot. Later sessions will appear here as the archive grows.")
-        return
-    st.caption("Compare on one observed date through the earliest expiry. A simulated early exit uses the archived bid and a fee on each side.")
+        return None
+    st.caption("Compare on one observed date before the earliest expiry. A simulated early exit uses the archived bid and a fee on each side.")
     records = []
     stocks_by_day: dict[str, set[float]] = {}
     segment = {expiry: 0 for expiry in by_expiration}
@@ -387,7 +485,24 @@ def _render_replay_timeline(
         else:
             records.append({"Session": mark.day, "Expiration": mark.expiration, "Net (USD)": outcome.net,
                             "Segment": segment[mark.expiration]})
-    if any(record["Session"] > entry for record in records):
+    if default_day is None:
+        priced = {day: sum(mark.day == day and outcome is not None for mark, outcome in outcomes) for day in dates}
+        default_day = max(dates, key=lambda day: (priced[day], day))
+    default_index = dates.index(default_day) if default_day in dates else len(dates) - 1
+    day = st.selectbox("Session to compare", dates, index=default_index,
+                       key=f"{selection_key}-timeline-day")
+    selected = [(mark, outcome) for mark, outcome in outcomes if mark.day == day]
+    stocks = stocks_by_day.get(day, set())
+    entries = {q.recorded_stock_price for q in quotes}
+    start = next(iter(entries)) if len(entries) == 1 else None
+    price = next(iter(stocks)) if len(stocks) == 1 else None
+    move = price / start - 1 if price is not None and start else None
+    with st.container(border=True):
+        stock_card, *option_cards = st.columns(len(selected) + 1)
+        stock_card.metric("Share price move", f"{move:+.2%}" if move is not None else "Unavailable")
+        for card, (mark, outcome) in zip(option_cards, selected):
+            card.metric(f"{mark.expiration} · simulated exit", f"${outcome.net:+,.2f}" if outcome else "Unavailable")
+    if any(mark.day > entry and outcome is not None for mark, outcome in outcomes):
         options_chart = alt.Chart(pd.DataFrame(records)).mark_line(point=True).encode(
             x="Session:T", y=alt.Y("Net (USD):Q", title="Simulated exit gain or loss (USD)"), color="Expiration:N",
             detail="Segment:N", tooltip=["Session:T", "Expiration:N", "Net (USD):Q"],
@@ -411,15 +526,17 @@ def _render_replay_timeline(
     else:
         st.info("No later session has a matching two-sided quote from the entry provider.")
 
-    day = st.selectbox("Session to compare", dates, index=len(dates) - 1, key=f"{selection_key}-timeline-day")
-    selected = [(mark, outcome) for mark, outcome in outcomes if mark.day == day]
-    stocks = stocks_by_day.get(day, set())
-    entries = {q.recorded_stock_price for q in quotes}
-    if len(stocks) == 1:
-        price = next(iter(stocks))
-        start = next(iter(entries)) if len(entries) == 1 else None
-        move = f" · {price / start - 1:+.2%} since the entry snapshot" if start else ""
-        st.write(f"Recorded stock price **${price:,.2f}**{move}")
+    if price is not None:
+        st.write(f"Recorded stock price **${price:,.2f}**")
+        if start and price > start and quotes[0].option_type == "call":
+            for mark, outcome in selected:
+                if outcome and outcome.net < 0:
+                    reason = (
+                        "The option midpoint fell. The bid–ask gap and any fees increased the loss."
+                        if outcome.midpoint_change < 0 else "The bid–ask gap and fees outweighed the change in the option midpoint."
+                    )
+                    st.info(f"Shares rose while the {mark.expiration} call showed a simulated loss of "
+                            f"${abs(outcome.net):,.2f}. {reason}")
     else:
         st.caption("There is no single stock price recorded for the selected date.")
     st.dataframe([
@@ -427,15 +544,90 @@ def _render_replay_timeline(
          "Option midpoint change (USD)": outcome.midpoint_change if outcome else None,
          "Bid–ask cost (USD)": outcome.spread_cost if outcome else None,
          "Fees (USD)": outcome.fees if outcome else None,
+         "Same dollars in shares (USD)": round((by_expiration[mark.expiration].ask * 100 + fee) * move, 2)
+         if move is not None and outcome else None,
          "Simulated exit (USD)": outcome.net if outcome else None}
         for mark, outcome in selected
     ], width="stretch", hide_index=True)
+    st.caption("The shares comparison uses the same starting dollars, fractional shares, and the recorded share price move, before share costs or dividends.")
+    return day
 
 
-def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakout_study.json") -> None:
-    st.subheader("Do moving averages improve breakout forecasts?")
+def _selector_progress() -> Optional[dict[str, Any]]:
+    from contextlib import closing
+
     try:
-        report = json.loads(Path(repo_path(report_path)).read_text(encoding="utf-8"))
+        uri = Path(SELECTOR_DB).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            report = selector_readout.build(conn)
+            return report if not report["synthetic"] else None
+    except sqlite3.Error:
+        return None
+
+
+def _render_forward_studies(st: Any) -> None:
+    st.subheader("Forward study progress")
+    key = (archive_version(SELECTOR_DB), dt.date.today().isoformat())
+    selector = _replay_cache(st, "selector-progress", key, _selector_progress)
+    with st.container(border=True):
+        ready = selector and not selector["locked"] and selector["paired"]["cross"].get("ci95") is not None
+        label = "Forward study" if ready else "Still being tested"
+        st.markdown(f"**{label} · Contract selector vs. liquidity baseline**")
+        st.caption("Measured outcome · difference in option returns after modeled trading costs.")
+        if selector is None:
+            st.info("The registered selector study has no local record.")
+        else:
+            primary = selector["paired"]["cross"]
+            threshold = selector["threshold"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Resolved weeks", f"{primary['weeks']} of {threshold['min_weeks']}")
+            c2.metric("Resolved pairs", f"{primary['resolved_pairs']} of {threshold['min_pairs']}")
+            c3.metric("Pairs excluded for missing marks", primary["excluded"].get("missing", 0))
+            st.caption(f"{selector['coverage']['sessions']} sessions collected · earliest readout {selector['read_after']}")
+            st.write(selector["verdict"])
+
+    with st.container(border=True):
+        try:
+            protocol = sector_forward.load_protocol()
+        except (OSError, ValueError):
+            st.info("The frozen sector study configuration is unavailable.")
+            return
+        report = sector_forward.progress()
+        label = "Forward study" if report["ready"] else "Still being tested"
+        st.markdown(f"**{label} · Sector-relative strength vs. breakout baseline**")
+        st.caption("Measured outcome · breakout forecast accuracy. After-cost returns were not measured.")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Resolved weeks", f"{report['weeks_resolved']} of {sector_forward.MIN_WEEKS}")
+        c2.metric("Resolved observations", f"{report['resolved']} of {sector_forward.MIN_PAIRS}")
+        c3.metric("Unresolved observations", report["unresolved"])
+        st.caption(f"{len(protocol['members'])} frozen symbols · {report['weeks_recorded']} weeks recorded · "
+                   f"{report['missing_inputs']} missing inputs · earliest readout {report['read_after']}")
+        if report["ready"]:
+            st.write(f"Relative improvement in forecast error **{report['skill']:+.2%}**")
+            if report["interval"]:
+                low, high = report["interval"]
+                st.caption(f"95% uncertainty range · {low:+.2%} to {high:+.2%}")
+            st.write("The follow-up threshold was met." if report["follow_up"] else "The follow-up threshold was not met.")
+        elif dt.date.today().isoformat() < sector_forward.START:
+            st.write(f"Collection starts on {sector_forward.START}.")
+        else:
+            st.write("Collecting new data. The readout opens after the date and sample thresholds are met.")
+
+
+def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakout_study.json",
+                             range_report_path: str = "configs/range_compression_study.json") -> None:
+    study = st.radio("Study", ("Moving averages", "Range compression", "Forward studies"),
+                     horizontal=True, key="breakout-study")
+    if study == "Forward studies":
+        _render_forward_studies(st)
+        return
+    compression = study == "Range compression"
+    st.subheader("Does a narrower price range improve breakout forecasts?" if compression else
+                 "Do moving averages improve breakout forecasts?")
+    try:
+        selected_path = range_report_path if compression else report_path
+        report = json.loads(Path(repo_path(selected_path)).read_text(encoding="utf-8"))
         horizons = report["horizons"]
         last_day = report["last_cached_session"]
         rows = []
@@ -444,7 +636,8 @@ def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakou
                 before = horizon["baseline_brier"]
                 low, high = (v / before for v in arm["brier_gain_interval"])
                 rows.append({
-                    "Forecast window": f"{horizon['horizon_sessions']} sessions", "EMA window": f"{arm['ema_sessions']} sessions",
+                    "Forecast window": f"{horizon['horizon_sessions']} sessions",
+                    **({} if compression else {"EMA window": f"{arm['ema_sessions']} sessions"}),
                     "Less forecast error": f"{arm['brier_skill']:+.2%}", "Uncertainty range": f"{low:+.2%} to {high:+.2%}",
                     "Test observations": horizon["holdout_observations"],
                     "Review": "Research follow-up" if arm["follow_up"] else "Below threshold",
@@ -455,30 +648,34 @@ def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakou
     if any(row["Review"] == "Research follow-up" for row in rows):
         st.info("At least one comparison met the threshold for another historical study.")
     else:
-        st.info("None of the tested EMA windows met the threshold for another historical study.")
+        st.info("Range compression fell below the threshold at all three horizons." if compression else
+                "None of the tested EMA windows met the threshold for another historical study.")
+    st.markdown("**Historical study · Forecast accuracy**")
     st.caption(f"Held out 2024 through {last_day} · {report['symbols_with_history']} cached symbols · group forecasts")
+    st.caption("After-cost returns · No comparable study. This test scored breakout probabilities across stocks.")
     st.dataframe(rows, width="stretch", hide_index=True)
     with st.expander("How the test works"):
-        st.write(
-            "An exponential moving average (EMA) gives recent prices more weight. The baseline uses distance "
-            "from the recent high and recent volatility. Each comparison adds only whether "
-            "the close was above the moving average. Positive values mean lower forecast error. The uncertainty range "
-            "adjusts for testing six comparisons. The review threshold was a reduction in error of at least 1%, "
-            "an uncertainty range above zero, and improvement in both test periods."
-        )
+        if compression:
+            st.write("Range compression means the last five closes spanned at most half the range of the last 20 closes.")
+        else:
+            st.write("An exponential moving average (EMA) gives recent prices more weight. The study checks whether the close was above it.")
+        st.write("The baseline uses distance from the recent high and recent volatility. Positive values mean lower "
+                 "forecast error. The uncertainty range accounts for testing multiple windows. The follow-up threshold "
+                 "was at least 1% lower error, an uncertainty range above zero, and improvement in both test periods.")
         st.dataframe([
             {"Forecast window": h["horizon_sessions"], "Historical breakout rate": f"{h['holdout_breakout_rate']:.1%}",
              "Unresolved observations": h["unresolved_observations"]} for h in horizons
         ], width="stretch", hide_index=True)
-        st.caption("This study measures forecast accuracy in the cached universe. A profit comparison requires a separate test with costs.")
 
 
 def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[[str], EvidenceCard],
-                    default_ticker: Optional[str] = None, load_hub: Optional[Callable[[], DiscoveryHub]] = None) -> None:
+                    default_ticker: Optional[str] = None, load_hub: Optional[Callable[[], DiscoveryHub]] = None,
+                    start_review: Optional[Callable[[str], None]] = None, chain_db: str = ARCHIVE_DB,
+                    equity_db: str = EQUITY_DB) -> None:
     view = st.radio("Discover view", ("Compare expirations", "Market and studies", "Breakout research"),
                     horizontal=True, key="discover-view")
     if view == "Compare expirations":
-        render_expiry_replay(st, default_ticker=default_ticker)
+        render_expiry_replay(st, default_ticker=default_ticker, chain_db=chain_db, equity_db=equity_db)
         return
     if view == "Breakout research":
         render_breakout_research(st)
@@ -488,19 +685,26 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     if hub is None:
         st.info("The market view is unavailable.")
         return
-    f = hub.freshness()
+    from .render import freshness_line
+
     st.caption(
-        f"① Market › ② Sectors › ③ Ideas › ④ Evidence card — top-down, each step labelled by its evidence. "
-        f"Data: {f['symbols']} symbols, SPY through {f['spy_last']}"
-        + (f" · {f['behind']} symbols behind — run `opt refresh`" if f["behind"] else " · all current")
+        "① Market › ② Sectors › ③ Ideas › ④ Evidence card · " + freshness_line(hub).plain
     )
     st.markdown(" ".join(f"{chip_html(k)} <span style='color:#8b949e;font-size:0.8rem'>{v}</span>"
                          for k, v in LABEL_MEANING.items()), unsafe_allow_html=True)
 
-    # 0 · BEST ACTION TODAY + DTE-SORTED OPTIONS STRIP
-    from .best_action import build_best_action
+    from .best_action import STUDY_OVERVIEW, build_best_action, load_calibrated_evidence
 
-    st.markdown("### 0 · Best Action Today — face-value picks & backtested odds")
+    st.subheader(STUDY_OVERVIEW)
+    study = (load_calibrated_evidence() or {}).get("options_dte") or {}
+    if study.get("n_total_trades"):
+        dates = study.get("entry_window") or []
+        date_range = f" · Entries {dates[0]} to {dates[1]}" if len(dates) == 2 else " · Study dates unavailable"
+        st.caption(f"Historical study · {study['n_total_trades']:,} modeled spreads{date_range} · "
+                   "Measured outcome: returns after modeled spread costs and fees.")
+    else:
+        st.caption("No comparable study · The historical spread report is unavailable.")
+    st.caption("Spread study results apply to groups of multi-contract strategies. Single-option paper replays use their own recorded quotes.")
     d_c1, d_c2 = st.columns([2, 1])
     sort_choice = d_c1.radio(
         "Options DTE sort",
@@ -514,14 +718,6 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     ba = build_best_action(hub, live_options=bool(live_dte_flag), sort_dte_by=str(sort_choice))
     if ba.profile_summary:
         st.caption(f"Profile: {ba.profile_summary} · {ba.o1_fill_meter}")
-    for act in ba.actions:
-        sz_html = f"<span style='color:#5ec98d;font-weight:600'>{act.sizing_text}</span><br>" if act.sizing_text else ""
-        _box(
-            st,
-            "AVOID" if act.evidence_label == "CLOSED" else act.evidence_label,
-            f"[{act.account}] {act.headline}",
-            f"{sz_html}<b>{act.prob_text}</b><br><span style='color:#8b949e'>{act.why}</span>",
-        )
     with st.expander(f"Options by Expiry (0DTE → 240D) [TAXABLE_ONLY] · Clock: {ba.execution_window}", expanded=True):
         st.caption("Historical results describe the tested spread groups. Example contracts have no individual win estimate.")
         if ba.o1_fill_meter:
@@ -621,6 +817,8 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     ticker = typed or pick_t
     if not ticker:
         return
+    if start_review is not None:
+        st.button("Review a scenario", key="review-from-evidence-card", on_click=start_review, args=(ticker,))
     card = get_card(ticker)
     _render_card(st, card)
 
@@ -641,6 +839,8 @@ def _render_card(st: Any, card: EvidenceCard) -> None:
         + "</div>",
         unsafe_allow_html=True,
     )
+    if d.spot is not None:
+        st.caption(f"Recorded share price · {d.spot_source or 'Source unavailable'} · {d.spot_as_of or 'Date unavailable'}")
     left, right = st.columns([1.1, 1])
     with left:
         st.markdown("**2 · Price structure**")

@@ -325,7 +325,7 @@ class DeskApp(App[None]):
             with TabPane("[6] DISCOVER", id="discover"):
                 with Vertical(id="disc-root"):
                     yield Static("① MARKET › ② SECTORS › ③ IDEAS › ④ EVIDENCE", id="disc-crumb")
-                    yield Static("0 · BEST ACTION TODAY — loading…", id="disc-best-action")
+                    yield Static("Historical studies and market snapshots · Loading…", id="disc-best-action")
                     yield Static("① MARKET — loading…", id="disc-market")
                     with Horizontal(id="disc-split"):
                         with Vertical(id="disc-left"):
@@ -1031,6 +1031,11 @@ class DeskApp(App[None]):
         self._update_disc_hint()
 
     def _update_disc_hint(self, ticker: Optional[str] = None) -> None:
+        try:
+            hint = self.query_one("#disc-hint", Static)
+        except NoMatches:
+            # A queued row highlight can arrive while the Discover screen is closing.
+            return
         tk = ticker if ticker is not None else (self._disc_tickers[0] if self._disc_tickers else None)
         if self._disc_mode == "dte":
             msg = (
@@ -1042,7 +1047,7 @@ class DeskApp(App[None]):
         else:
             msg = "Nothing listed here right now — pick another lens or sector."
         legend = lens_tag_legend()
-        self.query_one("#disc-hint", Static).update(f"{msg}\n[dim]{legend.plain}[/dim]")
+        hint.update(f"{msg}\n[dim]{legend.plain}[/dim]")
 
     def open_evidence_card(self, ticker: str) -> None:
         sym = str(ticker).upper().strip()

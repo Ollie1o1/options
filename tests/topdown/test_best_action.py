@@ -1,4 +1,4 @@
-"""Offline tests for `0 · BEST ACTION TODAY`, DTE-sorted options strip (0DTE->240D), and calibrated odds."""
+"""Offline tests for research summaries, sizing, and historical expiration groups."""
 from __future__ import annotations
 
 import datetime as dt
@@ -17,13 +17,13 @@ from src.fill_experiment import log_real_fill
 from src.notifications import build_morning_embed
 from src.profile import UserProfile, save_profile
 from src.radar.schema import RadarSnapshot
-from src.topdown.best_action import build_best_action, format_morning_brief_lines, format_prob_badge
+from src.topdown.best_action import STUDY_OVERVIEW, build_best_action, format_morning_brief_lines, format_prob_badge
 from src.topdown.lenses import LENS_BY_ID, LensResult, LensRow
 from src.topdown.render import best_action_panel, dte_strip_panel
 from src.topdown.web import dte_strip_frame
 
 
-def _fake_hub(*, spy_above_200: bool = True, pullback_rows=()):
+def _fake_hub(*, spy_above_200: bool | None = True, pullback_rows=()):
     board_rows = [
         SimpleNamespace(etf="XLE", name="Energy", rank=1, posture="FAVOR", weight=0.26, rs_21d_pct=3.0, rs_63d_pct=8.0, pct_above_200d=80.0, n_members=20),
         SimpleNamespace(etf="XLV", name="Healthcare", rank=2, posture="FAVOR", weight=0.26, rs_21d_pct=2.0, rs_63d_pct=5.0, pct_above_200d=70.0, n_members=25),
@@ -108,16 +108,28 @@ class BestActionTests(unittest.TestCase):
 
             # Bear regime (SPY below 200d) pauses stock pullbacks explicitly
             hub_bear = _fake_hub(spy_above_200=False, pullback_rows=[LensRow(ticker="NVDA", sector_etf="XLK", why="pullback")])
-            ba_bear = build_best_action(hub_bear, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p)
+            as_of = dt.datetime(2026, 11, 27, 18, 0)
+            ba_bear = build_best_action(hub_bear, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p, now_et=as_of)
             self.assertEqual(ba_bear.actions[1].evidence_label, "WAIT")
             self.assertIn("SPY below 200d", ba_bear.actions[1].headline)
+
+            hub_unknown = _fake_hub(spy_above_200=None, pullback_rows=hub_bull.lens("pullbacks").rows)
+            ba_unknown = build_best_action(hub_unknown, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p)
+            self.assertEqual(ba_unknown.actions[1].evidence_label, "WAIT")
+            self.assertIn("waiting for SPY", ba_unknown.actions[1].headline)
+            self.assertNotIn("62%", ba_unknown.actions[1].prob_text)
+
+            hub_bull.macro.spy["as_of"] = "2026-11-25"
+            ba_stale = build_best_action(hub_bull, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p, now_et=as_of)
+            self.assertEqual(ba_stale.actions[1].evidence_label, "WAIT")
+            self.assertIn("Latest completed session 2026-11-27", ba_stale.actions[1].why)
 
             # Renderers & Streamlit DataFrame produce clean output
             con = Console(record=True, width=120)
             con.print(best_action_panel(ba_dte))
             con.print(dte_strip_panel(ba_dte))
             txt = con.export_text()
-            self.assertIn("BEST ACTION TODAY", txt)
+            self.assertIn(STUDY_OVERVIEW, txt)
             self.assertIn("0DTE", txt)
             self.assertIn("60–120d (O1)", txt)
             df = dte_strip_frame(ba_dte)
@@ -197,7 +209,7 @@ class BestActionTests(unittest.TestCase):
                 fills_db=fills_p,
                 now_et=dt.datetime(2026, 11, 25, 12, 0),
             )
-            self.assertIn("DO NOTHING TODAY", ba.actions[0].headline)
+            self.assertIn("Model allocation on target", ba.actions[0].headline)
             self.assertIn("$10,000", ba.actions[0].sizing_text)
             self.assertIn("NVDA $2,000", ba.actions[1].sizing_text)
             self.assertIn("TEST O1 FILLS 0/20", ba.o1_fill_meter)
@@ -205,7 +217,7 @@ class BestActionTests(unittest.TestCase):
             # 5-line morning brief + Discord morning embed integration
             lines = format_morning_brief_lines(ba)
             self.assertEqual(len(lines), 5)
-            self.assertIn("BEST ACTION TODAY", lines[0])
+            self.assertIn(STUDY_OVERVIEW, lines[0])
             self.assertIn("TEST O1 FILLS", lines[-1])
             snap = RadarSnapshot(
                 generated_at="2026-11-27",
@@ -219,7 +231,7 @@ class BestActionTests(unittest.TestCase):
                 next_macro_event="CPI",
             )
             embed = build_morning_embed(snap, {"exit_alerts": [], "equity_picks": []}, {"pipes": {}}, best_action=ba)
-            self.assertIn("0 · Best Action Today", embed["fields"][0]["name"])
+            self.assertEqual(STUDY_OVERVIEW, embed["fields"][0]["name"])
 
             # Log 20 bad O1 fills (k = 0.80 > 0.35) -> O1 action escalates to AVOID / PAUSE O1
             for _ in range(20):

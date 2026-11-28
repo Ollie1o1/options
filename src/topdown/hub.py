@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from src.breakout.refresh import completed_session
 from src.radar.schema import RadarSnapshot
 from .card import EvidenceCard, build_evidence_card
 from .lenses import NULL_LEDGER, LensContext, LensResult, build_context, run_lenses
@@ -41,12 +42,13 @@ class DiscoveryHub:
             self._holdings = held
         return held
 
-    def freshness(self) -> Dict[str, Any]:
-        """How current the price archive is: SPY's last bar and how many symbols lag it."""
+    def freshness(self, now: Optional[dt.datetime] = None) -> Dict[str, Any]:
+        """Compare SPY with the exchange calendar and the remaining symbols with SPY."""
         spy = self.ohlcv.get("SPY")
         spy_last = str(spy[0][-1]) if spy is not None and spy[0] else None
         lag = sorted(s for s, (ds, _c, _v) in self.ohlcv.items() if ds and spy_last and str(ds[-1]) < spy_last)
-        return {"spy_last": spy_last, "symbols": len(self.ohlcv), "behind": len(lag), "behind_sample": lag[:5]}
+        return {"spy_last": spy_last, "latest_completed_session": completed_session(now),
+                "symbols": len(self.ohlcv), "behind": len(lag), "behind_sample": lag[:5]}
 
     def lens(self, lens_id: str) -> Optional[LensResult]:
         return next((r for r in self.lenses if r.lens.id == lens_id), None)

@@ -169,6 +169,7 @@ def build_dossier(
     sym = str(ticker).upper().strip()
     as_of = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     ohlcv = load_local_ohlcv_safe(ohlcv_db, symbols=[sym])
+    spot_source = "Local daily price archive"
 
     # Live price fallback when a user enters a ticker not yet in local equity_ohlcv.db
     if (sym not in ohlcv or len(ohlcv[sym][1]) < 2) and (allow_live_spot or fetch_chain):
@@ -181,6 +182,7 @@ def build_dossier(
                 cs_live = hist["Close"].astype(float).to_numpy()
                 vs_live = hist["Volume"].fillna(0).astype(float).to_numpy()
                 ohlcv[sym] = (ds_live, cs_live, vs_live)
+                spot_source = "Yahoo Finance adjusted daily close"
             try:
                 from src.cache_release import release_yfinance_caches
 
@@ -191,6 +193,7 @@ def build_dossier(
             pass
 
     spot = chg1 = chg5 = chg21 = mom12_1 = None
+    spot_as_of = None
     d20 = d50 = d200 = r2 = r14 = rv20 = None
     supports: List[Dict[str, Any]] = []
     resistances: List[Dict[str, Any]] = []
@@ -199,6 +202,7 @@ def build_dossier(
     if sym in ohlcv and len(ohlcv[sym][1]) >= 2:
         _ds, cs, _vs = ohlcv[sym]
         spot = round(float(cs[-1]), 2)
+        spot_as_of = str(_ds[-1])
         closes_60d = [round(float(x), 2) for x in cs[-60:]]
         chg1 = round(float(cs[-1] / cs[-2] - 1.0) * 100.0, 2)
         if len(cs) >= 6:
@@ -340,6 +344,8 @@ def build_dossier(
         ticker=sym,
         as_of=as_of,
         spot=spot,
+        spot_as_of=spot_as_of,
+        spot_source=spot_source if spot_as_of else None,
         chg_1d_pct=chg1,
         chg_5d_pct=chg5,
         chg_21d_pct=chg21,

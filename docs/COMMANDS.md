@@ -46,7 +46,7 @@ CRA prohibits margin and multi-leg credit/debit spreads inside a TFSA. The desk 
 
 | Command | What it does |
 |---|---|
-| `opt discover` | Top-down **`0 · Best Action Today`** (face-value TFSA Core + Stock + Options with calibrated odds) → ① Market → ② 16 Sectors (PROVEN Outlook rank) → ③ Labelled Idea Lenses |
+| `opt discover` | Historical studies, market snapshots, and research lenses for sectors, stocks, and spread groups |
 | `opt discover --dte [--sort-dte evidence] [--live-dte]` | Options-by-Expiry term-structure strip (**`0DTE → 1–7d → 8–30d → 31–60d → 60–120d (O1) → 120–240d`**) with backtested verdicts & calibrated `P(Win)` `[95% CI, n]`, `PF` & tail loss |
 | `opt discover --sector XLE` | Drill into a sector ETF's constituents sorted by 12-1m trend |
 | `opt discover --lens opt_skew` | Run a specific lens (`core_rotation`, `pullbacks`, `etf_spreads`, `leaders`, `revisions`, `insiders`, `opt_skew`, `edgar_events`, `edgar_quality`, `holdings`, `landmines`) |
@@ -101,8 +101,8 @@ All Phase 3 lenses are free public feeds labelled `WATCHLIST` or `CONTEXT` (neve
 
 | Command | What it does |
 |---|---|
-| `opt notify --morning` | Push one daily Bloomberg-style Morning Dispatch embed to Discord (with `0 · Best Action Today` sizing/odds, TFSA Core weights, TFSA-legal satellites & Data Pipeline LEDs) |
-| `opt notify --morning --brief` | Print the 5-line plain-text `0 · BEST ACTION TODAY` brief (exact USD/share sizing, calibrated `P(Win)`, `O1` limit & fill meter) |
+| `opt notify --morning` | Push the Morning Dispatch embed to Discord with dated snapshots, historical study results, and data health |
+| `opt notify --morning --brief` | Print the five-line historical studies and market snapshots brief |
 | `opt notify --morning --dry-run` | Preview the Discord embed JSON locally without sending |
 | `opt notify --check` | Signal-only alert check: pushes ONLY on Open Pick Exits, Clean TFSA Setups, Monthly Rebalance Due, or `STALE` Data Pipes (deduped daily; coalesced into one single-slot macOS banner) |
 | `opt notify --pill` | Print ultra-compact status pill (`◆ XLE/XLV/XLP VIX 27`) for menu bar / shell prompts |
@@ -125,6 +125,8 @@ All Phase 3 lenses are free public feeds labelled `WATCHLIST` or `CONTEXT` (neve
 | `opt lab cleanup` | Dry-run report of reclaimable disk space from `CLOSED` research studies (deletes nothing) |
 | `opt lab cleanup --confirm` | Actually reclaim disk space from `CLOSED` research studies |
 | `opt lab study run` | Paper study: capture every archived session, build the generic bull-put selector and its matched liquidity-first baseline, record later marks, print the readout ([prereg](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md)) |
+| `opt lab capture-health` | Read recent exchange-session receipts, chain coverage, price coverage, and paper marks |
+| `opt lab study call-comparison --out audit.json` | Run the [historical OPRA call comparison](PAPER_CALL_COMPARISON.md) and export the matched and missing cases |
 | `opt lab study capture` / `mark` / `readout` | The same three steps one at a time (`--session`, `--json`, `--study-db`, `--chain-db`) |
 | `opt lab study demo --dir FOLDER` | The whole workflow on **synthetic** data in a scratch folder; never touches `data/` |
 

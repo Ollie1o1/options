@@ -281,7 +281,7 @@ class HubAndRenderingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             hub = self._hub(td)
             out = self._text(R.hub_overview(hub))
-        for needle in ("0 · BEST ACTION TODAY", "① MARKET", "② SECTORS", "③ IDEAS", "Read:", "VIX",
+        for needle in ("Historical studies and market snapshots", "① MARKET", "② SECTORS", "③ IDEAS", "Read:", "VIX",
                        "This month's TFSA core sleeve", "PROVEN", "PROMISING", "TESTING", "WATCHLIST",
                        "AVOID", "Source ·", "context only", "Data:", "opt card"):
             self.assertIn(needle, out)

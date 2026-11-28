@@ -29,7 +29,7 @@ from src.tui.state import DeskDataProvider
 
 @click.command("notify")
 @click.option("--morning", is_flag=True, help="Send the daily Morning Desk Dispatch to Discord (+ macOS only if exits/issues).")
-@click.option("--brief", is_flag=True, help="With --morning: print the 5-line plain-text `0 · BEST ACTION TODAY` morning brief.")
+@click.option("--brief", is_flag=True, help="With --morning: print the five-line market and studies brief.")
 @click.option("--options", "send_options", is_flag=True, help="Send top `[7] OPTIONS` setups (Bull Puts, TFSA Long Calls/Puts, etc.) to Discord.")
 @click.option("--strategy", default="all", show_default=True, help="Strategy filter for --options (all, bull_put, long_call, long_put, calendar, iron_condor).")
 @click.option("--live", is_flag=True, help="With --options: pull live Yahoo option chains across all 60 ETFs & leaders.")

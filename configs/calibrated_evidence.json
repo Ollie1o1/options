@@ -209,6 +209,7 @@
   "options_dte": {
     "track": "C3_OPTIONS_DTE_CURVE",
     "n_total_trades": 3617,
+    "entry_window": ["2024-01-03", "2026-06-24"],
     "contract_model_calibrated": false,
     "ship_check": {
       "passed": false,

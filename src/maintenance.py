@@ -541,16 +541,21 @@ def _cohort_min_dte(config_path: str = "config.json", default: int = 30) -> int:
 _MORNING_CMD = [VENV_PY, "-m", "src.morning"]
 
 
-def _run_chain_archive():
-    """Snapshot today's option chains (free CBOE) per config → data_archive."""
+def _chain_archive_settings() -> dict:
     import json as _json
 
-    from src import chain_archive
     try:
-        with open("config.json") as f:
-            cfg = (_json.load(f).get("data_archive") or {})
+        with open("config.json", encoding="utf-8") as f:
+            return _json.load(f).get("data_archive") or {}
     except (OSError, ValueError):
-        cfg = {}
+        return {}
+
+
+def _run_chain_archive(*, today=None, db_path=None, can_continue=None):
+    """Snapshot today's option chains (free CBOE) per config → data_archive."""
+    from src import chain_archive
+
+    cfg = _chain_archive_settings()
     if not cfg.get("enabled", False):
         return 0
     configured = list(cfg.get("symbols") or [])
@@ -565,12 +570,19 @@ def _run_chain_archive():
     if not symbols:
         return 0
     stats: dict = {}
+    capture = {}
+    if today is not None:
+        capture["today"] = today
+    if db_path is not None:
+        capture["db_path"] = db_path
+    if can_continue is not None:
+        capture["can_continue"] = can_continue
     rows = chain_archive.archive_symbols(
         symbols,
         max_dte=int(cfg.get("max_dte", 120)),
         moneyness_band=float(cfg.get("moneyness_band", 0.15)),
         min_open_interest=float(cfg.get("min_open_interest", 1)),
-        stats=stats)
+        stats=stats, **capture)
     stats["rows"] = rows
     stats["complete"] = chain_archive.archive_complete(stats)
     return stats

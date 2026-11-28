@@ -138,7 +138,8 @@ def calibrate_vm_outlook() -> Dict[str, Any]:
 
     wf_1m = _brier_metrics(np.asarray(y1_oos), np.asarray(p1_oos))
     wf_3m = _brier_metrics(np.asarray(y3_oos), np.asarray(p3_oos))
-    ece_ok = (wf_1m.get("ece") or 1.0) <= 0.06 and (wf_3m.get("ece") or 1.0) <= 0.06
+    calibration_errors = (wf_1m.get("ece"), wf_3m.get("ece"))
+    ece_ok = all(error is not None and 0.0 <= error <= 0.05 for error in calibration_errors)
 
     return {
         "track": "C1_VM_OUTLOOK_TOP3",
@@ -324,6 +325,7 @@ def calibrate_options_dte(trades_path: Path, dte_report: Dict[str, Any]) -> Dict
     return {
         "track": "C3_OPTIONS_DTE_CURVE",
         "n_total_trades": int(len(df)),
+        "entry_window": [str(df["entry_date"].min()), str(df["entry_date"].max())],
         "contract_model_calibrated": model_calibrated,
         "ship_check": {"passed": ship_ok, "reason": ship_msg},
         "walk_forward": wf_m,

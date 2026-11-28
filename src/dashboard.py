@@ -40,6 +40,8 @@ from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
 from src.structure.chain_data import load_chain_for_horizon
 from src.structure.express import _build_lognormal_density, compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
+from src.topdown.scenario_review import BOOK_DB
+from src.topdown.scenario_web import DRAFT_KEY, render_paper_book, render_scenario_review
 from src.tui.app import filter_opportunities
 from src.tui.state import DeskDataProvider
 
@@ -217,7 +219,83 @@ def calculate_payoff(option_row: Dict[str, Any], spot_price: float, range_pct: f
 # ── Streamlit Web UI ─────────────────────────────────────────────────────────
 
 
-def render_main() -> None:
+def render_shares_comparison(st: Any, provider: DeskDataProvider, dos_wb: TickerDossier) -> None:
+    wb_tk = dos_wb.ticker
+    spot_wb = dos_wb.spot
+    if spot_wb is None or not np.isfinite(spot_wb) or spot_wb <= 0:
+        st.info("Share price unavailable")
+        return
+    source = dos_wb.spot_source or "Source unavailable"
+    observed = dos_wb.spot_as_of or "Date unavailable"
+    st.write(f"Recorded share price **${spot_wb:,.2f}**")
+    st.caption(f"{source} · {observed} · Daily close")
+    with st.expander("Advanced modeled comparison"):
+        wc3, wc4, wc5, wc6, wc7, wc8 = st.columns(6)
+        wb_dir = wc3.selectbox("Direction", ["BULLISH", "BEARISH", "NEUTRAL"])
+        target = {"BULLISH": 6, "BEARISH": -6, "NEUTRAL": 0}[wb_dir]
+        wb_tgt = wc4.slider("Expected Move %", -25, 25, target)
+        wb_days = wc5.number_input("Horizon (d)", min_value=5, max_value=180, value=30, step=5)
+        wb_risk = wc6.number_input("Risk Budget ($)", min_value=50.0, value=500.0, step=50.0)
+        wb_acct = wc7.selectbox("Account", ["tfsa", "taxable"],
+                                format_func=lambda a: "TFSA (WS)" if a == "tfsa" else "Taxable (IBKR)")
+        wb_owns = wc8.toggle("Own 100 sh", value=False)
+        iv_wb = (dos_wb.atm_iv / 100.0) if dos_wb.atm_iv is not None else ((dos_wb.rv_20_ann / 100.0) if dos_wb.rv_20_ann else 0.25)
+        vol_label = ("archived option-implied volatility" if dos_wb.atm_iv is not None else
+                     "recent share-price volatility" if dos_wb.rv_20_ann else "a 25% fallback")
+        st.caption(f"The comparison models risk and outcomes using your price move and {vol_label} as a volatility input.")
+        t_move = 0.0 if wb_dir == "NEUTRAL" else (float(wb_tgt) / 100.0)
+        if wb_dir == "BEARISH" and t_move > 0:
+            t_move = -t_move
+
+        view_wb = DetailedView(
+            symbol=wb_tk,
+            direction=wb_dir,
+            target_move_pct=t_move,
+            horizon_days=int(wb_days),
+            risk_budget_usd=float(wb_risk),
+            account_type=wb_acct,
+            owns_100_shares=bool(wb_owns),
+        )
+        vehicles = provider.get_express(view_wb, spot=spot_wb, iv=iv_wb)
+        st.info(plain_english_vehicle_verdict(vehicles, view_wb))
+        rec_v = next((v for v in vehicles if v.recommended), vehicles[0] if vehicles else None)
+        if rec_v and rec_v.walk_away_steps:
+            st.info(
+                f"**{rec_v.vehicle} — 3-Step Walk-Away Limit Ladder:**\n"
+                + "\n".join(f"- {s}" for s in rec_v.walk_away_steps)
+            )
+
+        vdf = pd.DataFrame(
+            [
+                {
+                    "Vehicle": ("★ " if v.recommended else "") + v.vehicle,
+                    "Structure": v.description,
+                    "Price basis and time": v.entry_price_context or f"{source} · {observed}",
+                    "TFSA": "Yes" if v.tfsa_legal else "No",
+                    "Modeled risk $": f"${v.capital_at_risk_usd:,.0f}",
+                    "Spread %": f"{v.friction_pct_of_reward:.1f}%",
+                    "Market EV": f"${v.ev_mkt_net_usd:+,.0f}",
+                    "Your View EV": f"${v.ev_view_net_usd:+,.0f}",
+                    "Modeled win odds": f"{v.pop_view*100:.0f}%",
+                    "Walk-Away Limit": v.walk_away_label,
+                }
+                for v in vehicles
+            ]
+        )
+        st.dataframe(vdf, width="stretch", hide_index=True)
+        st.caption("Shares risk uses a planned stop price. Losses can exceed that estimate. "
+                   "Covered calls also carry the risk of the shares already owned.")
+
+        p_left, p_right = st.columns(2)
+        with p_left:
+            rnd_fig, density_source = build_rnd_comparison_figure(spot_wb, iv_wb, view_wb, chain_db=provider.chain_db)
+            st.plotly_chart(rnd_fig, width="stretch")
+            st.caption(f"Modeled price distribution · {density_source}")
+        with p_right:
+            st.plotly_chart(build_vehicle_edge_figure(vehicles, float(wb_risk)), width="stretch")
+
+
+def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
     import streamlit as st
     from src.paths import load_project_env
 
@@ -251,6 +329,36 @@ def render_main() -> None:
     )
 
     provider = DeskDataProvider()
+    scenario_page = st.session_state.get("scenario-page")
+    if scenario_page:
+        if st.button("Back to dashboard"):
+            st.session_state.pop("scenario-page", None)
+            st.rerun()
+        if scenario_page == "review":
+            def open_book() -> None:
+                st.session_state["scenario-page"] = "book"
+                st.session_state["scenario-just-saved"] = True
+                st.session_state.pop("open_paper_replay", None)
+
+            render_scenario_review(st, ticker=st.session_state.get("focused_ticker", "SPY"),
+                                   chain_db=provider.chain_db, book_db=scenario_book_db, on_saved=open_book)
+        else:
+            st.header("Book")
+            if st.button("Return to scenario", key="scenario-back-from-book"):
+                st.session_state["scenario-page"] = "review"
+                st.rerun()
+            render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db,
+                              book_db=scenario_book_db, just_saved=st.session_state.pop("scenario-just-saved", False))
+        return
+
+    def start_review(ticker: str) -> None:
+        draft = st.session_state.setdefault(DRAFT_KEY, {})
+        if ticker != draft.get("ticker"):
+            draft.update(ticker=ticker, mode=0)
+            for field in ("comparison", "quote_day", "strike", "expirations"):
+                draft.pop(field, None)
+        st.session_state["scenario-page"] = "review"
+
     if "radar_snap" not in st.session_state:
         st.session_state.radar_snap = provider.get_radar(refresh=False)
     if "focused_ticker" not in st.session_state:
@@ -316,7 +424,10 @@ def render_main() -> None:
         if snap.kalshi_macro
         else "—"
     )
-    spy_txt = f"${snap.spy_last:.2f} ({snap.spy_chg_1d_pct:+.1f}%)" if snap.spy_last is not None else "—"
+    spy_txt = f"${snap.spy_last:.2f}" if snap.spy_last is not None else "Share price unavailable"
+    if snap.spy_last is not None and snap.spy_chg_1d_pct is not None:
+        spy_txt += f" ({snap.spy_chg_1d_pct:+.1f}%)"
+    spy_date = snap.ohlcv_as_of or "Date unavailable"
     qqq_txt = f"{snap.qqq_chg_1d_pct:+.1f}%" if snap.qqq_chg_1d_pct is not None else "—"
     vix_txt = f"VIX {snap.vix:.1f}" if snap.vix is not None else "VIX —"
     if getattr(snap, "spy_rv20", None) is not None:
@@ -325,12 +436,12 @@ def render_main() -> None:
     st.markdown(
         f"""
         <div class="ribbon-bar">
-            <div class="ribbon-item"><span class="ribbon-lbl">SPY</span><span class="ribbon-val">{spy_txt}</span></div>
+            <div class="ribbon-item"><span class="ribbon-lbl">SPY · Daily archive · {spy_date}</span><span class="ribbon-val">{spy_txt}</span></div>
             <div class="ribbon-item"><span class="ribbon-lbl">QQQ 1d</span><span class="ribbon-val">{qqq_txt}</span></div>
             <div class="ribbon-item"><span class="ribbon-lbl">Market Regime</span><span class="ribbon-val {posture_cls}">{snap.regime_posture} ({vix_txt})</span></div>
             <div class="ribbon-item"><span class="ribbon-lbl">Next Macro</span><span class="ribbon-val">{snap.next_macro_event}</span></div>
             <div class="ribbon-item"><span class="ribbon-lbl">Kalshi Odds</span><span class="ribbon-val">{kalshi_txt}</span></div>
-            <div class="ribbon-item"><span class="ribbon-lbl">Updated</span><span class="ribbon-val">{datetime.now().strftime('%H:%M')}</span></div>
+            <div class="ribbon-item"><span class="ribbon-lbl">Dashboard time</span><span class="ribbon-val">{datetime.now().strftime('%H:%M')}</span></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -349,6 +460,9 @@ def render_main() -> None:
 
     # ── TAB 1: TODAY & TFSA CORE REBALANCE ───────────────────────────────────
     with tab_today:
+        st.button("Review a scenario", type="primary", key="review-from-today",
+                  on_click=start_review, args=(st.session_state.focused_ticker,))
+        st.caption(f"Start a paper comparison with {st.session_state.focused_ticker} or enter another ticker.")
         st.markdown("### Your Plain-English Daily Action Plan")
         for step in plain_english_action_plan(snap):
             st.markdown(f"- {step}")
@@ -409,6 +523,9 @@ def render_main() -> None:
     with tab_disc:
         from src.topdown.web import render_discover
 
+        st.button("Review a scenario", key="review-from-discover",
+                  on_click=start_review, args=(st.session_state.focused_ticker,))
+
         def _discover_hub():
             if st.button("Rebuild Discover from local archives", key="disc-rebuild"):
                 st.session_state.pop("topdown_hub", None)
@@ -425,7 +542,8 @@ def render_main() -> None:
             return cards[tk]
 
         render_discover(st, None, load_hub=_discover_hub, get_card=_card,
-                        default_ticker=st.session_state.get("focused_ticker"))
+                        default_ticker=st.session_state.get("focused_ticker"), start_review=start_review,
+                        chain_db=provider.chain_db, equity_db=provider.ohlcv_db)
 
     # ── TAB 2: UNIFIED OPPORTUNITY RADAR ─────────────────────────────────────
     with tab_radar:
@@ -494,6 +612,8 @@ def render_main() -> None:
             st.caption(reason)
             m1, m2, m3 = st.columns(3)
             m1.metric("Spot", f"${dos.spot:.2f}" if dos.spot else "N/A", f"{dos.chg_1d_pct:+.2f}%" if dos.chg_1d_pct is not None else None)
+            if dos.spot:
+                m1.caption(f"{dos.spot_source or 'Source unavailable'} · {dos.spot_as_of or 'Date unavailable'}")
             m2.metric("ATM IV / RV20", f"{dos.atm_iv:.1f}%" if dos.atm_iv else "—", f"RV {dos.rv_20_ann:.1f}%" if dos.rv_20_ann else None)
             m3.metric("RSI(2) / 200MA", f"{dos.rsi_2:.1f}" if dos.rsi_2 is not None else "—", f"{dos.dist_sma200_pct:+.1f}%" if dos.dist_sma200_pct is not None else None)
             st.plotly_chart(build_dossier_price_figure(dos), width="stretch")
@@ -504,67 +624,16 @@ def render_main() -> None:
 
     # ── TAB 3: SHARES VS OPTIONS EXPRESS WORKBENCH ───────────────────────────
     with tab_wb:
-        wc1, wc2, wc3, wc4, wc5, wc6, wc7 = st.columns([0.9, 0.9, 1.0, 0.8, 0.9, 0.9, 0.8])
+        wc1, wc2 = st.columns([1, 2])
         wb_tk = wc1.text_input("Ticker", value=st.session_state.focused_ticker).strip().upper() or "SPY"
-        wb_dir = wc2.selectbox("Direction", ["BULLISH", "BEARISH", "NEUTRAL"])
-        wb_tgt = wc3.slider("Expected Move %", -25, 25, 6 if wb_dir == "BULLISH" else (-6 if wb_dir == "BEARISH" else 0))
-        wb_days = wc4.number_input("Horizon (d)", min_value=5, max_value=180, value=30, step=5)
-        wb_risk = wc5.number_input("Risk Budget ($)", min_value=50.0, value=500.0, step=50.0)
-        wb_acct = wc6.selectbox("Account", ["tfsa", "taxable"], format_func=lambda a: "TFSA (WS)" if a == "tfsa" else "Taxable (IBKR)")
-        wb_owns = wc7.toggle("Own 100 sh", value=False)
+        wc2.button("Review a scenario", key="review-from-shares", on_click=start_review, args=(wb_tk,))
 
         dos_wb = provider.get_dossier(wb_tk, fetch_chain=False)
-        spot_wb = dos_wb.spot if dos_wb.spot is not None else 100.0
-        iv_wb = (dos_wb.atm_iv / 100.0) if dos_wb.atm_iv is not None else ((dos_wb.rv_20_ann / 100.0) if dos_wb.rv_20_ann else 0.25)
-        t_move = 0.0 if wb_dir == "NEUTRAL" else (float(wb_tgt) / 100.0)
-        if wb_dir == "BEARISH" and t_move > 0:
-            t_move = -t_move
-
-        view_wb = DetailedView(
-            symbol=wb_tk,
-            direction=wb_dir,
-            target_move_pct=t_move,
-            horizon_days=int(wb_days),
-            risk_budget_usd=float(wb_risk),
-            account_type=wb_acct,
-            owns_100_shares=bool(wb_owns),
-        )
-        vehicles = provider.get_express(view_wb, spot=spot_wb, iv=iv_wb)
-        st.success(plain_english_vehicle_verdict(vehicles, view_wb))
-        rec_v = next((v for v in vehicles if v.recommended), vehicles[0] if vehicles else None)
-        if rec_v and rec_v.walk_away_steps:
-            st.info(
-                f"**{rec_v.vehicle} — 3-Step Walk-Away Limit Ladder:**\n"
-                + "\n".join(f"- {s}" for s in rec_v.walk_away_steps)
-            )
-
-        vdf = pd.DataFrame(
-            [
-                {
-                    "Vehicle": ("★ " if v.recommended else "") + v.vehicle,
-                    "Structure": v.description,
-                    "TFSA": "Yes" if v.tfsa_legal else "No",
-                    "Max Risk $": f"${v.capital_at_risk_usd:,.0f}",
-                    "Spread %": f"{v.friction_pct_of_reward:.1f}%",
-                    "Market EV": f"${v.ev_mkt_net_usd:+,.0f}",
-                    "Your View EV": f"${v.ev_view_net_usd:+,.0f}",
-                    "Win Odds": f"{v.pop_view*100:.0f}%",
-                    "Walk-Away Limit": v.walk_away_label,
-                }
-                for v in vehicles
-            ]
-        )
-        st.dataframe(vdf, width="stretch", hide_index=True)
-
-        p_left, p_right = st.columns(2)
-        with p_left:
-            rnd_fig, _src = build_rnd_comparison_figure(spot_wb, iv_wb, view_wb)
-            st.plotly_chart(rnd_fig, width="stretch")
-        with p_right:
-            st.plotly_chart(build_vehicle_edge_figure(vehicles, float(wb_risk)), width="stretch")
+        render_shares_comparison(st, provider, dos_wb)
 
     # ── TAB 4: BOOK, EXIT ALERTS & REAL-FILL EXPERIMENT ──────────────────────
     with tab_book:
+        render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db, book_db=scenario_book_db)
         book = provider.get_book()
         if book.get("exit_alerts"):
             for al in book["exit_alerts"]:
@@ -582,24 +651,27 @@ def render_main() -> None:
                 with st.form("log_stock_form", clear_on_submit=True):
                     st.markdown("**Log Stock/ETF Pick**")
                     lp_tk = st.text_input("Ticker", value=wb_tk, key="lp_tk").strip().upper()
-                    lp_px = st.number_input("Entry $", min_value=0.01, value=float(spot_wb), step=0.5, key="lp_px")
+                    lp_px = st.number_input("Entry $", min_value=0.01, value=None, step=0.5, key="lp_px")
                     lp_sh = st.number_input("Shares", min_value=0.01, value=10.0, step=1.0, key="lp_sh")
                     lp_pb = st.selectbox("Playbook", ["vol_managed_outlook", "equity_pullback", "holdings_buy_zone", "discretionary"], key="lp_pb")
                     lp_stop = st.number_input("Stop $ (0=none)", min_value=0.0, value=0.0, step=0.5, key="lp_stop")
                     lp_tgt = st.number_input("Target $ (0=none)", min_value=0.0, value=0.0, step=0.5, key="lp_tgt")
                     lp_note = st.text_input("Note", value="", key="lp_note")
                     if st.form_submit_button("Log Pick"):
-                        pid = provider.log_stock_pick(
-                            ticker=lp_tk,
-                            price=float(lp_px),
-                            shares=float(lp_sh),
-                            playbook_id=lp_pb,
-                            stop_price=float(lp_stop) if lp_stop > 0 else None,
-                            target_price=float(lp_tgt) if lp_tgt > 0 else None,
-                            notes=lp_note,
-                        )
-                        st.success(f"Logged pick #{pid} ({lp_tk}).")
-                        st.rerun()
+                        if lp_px is None or not lp_tk:
+                            st.error("Enter a ticker and the observed entry price.")
+                        else:
+                            pid = provider.log_stock_pick(
+                                ticker=lp_tk,
+                                price=float(lp_px),
+                                shares=float(lp_sh),
+                                playbook_id=lp_pb,
+                                stop_price=float(lp_stop) if lp_stop > 0 else None,
+                                target_price=float(lp_tgt) if lp_tgt > 0 else None,
+                                notes=lp_note,
+                            )
+                            st.success(f"Logged pick #{pid} ({lp_tk}).")
+                            st.rerun()
             with p_form_c2:
                 open_eq_picks = [p for p in picks if str(p.get("status") or "").upper() == "OPEN"]
                 with st.form("close_stock_form", clear_on_submit=True):
