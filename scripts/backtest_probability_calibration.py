@@ -324,6 +324,7 @@ def calibrate_options_dte(trades_path: Path, dte_report: Dict[str, Any]) -> Dict
     return {
         "track": "C3_OPTIONS_DTE_CURVE",
         "n_total_trades": int(len(df)),
+        "entry_window": [str(df["entry_date"].min()), str(df["entry_date"].max())],
         "contract_model_calibrated": model_calibrated,
         "ship_check": {"passed": ship_ok, "reason": ship_msg},
         "walk_forward": wf_m,

@@ -249,10 +249,36 @@ def read_replay_record(payload: bytes) -> ReplayScenario:
     if record.get("contract_multiplier_assumed") != CONTRACT_MULTIPLIER or not isinstance(comparisons, list) or len(comparisons) not in (2, 3):
         raise ValueError("Select a replay with two or three standard contracts.")
 
-    quotes = []
-    for comparison in comparisons:
+    try:
+        quotes = read_replay_quotes([comparison["quote"] for comparison in comparisons])
+    except (KeyError, TypeError) as exc:
+        raise ValueError("The replay contains invalid contract inputs.") from exc
+    price = _number(record.get("scenario_stock_price_usd"))
+    fee = _number(record.get("simulated_entry_fee_usd_per_contract"))
+    if price is None or fee is None or not 0 <= price <= 1_000_000 or not 0 <= fee <= 100_000:
+        raise ValueError("The saved scenario price or fee is outside the supported range.")
+    earnings = None
+    if record.get("archived_earnings") is not None:
         try:
-            quote = ReplayQuote(**comparison["quote"])
+            earnings = ArchivedEarnings(**record["archived_earnings"])
+        except TypeError as exc:
+            raise ValueError("The replay contains an invalid earnings record.") from exc
+        if not _valid_earnings(earnings, quotes[0].snapshot_date):
+            raise ValueError("The earnings record does not match the replay session.")
+    marks = _read_timeline(record.get("timeline"), quotes) if record["schema_version"] == 2 else None
+    view_day = record.get("timeline_view_day") if marks is not None else None
+    if view_day is not None and (view_day == quotes[0].snapshot_date or not any(mark.day == view_day for mark in marks or ())):
+        raise ValueError("The saved comparison date is unavailable in this timeline.")
+    return ReplayScenario(quotes, price, fee, earnings, marks, view_day)
+
+
+def read_replay_quotes(values: Any) -> tuple[ReplayQuote, ...]:
+    if not isinstance(values, list) or len(values) not in (2, 3):
+        raise ValueError("Select two or three standard contracts.")
+    quotes = []
+    for value in values:
+        try:
+            quote = ReplayQuote(**value)
             root = quote.symbol.replace(".", "").replace("-", "")
             expiry, session = _date(quote.expiration), _date(quote.snapshot_date)
             identity = _CONTRACT_ID.fullmatch(quote.contract)
@@ -276,23 +302,7 @@ def read_replay_record(payload: bytes) -> ReplayScenario:
     identity_keys = {(q.symbol, q.snapshot_date, q.option_type, q.strike, q.source) for q in quotes}
     if len(identity_keys) != 1 or len({q.expiration for q in quotes}) != len(quotes):
         raise ValueError("The contracts must use distinct expirations from one comparison.")
-    price = _number(record.get("scenario_stock_price_usd"))
-    fee = _number(record.get("simulated_entry_fee_usd_per_contract"))
-    if price is None or fee is None or not 0 <= price <= 1_000_000 or not 0 <= fee <= 100_000:
-        raise ValueError("The saved scenario price or fee is outside the supported range.")
-    earnings = None
-    if record.get("archived_earnings") is not None:
-        try:
-            earnings = ArchivedEarnings(**record["archived_earnings"])
-        except TypeError as exc:
-            raise ValueError("The replay contains an invalid earnings record.") from exc
-        if not _valid_earnings(earnings, quotes[0].snapshot_date):
-            raise ValueError("The earnings record does not match the replay session.")
-    marks = _read_timeline(record.get("timeline"), quotes) if record["schema_version"] == 2 else None
-    view_day = record.get("timeline_view_day") if marks is not None else None
-    if view_day is not None and (view_day == quotes[0].snapshot_date or not any(mark.day == view_day for mark in marks or ())):
-        raise ValueError("The saved comparison date is unavailable in this timeline.")
-    return ReplayScenario(tuple(sorted(quotes, key=lambda q: q.expiration)), price, fee, earnings, marks, view_day)
+    return tuple(sorted(quotes, key=lambda q: q.expiration))
 
 
 def _read_timeline(values: Any, quotes: Sequence[ReplayQuote]) -> tuple[ReplayMark, ...]:
@@ -458,11 +468,18 @@ def load_archive_health(
 
 def load_replay_timeline(
     quotes: Sequence[ReplayQuote], *, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB,
+    comparison_day: Optional[str] = None,
 ) -> list[ReplayMark]:
     """Load exact identities on dates shared by every selected expiration."""
     first = quotes[0]
     end = (min(dt.date.fromisoformat(q.expiration) for q in quotes) - dt.timedelta(days=1)).isoformat()
-    days = archive_days(first.symbol, first.snapshot_date, end, chain_db=chain_db, equity_db=equity_db)
+    if comparison_day is not None:
+        if _date(comparison_day) is None or not first.snapshot_date < comparison_day <= end:
+            raise ValueError("The comparison date must fall after the quote date and before the earliest expiration.")
+        end = comparison_day
+        dates = [comparison_day]
+    else:
+        dates = [d.day for d in archive_days(first.symbol, first.snapshot_date, end, chain_db=chain_db, equity_db=equity_db)]
     split = None
     try:
         with closing(_connect(equity_db)) as conn:
@@ -480,13 +497,13 @@ def load_replay_timeline(
         rows = conn.execute(
             f"SELECT q.snap_date,q.contract,q.bid,q.ask,{provenance},{time} FROM chain_snapshots q {join}"
             f"WHERE q.symbol=? AND q.snap_date BETWEEN ? AND ? AND q.contract IN ({placeholders})",
-            (first.symbol, first.snapshot_date, end, *(q.contract for q in quotes)),
+            (first.symbol, comparison_day or first.snapshot_date, end, *(q.contract for q in quotes)),
         )
         found = {(day, contract): (bid, ask, provider, stock, stamp, quoted) for
                  day, contract, bid, ask, provider, stock, stamp, quoted in rows}
 
     marks = []
-    for day in sorted({d.day for d in days} | {first.snapshot_date}):
+    for day in sorted(set(dates) | {first.snapshot_date}):
         for quote in quotes:
             if day == quote.snapshot_date:
                 marks.append(ReplayMark(day, quote.expiration, "Entry snapshot", quote.recorded_stock_price, quote.bid,

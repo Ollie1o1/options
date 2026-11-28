@@ -108,3 +108,4 @@ class VehicleComparison:
     walk_away_steps: Tuple[str, ...] = ()
     recommended: bool = False
     caution: str = ""
+    entry_price_context: str = ""

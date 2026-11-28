@@ -25,6 +25,23 @@ _SOURCE = "OPRA consolidated quotes"
 _CLOCK = "15:45"
 
 
+def worked_example() -> tuple[tuple[ReplayQuote, ...], tuple[ReplayMark, ...], str]:
+    """Small excerpt of the fixed OPRA/Alpaca lesson so it also works without the bulk caches."""
+    entry, comparison = _SESSIONS
+    entry_at, comparison_at = f"{entry}T20:45:00Z", f"{comparison}T20:45:00Z"
+    quotes = (
+        ReplayQuote("SPY", entry, "SPY260217C00688000", "call", "2026-02-17", 13, 688, 8.33, 8.36,
+                    _SOURCE, entry_at, None, 687.82),
+        ReplayQuote("SPY", entry, "SPY260306C00688000", "call", "2026-03-06", 30, 688, 13.57, 13.61,
+                    _SOURCE, entry_at, None, 687.82),
+    )
+    marks = (
+        ReplayMark(comparison, "2026-02-17", "Archived quote", 692.50, 7.32, 7.40, snapshot_at=comparison_at),
+        ReplayMark(comparison, "2026-03-06", "Archived quote", 692.50, 13.93, 14.06, snapshot_at=comparison_at),
+    )
+    return quotes, marks, comparison
+
+
 def load_historical_example(
     lesson: str, *, opra_db: str = OPRA_DB, intraday_dir: str = INTRADAY_DIR,
 ) -> tuple[tuple[ReplayQuote, ...], tuple[ReplayMark, ...]]:

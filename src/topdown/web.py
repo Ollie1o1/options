@@ -571,7 +571,10 @@ def _render_forward_studies(st: Any) -> None:
     key = (archive_version(SELECTOR_DB), dt.date.today().isoformat())
     selector = _replay_cache(st, "selector-progress", key, _selector_progress)
     with st.container(border=True):
-        st.markdown("**Contract selector vs. liquidity baseline**")
+        ready = selector and not selector["locked"] and selector["paired"]["cross"].get("ci95") is not None
+        label = "Forward study" if ready else "Still being tested"
+        st.markdown(f"**{label} · Contract selector vs. liquidity baseline**")
+        st.caption("Measured outcome · difference in option returns after modeled trading costs.")
         if selector is None:
             st.info("The registered selector study has no local record.")
         else:
@@ -585,13 +588,15 @@ def _render_forward_studies(st: Any) -> None:
             st.write(selector["verdict"])
 
     with st.container(border=True):
-        st.markdown("**Sector-relative strength vs. breakout baseline**")
         try:
             protocol = sector_forward.load_protocol()
         except (OSError, ValueError):
             st.info("The frozen sector study configuration is unavailable.")
             return
         report = sector_forward.progress()
+        label = "Forward study" if report["ready"] else "Still being tested"
+        st.markdown(f"**{label} · Sector-relative strength vs. breakout baseline**")
+        st.caption("Measured outcome · breakout forecast accuracy. After-cost returns were not measured.")
         c1, c2, c3 = st.columns(3)
         c1.metric("Resolved weeks", f"{report['weeks_resolved']} of {sector_forward.MIN_WEEKS}")
         c2.metric("Resolved observations", f"{report['resolved']} of {sector_forward.MIN_PAIRS}")
@@ -645,7 +650,9 @@ def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakou
     else:
         st.info("Range compression fell below the threshold at all three horizons." if compression else
                 "None of the tested EMA windows met the threshold for another historical study.")
+    st.markdown("**Historical study · Forecast accuracy**")
     st.caption(f"Held out 2024 through {last_day} · {report['symbols_with_history']} cached symbols · group forecasts")
+    st.caption("After-cost returns · No comparable study. This test scored breakout probabilities across stocks.")
     st.dataframe(rows, width="stretch", hide_index=True)
     with st.expander("How the test works"):
         if compression:
@@ -659,15 +666,16 @@ def render_breakout_research(st: Any, *, report_path: str = "configs/ema_breakou
             {"Forecast window": h["horizon_sessions"], "Historical breakout rate": f"{h['holdout_breakout_rate']:.1%}",
              "Unresolved observations": h["unresolved_observations"]} for h in horizons
         ], width="stretch", hide_index=True)
-        st.caption("This study measures forecast accuracy in the cached universe. A profit comparison requires a separate test with costs.")
 
 
 def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[[str], EvidenceCard],
-                    default_ticker: Optional[str] = None, load_hub: Optional[Callable[[], DiscoveryHub]] = None) -> None:
+                    default_ticker: Optional[str] = None, load_hub: Optional[Callable[[], DiscoveryHub]] = None,
+                    start_review: Optional[Callable[[str], None]] = None, chain_db: str = ARCHIVE_DB,
+                    equity_db: str = EQUITY_DB) -> None:
     view = st.radio("Discover view", ("Compare expirations", "Market and studies", "Breakout research"),
                     horizontal=True, key="discover-view")
     if view == "Compare expirations":
-        render_expiry_replay(st, default_ticker=default_ticker)
+        render_expiry_replay(st, default_ticker=default_ticker, chain_db=chain_db, equity_db=equity_db)
         return
     if view == "Breakout research":
         render_breakout_research(st)
@@ -686,10 +694,18 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     st.markdown(" ".join(f"{chip_html(k)} <span style='color:#8b949e;font-size:0.8rem'>{v}</span>"
                          for k, v in LABEL_MEANING.items()), unsafe_allow_html=True)
 
-    # 0 · BEST ACTION TODAY + DTE-SORTED OPTIONS STRIP
-    from .best_action import build_best_action
+    from .best_action import build_best_action, load_calibrated_evidence
 
-    st.markdown("### 0 · Best Action Today — face-value picks & backtested odds")
+    st.subheader("Historical studies and market snapshots")
+    study = (load_calibrated_evidence() or {}).get("options_dte") or {}
+    if study.get("n_total_trades"):
+        dates = study.get("entry_window") or []
+        date_range = f" · Entries {dates[0]} to {dates[1]}" if len(dates) == 2 else " · Study dates unavailable"
+        st.caption(f"Historical study · {study['n_total_trades']:,} modeled spreads{date_range} · "
+                   "Measured outcome: returns after modeled spread costs and fees.")
+    else:
+        st.caption("No comparable study · The historical spread report is unavailable.")
+    st.caption("Spread study results apply to groups of multi-contract strategies. Single-option paper replays use their own recorded quotes.")
     d_c1, d_c2 = st.columns([2, 1])
     sort_choice = d_c1.radio(
         "Options DTE sort",
@@ -703,14 +719,6 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     ba = build_best_action(hub, live_options=bool(live_dte_flag), sort_dte_by=str(sort_choice))
     if ba.profile_summary:
         st.caption(f"Profile: {ba.profile_summary} · {ba.o1_fill_meter}")
-    for act in ba.actions:
-        sz_html = f"<span style='color:#5ec98d;font-weight:600'>{act.sizing_text}</span><br>" if act.sizing_text else ""
-        _box(
-            st,
-            "AVOID" if act.evidence_label == "CLOSED" else act.evidence_label,
-            f"[{act.account}] {act.headline}",
-            f"{sz_html}<b>{act.prob_text}</b><br><span style='color:#8b949e'>{act.why}</span>",
-        )
     with st.expander(f"Options by Expiry (0DTE → 240D) [TAXABLE_ONLY] · Clock: {ba.execution_window}", expanded=True):
         st.caption("Historical results describe the tested spread groups. Example contracts have no individual win estimate.")
         if ba.o1_fill_meter:
@@ -810,6 +818,8 @@ def render_discover(st: Any, hub: Optional[DiscoveryHub], *, get_card: Callable[
     ticker = typed or pick_t
     if not ticker:
         return
+    if start_review is not None:
+        st.button("Review a scenario", key="review-from-evidence-card", on_click=start_review, args=(ticker,))
     card = get_card(ticker)
     _render_card(st, card)
 
@@ -830,6 +840,8 @@ def _render_card(st: Any, card: EvidenceCard) -> None:
         + "</div>",
         unsafe_allow_html=True,
     )
+    if d.spot is not None:
+        st.caption(f"Recorded share price · {d.spot_source or 'Source unavailable'} · {d.spot_as_of or 'Date unavailable'}")
     left, right = st.columns([1.1, 1])
     with left:
         st.markdown("**2 · Price structure**")

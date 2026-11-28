@@ -178,6 +178,8 @@ class TickerDossier:
     kalshi_macro: List[Dict[str, Any]] = field(default_factory=list)
     analyst_actions: List[Dict[str, Any]] = field(default_factory=list)
     open_position_note: Optional[str] = None
+    spot_as_of: Optional[str] = None
+    spot_source: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

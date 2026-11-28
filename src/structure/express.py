@@ -187,7 +187,7 @@ def compare_vehicles(
     """
     import numpy as np
     from src.probability_lab.view import apply_view
-    from .chain_data import load_chain_for_horizon
+    from .chain_data import ChainContract, ChainSlice, load_chain_for_horizon
 
     def _get_slice(key: str, target_dte: int, min_dte: int, max_dte: int):
         if chain_slices is not None and key in chain_slices:
@@ -204,6 +204,13 @@ def compare_vehicles(
             allow_live=allow_live,
             build_rnd=True,
         )
+
+    def _quote_context(chain: ChainSlice, *legs: ChainContract) -> str:
+        stamps = dict.fromkeys(
+            f"{leg.source or chain.source} · {leg.snapshot_at or chain.snap_date}"
+            for leg in legs
+        )
+        return "Quote-based midpoint · " + " / ".join(stamps)
 
     h_days = max(int(view.horizon_days), 5)
     t_h = h_days / 365.0
@@ -288,6 +295,7 @@ def compare_vehicles(
         target_k_leaps = spot * (0.85 if ot == "call" else 1.15)
         real_leaps = sl_leaps.match_contract(ot, target_k_leaps, max_rel_dist=0.10) if sl_leaps is not None else None
         if real_leaps is not None and sl_leaps is not None:
+            entry_context = _quote_context(sl_leaps, real_leaps)
             k_leaps = real_leaps.strike
             t_leaps = max(sl_leaps.dte, 90) / 365.0
             px = real_leaps.mid
@@ -299,6 +307,7 @@ def compare_vehicles(
             leaps_dte_lbl = f"{sl_leaps.dte}d"
             leaps_src_note = f" [{sl_leaps.source}]"
         else:
+            entry_context = "Modeled option price"
             k_leaps = _round_strike(target_k_leaps)
             t_leaps = 270.0 / 365.0
             px, dl, th = _bs_px_delta(spot, k_leaps, t_leaps, r, eff_iv, ot)
@@ -330,6 +339,7 @@ def compare_vehicles(
         results.append(
             VehicleComparison(
                 vehicle="Deep-ITM LEAPS",
+                entry_price_context=entry_context,
                 description=f"Buy {leaps_dte_lbl} {k_leaps:g}{ot[0].upper()} (~{abs(dl):.2f}Δ) @ ${px:.2f} mid{leaps_src_note}",
                 legs=1,
                 tfsa_legal=True,
@@ -364,6 +374,7 @@ def compare_vehicles(
             and ((ot == "call" and real_s.strike > real_l.strike) or (ot == "put" and real_s.strike < real_l.strike))
             and (real_l.mid - real_s.mid) > 0.05
         ):
+            entry_context = _quote_context(sl_horizon, real_l, real_s)
             k_long, k_short = real_l.strike, real_s.strike
             width = abs(k_short - k_long)
             debit_mid = real_l.mid - real_s.mid
@@ -377,6 +388,7 @@ def compare_vehicles(
             th_s = real_s.theta if real_s.theta is not None else th_s_bs
             dv_dte_lbl = f"{sl_horizon.dte}d"
         else:
+            entry_context = "Modeled option price"
             k_long = _round_strike(target_kl)
             k_short = _round_strike(target_ks)
             if abs(k_short - k_long) < 1.0:
@@ -419,6 +431,7 @@ def compare_vehicles(
         results.append(
             VehicleComparison(
                 vehicle="Debit Vertical",
+                entry_price_context=entry_context,
                 description=f"{dv_dte_lbl} {k_long:g}/{k_short:g} {ot.title()} Debit @ ${debit_mid:.2f}",
                 legs=2,
                 tfsa_legal=False,
@@ -492,6 +505,7 @@ def compare_vehicles(
                     real_lg = None
 
     if real_sh is not None and real_lg is not None and sl_wide is not None and (real_sh.mid - real_lg.mid) > 0.05:
+        entry_context = _quote_context(sl_wide, real_sh, real_lg)
         t_cr = max(sl_wide.dte, 30) / 365.0
         k_sh, k_lg = real_sh.strike, real_lg.strike
         w_cr = abs(k_sh - k_lg)
@@ -507,6 +521,7 @@ def compare_vehicles(
         q_cr_mkt = sl_wide.rnd_density if sl_wide.rnd_density is not None else _build_lognormal_density(spot, sl_wide.atm_iv or eff_iv, t_cr, r)
         cr_dte_lbl = f"{sl_wide.dte}d"
     else:
+        entry_context = "Modeled option price"
         t_cr = max(90.0 / 365.0, t_h)
         k_sh = _round_strike(target_ksh)
         k_lg = _round_strike(k_sh + (-0.05 * spot if ot_cr == "put" else 0.05 * spot))
@@ -556,6 +571,7 @@ def compare_vehicles(
     results.append(
         VehicleComparison(
             vehicle="Wide Credit Spread",
+            entry_price_context=entry_context,
             description=f"{cr_dte_lbl} {'Bull Put' if ot_cr == 'put' else 'Bear Call'} {k_sh:g}/{k_lg:g} @ ${cr_mid:.2f} cr",
             legs=2,
             tfsa_legal=False,
@@ -581,6 +597,7 @@ def compare_vehicles(
         sl_cc = _get_slice("covered_call", 45, 25, 65)
         real_cc = sl_cc.match_contract("call", spot * 1.05, max_rel_dist=0.06) if sl_cc is not None else None
         if real_cc is not None and sl_cc is not None:
+            entry_context = _quote_context(sl_cc, real_cc)
             k_cc = real_cc.strike
             t_cc = max(sl_cc.dte, 14) / 365.0
             p_cc = real_cc.mid
@@ -592,6 +609,7 @@ def compare_vehicles(
             q_cc_mkt = sl_cc.rnd_density if sl_cc.rnd_density is not None else _build_lognormal_density(spot, sl_cc.atm_iv or eff_iv, t_cc, r)
             cc_dte_lbl = f"{sl_cc.dte}d"
         else:
+            entry_context = "Modeled option price"
             k_cc = _round_strike(spot * 1.05)
             t_cc = 45.0 / 365.0
             p_cc, d_cc, th_cc = _bs_px_delta(spot, k_cc, t_cc, r, eff_iv, "call")
@@ -619,6 +637,7 @@ def compare_vehicles(
         results.append(
             VehicleComparison(
                 vehicle="Covered Call",
+                entry_price_context=entry_context,
                 description=f"Sell {cc_dte_lbl} {k_cc:g}C (~{d_cc:.2f}Δ) against 100 sh @ ${p_cc:.2f} cr",
                 legs=1,
                 tfsa_legal=True,
@@ -644,6 +663,7 @@ def compare_vehicles(
         target_ko = spot * (1.03 if ot == "call" else 0.97)
         real_o = sl_horizon.match_contract(ot, target_ko, max_rel_dist=0.06) if sl_horizon is not None else None
         if real_o is not None and sl_horizon is not None:
+            entry_context = _quote_context(sl_horizon, real_o)
             k_opt = real_o.strike
             t_opt = max(sl_horizon.dte, 7) / 365.0
             p_o = real_o.mid
@@ -654,6 +674,7 @@ def compare_vehicles(
             th_o = real_o.theta if real_o.theta is not None else th_o_bs
             so_dte_lbl = f"{sl_horizon.dte}d"
         else:
+            entry_context = "Modeled option price"
             k_opt = _round_strike(target_ko)
             t_opt = max(35.0 / 365.0, t_h)
             p_o, d_o, th_o = _bs_px_delta(spot, k_opt, t_opt, r, eff_iv, ot)
@@ -682,6 +703,7 @@ def compare_vehicles(
         results.append(
             VehicleComparison(
                 vehicle="Single Option",
+                entry_price_context=entry_context,
                 description=f"Buy {so_dte_lbl} {k_opt:g}{ot[0].upper()} (~{abs(d_o):.2f}Δ) @ ${p_o:.2f}",
                 legs=1,
                 tfsa_legal=True,
