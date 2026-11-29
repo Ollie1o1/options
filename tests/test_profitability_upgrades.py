@@ -417,6 +417,7 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
             self.assertEqual(attr["execution_slippage"]["fill_attempts"], 1)
 
     def test_web_terminal_html_markers_and_endpoints(self) -> None:
+        from src.tui.state import DeskDataProvider
         from src.web_terminal import TERMINAL_HTML, build_desk_options_intel
 
         for marker in (
@@ -435,7 +436,13 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
         ):
             self.assertIn(marker, TERMINAL_HTML)
 
-        intel = build_desk_options_intel()
+        with tempfile.TemporaryDirectory() as td:
+            prov = DeskDataProvider(
+                ohlcv_db=os.path.join(td, "none_eq.db"),
+                chain_db=os.path.join(td, "none_ch.db"),
+                own_picks_db=os.path.join(td, "none_pk.db"),
+            )
+            intel = build_desk_options_intel(provider=prov)
         self.assertIn("vol_rows", intel)
         self.assertIn("finra_rows", intel)
 
@@ -443,6 +450,9 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
         from src.alpha.options_for_shares import CORE_CHAIN_UNIVERSE, EXPANDED_CHAIN_UNIVERSE
         from src.equity_playbooks.universe import build_dynamic_hotlist, build_expanded_universe
         from src.selector_study.db import AGREED_SYMBOLS
+        from src.topdown.broad_screener import build_broad_stock_screen
+        from src.topdown.synthetic import synthetic_ohlcv
+        from src.tui.state import DeskDataProvider
         from src.web_terminal import TERMINAL_HTML, build_desk_discover
 
         # Frozen selector study invariant: indices [:40] MUST stay identical
@@ -458,9 +468,22 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
         hot = build_dynamic_hotlist(limit=30)
         self.assertIsInstance(hot, list)
 
-        disc = build_desk_discover()
+        # Verify broad screener deterministically on synthetic OHLCV (works on CI without local DBs)
+        synth_rows = build_broad_stock_screen(synthetic_ohlcv(), min_dv20_m=0.0)
+        self.assertGreater(len(synth_rows), 10)
+        self.assertIn("ticker", synth_rows[0])
+        self.assertIn("spot", synth_rows[0])
+
+        with tempfile.TemporaryDirectory() as td:
+            prov = DeskDataProvider(
+                ohlcv_db=os.path.join(td, "none_eq.db"),
+                chain_db=os.path.join(td, "none_ch.db"),
+                own_picks_db=os.path.join(td, "none_pk.db"),
+                cache_path=os.path.join(td, "none_radar.json"),
+            )
+            disc = build_desk_discover(provider=prov)
         self.assertEqual(len(disc["lenses"]), 11)
-        self.assertGreater(disc["screener_count"], 100)
+        self.assertIsInstance(disc["screener_count"], int)
         self.assertIn("universe_stats", disc)
         for marker in ("/desk/api/discover", "tab-discover", "oh-scope", "oh-tickers", "DISCOVERY (800+)", "apiFetch", "BUSY_OPS"):
             self.assertIn(marker, TERMINAL_HTML)
@@ -579,13 +602,26 @@ class TestPhase5NotificationsAndProfile(unittest.TestCase):
         self.assertIn("&lt;SPY&gt;", joined)
 
     def test_saved_15k_wealthsimple_profile(self) -> None:
-        from src.profile import load_profile
+        from src.profile import UserProfile, load_profile, save_profile
 
-        prof = load_profile()
-        self.assertEqual(prof.broker, "wealthsimple_usd")
-        self.assertEqual(prof.account_type, "tfsa")
-        self.assertAlmostEqual(prof.tfsa_usd, 15000.0, places=2)
-        self.assertAlmostEqual(prof.risk_budget_usd, 300.0, places=2)
+        with tempfile.TemporaryDirectory() as td:
+            prof_p = os.path.join(td, "tfsa_profile.json")
+            save_profile(
+                UserProfile(
+                    broker="wealthsimple_usd",
+                    account_type="tfsa",
+                    tfsa_usd=15000.0,
+                    risk_budget_usd=300.0,
+                    cash_etf="SGOV",
+                ),
+                path=prof_p,
+            )
+            prof = load_profile(path=prof_p)
+            self.assertEqual(prof.broker, "wealthsimple_usd")
+            self.assertEqual(prof.account_type, "tfsa")
+            self.assertAlmostEqual(prof.tfsa_usd, 15000.0, places=2)
+            self.assertAlmostEqual(prof.risk_budget_usd, 300.0, places=2)
+            self.assertEqual(prof.cash_etf, "SGOV")
 
 
 if __name__ == "__main__":

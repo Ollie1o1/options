@@ -2462,10 +2462,10 @@ def fetch_options_yfinance(symbol: str, max_expiries: int,
         from src.alpaca_data import has_credentials as _apca_ok, upcoming_ex_dividend_dates as _apca_exdiv
 
         if _apca_ok():
-            _ex_map = _apca_exdiv([symbol], days_ahead=120)
-            _ex_s = _ex_map.get(symbol.upper())
-            if _ex_s:
-                next_ex_div = datetime.strptime(_ex_s[:10], "%Y-%m-%d").date()
+            _ex_map = _apca_exdiv([symbol], horizon_days=120)
+            _ex_entry = _ex_map.get(symbol.upper())
+            if _ex_entry and _ex_entry[0]:
+                next_ex_div = datetime.strptime(_ex_entry[0][:10], "%Y-%m-%d").date()
     except Exception:
         pass
     if next_ex_div is None:

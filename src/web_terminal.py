@@ -115,11 +115,15 @@ def build_desk_overview(
     except Exception:
         pass
 
-    capture_health: Dict[str, Any] = {}
+    capture_health_data: Dict[str, Any] = {}
     try:
-        from src.capture_health import build_capture_health
+        from src.capture_health import capture_health as _build_capture_health
 
-        capture_health = build_capture_health(days=5)
+        capture_health_data = _build_capture_health(
+            days=5,
+            chain_db=prov.chain_db,
+            equity_db=prov.ohlcv_db,
+        )
     except Exception:
         pass
 
@@ -241,7 +245,7 @@ def build_desk_overview(
             "execution_window": exec_window,
             "portfolio_heat": portfolio_heat,
             "attribution": attribution,
-            "capture_health": capture_health,
+            "capture_health": capture_health_data,
             "universe_stats": universe_stats,
             "morning_ritual": morning_ritual,
             "profile": prof.to_dict(),
