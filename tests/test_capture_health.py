@@ -103,3 +103,29 @@ def test_cli_lists_affected_dates(tmp_path, monkeypatch):
     assert f"Verified sessions · 2 of 5 ({TUE}, {MON})" in result.output
     assert f"  {WED} · Symbol attempts · 1 feed_down" in result.output
     assert "Unusable exit quote · 1 session(s) · 2 of 10 open contracts unusable" in result.output
+
+
+def test_pipe_status_ignores_sessions_before_the_first_receipt(tmp_path):
+    from src.capture_health import pipe_status
+
+    chain, equity = _fixture(tmp_path)
+    report = capture_health(now=NOW, days=5, chain_db=chain, equity_db=equity, study_db=str(tmp_path / "none.db"))
+    light = pipe_status(report)
+    assert light["status"] == "STALE"  # Wednesday and Thursday both have issues.
+    assert "provider failure" in light["detail"] and "(12-02, 12-03)" in light["detail"]
+    assert pipe_status({**report, "sessions": [r for r in report["sessions"] if r["state"] != "issues"]})["status"] == "OK"
+    never = pipe_status({**report, "first_receipt": None})
+    assert never == {"status": "WARN", "detail": "scheduler has not written a receipt yet", "as_of": report["latest_completed_session"]}
+    later = pipe_status({**report, "first_receipt": FRI})
+    assert later["status"] == "OK" and later["detail"] == "0 of 1 sessions verified"
+
+
+def test_capture_pipe_raises_the_existing_pipeline_alert():
+    from src.notifications import detect_action_events
+    from src.radar.schema import RadarSnapshot
+
+    snap = RadarSnapshot("", "NEUTRAL", None, None, "UNKNOWN", None, None, None, "none")
+    health = {"pipes": {"capture": {"status": "STALE", "detail": "skipped job (12-02, 12-03)"}}}
+    events = detect_action_events(snap, {}, health, cloud_mode=False)
+    assert any(e.category == "PIPE_RED" and "CAPTURE: skipped job (12-02, 12-03)" in e.body for e in events)
+    assert not any(e.category == "PIPE_RED" for e in detect_action_events(snap, {}, health, cloud_mode=True))

@@ -170,7 +170,7 @@ def detect_action_events(
         if cloud_mode is None
         else bool(cloud_mode)
     )
-    monitored_pipes = ("ohlcv", "disk") if is_cloud else ("ohlcv", "chains", "earnings", "disk")
+    monitored_pipes = ("ohlcv", "disk") if is_cloud else ("ohlcv", "chains", "capture", "earnings", "disk")
     pipes = health.get("pipes") or {}
     stale_names = [k for k, v in pipes.items() if k in monitored_pipes and v.get("status") == "STALE"]
     if stale_names:

@@ -247,3 +247,25 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
     report["coverage"] = coverage
     report["expected_equity_symbols"] = expected_equity
     return report
+
+
+def pipe_status(report: dict[str, Any]) -> dict[str, Any]:
+    """Summarize a capture-health report as a pipeline light.
+
+    Sessions before the scheduler's first receipt are ignored, so installing the scheduler does not raise an
+    alert for days it never covered. One session with issues is WARN; two or more is STALE, which the morning
+    dispatch reports as a pipeline that needs attention.
+    """
+    first = report.get("first_receipt")
+    as_of = report.get("latest_completed_session") or ""
+    if first is None:
+        return {"status": "WARN", "detail": "scheduler has not written a receipt yet", "as_of": as_of}
+    rows = [row for row in report.get("sessions", []) if row["session"] >= first]
+    flagged = [row for row in rows if row["state"] == "issues"]
+    if not flagged:
+        verified = sum(row["state"] == "verified" for row in rows)
+        return {"status": "OK", "detail": f"{verified} of {len(rows)} sessions verified", "as_of": as_of}
+    kinds = sorted({ISSUE_LABELS[kind].lower() for row in flagged for kind in row["issues"]})
+    dates = ", ".join(sorted(row["session"][5:] for row in flagged))
+    return {"status": "STALE" if len(flagged) >= 2 else "WARN",
+            "detail": f"{'; '.join(kinds)} ({dates}) · opt lab capture-health", "as_of": as_of}

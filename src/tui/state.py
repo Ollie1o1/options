@@ -632,6 +632,14 @@ class DeskDataProvider:
         c_st = "OK" if (c_age is not None and c_age <= 4) else ("WARN" if (c_age is not None and c_age <= 7) else "STALE")
         pipes["chains"] = {"status": c_st, "detail": f"{ch_syms} syms ({ch_last or 'missing'})", "as_of": ch_last}
 
+        # 2b. Scheduled capture: receipts, provider failures, prices and exit quotes by session.
+        try:
+            from src.capture_health import capture_health, pipe_status
+
+            pipes["capture"] = pipe_status(capture_health(days=3, chain_db=self.chain_db, equity_db=self.ohlcv_db))
+        except Exception:
+            pipes["capture"] = {"status": "WARN", "detail": "capture health unavailable", "as_of": ""}
+
         # 3. Earnings Calendar (future coverage)
         e_fut = 0
         full_dolt = repo_path("data/dolt_options.db")
