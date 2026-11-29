@@ -1,0 +1,29 @@
+# Options Desk — working notes for agents
+
+## Environment (Windows)
+- Use `.venv\Scripts\python.exe` (Python 3.12). It has pytest, mypy, streamlit and textual, and it is the
+  interpreter the scheduled archive tasks run. The older `venv\` and the system Python lack pieces.
+- Tests: `.venv\Scripts\python.exe -m pytest <paths> -q`. If the default temp folder is not writable, add
+  `-p no:cacheprovider --basetemp <writable folder>`. There is no pytest-xdist.
+- CI (Linux, Python 3.11/3.12, `pytest tests/ -m "not network"` plus `mypy src/ --config-file mypy.ini`) is the
+  authority. Some tests fail only on Windows (cp1252 file reads, SQLite temp-file locks).
+- Type check changed files: `.venv\Scripts\python.exe -m mypy <files> --config-file mypy.ini`.
+
+## Run
+- Dashboard: `streamlit run src/dashboard.py`. CLI: `opt ...` (see `docs/COMMANDS.md`).
+- Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
+  `opt lab replay-archive`.
+
+## Research rules
+- Start at `docs/RESEARCH_LEDGER.md`. Register a study in `configs/research_ledger.json` and commit its
+  preregistration before running the estimator; regenerate the page with `python -m scripts.research_ledger`.
+- Forward studies have locked read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative
+  2027-06-01, revisions 2027-01-15). Never print or summarize their returns before then.
+- Historical grids listed under "Data already read" in the ledger are spent; a new question needs fresh data.
+- `data/equity_ohlcv.db` closes are split and dividend adjusted; never compare them raw against option strikes.
+
+## UI conventions (Streamlit)
+- Escape dollar amounts with `md_dollars()` (`src/topdown/scenario_web.py`) in any markdown that can hold two
+  amounts; otherwise Streamlit renders the text between them as LaTeX.
+- Keep a missing or one-sided quote unavailable. Never fill, interpolate or carry a price forward.
+- Comparison cards are one `st.columns` column each so narrow screens stack them in the same order.

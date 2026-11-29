@@ -7,6 +7,11 @@ that already exists organically in the git history (a `docs/PREREG_*.md` or
 runs the same way every time instead of depending on someone remembering to
 do it right.
 
+**Start at [RESEARCH_LEDGER.md](RESEARCH_LEDGER.md).** It lists every registered question with its status,
+finding, interval and minimum detectable effect, plus the historical samples already spent. Register a new
+study in `configs/research_ledger.json` before reading its outcome; a test fails when a `PREREG_`/`RESULT_`
+document is missing from the ledger.
+
 **`docs/QUANT_RESEARCH_MANUAL.md` (and its `.pdf`/`.tex`) were deleted
 2026-09-10.** Written 2026-05-11, never updated, and directly contradicted
 by nearly everything below it: it called VRP the highest-conviction signal
