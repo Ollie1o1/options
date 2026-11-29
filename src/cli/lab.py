@@ -35,7 +35,11 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
     if not report["sessions"]:
         click.echo("Exchange session calendar unavailable.")
         return
-    table = Table("Session", "Chain job", "Chain symbols", "Price symbols", "SPY close", "Research job", "Marks / gaps")
+    from src.capture_health import ISSUE_LABELS
+
+    job_labels = {"no_receipt": "No receipt", "never_scheduled": "Never ran", "pending": "Pending"}
+    table = Table("Session", "State", "Chain job", "Chain symbols", "Exit quotes usable", "Price symbols",
+                  "SPY close", "Research job", "Marks / gaps")
     table.columns[0].no_wrap = True
     table.columns[0].min_width = 10
     for row in report["sessions"]:
@@ -43,9 +47,29 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
             "chain_symbols", "equity_symbols", "selector_usable_marks", "selector_gaps",
         )]
         spy = {True: "Recorded", False: "Missing", None: "Unavailable"}[row["spy_session_present"]]
-        table.add_row(row["session"], row["archive_run"] or "No receipt", counts[0], counts[1], spy,
-                      row["research_run"] or "No receipt", f"{counts[2]} / {counts[3]}")
+        exits = row.get("exit_quotes") or {}
+        usable = (f"{exits['checked'] - exits['not_recaptured'] - exits['one_sided']} / {exits['checked']}"
+                  if exits.get("checked") else "—")
+        state = {"verified": "Verified", "pending": "Pending"}.get(row["state"], f"{len(row['issues'])} issue(s)")
+        table.add_row(row["session"], state, job_labels.get(row["chain_job"], row["chain_job"]), counts[0], usable,
+                      counts[1], spy, job_labels.get(row["research_job"], row["research_job"]), f"{counts[2]} / {counts[3]}")
     make_console(no_color=bool((ctx.obj or {}).get("no_color"))).print(table)
+    verified = report["verified_sessions"]
+    click.echo(f"Verified sessions · {len(verified)} of {len(report['sessions'])}"
+               + (f" ({', '.join(verified)})" if verified else ""))
+    if report.get("first_receipt") is None:
+        click.echo("No scheduled receipt has been written yet. Sessions before the first scheduled run show as skipped.")
+    for kind, label in ISSUE_LABELS.items():
+        cover = report["coverage"][kind]
+        if not cover["sessions"]:
+            click.echo(f"{label} · none")
+            continue
+        extra = (f" · {cover['contracts']} of {cover['checked']} open contracts unusable"
+                 if kind == "unusable_exit_quote" and cover.get("checked") else "")
+        click.echo(f"{label} · {cover['sessions']} session(s){extra}")
+        for row in report["sessions"]:
+            for reason in row["issues"].get(kind, ()):
+                click.echo(f"  {row['session']} · {reason}")
     if report["unavailable_tables"]:
         click.echo("Unavailable tables · " + ", ".join(report["unavailable_tables"]))
 

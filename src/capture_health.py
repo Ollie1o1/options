@@ -1,24 +1,51 @@
-"""Read-only session coverage for the daily archive and its paper research jobs."""
+"""Read-only session coverage for the daily archive and its paper research jobs.
+
+Each completed exchange session is classified separately for four failure kinds, so a quiet
+scheduler is never mistaken for a provider outage and a provider outage is never mistaken for an
+unusable exit quote:
+
+- ``skipped_job``: the chain or research job left no receipt after its evening window closed.
+- ``provider_failure``: a job or a symbol attempt recorded an error, an empty response or a feed outage.
+- ``missing_stock_prices``: the daily price cache lacks the session (or symbols), or archived option rows lack
+  the stock price recorded with the quote.
+- ``unusable_exit_quote``: a contract that was usable on the previous archived session and is still open was not
+  re-captured, or was captured without a two-sided quote, so a paper exit on this session cannot be marked.
+"""
 from __future__ import annotations
 
 import datetime as dt
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from src.breakout.refresh import completed_session
 from src.chain_archive import DEFAULT_DB
 from src.data_quality import holiday_calendar_covers, is_trading_day
 from src.paths import repo_path
 
+ET = ZoneInfo("America/New_York")
+# Last hour (Eastern) at which each scheduled job may still write its receipt for the session.
+JOB_WINDOW_CLOSES = {"chain": 20, "research": 23}
+ISSUES = ("skipped_job", "provider_failure", "missing_stock_prices", "unusable_exit_quote")
+ISSUE_LABELS = {
+    "skipped_job": "Skipped job", "provider_failure": "Provider failure",
+    "missing_stock_prices": "Missing stock prices", "unusable_exit_quote": "Unusable exit quote",
+}
+_PROVIDER_ATTEMPTS = ("error", "feed_down", "no_rows")
+_TWO_SIDED = "{t}.bid > 0 AND {t}.ask >= {t}.bid AND {t}.ask < 1e308"
+
+
+def _connect(path: str) -> sqlite3.Connection:
+    return sqlite3.connect(Path(repo_path(path)).resolve().as_uri() + "?mode=ro", uri=True)
+
 
 def _read(path: str, queries: dict[str, str], sessions: list[str]) -> tuple[dict, list[str]]:
     results: dict[str, dict] = {}
     missing = []
-    uri = Path(repo_path(path)).resolve().as_uri() + "?mode=ro"
     try:
-        with closing(sqlite3.connect(uri, uri=True)) as conn:
+        with closing(_connect(path)) as conn:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for table, query in queries.items():
                 if table not in tables:
@@ -31,11 +58,99 @@ def _read(path: str, queries: dict[str, str], sessions: list[str]) -> tuple[dict
     return results, missing
 
 
+def _exit_quotes(chain_db: str, sessions: list[str]) -> dict[str, dict[str, Any]]:
+    """For each captured session, re-check contracts that were usable on the previous archived session."""
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        with closing(_connect(chain_db)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chain_snapshots'").fetchone():
+                return out
+            archived = [day for day, in conn.execute("SELECT DISTINCT snap_date FROM chain_snapshots ORDER BY snap_date")]
+            for session in sessions:
+                if session not in archived:
+                    continue
+                earlier = [day for day in archived if day < session]
+                if not earlier:
+                    out[session] = {"previous": None, "checked": 0, "not_recaptured": 0, "one_sided": 0}
+                    continue
+                previous = earlier[-1]
+                checked, missing, one_sided = conn.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(later.contract IS NULL), 0), "
+                    f"COALESCE(SUM(later.contract IS NOT NULL AND NOT ({_TWO_SIDED.format(t='later')})), 0) "
+                    "FROM chain_snapshots entry LEFT JOIN chain_snapshots later "
+                    "ON later.contract = entry.contract AND later.snap_date = ? "
+                    f"WHERE entry.snap_date = ? AND entry.expiration > ? AND {_TWO_SIDED.format(t='entry')}",
+                    (session, previous, session),
+                ).fetchone()
+                out[session] = {"previous": previous, "checked": checked, "not_recaptured": missing, "one_sided": one_sided}
+    except sqlite3.Error:
+        return {}
+    return out
+
+
+def _window_closed(session: str, job: str, now: dt.datetime) -> bool:
+    local = now.replace(tzinfo=ET) if now.tzinfo is None else now.astimezone(ET)
+    closes = dt.datetime.combine(dt.date.fromisoformat(session), dt.time(JOB_WINDOW_CLOSES[job]), ET)
+    return local >= closes
+
+
+def _job_state(status: Optional[str], *, table_present: bool, closed: bool) -> str:
+    if status is not None:
+        return status
+    if not closed:
+        return "pending"
+    return "no_receipt" if table_present else "never_scheduled"
+
+
+def classify(row: dict[str, Any], *, expected_equity: Optional[int]) -> dict[str, list[str]]:
+    """Return ``{issue: [plain reasons]}`` for one session row."""
+    issues: dict[str, list[str]] = {}
+
+    def add(kind: str, reason: str) -> None:
+        issues.setdefault(kind, []).append(reason)
+
+    for job, label in (("chain_job", "Chain job"), ("research_job", "Research job")):
+        if row[job] in ("no_receipt", "never_scheduled"):
+            note = " (no receipt has ever been written)" if row[job] == "never_scheduled" else ""
+            if job == "chain_job" and row.get("chain_symbols"):
+                note += f"; {row['chain_symbols']} symbols were saved by an unscheduled run"
+            add("skipped_job", f"{label} left no receipt{note}")
+    if row["chain_job"] == "failed":
+        add("provider_failure", "Chain job failed" + (f": {row['chain_detail']}" if row.get("chain_detail") else ""))
+    elif row["chain_job"] in ("partial", "window_closed") and row.get("chain_detail"):
+        add("provider_failure", f"Chain symbols not saved: {row['chain_detail']}")
+    if row["research_job"] == "failed":
+        add("provider_failure", "Research job failed" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
+    failed_attempts = {status: n for status, n in (row.get("attempts") or {}).items() if status in _PROVIDER_ATTEMPTS and n}
+    if failed_attempts:
+        add("provider_failure", "Symbol attempts · " + ", ".join(f"{n} {status}" for status, n in sorted(failed_attempts.items())))
+
+    if row["equity_symbols"] is not None:
+        if not row["spy_session_present"]:
+            add("missing_stock_prices", "SPY daily bar missing")
+        if expected_equity and row["equity_symbols"] < expected_equity:
+            add("missing_stock_prices", f"{expected_equity - row['equity_symbols']} of {expected_equity} daily bars missing")
+    if row.get("price_failures"):
+        add("missing_stock_prices", f"Research refresh reported {row['price_failures']} price failures")
+    if row.get("chain_rows_without_spot"):
+        add("missing_stock_prices", f"{row['chain_rows_without_spot']} option rows saved without a stock price")
+
+    exits = row.get("exit_quotes") or {}
+    if exits.get("not_recaptured") or exits.get("one_sided"):
+        add("unusable_exit_quote", f"{exits['not_recaptured']} not re-captured, {exits['one_sided']} without a two-sided "
+                                   f"quote, of {exits['checked']} open contracts from {exits['previous']}")
+    if row.get("selector_gaps"):
+        add("unusable_exit_quote", f"{row['selector_gaps']} selector-study marks unpriceable or missing")
+    return issues
+
+
 def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: str = DEFAULT_DB,
                    equity_db: str = "data/equity_ohlcv.db", study_db: str = "data/selector_study.db") -> dict[str, Any]:
     """Check scheduled runs and actual data against completed exchange sessions."""
+    now = now or dt.datetime.now(dt.timezone.utc)
     latest = completed_session(now)
-    report: dict[str, Any] = {"latest_completed_session": latest, "sessions": [], "unavailable_tables": []}
+    report: dict[str, Any] = {"latest_completed_session": latest, "sessions": [], "unavailable_tables": [],
+                              "coverage": {}, "verified_sessions": [], "first_receipt": None}
     if not latest or days < 1:
         return report
 
@@ -45,14 +160,20 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
         if is_trading_day(day):
             sessions.append(day.isoformat())
         day -= dt.timedelta(days=1)
+    if not sessions:
+        return report
 
     archive, absent_a = _read(chain_db, {
-        "chain_snapshots": "SELECT snap_date, COUNT(DISTINCT symbol), COUNT(*) FROM chain_snapshots "
+        "chain_snapshots": "SELECT snap_date, COUNT(DISTINCT symbol), COUNT(*), "
+                           "SUM(spot IS NULL OR spot <= 0) FROM chain_snapshots "
                            "WHERE snap_date IN ({keys}) GROUP BY snap_date",
-        "archive_runs": "SELECT session, status, covered, requested FROM archive_runs "
+        "archive_runs": "SELECT session, status, covered, requested, detail FROM archive_runs "
                         "WHERE id IN (SELECT MAX(id) FROM archive_runs WHERE session IN ({keys}) GROUP BY session)",
-        "research_runs": "SELECT session, status, price_failures, selector_state FROM research_runs "
+        "research_runs": "SELECT session, status, price_failures, selector_state, detail FROM research_runs "
                          "WHERE id IN (SELECT MAX(id) FROM research_runs WHERE session IN ({keys}) GROUP BY session)",
+        "archive_attempts": "SELECT snap_date, GROUP_CONCAT(status || ':' || n) FROM ("
+                            "SELECT snap_date, status, COUNT(*) AS n FROM archive_attempts "
+                            "WHERE snap_date IN ({keys}) GROUP BY snap_date, status) GROUP BY snap_date",
     }, sessions)
     equity, absent_e = _read(equity_db, {
         "ohlcv": "SELECT date, COUNT(DISTINCT ticker), MAX(ticker='SPY') FROM ohlcv "
@@ -63,17 +184,66 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
                  "WHERE mark_session IN ({keys}) GROUP BY mark_session",
     }, sessions)
     report["unavailable_tables"] = absent_a + absent_e + absent_s
+    exits = _exit_quotes(chain_db, sessions)
+    try:
+        with closing(_connect(chain_db)) as conn:
+            firsts = [conn.execute(f"SELECT MIN(session) FROM {table}").fetchone()[0]
+                      for table in ("archive_runs", "research_runs") if table not in absent_a]
+        report["first_receipt"] = min((day for day in firsts if day), default=None)
+    except sqlite3.Error:
+        pass
+
+    expected_equity = None
+    if "ohlcv" in equity:
+        try:
+            with closing(_connect(equity_db)) as conn:
+                start = (dt.date.fromisoformat(sessions[-1]) - dt.timedelta(days=30)).isoformat()
+                expected_equity = conn.execute(
+                    "SELECT MAX(n) FROM (SELECT COUNT(DISTINCT ticker) AS n FROM ohlcv WHERE date BETWEEN ? AND ? GROUP BY date)",
+                    (start, latest),
+                ).fetchone()[0]
+        except sqlite3.Error:
+            pass
+
+    coverage: dict[str, dict[str, Any]] = {kind: {"sessions": 0, "dates": []} for kind in ISSUES}
     for session in sessions:
-        archive_run, covered, requested = archive.get("archive_runs", {}).get(session, (None, None, None))
-        research_run, price_failures, selector = archive.get("research_runs", {}).get(session, (None, None, None))
-        symbols, quotes = archive["chain_snapshots"].get(session, (0, 0)) if "chain_snapshots" in archive else (None, None)
+        archive_run, covered, requested, chain_detail = archive.get("archive_runs", {}).get(session, (None,) * 4)
+        research_run, price_failures, selector, research_detail = archive.get("research_runs", {}).get(session, (None,) * 4)
+        symbols, quotes, no_spot = archive["chain_snapshots"].get(session, (0, 0, 0)) if "chain_snapshots" in archive else (None, None, None)
         equity_symbols, spy_close = equity["ohlcv"].get(session, (0, 0)) if "ohlcv" in equity else (None, None)
         marks, gaps = study["marks"].get(session, (0, 0)) if "marks" in study else (None, None)
-        report["sessions"].append({
+        attempts = {}
+        for part in (archive.get("archive_attempts", {}).get(session, ("",))[0] or "").split(","):
+            if ":" in part:
+                status, n = part.rsplit(":", 1)
+                attempts[status] = int(n)
+        row = {
             "session": session, "archive_run": archive_run, "chain_symbols": symbols, "chain_rows": quotes,
             "covered": covered, "requested": requested, "research_run": research_run,
             "equity_symbols": equity_symbols, "spy_session_present": None if spy_close is None else bool(spy_close),
             "price_failures": price_failures, "selector_state": selector,
             "selector_usable_marks": marks, "selector_gaps": gaps,
-        })
+            "chain_job": _job_state(archive_run, table_present="archive_runs" not in absent_a,
+                                    closed=_window_closed(session, "chain", now)),
+            "research_job": _job_state(research_run, table_present="research_runs" not in absent_a,
+                                       closed=_window_closed(session, "research", now)),
+            "chain_detail": chain_detail or None, "research_detail": research_detail or None,
+            "attempts": attempts, "chain_rows_without_spot": int(no_spot or 0),
+            "exit_quotes": exits.get(session),
+        }
+        row["issues"] = classify(row, expected_equity=expected_equity)
+        pending = "pending" in (row["chain_job"], row["research_job"])
+        row["state"] = "issues" if row["issues"] else "pending" if pending else "verified"
+        if row["state"] == "verified":
+            report["verified_sessions"].append(session)
+        for kind in row["issues"]:
+            coverage[kind]["sessions"] += 1
+            coverage[kind]["dates"].append(session)
+        report["sessions"].append(row)
+    coverage["unusable_exit_quote"]["contracts"] = sum(
+        (row["exit_quotes"] or {}).get("not_recaptured", 0) + (row["exit_quotes"] or {}).get("one_sided", 0)
+        for row in report["sessions"])
+    coverage["unusable_exit_quote"]["checked"] = sum((row["exit_quotes"] or {}).get("checked", 0) for row in report["sessions"])
+    report["coverage"] = coverage
+    report["expected_equity_symbols"] = expected_equity
     return report
