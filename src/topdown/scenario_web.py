@@ -1,4 +1,4 @@
-"""The guided paper comparison and its Book view."""
+"""Ticker-first Today search, the guided paper comparison and its Book view."""
 from __future__ import annotations
 
 import datetime as dt
@@ -14,10 +14,15 @@ from src.paths import repo_path
 from .expiry_replay import ARCHIVE_DB, EQUITY_DB, ReplayMark, ReplayQuote, expiry_outcome, load_replay_quotes, replay_sessions
 from .replay_examples import worked_example
 from .scenario_review import (
-    BOOK_DB, PaperOutcome, PaperScenario, load_paper_outcome, mark_reviewed, save_scenario, saved_scenarios, shared_stock,
+    BOOK_DB, PaperOutcome, PaperScenario, audit_record, best_choice, choice_label, expectation_choices, headline,
+    load_paper_outcome, mark_reviewed, option_labels, save_scenario, saved_scenarios, shared_stock,
+    ticker_archive,
 )
 
 DRAFT_KEY = "paper_scenario_draft"
+_KINDS = ("Call · price up", "Put · price down")
+_MODES = ("Search the archive", "Worked example")
+_STUDY_SYMBOLS = ("SPY", "QQQ", "IWM")
 
 
 def _money(value: float | None, *, signed: bool = False) -> str:
@@ -25,6 +30,15 @@ def _money(value: float | None, *, signed: bool = False) -> str:
         return "Unavailable"
     sign = "−" if value < 0 else "+" if signed and value > 0 else ""
     return f"{sign}${abs(value):,.2f}"
+
+
+def _md(text: str) -> str:
+    """Escape dollar signs so Streamlit markdown never reads two amounts as a LaTeX span."""
+    return text.replace("$", "\\$")
+
+
+def _price(value: float) -> str:
+    return f"${value:,.4f}".rstrip("0").rstrip(".")
 
 
 def _quote_context(
@@ -48,10 +62,81 @@ def _share_context(scenario: PaperScenario, day: str) -> str:
     return f"{scenario.first.source or 'Source unavailable'} option archive · {day} · share quote time unavailable"
 
 
-def _render_evidence(st: Any, *, worked: bool, sessions: int | None) -> None:
-    if worked:
+def draft_from_scenario(scenario: PaperScenario) -> dict[str, Any]:
+    """Restore a saved replay's ticker, dates, contracts, costs and expectation into the Review form."""
+    first = scenario.first
+    return {
+        "ticker": first.symbol, "mode": 1 if scenario.example_marks else 0,
+        "comparison": dt.date.fromisoformat(scenario.comparison_day), "quote_day": first.snapshot_date,
+        "kind": 0 if first.option_type == "call" else 1, "strike": (first.source, first.strike),
+        "expirations": [q.expiration for q in scenario.quotes],
+        "option_fee": scenario.option_fee, "shares_fee": scenario.shares_fee_per_side,
+        "expectation": scenario.expectation,
+    }
+
+
+# ── Today ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+def render_today_search(
+    st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, on_review: Callable[[str], None],
+    on_example: Callable[[], None], now: dt.datetime | None = None,
+) -> None:
+    """Prominent ticker search that leads with what the archive can compare."""
+    st.markdown("### Look up a stock or ETF")
+    symbol = st.text_input(
+        "Stock or ETF ticker", value=ticker, key="today-ticker", placeholder="e.g. SPY",
+        help="Type a ticker to see which archived option quotes can be compared.",
+    ).strip().upper()
+    if not symbol:
+        st.caption("Enter a ticker to see its archived quote dates.")
+        return
+    archive = None
+    try:
+        archive = ticker_archive(symbol, chain_db=chain_db, now=now)
+    except sqlite3.Error:
+        st.info("The option archive is unavailable on this computer. The worked example has its own saved quotes.")
+    if archive is not None:
+        latest, dates, gaps = st.columns(3)
+        latest.metric("Latest archived quote date", archive.latest or "None")
+        dates.metric("Comparison dates available", len(archive.comparison_dates))
+        gaps.metric("Missing exchange sessions", len(archive.gaps))
+        if archive.comparison_dates:
+            st.caption("Comparison dates · " + ", ".join(archive.comparison_dates[-6:])
+                       + (" and earlier" if len(archive.comparison_dates) > 6 else ""))
+        if archive.gaps:
+            shown = ", ".join(archive.gaps[-6:])
+            st.caption(f"Gaps since {archive.sessions[0]} · no {symbol} capture on {shown}"
+                       + (f" and {len(archive.gaps) - 6} earlier sessions" if len(archive.gaps) > 6 else ""))
+        elif archive.sessions and archive.completed_session:
+            st.caption(f"Every exchange session from {archive.sessions[0]} to {archive.completed_session} was captured.")
+    st.button(f"Review a scenario for {symbol}", type="primary", key="review-from-today",
+              on_click=on_review, args=(symbol,))
+    if archive is None or archive.thin:
+        count = len(archive.sessions) if archive is not None else 0
+        if archive is not None:
+            st.info(f"{symbol} has {count} archived quote date{'s' if count != 1 else ''}. A comparison needs a "
+                    "starting date and a later date, so the archive is still thin for this ticker.")
+        st.button("Open the worked example", key="example-from-today", on_click=on_example,
+                  help="A saved SPY case with quotes on both dates.")
+
+
+# ── Review a scenario ──────────────────────────────────────────────────────────────────────────────
+
+
+def _load_study(path: str) -> dict | None:
+    try:
+        return json.loads(Path(repo_path(path)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _render_evidence(st: Any, scenario: PaperScenario | None, *, sessions: int | None) -> None:
+    st.markdown("**What did similar historical cases return after costs?**")
+    shown = False
+    if scenario is not None and scenario.example_marks:
         try:
-            report = json.loads(Path(repo_path("configs/scenario_replay_evaluation.json")).read_text(encoding="utf-8"))
+            report = _load_study("configs/scenario_replay_evaluation.json") or {}
             sample = report["matched"]["guided"]
             if sample["n"]:
                 st.write("**Historical study · small sample**")
@@ -62,46 +147,135 @@ def _render_evidence(st: Any, *, worked: bool, sessions: int | None) -> None:
                            f"One-week exits, with {_money(report['option_fee_per_side'])} per side and the quoted gap.")
                 missing = report["planned_contracts"] - sample["n"]
                 st.caption(f"Worst result {sample['worst_pct']:+.2f}% · {missing} of {report['planned_contracts']} outcomes missing.")
-                return
-        except (OSError, ValueError, TypeError, KeyError):
+                shown = True
+        except (TypeError, KeyError):
             pass
-    st.write("**No comparable study**")
-    st.caption("This comparison replays one case. Average after-cost returns across comparable cases are unavailable.")
+    if (scenario is not None and scenario.first.symbol in _STUDY_SYMBOLS and scenario.first.option_type == "call"
+            and len(scenario.quotes) >= 2):
+        study = _load_study("configs/later_expiry_study.json")
+        try:
+            summary = study["holds"]["primary_7d"]["summary"]  # type: ignore[index]
+            diff, rets = summary["later_minus_earlier"], summary["returns"]
+            low, high = diff["ci95"]
+            st.write("**Earlier vs later expiration · preregistered study**")
+            st.write(f"Over one-week holds, a ~90-day call minus a ~30-day call at similar delta returned "
+                     f"**{diff['mean']:+.2%}** per dollar paid (95% interval {low:+.2%} to {high:+.2%}). "
+                     f"In a typical bad week (10th percentile) the ~30-day call lost {abs(rets['earlier']['p10']):.0%} "
+                     f"and the ~90-day call lost {abs(rets['later']['p10']):.0%}.")
+            st.caption(f"{summary['matched_cases']} one-week cases in {', '.join(study['symbols'])} "  # type: ignore[index]
+                       f"· ask-to-bid fills and $1 per side · {summary['planned'] - summary['matched_cases']} of "
+                       f"{summary['planned']} outcomes missing · docs/RESULT_LATER_EXPIRY_20261128.md. "
+                       "Your contracts may differ from the study's.")
+            shown = True
+        except (TypeError, KeyError, ValueError):
+            pass
+    if not shown:
+        st.write("**No comparable study**")
+        st.caption("This comparison replays one case. Average after-cost returns across comparable cases are unavailable.")
     if sessions is not None:
         st.caption(f"Quote dates in this archive for this ticker · {sessions}")
 
 
-def _render_questions(st: Any, scenario: PaperScenario | None, *, sessions: int | None = None) -> None:
-    loss, even, evidence = st.columns(3)
-    loss.markdown("**How much could I lose?**")
-    even.markdown("**What would have to happen to break even?**")
-    evidence.markdown("**What did similar historical cases return after costs?**")
-    _render_evidence(evidence, worked=bool(scenario and scenario.example_marks), sessions=sessions)
-    if scenario is None:
-        loss.caption("Choose two or three archived contracts to see the loss in dollars.")
-        even.caption("Choose contracts to see the stock price needed at each expiration.")
-        return
+def _shares_break_even(scenario: PaperScenario, entry: float | None) -> float | None:
+    start, fee = scenario.starting_dollars(scenario.first), scenario.shares_fee_per_side
+    if entry is None or start <= fee:
+        return None
+    return entry * (start + fee) / (start - fee)
+
+
+def _outcome_value(revealed: bool, net: float | None, start: float, hidden: str) -> str:
+    if not revealed:
+        return hidden
+    if net is None:
+        return "Unavailable"
+    return f"{_money(net, signed=True)} ({net / start:+.1%})"
+
+
+def render_cards(st: Any, scenario: PaperScenario, outcome: PaperOutcome | None, *, revealed: bool,
+                 hidden: str = "Hidden until you save") -> None:
+    """Shares, then each option in expiration order, one column each so narrow screens stack them in order."""
     entry = shared_stock([q.recorded_stock_price for q in scenario.quotes])
-    for quote in scenario.quotes:
+    labels = option_labels(scenario)
+    day = scenario.comparison_day
+    columns = st.columns(1 + len(scenario.quotes))
+    start = scenario.starting_dollars(scenario.first)
+    results = outcome.results if outcome is not None else ()
+    with columns[0].container(border=True):
+        st.markdown("**Shares**")
+        st.caption(f"Same starting dollars as the {labels[f'option:{scenario.first.expiration}'].lower()}")
+        st.metric("Starting dollars", _money(start))
+        st.metric("Maximum loss", _money(start), help=f"Only if {scenario.first.symbol} falls to $0.")
+        st.metric(f"After costs on {day}", _outcome_value(revealed, results[0].shares_net if results else None, start, hidden))
+        st.metric("Break-even at expiry", "No expiry")
+    ordered = sorted(zip(scenario.quotes, results or (None,) * len(scenario.quotes)), key=lambda pair: pair[0].expiration)
+    for column, (quote, result) in zip(columns[1:], ordered):
         risk = expiry_outcome(quote, quote.strike, scenario.option_fee)
-        loss.write(f"{quote.expiration} · **{_money(risk.max_loss)}**")
-        target = risk.break_even
-        if target is None:
-            label = "No attainable share price"
-        else:
-            label = f"{'At least' if quote.option_type == 'call' else 'At most'} ${target:,.4f}".rstrip("0").rstrip(".")
-            if entry is not None:
-                label += f" ({target / entry - 1:+.2%} from the quote date)"
-        even.write(f"{quote.expiration} · **{label}**")
-    loss.caption("One contract per row. If it expires worthless, you lose the full amount paid at the ask, including the entry fee.")
-    loss.caption("The shares comparison puts the same starting dollars into the stock. Those dollars are also at risk.")
-    even.caption("These prices apply at expiration. For an earlier sale, the option’s own selling price determines the result.")
-    with st.expander("How to read the three answers"):
-        st.write(
-            "The dollar loss assumes one option covers 100 shares. A call benefits from a higher stock price at "
-            "expiration. A put benefits from a lower one. The break-even price covers the option’s purchase "
-            "price and entry fee. Paying to sell early adds a second fee. One worked example is a sample of one."
-        )
+        cost = scenario.starting_dollars(quote)
+        with column.container(border=True):
+            st.markdown(f"**{labels[f'option:{quote.expiration}']}**")
+            st.caption(f"{_money(quote.strike)} strike · expires {quote.expiration}")
+            st.metric("Starting dollars", _money(cost))
+            st.metric("Maximum loss", _money(risk.max_loss), help="If it expires worthless.")
+            st.metric(f"After costs on {day}",
+                      _outcome_value(revealed, result.option.net if result and result.option else None, cost, hidden))
+            st.metric("Break-even at expiry", _price(risk.break_even) if risk.break_even is not None else "Not attainable")
+
+
+def _render_break_even_text(st: Any, scenario: PaperScenario) -> None:
+    entry = shared_stock([q.recorded_stock_price for q in scenario.quotes])
+    symbol = scenario.first.symbol
+    labels = option_labels(scenario)
+    lines = []
+    for quote in sorted(scenario.quotes, key=lambda q: q.expiration):
+        risk = expiry_outcome(quote, quote.strike, scenario.option_fee)
+        cost = _money(risk.max_loss)
+        name = labels[f"option:{quote.expiration}"].lower()
+        if risk.break_even is None:
+            lines.append(f"- The {name} cannot recover its {cost} at expiry.")
+            continue
+        side, past = ("above", "at or below") if quote.option_type == "call" else ("below", "at or above")
+        move = f", {risk.break_even / entry - 1:+.2%} from the quote-date price" if entry else ""
+        lines.append(f"- The {name} makes money at expiry only if {symbol} closes {side} **{_price(risk.break_even)}** "
+                     f"on {quote.expiration}{move}. Closing {past} {_money(quote.strike)} loses the whole {cost}.")
+    shares_even = _shares_break_even(scenario, entry)
+    if shares_even is not None:
+        lines.append(f"- Shares have no expiry. Selling above {_money(shares_even)} covers the share fees.")
+    st.markdown("**Break-even at expiry, in plain English**\n" + _md("\n".join(lines)))
+    st.caption("Before expiry, an option's own quoted price sets the result, so the comparison date can differ from these "
+               "break-even prices. One option covers 100 shares.")
+
+
+def _render_data_methods(st: Any, scenario: PaperScenario, outcome: PaperOutcome | None) -> None:
+    first = scenario.first
+    with st.expander("Data and methods"):
+        st.markdown(f"**Starting quotes · {first.symbol} · {first.snapshot_date}**")
+        st.dataframe([{
+            "Contract ID": q.contract, "Expires": q.expiration, "Strike": _money(q.strike),
+            "Bid (per share)": _money(q.bid), "Ask (per share)": _money(q.ask),
+            "Recorded stock price": _money(q.recorded_stock_price),
+            "Source and time": _quote_context(q.source, q.quote_at, q.stored_timestamp, q.snapshot_date, fetched_at=q.fetched_at),
+        } for q in scenario.quotes], width="stretch", hide_index=True)
+        st.caption("Share price source · " + _share_context(scenario, first.snapshot_date))
+        if outcome is not None:
+            st.markdown(f"**Comparison-date quotes · {scenario.comparison_day}**")
+            st.dataframe([{
+                "Contract ID": q.contract, "Status": r.mark.status, "Bid (per share)": _money(r.mark.bid),
+                "Ask (per share)": _money(r.mark.ask), "Recorded stock price": _money(r.mark.stock_price),
+                "Source and time": _quote_context(q.source, r.mark.quote_at, r.mark.snapshot_at, r.mark.day),
+            } for q, r in zip(scenario.quotes, outcome.results)], width="stretch", hide_index=True)
+            st.caption("Share price source · " + _share_context(scenario, scenario.comparison_day))
+        st.markdown("**Benchmark assumptions**")
+        st.markdown(_md(
+            f"- Options buy at the recorded ask and sell at the recorded bid, with {_money(scenario.option_fee)} per contract each way.\n"
+            f"- Shares put the earliest option's starting dollars into fractional shares at the recorded share prices, "
+            f"with {_money(scenario.shares_fee_per_side)} each way. No dividends; idle cash earns zero.\n"
+            "- Break-even at expiry is the strike plus (for calls) or minus (for puts) the starting dollars per share.\n"
+            "- A missing or one-sided quote on the comparison date leaves that result unavailable; nothing is filled in."
+        ))
+        payload = json.dumps(audit_record(scenario, outcome), indent=2, allow_nan=False)
+        st.download_button("Download audit export (JSON)", payload, mime="application/json",
+                           file_name=f"paper-{first.symbol}-{first.snapshot_date}-{scenario.comparison_day}.json",
+                           key=f"audit-{first.symbol}-{first.snapshot_date}-{scenario.comparison_day}-{outcome is not None}")
 
 
 def _archived_selection(
@@ -109,7 +283,7 @@ def _archived_selection(
 ) -> tuple[tuple[ReplayQuote, ...], str, int | None]:
     symbol = st.text_input("Stock or ETF ticker", value=ticker, key="scenario-symbol").strip().upper()
     if symbol != draft.get("ticker"):
-        for field in ("comparison", "quote_day", "strike", "expirations"):
+        for field in ("comparison", "quote_day", "strike", "expirations", "expectation"):
             draft.pop(field, None)
     draft["ticker"] = symbol
     if not symbol:
@@ -147,11 +321,10 @@ def _archived_selection(
     quote_index = earlier.index(draft["quote_day"]) if draft.get("quote_day") in earlier else 0
     quote_day = st.selectbox("Starting quote date", earlier, index=quote_index, key=f"scenario-quote-{symbol}")
     draft["quote_day"] = quote_day
-    kinds = ("Call · price up", "Put · price down")
-    kind = st.radio("Which move do you want to explore?", kinds, index=draft.get("kind", 0), horizontal=True)
-    draft["kind"] = kinds.index(kind)
+    kind = st.radio("Which move do you want to explore?", _KINDS, index=draft.get("kind", 0), horizontal=True)
+    draft["kind"] = _KINDS.index(kind)
     try:
-        quotes = load_replay_quotes(symbol, quote_day, "call" if kind == kinds[0] else "put", chain_db=chain_db)
+        quotes = load_replay_quotes(symbol, quote_day, "call" if kind == _KINDS[0] else "put", chain_db=chain_db)
     except sqlite3.Error:
         st.info("The starting quotes could not be read for this date.")
         return (), day, len(sessions)
@@ -166,7 +339,8 @@ def _archived_selection(
         return (), day, len(sessions)
     current = shared_stock([quote.recorded_stock_price for quote in quotes])
     choices = sorted(pairs, key=lambda key: (abs(key[1] - current) if current is not None else key[1], key[0] or ""))
-    default = choices.index(draft["strike"]) if draft.get("strike") in choices else 0
+    saved_strike = tuple(draft["strike"]) if draft.get("strike") else None
+    default = choices.index(saved_strike) if saved_strike in choices else 0
     selected = st.selectbox(
         "Contract price level (strike) and quote source", choices, index=default,
         format_func=lambda key: f"{_money(key[1])} · {key[0] or 'Source unavailable'}",
@@ -190,17 +364,16 @@ def _archived_selection(
 
 
 def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, book_db: str = BOOK_DB,
-                           on_saved: Callable[[], None] | None = None) -> None:
+                           on_saved: Callable[[str], None] | None = None) -> None:
     st.header("Review a scenario")
-    st.caption("Explore how two or three options and the same starting dollars in shares would behave in a paper replay.")
+    st.caption("Compare two or three options with the same starting dollars in shares, then save what you expect "
+               "before the historical result is revealed.")
     draft = st.session_state.setdefault(DRAFT_KEY, {"ticker": ticker})
-    questions = st.container()
-    modes = ("Search the archive", "Worked example")
-    mode = st.radio("Choose a case", modes, index=draft.get("mode", 0), horizontal=True, key="scenario-source")
-    draft["mode"] = modes.index(mode)
+    mode = st.radio("Choose a case", _MODES, index=draft.get("mode", 0), horizontal=True, key="scenario-source")
+    draft["mode"] = _MODES.index(mode)
     sessions = None
     marks: tuple[ReplayMark, ...] = ()
-    if mode == modes[1]:
+    if mode == _MODES[1]:
         quotes, marks, day = worked_example()
         st.write(f"**Date to compare results** · {day}")
         st.caption(f"SPY · Starting quote date {quotes[0].snapshot_date} · Two calls at the same $688 strike. "
@@ -209,7 +382,7 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
         quotes, day, sessions = _archived_selection(st, draft.get("ticker") or ticker, draft, chain_db=chain_db)
         if not quotes or sessions is None or sessions < 2:
             def open_example() -> None:
-                st.session_state["scenario-source"] = modes[1]
+                st.session_state["scenario-source"] = _MODES[1]
 
             st.button("Open worked example", on_click=open_example)
 
@@ -225,101 +398,117 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
         st.caption("The option model buys at the higher quoted price (ask) and sells at the lower quoted price (bid). "
                    "The shares model uses fractional shares and the recorded share prices.")
     draft.update(option_fee=option_fee, shares_fee=shares_fee)
-    scenario = PaperScenario(quotes, day, option_fee, shares_fee, marks) if quotes else None
-    with questions:
-        _render_questions(st, scenario, sessions=sessions)
-    if scenario is None:
+    if not quotes:
+        st.caption("Choose two or three archived contracts to see starting dollars, maximum loss and break-even.")
+        _render_evidence(st, None, sessions=sessions)
         return
-    _render_inputs(st, scenario)
+
+    choices = expectation_choices(quotes)
+    probe = PaperScenario(quotes, day, option_fee, shares_fee, marks)
+    first = probe.first
+    st.markdown(f"**{first.symbol} · Quote date {first.snapshot_date} · Compare on {day}**")
+    entry = shared_stock([q.recorded_stock_price for q in quotes])
+    st.write(f"Recorded share price **{_money(entry)}**" if entry is not None else "**Share price unavailable**")
+    render_cards(st, probe, None, revealed=False)
+    _render_break_even_text(st, probe)
+    _render_evidence(st, probe, sessions=sessions)
+
+    saved_choice = draft.get("expectation")
+    expectation = st.radio(
+        f"Before you see what happened: which do you expect to finish best after costs on {day}?",
+        choices, index=choices.index(saved_choice) if saved_choice in choices else None,
+        format_func=lambda key: choice_label(probe, key), key=f"scenario-expectation-{'-'.join(choices)}",
+    )
+    draft["expectation"] = expectation
+    scenario = PaperScenario(quotes, day, option_fee, shares_fee, marks, expectation)
+    _render_data_methods(st, scenario, None)
 
     def save() -> None:
         try:
-            save_scenario(scenario, db_path=book_db)
+            key = save_scenario(scenario, db_path=book_db)
         except (OSError, sqlite3.Error, ValueError):
             st.session_state["scenario-save-error"] = True
         else:
             if on_saved:
-                on_saved()
+                on_saved(key)
             else:
                 st.session_state["scenario-saved"] = True
 
     if st.session_state.pop("scenario-save-error", False):
         st.error("Book could not save this replay. Your current inputs are still on this page.")
     if st.session_state.pop("scenario-saved", False):
-        st.success("Paper replay saved to Book.")
-    st.button("Save paper replay", type="primary", on_click=save)
+        st.success("Expectation saved to Book. Open it there to see what happened.")
+    st.button("Save my expectation and reveal", type="primary", on_click=save, disabled=expectation is None,
+              help="Saves the contracts, dates, costs and your expectation to Book, then shows the historical result.")
+    if expectation is None:
+        st.caption("Pick an expectation (or “Not sure”) to save and reveal the result.")
 
 
-def _render_inputs(st: Any, scenario: PaperScenario) -> None:
-    first = scenario.first
-    st.markdown(f"**{first.symbol} · Quote date {first.snapshot_date} · Compare on {scenario.comparison_day}**")
-    entry = shared_stock([q.recorded_stock_price for q in scenario.quotes])
-    st.write(f"Recorded share price **{_money(entry)}**" if entry is not None else "**Share price unavailable**")
-    st.caption(_share_context(scenario, first.snapshot_date))
-    st.caption(f"Modeled fees each way · {_money(scenario.option_fee)} per option contract · "
-               f"{_money(scenario.shares_fee_per_side)} for the shares comparison.")
-    with st.expander("Archived quotes and modeled starting costs"):
-        st.dataframe([{
-            "Expires": q.expiration, "Recorded bid (per share)": _money(q.bid), "Recorded ask (per share)": _money(q.ask),
-            "Gap per contract": _money(expiry_outcome(q, q.strike, scenario.option_fee).bid_ask_gap),
-            "Modeled starting dollars": _money(scenario.starting_dollars(q)),
-            "Source and time": _quote_context(q.source, q.quote_at, q.stored_timestamp, q.snapshot_date, fetched_at=q.fetched_at),
-        } for q in scenario.quotes], width="stretch", hide_index=True)
+# ── Replay and Book ────────────────────────────────────────────────────────────────────────────────
 
 
-def _render_outcome(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> None:
+def render_replay(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> None:
+    """Lead with one sentence, then the cards, then each option's cost breakdown."""
     st.subheader(f"{scenario.first.symbol} · What happened on {scenario.comparison_day}?")
-    _render_inputs(st, scenario)
-    if outcome.comparison_stock is not None:
-        st.write(f"Recorded share price on the comparison date **{_money(outcome.comparison_stock)}**")
-        st.caption(_share_context(scenario, scenario.comparison_day))
-    else:
-        st.write("**Share price unavailable on the comparison date**")
-    shares_up = (outcome.entry_stock is not None and outcome.comparison_stock is not None
-                 and outcome.comparison_stock > outcome.entry_stock)
-    if shares_up:
-        st.write(f"Shares rose from {_money(outcome.entry_stock)} to {_money(outcome.comparison_stock)}.")
-    for quote, result in zip(scenario.quotes, outcome.results):
+    st.markdown(f"**{_md(headline(scenario, outcome))}**")
+    best = best_choice(scenario, outcome)
+    if scenario.expectation is not None:
+        expected = choice_label(scenario, scenario.expectation)
+        if best is None:
+            st.info(f"You expected: **{expected}**. Some results are unavailable, so the best choice cannot be confirmed.")
+        elif scenario.expectation == best:
+            st.success(f"You expected: **{expected}**. That finished best after costs.")
+        else:
+            st.info(f"You expected: **{expected}**. Best after costs: **{choice_label(scenario, best)}**.")
+    render_cards(st, scenario, outcome, revealed=True)
+    move = None
+    if outcome.entry_stock is not None and outcome.comparison_stock is not None:
+        move = outcome.comparison_stock - outcome.entry_stock
+    labels = option_labels(scenario)
+    for quote, result in sorted(zip(scenario.quotes, outcome.results), key=lambda pair: pair[0].expiration):
         option = result.option
-        with st.container(border=True):
-            days_left = (dt.date.fromisoformat(quote.expiration) - dt.date.fromisoformat(scenario.comparison_day)).days
-            st.markdown(f"**Option expires {quote.expiration}** · {days_left} days left at comparison · "
-                        f"Starting dollars {_money(scenario.starting_dollars(quote))}")
-            left, middle, right = st.columns(3)
-            left.metric("Option after costs", _money(option.net, signed=True) if option else "Unavailable")
-            middle.metric("Same dollars in shares", _money(result.shares_net, signed=True))
-            right.metric("Cash P&L", "$0.00")
-            if option is None:
-                st.caption(f"Option outcome unavailable · {result.mark.status}.")
-            else:
-                mark = result.mark
-                st.caption(f"Recorded exit bid {_money(mark.bid)} per share · "
-                           + _quote_context(quote.source, mark.quote_at, mark.snapshot_at, mark.day))
-                if shares_up and quote.option_type == "call" and option.net < 0:
-                    st.write(f"**Shares rose and this call still lost {_money(abs(option.net))}.**")
-                movement = "fell" if option.midpoint_change < 0 else "rose" if option.midpoint_change > 0 else "stayed flat"
-                amount = f" by {_money(abs(option.midpoint_change))}" if option.midpoint_change else ""
-                st.write(f"The option’s quoted midpoint {movement}{amount} per contract from the starting date "
-                         f"to the comparison date. Buying at the ask and selling at the bid cost "
-                         f"**{_money(option.spread_cost)}** relative to those midpoints. Fees added **{_money(option.fees)}**.")
-            if result.shares_net is None:
-                reason = ("a share price is missing or inconsistent across the quotes"
-                          if outcome.entry_stock is None or outcome.comparison_stock is None
-                          else "starting dollars cannot cover the share entry fee")
-                st.caption(f"Shares outcome unavailable because {reason}.")
-    with st.expander("Paper result assumptions"):
-        st.write("All results are gains or losses in USD. The option midpoint is halfway between the two quoted prices. "
-                 "The simulated prices use those quotes as inputs. Shares use fractional shares and the saved fees, "
-                 "with no dividend or additional spread adjustment. Uninvested dollars earn zero in this example.")
+        st.markdown(f"**{labels[f'option:{quote.expiration}']} ({quote.expiration})**")
+        if option is None:
+            st.caption(f"Option outcome unavailable · {result.mark.status} on {scenario.comparison_day}.")
+            continue
+        stock = (f"{_money(move, signed=True)} per share ({move / outcome.entry_stock:+.2%})"  # type: ignore[operator]
+                 if move is not None else "Unavailable")
+        verb = "fell" if option.midpoint_change < 0 else "rose" if option.midpoint_change > 0 else "stayed flat"
+        st.markdown(_md(
+            f"- Stock move · {stock}\n"
+            f"- Option's quoted price · midpoint {verb} {_money(abs(option.midpoint_change))} per contract\n"
+            f"- Spread cost · {_money(option.spread_cost)} (buying at the ask and selling at the bid)\n"
+            f"- Fees · {_money(option.fees)}\n"
+            f"- **After costs · {_money(option.net, signed=True)}**"
+        ))
+        if move is not None and move > 0 and quote.option_type == "call" and option.net < 0:
+            st.markdown(_md(f"**Shares rose and this call still lost {_money(abs(option.net))}.**"))
+    first_shares = outcome.results[0].shares_net if outcome.results else None
+    if first_shares is None:
+        reason = ("a share price is missing or inconsistent across the quotes"
+                  if outcome.entry_stock is None or outcome.comparison_stock is None
+                  else "starting dollars cannot cover the share entry fee")
+        st.caption(f"Shares outcome unavailable because {reason}.")
+    _render_data_methods(st, scenario, outcome)
+
+
+def _book_label(scenario: PaperScenario) -> str:
+    expirations = ", ".join(q.expiration for q in scenario.quotes)
+    label = (f"{scenario.first.symbol} · {scenario.first.snapshot_date} → {scenario.comparison_day} "
+             f"· {scenario.first.option_type.title()} {_money(scenario.first.strike)} · {expirations} "
+             f"· {_money(scenario.option_fee)} option fee / {_money(scenario.shares_fee_per_side)} share fee each way")
+    if scenario.expectation:
+        label += f" · Expected: {choice_label(scenario, scenario.expectation)}"
+    return label
 
 
 def render_paper_book(
     st: Any, *, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB, book_db: str = BOOK_DB,
-    just_saved: bool = False,
+    just_saved: bool = False, on_edit: Callable[[PaperScenario], None] | None = None,
 ) -> None:
     st.subheader("Paper replays")
     if just_saved:
-        st.caption("Original inputs saved in Book. Open a replay to see the result and any missing data.")
+        st.caption("Your expectation and the original inputs are saved in Book.")
     try:
         saved = saved_scenarios(db_path=book_db)
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
@@ -342,18 +531,14 @@ def render_paper_book(
             result = load_paper_outcome(scenario, chain_db=chain_db, equity_db=equity_db)
             outcomes[item.id] = result
             group = ("Reviewed" if item.reviewed else "Ready to review") if result.complete else "Coverage gaps"
-        expirations = ", ".join(q.expiration for q in scenario.quotes)
-        label = (f"{scenario.first.symbol} · {scenario.first.snapshot_date} → {scenario.comparison_day} "
-                 f"· {scenario.first.option_type.title()} {_money(scenario.first.strike)} · {expirations} "
-                 f"· {_money(scenario.option_fee)} option fee / {_money(scenario.shares_fee_per_side)} share fee each way")
-        groups[group].append((item.id, label))
+        groups[group].append((item.id, _book_label(scenario)))
     for group, replays in groups.items():
         if not replays:
             continue
         st.markdown(f"**{group}**")
         for key, label in replays:
             left, right = st.columns([5, 1])
-            left.write(label)
+            left.markdown(_md(label))
             if right.button("Open replay", key=f"open-paper-{key}"):
                 st.session_state["open_paper_replay"] = key
     opened = st.session_state.get("open_paper_replay")
@@ -361,15 +546,19 @@ def render_paper_book(
         return
     item = by_id[opened]
     outcome = outcomes.get(opened)
+    if on_edit is not None:
+        st.button("Edit these inputs in Review", key=f"edit-paper-{opened}", on_click=on_edit, args=(item.scenario,))
     if outcome is None:
-        _render_inputs(st, item.scenario)
+        st.subheader(f"{item.scenario.first.symbol} · Waiting for {item.scenario.comparison_day}")
+        render_cards(st, item.scenario, None, revealed=False, hidden="Waiting for this date")
         st.caption("Results will be available once the comparison date has passed and quotes are archived.")
-    else:
-        _render_outcome(st, item.scenario, outcome)
-        if outcome.complete and not item.reviewed and st.button("Mark reviewed"):
-            try:
-                mark_reviewed(opened, db_path=book_db)
-            except sqlite3.Error:
-                st.info("Book could not update the review status.")
-            else:
-                st.rerun()
+        _render_data_methods(st, item.scenario, None)
+        return
+    render_replay(st, item.scenario, outcome)
+    if outcome.complete and not item.reviewed and st.button("Mark reviewed"):
+        try:
+            mark_reviewed(opened, db_path=book_db)
+        except sqlite3.Error:
+            st.info("Book could not update the review status.")
+        else:
+            st.rerun()

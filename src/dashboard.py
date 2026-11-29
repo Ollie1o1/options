@@ -41,7 +41,9 @@ from src.structure.chain_data import load_chain_for_horizon
 from src.structure.express import _build_lognormal_density, compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
 from src.topdown.scenario_review import BOOK_DB
-from src.topdown.scenario_web import DRAFT_KEY, render_paper_book, render_scenario_review
+from src.topdown.scenario_web import (
+    DRAFT_KEY, draft_from_scenario, render_paper_book, render_scenario_review, render_today_search,
+)
 from src.tui.app import filter_opportunities
 from src.tui.state import DeskDataProvider
 
@@ -329,16 +331,22 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
     )
 
     provider = DeskDataProvider()
+
+    def edit_in_review(scenario: Any) -> None:
+        """Carry a saved replay's ticker, dates, costs and expectation back into Review."""
+        st.session_state[DRAFT_KEY] = draft_from_scenario(scenario)
+        st.session_state["scenario-page"] = "review"
+
     scenario_page = st.session_state.get("scenario-page")
     if scenario_page:
         if st.button("Back to dashboard"):
             st.session_state.pop("scenario-page", None)
             st.rerun()
         if scenario_page == "review":
-            def open_book() -> None:
+            def open_book(key: str) -> None:
                 st.session_state["scenario-page"] = "book"
                 st.session_state["scenario-just-saved"] = True
-                st.session_state.pop("open_paper_replay", None)
+                st.session_state["open_paper_replay"] = key
 
             render_scenario_review(st, ticker=st.session_state.get("focused_ticker", "SPY"),
                                    chain_db=provider.chain_db, book_db=scenario_book_db, on_saved=open_book)
@@ -347,17 +355,22 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
             if st.button("Return to scenario", key="scenario-back-from-book"):
                 st.session_state["scenario-page"] = "review"
                 st.rerun()
-            render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db,
-                              book_db=scenario_book_db, just_saved=st.session_state.pop("scenario-just-saved", False))
+            render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db, book_db=scenario_book_db,
+                              just_saved=st.session_state.pop("scenario-just-saved", False), on_edit=edit_in_review)
         return
 
-    def start_review(ticker: str) -> None:
+    def start_review(ticker: str, mode: int = 0) -> None:
         draft = st.session_state.setdefault(DRAFT_KEY, {})
         if ticker != draft.get("ticker"):
-            draft.update(ticker=ticker, mode=0)
-            for field in ("comparison", "quote_day", "strike", "expirations"):
+            draft.update(ticker=ticker)
+            for field in ("comparison", "quote_day", "strike", "expirations", "expectation"):
                 draft.pop(field, None)
+        draft["mode"] = mode
+        st.session_state["focused_ticker"] = ticker
         st.session_state["scenario-page"] = "review"
+
+    def start_example() -> None:
+        start_review(st.session_state.get("focused_ticker", "SPY"), mode=1)
 
     if "radar_snap" not in st.session_state:
         st.session_state.radar_snap = provider.get_radar(refresh=False)
@@ -460,9 +473,8 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
 
     # ── TAB 1: TODAY & TFSA CORE REBALANCE ───────────────────────────────────
     with tab_today:
-        st.button("Review a scenario", type="primary", key="review-from-today",
-                  on_click=start_review, args=(st.session_state.focused_ticker,))
-        st.caption(f"Start a paper comparison with {st.session_state.focused_ticker} or enter another ticker.")
+        render_today_search(st, ticker=st.session_state.focused_ticker, chain_db=provider.chain_db,
+                            on_review=start_review, on_example=start_example)
         st.markdown("### Your Plain-English Daily Action Plan")
         for step in plain_english_action_plan(snap):
             st.markdown(f"- {step}")
@@ -633,7 +645,8 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
 
     # ── TAB 4: BOOK, EXIT ALERTS & REAL-FILL EXPERIMENT ──────────────────────
     with tab_book:
-        render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db, book_db=scenario_book_db)
+        render_paper_book(st, chain_db=provider.chain_db, equity_db=provider.ohlcv_db, book_db=scenario_book_db,
+                          on_edit=edit_in_review)
         book = provider.get_book()
         if book.get("exit_alerts"):
             for al in book["exit_alerts"]:
