@@ -201,6 +201,7 @@ def _payload_from_provider_rows(
     *,
     spot: Optional[float],
     source_label: str,
+    is_put: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Build `_default_fetch_etf_chain` payload for the O1 [60, 120] DTE window from CBOE/Alpaca rows."""
     from src.radar.wide_spread_rule import DTE_HI, DTE_LO, TARGET_DTE
@@ -249,13 +250,15 @@ def _payload_from_provider_rows(
                 puts.append(rec)
             else:
                 calls.append(rec)
+        side_rows = puts if is_put else calls
+        lo_k, hi_k = (0.80 * eff_spot, eff_spot) if is_put else (eff_spot, 1.20 * eff_spot)
         two_sided = sum(
             1
-            for r in puts
+            for r in side_rows
             if _num(r.get("bid")) and _num(r.get("ask"))
             and float(r.get("bid") or 0) > 0
             and float(r.get("ask") or 0) >= float(r.get("bid") or 0)
-            and 0.80 * eff_spot <= float(r.get("strike") or 0) <= eff_spot
+            and lo_k <= float(r.get("strike") or 0) <= hi_k
         )
         if two_sided >= 3:
             return {
@@ -270,7 +273,7 @@ def _payload_from_provider_rows(
     return None
 
 
-def _default_fetch_etf_chain(symbol: str) -> Optional[Dict[str, Any]]:
+def _default_fetch_etf_chain(symbol: str, *, is_put: bool = True) -> Optional[Dict[str, Any]]:
     """Spot + O1 [60, 120] DTE chain via 3-tier router: CBOE -> Alpaca indicative -> yfinance.
 
     Eliminates Yahoo's post-open 0/0 quote gap while preserving provenance (`source`).
@@ -283,7 +286,9 @@ def _default_fetch_etf_chain(symbol: str) -> Optional[Dict[str, Any]]:
 
         cboe_rows = fetch_chain(symbol, timeout=10)
         if cboe_rows:
-            payload = _payload_from_provider_rows(symbol, cboe_rows, spot=None, source_label="cboe")
+            payload = _payload_from_provider_rows(
+                symbol, cboe_rows, spot=None, source_label="cboe", is_put=is_put
+            )
             if payload is not None:
                 return payload
     except Exception:
@@ -305,7 +310,7 @@ def _default_fetch_etf_chain(symbol: str) -> Optional[Dict[str, Any]]:
             )
             if apca_rows:
                 payload = _payload_from_provider_rows(
-                    symbol, apca_rows, spot=spot_hint, source_label="alpaca_indicative"
+                    symbol, apca_rows, spot=spot_hint, source_label="alpaca_indicative", is_put=is_put
                 )
                 if payload is not None:
                     return payload
@@ -352,13 +357,15 @@ def _default_fetch_etf_chain(symbol: str) -> Optional[Dict[str, Any]]:
             continue
         puts = ch.puts.to_dict("records") if ch.puts is not None else []
         calls = ch.calls.to_dict("records") if ch.calls is not None else []
+        side_rows = puts if is_put else calls
+        lo_k, hi_k = (0.80 * spot, spot) if is_put else (spot, 1.20 * spot)
         two_sided = sum(
             1
-            for r in puts
+            for r in side_rows
             if _num(r.get("bid")) and _num(r.get("ask"))
             and float(r.get("bid") or 0) > 0
             and float(r.get("ask") or 0) >= float(r.get("bid") or 0)
-            and 0.80 * spot <= float(r.get("strike") or 0) <= spot
+            and lo_k <= float(r.get("strike") or 0) <= hi_k
         )
         payload = {
             "symbol": symbol,
@@ -398,7 +405,7 @@ class LiveScanResult:
 
 
 def _rows_to_quotes(rows: Sequence[Dict[str, Any]], *, spot: float, dte: float, opt_type: str,
-                    r: float) -> List[Any]:
+                    r: float, q: float = 0.0) -> List[Any]:
     """LegQuotes: use a supplied `delta` column when the source has one, else compute it."""
     from src.radar.wide_spread_rule import LegQuote, quotes_from_rows
 
@@ -412,8 +419,8 @@ def _rows_to_quotes(rows: Sequence[Dict[str, Any]], *, spot: float, dte: float, 
             out.append(LegQuote(strike=k, bid=_num(row.get("bid")), ask=_num(row.get("ask")),
                                 delta=_num(row.get("delta")), iv=_num(row.get("iv")),
                                 open_interest=_num(row.get("openInterest")), volume=_num(row.get("volume"))))
-        return sorted(out, key=lambda q: q.strike)
-    return quotes_from_rows(rows, spot=spot, dte=dte, opt_type=opt_type, r=r)
+        return sorted(out, key=lambda q_row: q_row.strike)
+    return quotes_from_rows(rows, spot=spot, dte=dte, opt_type=opt_type, r=r, q=q)
 
 
 def quote_coverage(quotes: Sequence[Any], *, spot: float, is_put: bool) -> Tuple[int, int]:
@@ -448,12 +455,15 @@ def scan_live_etf_wide_spreads_detailed(
     """
     from src.radar.wide_spread_rule import risk_free_rate, select_legs
 
-    fetcher = fetch_fn or _default_fetch_etf_chain
+    is_put = str(side).lower() != "bear_call"
+    if fetch_fn is not None:
+        fetcher: Callable[[str], Optional[Dict[str, Any]]] = fetch_fn
+    else:
+        fetcher = lambda tk: _default_fetch_etf_chain(tk, is_put=is_put)
     as_of = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     opps: List[Opportunity] = []
     warnings: List[str] = []
     skipped: Dict[str, str] = {}
-    is_put = str(side).lower() != "bear_call"
     if risk_free is None:
         r, r_src = risk_free_rate()
     else:
@@ -501,7 +511,11 @@ def scan_live_etf_wide_spreads_detailed(
             skipped[sym] = SKIP_PLAIN["no_chain"]
             continue
 
-        quotes = _rows_to_quotes(rows, spot=spot, dte=dte, opt_type="put" if is_put else "call", r=r)
+        from src.structure.chain_data import cached_dividend_yield
+        from src.structure.execution_plan import calibrated_limit_k
+
+        q_yield = cached_dividend_yield(sym)
+        quotes = _rows_to_quotes(rows, spot=spot, dte=dte, opt_type="put" if is_put else "call", r=r, q=q_yield)
         legs, reason = select_legs(quotes, spot=spot, side=side, expiration=exp, dte=dte,
                                    max_friction_to_credit=max_friction_to_credit)
         if legs is None:
@@ -524,6 +538,7 @@ def scan_live_etf_wide_spreads_detailed(
             p_cross=cr_cross,
             ev_view_gross_per_share=cr_mid,
             max_friction_to_credit=max_friction_to_credit,
+            max_concession_k=calibrated_limit_k(),
         )
         max_risk_usd = (width - ladder.p_walk) * 100.0
         strat_label = "Bull Put" if is_put else "Bear Call"

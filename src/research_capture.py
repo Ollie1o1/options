@@ -56,7 +56,8 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
     failures = sum(row["status"] in {"failed", "stale"} for row in refresh.get("symbols", {}).values())
     sector = sector_forward.record(day, protocol)
     result: dict[str, Any] = {"status": "partial" if failures else "recorded", "session": day,
-                              "price_failures": failures, "sector": sector}
+                              "price_failures": failures, "sector": sector,
+                              "price_cache": refresh_price_cache(now)}
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
@@ -73,6 +74,32 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         else:
             result["selector"] = study["readout"]["paired"]["cross"]["resolved_pairs"]
     return result
+
+
+def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:
+    """Bring the whole daily price cache up to the completed session, as app startup does.
+
+    Without this the cache only advanced when the app was opened. It shares the startup step's throttle, so
+    opening the app later the same evening does not fetch again. A failure never blocks the study records.
+    """
+    from src import maintenance
+    from src.discovery_research import collection
+
+    path = state_path or maintenance.DEFAULT_STATE_PATH
+    if not collection.due(maintenance.load_state(path), now):
+        return "already_current"
+    try:
+        counts = (collect or collection.collect)() or {}
+    except Exception as exc:  # network, provider or disk; the next run or app startup retries
+        return f"failed:{type(exc).__name__}"
+    if not counts.get("complete"):
+        return "incomplete"
+    eastern = ZoneInfo("America/New_York")
+    local = now.replace(tzinfo=eastern) if now.tzinfo is None else now.astimezone(eastern)
+    state = maintenance.load_state(path)
+    state["last_discovery_prices"] = local.date().isoformat()
+    maintenance.save_state(path, state)
+    return "complete"
 
 
 def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, Any]:

@@ -69,6 +69,10 @@ def _q(row: Dict[str, Any], bid_key: str, ask_key: str) -> Optional[tuple]:
 
 def _legs_of(row: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     """Quoted legs for a candidate row, or None if it cannot be priced."""
+    # Never treat fabricated lastPrice +/- 5% fallback spreads as live quotes.
+    qsrc = str(row.get("quote_source") or "").lower()
+    if "synthetic" in qsrc:
+        return None
     strategy = row.get("strategy_name") or row.get("type") or ""
 
     if strategy in _FOUR_LEG:

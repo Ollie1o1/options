@@ -183,7 +183,11 @@ def compute_tfsa_safety_report(
             px = float(p.get("current_price") or p.get("entry_price") or 0.0)
             sh = float(p.get("shares") or 0.0)
             if tk and px > 0 and sh > 0:
-                alloc_usd[tk] = alloc_usd.get(tk, 0.0) + px * sh
+                # Avoid double-counting ETFs already sized inside core_allocation
+                if tk in alloc_usd:
+                    alloc_usd[tk] = max(alloc_usd[tk], px * sh)
+                else:
+                    alloc_usd[tk] = px * sh
 
     drag_rows, total_drag, weighted_bps = estimate_tfsa_tax_drag(alloc_usd)
 

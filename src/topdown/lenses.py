@@ -134,11 +134,11 @@ LENSES: Tuple[Lens, ...] = (
          "Free point-in-time SEC EDGAR events targeting forced institutional selling (spinoffs), 5-day activist catalysts "
          "(13D), and net share reduction after SBC dilution. Unexhausted literature; OOS backtest pending.",
          "src/alpha/edgar_events.py (data/edgar_events.db)", "Most recent SEC filing date first"),
-    Lens("edgar_quality", "SEC XBRL Net Buybacks + Profitability",
-         "Which liquid companies shrink net share count (after SBC) with high Gross Profitability (GP/A) and FCF?", "WATCHLIST",
-         "Point-in-time SEC EDGAR XBRL fundamentals (Novy-Marx GP/A + net shareholder buyback yield) for low-turnover "
-         "TFSA shares; excluded from the frozen 2027-05-25 Discover cohort until preregistered.",
-         "src/alpha/edgar_events.py (data/sec_fundamentals.db)", "Net buyback yield + GP/A + FCF/Assets"),
+    Lens("edgar_quality", "SEC XBRL Anti-Dilution & Profitability",
+         "Which liquid companies shrink net share count (after SBC) with high GP/A — and which are heavy diluters?", "WATCHLIST",
+         "Study 2D (2016-26, 286 issuers) CLOSED all 3 top-20 alpha arms vs survivorship-controlled EW_UNIV; "
+         "bottom-quintile heavy diluters trailed by -2.02%/yr. Kept strictly as anti-dilution WATCHLIST context.",
+         "docs/RESULT_EDGAR_QUALITY_BUYBACKS_20261127.md", "Net buyback yield + GP/A + FCF/Assets"),
     Lens("holdings", "Your holdings: buy zones & covered calls",
          "Which of your holdings are near your buy zone, or can write a covered call?", "WATCHLIST",
          "Deterministic proximity to the zones in longterm_plan.json; not a forecast.",
@@ -188,6 +188,20 @@ NULL_LEDGER: Tuple[Tuple[str, str, str, str], ...] = (
      "docs/OUTLOOK_FEATURE_RESULT_20260905.md"),
     ("Buying options for a 1-3 day swing", "Loses ~8% of premium in 2 sessions, mostly the spread", "2026-10-13",
      "docs/RESEARCH_FINDINGS.md"),
+    ("0DTE, 1-7d, 8-30d, 31-60d & 120-240d short premium", "CLOSED on OPRA: 0DTE/1-7d lose money despite 76-81% win rate", "2026-11-27",
+     "docs/RESULT_DTE_CURVE_AND_0DTE_OPRA_20261127.md"),
+    ("Non-SPY 60-120d O1 spreads (TLT, QQQ, IWM)", "CLOSED on 11yr OPRA (2015-26): SPY remains sole O1 lead", "2026-11-28",
+     "docs/RESULT_OPRA_10YR_TLT_QQQ_IWM_20261127.md"),
+    ("EDGAR top-20 buyback / GP/A alpha sleeve", "CLOSED: all 3 arms failed vs survivorship-controlled EW_UNIV", "2026-11-27",
+     "docs/RESULT_EDGAR_QUALITY_BUYBACKS_20261127.md"),
+    ("Late-day fade & premarket/gap share rules", "CLOSED: late-day fade failed opposite sign (-2.60 bps/d)", "2026-11-27",
+     "docs/RESULT_INTRADAY_LATE_DAY_AND_OPEN_20261127.md"),
+    ("VM Outlook v2 (23-ETF / inv-vol / intra-mo / HAR vol)", "CLOSED: live RV20 16-ETF sleeve unchanged", "2026-11-27",
+     "docs/RESULT_VM_OUTLOOK_V2_20261127.md"),
+    ("Pullback stock picks vs uptrending same-sector peers", "NULL: -0.01% [-0.19, +0.17] vs uptrend peers", "2026-11-28",
+     "docs/RESULT_PULLBACK_PEERS_20261128.md"),
+    ("~90d vs ~30d call over same 1-week window", "NULL: +0.59% [-2.96, +4.35] per dollar paid", "2026-11-28",
+     "docs/RESULT_LATER_EXPIRY_20261128.md"),
 )
 
 
@@ -219,7 +233,12 @@ def _opp_rows(ctx: LensContext, playbooks: Sequence[str]) -> List[LensRow]:
     for o in snap.opportunities:
         if o.playbook_id not in playbooks:
             continue
-        data_date = o.extra.get("snap_date") or o.extra.get("data_date")
+        data_date = (
+            o.extra.get("snap_date")
+            or o.extra.get("data_date")
+            or o.extra.get("seen_date")
+            or o.extra.get("scan_date")
+        )
         if o.playbook_id == "equity_pullback":
             data_date = data_date or snap.ohlcv_as_of
         data_date = data_date or o.as_of
@@ -474,7 +493,30 @@ def _landmines(ctx: LensContext, *, earn_days: int = 7) -> LensResult:
             rows.append(LensRow(ticker=sym, sector_etf=get_sector_etf(sym),
                                 why=f"Earnings in {d} day(s): gap risk — don't hold a swing or short premium through it",
                                 metric_label="days", metric=float(d), flags=(f"EARN:{d}d",)))
-    res.rows = sorted(rows, key=lambda r: (r.metric_label != "kind", r.metric or 0.0, r.ticker))
+    # Study 2D anti-dilution landmine overlay (Q1 heavy diluters trailed EW_UNIV by -2.02%/yr)
+    try:
+        from src.alpha.edgar_events import load_heavy_diluters
+
+        seen_lm = {r.ticker for r in rows}
+        for drow in load_heavy_diluters(max_buyback_pct=-3.0, limit=15):
+            sym = str(drow.get("ticker") or "").upper()
+            if not sym or sym in seen_lm or sym not in ctx.ohlcv:
+                continue
+            bb = float(drow.get("net_buyback_pct") or 0.0)
+            rows.append(
+                LensRow(
+                    ticker=sym,
+                    sector_etf=get_sector_etf(sym),
+                    why=f"Heavy share dilution ({bb:+.1f}%/yr net share count) — Study 2D Q1 diluters trailed -2.0%/yr",
+                    metric_label="dilut%",
+                    metric=abs(bb),
+                    flags=("HIGH_DILUTION",),
+                    as_of=str(drow.get("filed_date") or "")[:10] or None,
+                )
+            )
+    except Exception:
+        pass
+    res.rows = sorted(rows, key=lambda r: (r.metric_label != "kind", r.metric_label == "dilut%", r.metric or 0.0, r.ticker))
     return res
 
 

@@ -57,13 +57,54 @@ def desk_cmd(tab: str, offline: bool) -> None:
         raise SystemExit(1)
 
 
+def _resolve_web_port(host: str, port: int) -> tuple[int, bool]:
+    """Return `(port, already_running)` — reuses running Options Desk or picks a free port."""
+    import json
+    import socket
+    import urllib.request
+
+    # 1. If our own Options Desk server is already serving /health on host:port, reuse it cleanly
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=0.6) as resp:
+            if int(resp.status) == 200:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
+                if isinstance(body, dict) and body.get("status") == "ok":
+                    return int(port), True
+    except Exception:
+        pass
+
+    # 2. Otherwise pick the first bindable port in [port..port+20] so another app never causes a crash
+    for cand in range(int(port), int(port) + 21):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, cand))
+                return cand, False
+            except OSError:
+                continue
+    return int(port), False
+
+
 @cli.command("web")
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind host for the local web cockpit.")
 @click.option("--port", type=int, default=8000, show_default=True, help="Bind port for the local web cockpit.")
 @click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
 def web_cmd(host: str, port: int, no_open: bool) -> None:
     """Launch the zero-reload Bloomberg × Amber CRT local Web Cockpit (`/desk`)."""
-    url = f"http://{host}:{port}/desk"
+    chosen_port, already_running = _resolve_web_port(host, port)
+    url = f"http://{host}:{chosen_port}/desk"
+    if already_running:
+        click.echo(f"Options Desk is already running at {url} — opening browser.")
+        if not no_open:
+            import webbrowser
+
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        return
+
+    if chosen_port != port:
+        click.echo(f"Port {port} is busy — automatically bound to free port {chosen_port}.")
     click.echo(f"Launching Bloomberg CRT Web Cockpit at {url}  (Ctrl+C to stop)")
     if not no_open:
         import threading
@@ -83,11 +124,11 @@ def web_cmd(host: str, port: int, no_open: bool) -> None:
         import fastapi  # noqa: F401
         import uvicorn
 
-        uvicorn.run("src.api:app", host=host, port=port, log_level="warning")
+        uvicorn.run("src.api:app", host=host, port=chosen_port, log_level="warning")
     except ImportError:
         from src.web_terminal import serve_web_terminal
 
-        serve_web_terminal(host=host, port=port)
+        serve_web_terminal(host=host, port=chosen_port)
 
 
 @cli.command("commands")

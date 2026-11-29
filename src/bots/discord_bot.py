@@ -65,11 +65,10 @@ def _format_pick(pick: dict, idx: int) -> str:
     expiry = pick.get("expiration") or pick.get("dte")
     dte = pick.get("dte")
     premium = pick.get("premium")
-    pop = pick.get("prob_profit")
-    qs = pick.get("quality_score")
+    spread_pct = pick.get("spread_pct")
     ev = pick.get("ev_per_contract")
 
-    parts = [f"**#{idx} {symbol} {opt_type}"]
+    parts = [f"**{symbol} {opt_type}"]
     if strike is not None:
         parts[0] += f" ${strike}"
     if expiry:
@@ -81,12 +80,10 @@ def _format_pick(pick: dict, idx: int) -> str:
         details.append(f"DTE: {dte}")
     if premium is not None:
         details.append(f"Prem: ${premium:.2f}")
-    if pop is not None:
-        details.append(f"PoP: {pop:.0%}")
-    if qs is not None:
-        details.append(f"QS: {qs:.2f}")
+    if spread_pct is not None:
+        details.append(f"Spread: {float(spread_pct):.1%}")
     if ev is not None:
-        details.append(f"EV: ${ev:.0f}")
+        details.append(f"Est EV: ${ev:.0f}")
 
     return "\n".join(parts) + ("\n" + " | ".join(details) if details else "")
 
@@ -97,14 +94,14 @@ def _picks_embed(title: str, picks: list, footer: str = "") -> discord.Embed:
         embed.description = "No picks found."
         return embed
 
-    for i, pick in enumerate(picks[:10], start=1):
+    for pick in picks[:10]:
         symbol = pick.get("symbol", "?")
         opt_type = (pick.get("type") or "?").upper()
         strike = pick.get("strike")
         dte = pick.get("dte")
         premium = pick.get("premium")
-        pop = pick.get("prob_profit")
-        qs = pick.get("quality_score")
+        spread_pct = pick.get("spread_pct")
+        oi = pick.get("openInterest") or pick.get("open_interest")
 
         name_parts = [f"{symbol} {opt_type}"]
         if strike is not None:
@@ -114,20 +111,20 @@ def _picks_embed(title: str, picks: list, footer: str = "") -> discord.Embed:
 
         value_parts = []
         if premium is not None:
-            value_parts.append(f"Prem: **${premium:.2f}**")
-        if pop is not None:
-            value_parts.append(f"PoP: **{pop:.0%}**")
-        if qs is not None:
-            value_parts.append(f"QS: **{qs:.2f}**")
+            value_parts.append(f"Mid/Prem: **${premium:.2f}**")
+        if spread_pct is not None:
+            value_parts.append(f"Spread: **{float(spread_pct):.1%}**")
+        if oi is not None:
+            value_parts.append(f"OI: **{int(oi):,}**")
 
         embed.add_field(
-            name=f"#{i} " + " ".join(name_parts),
+            name="• " + " ".join(name_parts),
             value=" | ".join(value_parts) if value_parts else "—",
             inline=False,
         )
 
-    if footer:
-        embed.set_footer(text=footer)
+    honest_note = "Legacy screen (unranked) · Use /options for friction-gated desk scans"
+    embed.set_footer(text=f"{footer} · {honest_note}" if footer else honest_note)
     return embed
 
 

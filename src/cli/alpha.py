@@ -178,17 +178,37 @@ def alpha_premortem(ctx: click.Context, ticker: str, account: str, ai: bool, as_
 
 
 @alpha_group.command("archive-chains")
-@click.option("--limit", type=int, default=60, help="Number of liquid tickers to snapshot into data/chain_archive.db.")
-def alpha_archive_chains(limit: int) -> None:
-    """Snapshot expanded liquid ETF + large-cap chains into data/chain_archive.db (CBOE + Yahoo fallback)."""
+@click.option("--limit", type=int, default=60, help="Number of core liquid tickers to snapshot into data/chain_archive.db (up to 190+).")
+@click.option("--hotlist/--no-hotlist", default=True, help="Also append top dynamic OCC/FINRA/EDGAR/Radar movers.")
+def alpha_archive_chains(limit: int, hotlist: bool) -> None:
+    """Snapshot expanded liquid ETF + large/mid-cap chains (+ dynamic flow hotlist) into data/chain_archive.db."""
     from src.chain_archive import archive_symbols
+    from src.equity_playbooks.universe import build_dynamic_hotlist
 
     syms = list(EXPANDED_CHAIN_UNIVERSE[: max(1, int(limit))])
+    if hotlist:
+        for hk in build_dynamic_hotlist(limit=25):
+            if hk not in syms:
+                syms.append(hk)
     stats: dict = {}
     written = archive_symbols(syms, stats=stats)
     click.echo(
-        f"Chain archive: {written:,} rows written · archived {stats.get('archived', 0)} · "
+        f"Chain archive ({len(syms)} tickers): {written:,} rows written · archived {stats.get('archived', 0)} · "
         f"already {stats.get('already', 0)} · failed {len(stats.get('failed') or [])}"
+    )
+
+
+@alpha_group.command("refresh-earnings")
+@click.option("--limit", type=int, default=120, help="Number of liquid single-stock tickers to refresh upcoming earnings for.")
+def alpha_refresh_earnings(limit: int) -> None:
+    """Refresh upcoming earnings dates into data/dolt_options.db (turns Mission Lab EARNINGS LED green)."""
+    from src.dolt_earnings import refresh_upcoming_earnings_yf
+
+    syms = list(EXPANDED_CHAIN_UNIVERSE[: max(1, int(limit))])
+    res = refresh_upcoming_earnings_yf(syms)
+    click.echo(
+        f"Earnings calendar refreshed: {res['saved']} upcoming dates saved across {res['checked']} stocks "
+        f"({res['failed']} failed)."
     )
 
 

@@ -25,18 +25,32 @@ import numpy as np
 
 from src.paths import repo_path
 
-# 60 liquid ETFs & large caps ideal for expanding chain_archive.db coverage
+# 150 liquid ETFs & large/mid-cap optionable leaders across all 11 sectors.
+# IMPORTANT: Indices [:40] are frozen by `src/selector_study/db.py::AGREED_SYMBOLS`
+# — never reorder or edit the first 40 symbols!
 EXPANDED_CHAIN_UNIVERSE: Tuple[str, ...] = (
-    # Core Sector & Macro ETFs
+    # Core Sector & Macro ETFs (indices 0..23 — FROZEN)
     "SPY", "QQQ", "IWM", "DIA", "XLK", "XLF", "XLE", "XLV", "XLI", "XLP",
     "XLY", "XLU", "XLB", "XLRE", "XLC", "SMH", "GLD", "SLV", "TLT", "HYG",
     "EFA", "EEM", "GDX", "XBI",
-    # Liquid Single-Name Leaders (TFSA-friendly USD & CDR overlap)
+    # Liquid Single-Name Leaders (indices 24..39 — FROZEN, 40..59 — Core 60)
     "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AVGO", "AMD", "NFLX",
     "JPM", "BAC", "GS", "V", "MA", "UNH", "LLY", "JNJ", "ABBV", "MRK",
     "XOM", "CVX", "COP", "COST", "WMT", "HD", "MCD", "KO", "PG", "CAT",
     "GE", "RTX", "ORCL", "CRM", "PLTR", "COIN",
+    # Broad Liquid Expansion (indices 60..149 — High-OI optionable leaders across every sector)
+    "SOXX", "IGV", "KRE", "XHB", "XRT", "ITA", "XME", "XOP", "USO", "URA", "FXI", "KWEB", "ARKK", "EWZ", "INDA",
+    "MU", "AMAT", "LRCX", "KLAC", "QCOM", "TXN", "INTC", "MRVL", "ARM", "TSM", "ASML", "SMCI", "ANET", "DELL", "APP",
+    "PANW", "CRWD", "NOW", "SNOW", "DDOG", "NET", "SHOP", "ADBE", "CSCO", "IBM", "INTU", "UBER", "ABNB", "DASH", "SPOT",
+    "RBLX", "RDDT", "SNAP", "DIS", "TMUS", "VZ", "T", "CMCSA", "BABA", "PDD", "MELI", "SE",
+    "WFC", "C", "MS", "BLK", "SCHW", "AXP", "PYPL", "COF", "BX", "KKR", "APO", "HOOD", "SOFI", "XYZ", "AFRM", "MSTR",
+    "PFE", "BMY", "GILD", "AMGN", "VRTX", "ISRG", "MRNA", "NVO", "CVS", "HIMS",
+    "BA", "LMT", "NOC", "DE", "HON", "UNP", "UPS", "FDX", "DAL", "UAL", "AAL", "GEV", "VRT", "RKLB", "ASTS",
+    "LOW", "NKE", "SBUX", "TGT", "CMG", "LULU", "GM", "F", "RIVN", "DKNG", "CVNA", "RCL", "CCL",
+    "SLB", "OXY", "MPC", "VLO", "HAL", "DVN", "EQT", "CCJ", "FCX", "NEM", "NUE", "CLF", "ALB",
+    "NEE", "CEG", "VST", "OKLO", "SO", "DUK", "PLD", "AMT", "O",
 )
+CORE_CHAIN_UNIVERSE: Tuple[str, ...] = EXPANDED_CHAIN_UNIVERSE[:60]
 
 
 @dataclass(frozen=True)

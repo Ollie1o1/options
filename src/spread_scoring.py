@@ -15,7 +15,7 @@ then learn ``credit_spread_weights`` from real ledger data.
 from __future__ import annotations
 
 import logging
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -162,19 +162,28 @@ def _finite(value) -> Optional[float]:
     return None if np.isnan(f) or np.isinf(f) else f
 
 
-def _bs_option_price(spot: float, strike: float, t_years: float, r: float, sigma: float, opt_type: str) -> float:
-    """Standard Black-Scholes European price for skew-shifted EV reporting."""
+def _bs_option_price(
+    spot: float,
+    strike: float,
+    t_years: float,
+    r: float,
+    sigma: float,
+    opt_type: str,
+    q: float = 0.0,
+) -> float:
+    """Standard Black-Scholes European price (with continuous dividend yield `q`) for skew-shifted EV reporting."""
     from scipy.stats import norm
 
     if t_years <= 0 or sigma <= 0 or spot <= 0 or strike <= 0:
         return max(spot - strike, 0.0) if opt_type == "call" else max(strike - spot, 0.0)
     sqrt_t = float(np.sqrt(t_years))
-    d1 = (float(np.log(spot / strike)) + (r + 0.5 * sigma * sigma) * t_years) / (sigma * sqrt_t)
+    d1 = (float(np.log(spot / strike)) + (r - q + 0.5 * sigma * sigma) * t_years) / (sigma * sqrt_t)
     d2 = d1 - sigma * sqrt_t
+    q_disc = float(np.exp(-q * t_years))
     disc = float(np.exp(-r * t_years))
     if opt_type == "call":
-        return float(spot * norm.cdf(d1) - strike * disc * norm.cdf(d2))
-    return float(strike * disc * norm.cdf(-d2) - spot * norm.cdf(-d1))
+        return float(spot * q_disc * norm.cdf(d1) - strike * disc * norm.cdf(d2))
+    return float(strike * disc * norm.cdf(-d2) - spot * q_disc * norm.cdf(-d1))
 
 
 def compute_skew_shifted_spread_ev(
@@ -187,6 +196,7 @@ def compute_skew_shifted_spread_ev(
     sigma_rv: float,
     sigma_atm: float,
     cost_per_contract: float,
+    q: float = 0.0,
 ) -> Optional[Dict[str, float]]:
     """Compute spread EV preserving per-leg market skew via uniform shift `sigma_leg * (sigma_rv / sigma_atm)`.
 
@@ -206,12 +216,17 @@ def compute_skew_shifted_spread_ev(
         mkt = _finite(leg.get("mid") if leg is not None else None)
         if mkt is None:
             mkt = _finite(leg.get("premium") if leg is not None else None)
+        if mkt is None and leg is not None:
+            b = _finite(leg.get("bid"))
+            a = _finite(leg.get("ask"))
+            if b is not None and a is not None and a >= b and a > 0:
+                mkt = 0.5 * (b + a)
         if iv is None or iv <= 0 or k is None or k <= 0 or mkt is None:
             return None
         ot = str(leg.get("type", "put")).lower()
         ot = "call" if "call" in ot else "put"
         sigma_real = max(1e-4, iv * scale)
-        fair = _bs_option_price(spot, k, t_years, r, sigma_real, ot)
+        fair = _bs_option_price(spot, k, t_years, r, sigma_real, ot, q=q)
         return (fair, mkt)
 
     gross_bought = 0.0
@@ -236,7 +251,45 @@ def compute_skew_shifted_spread_ev(
     }
 
 
-def _apply_structure_ev(row_out: dict, sold: list, bought: list, config: Optional[dict] = None) -> None:
+def _atm_iv_lookup(df_scored: pd.DataFrame) -> Dict[tuple, float]:
+    """Compute true ATM implied volatility per (symbol, expiration) from `df_scored`."""
+    out: Dict[tuple, float] = {}
+    if df_scored is None or df_scored.empty:
+        return out
+    if not {"symbol", "expiration", "strike", "impliedVolatility"}.issubset(df_scored.columns):
+        return out
+    spot_col = next((c for c in ("underlying", "underlying_price", "spot") if c in df_scored.columns), None)
+    if spot_col is None:
+        return out
+    for (sym, exp), grp in df_scored.groupby(["symbol", "expiration"]):
+        spots = pd.to_numeric(grp[spot_col], errors="coerce").dropna()
+        if spots.empty:
+            continue
+        spot = float(spots.iloc[0])
+        if not np.isfinite(spot) or spot <= 0:
+            continue
+        ivs = pd.to_numeric(grp["impliedVolatility"], errors="coerce")
+        strikes = pd.to_numeric(grp["strike"], errors="coerce")
+        valid = grp[(ivs > 0.01) & (ivs < 4.0) & strikes.notna()]
+        if valid.empty:
+            continue
+        dist = (pd.to_numeric(valid["strike"], errors="coerce") - spot).abs()
+        min_dist = float(dist.min())
+        atm_rows = valid[dist <= min_dist + 1e-6]
+        atm_iv = float(pd.to_numeric(atm_rows["impliedVolatility"], errors="coerce").median())
+        if np.isfinite(atm_iv) and atm_iv > 0:
+            out[(sym, exp)] = atm_iv
+    return out
+
+
+def _apply_structure_ev(
+    row_out: dict,
+    sold: list,
+    bought: list,
+    config: Optional[dict] = None,
+    *,
+    atm_iv: Optional[float] = None,
+) -> None:
     """Overwrite the dollar EV levels with the multi-leg structure's own.
 
     The per-leg `ev_gross_per_contract` is the edge to a BUYER of that leg
@@ -292,13 +345,38 @@ def _apply_structure_ev(row_out: dict, sold: list, bought: list, config: Optiona
     # Staged SVI skew-shifted EV diagnostic (Phase 2C, config.auto_log.spread_ev_vol_model).
     # In 'report' mode, attaches ev_skew_adj_* alongside legacy flat EV without changing refusals.
     vol_model = str(((config or {}).get("auto_log") or {}).get("spread_ev_vol_model", "flat_rv")).lower()
+    ref_leg = sold[0] if sold else bought[0]
     if vol_model in ("report", "svi_shifted"):
-        ref_leg = sold[0] if sold else bought[0]
-        spot = _finite(row_out.get("underlying_price")) or _finite(ref_leg.get("underlying_price")) or _finite(ref_leg.get("spot"))
+        spot = (
+            _finite(row_out.get("underlying_price"))
+            or _finite(row_out.get("underlying"))
+            or _finite(ref_leg.get("underlying_price"))
+            or _finite(ref_leg.get("underlying"))
+            or _finite(ref_leg.get("spot"))
+        )
         dte = _finite(row_out.get("dte")) or _finite(ref_leg.get("dte")) or _finite(ref_leg.get("days_to_expiration"))
-        sigma_rv = _finite(ref_leg.get("hv_basis")) or _finite(ref_leg.get("realized_vol")) or _finite(ref_leg.get("hv_20"))
-        sigma_atm = _finite(ref_leg.get("atm_iv")) or _finite(ref_leg.get("impliedVolatility"))
+        sigma_rv = (
+            _finite(ref_leg.get("hv_basis"))
+            or _finite(ref_leg.get("realized_vol"))
+            or _finite(ref_leg.get("hv_20"))
+        )
+        if sigma_rv is None:
+            try:
+                from .trade_analysis import vol_basis_of
+                sigma_rv = _finite(vol_basis_of(
+                    ref_leg.get("hv_252d"),
+                    ref_leg.get("hv_30d") or ref_leg.get("hv_ewma"),
+                ))
+            except Exception:
+                sigma_rv = _finite(ref_leg.get("hv_30d")) or _finite(ref_leg.get("hv_252d")) or _finite(ref_leg.get("hv_ewma"))
+        sigma_atm = (
+            _finite(atm_iv)
+            or _finite(row_out.get("atm_iv"))
+            or _finite(ref_leg.get("atm_iv"))
+            or _finite(ref_leg.get("impliedVolatility"))
+        )
         r_rate = _finite(ref_leg.get("risk_free_rate")) or 0.045
+        q_yield = _finite(row_out.get("dividend_yield")) or _finite(ref_leg.get("dividend_yield")) or 0.0
         if spot and dte and dte > 0 and sigma_rv and sigma_atm:
             skew_res = compute_skew_shifted_spread_ev(
                 sold,
@@ -309,6 +387,7 @@ def _apply_structure_ev(row_out: dict, sold: list, bought: list, config: Optiona
                 sigma_rv=sigma_rv,
                 sigma_atm=sigma_atm,
                 cost_per_contract=cost,
+                q=q_yield,
             )
             if skew_res is not None:
                 row_out["ev_flat_per_contract"] = row_out["ev_per_contract"]
@@ -317,16 +396,38 @@ def _apply_structure_ev(row_out: dict, sold: list, bought: list, config: Optiona
                     row_out["ev_gross_per_contract"] = skew_res["ev_skew_adj_gross_per_contract"]
                     row_out["ev_per_contract"] = skew_res["ev_skew_adj_per_contract"]
 
-    # One implementation of the error bar, fed the STRUCTURE's numbers. The
-    # copied value was the short leg's, whose vega is larger than the spread's
-    # net vega, so it overstated the band and graded every structure harsher
-    # than its own arithmetic warranted.
+    # One implementation of the error bar, fed the STRUCTURE's net vega & HV basis.
+    # Net vega_dollar = sum(bought) - sum(sold), so spreads get their true net vega
+    # exposure instead of falling back to 0.25 * cost (which understated uncertainty 10-40x).
     try:
         from .tearsheet.collect import ev_noise as _ev_noise
-        row_out["ev_noise"] = _ev_noise({
+
+        def _leg_vega_dollar(leg) -> Optional[float]:
+            vd = _finite(leg.get("vega_dollar"))
+            if vd is not None:
+                return vd
+            v = _finite(leg.get("vega"))
+            return (v * 100.0) if v is not None else None
+
+        v_bought = [_leg_vega_dollar(leg) for leg in bought]
+        v_sold = [_leg_vega_dollar(leg) for leg in sold]
+        net_vega_dollar: Optional[float] = None
+        if v_bought and v_sold and all(v is not None for v in v_bought + v_sold):
+            net_vega_dollar = float(sum(v_bought) - sum(v_sold))  # type: ignore[arg-type]
+        elif (v_bought or v_sold) and all(v is not None for v in v_bought + v_sold):
+            net_vega_dollar = float(sum(v_bought) - sum(v_sold))  # type: ignore[arg-type]
+
+        noise_payload: Dict[str, Any] = {
             "ev_cost_per_contract": cost,
             "iv_confidence": row_out.get("iv_confidence"),
-        })
+            "hv_252d": row_out.get("hv_252d") if row_out.get("hv_252d") is not None else ref_leg.get("hv_252d"),
+            "hv_30d": row_out.get("hv_30d") if row_out.get("hv_30d") is not None else ref_leg.get("hv_30d"),
+            "hv_ewma": row_out.get("hv_ewma") if row_out.get("hv_ewma") is not None else ref_leg.get("hv_ewma"),
+        }
+        if net_vega_dollar is not None:
+            noise_payload["vega_dollar"] = net_vega_dollar
+            row_out["vega_dollar"] = net_vega_dollar
+        row_out["ev_noise"] = _ev_noise(noise_payload)
     except Exception:
         row_out["ev_noise"] = None
 
@@ -342,6 +443,7 @@ def enrich_credit_spreads(
         return spreads_df.copy()
 
     weights = config.get("credit_spread_weights", DEFAULT_SPREAD_WEIGHTS)
+    atm_ivs = _atm_iv_lookup(df_scored)
     enriched_rows = []
 
     for _, spread in spreads_df.iterrows():
@@ -363,7 +465,13 @@ def enrich_credit_spreads(
                 row_out[dst_col] = short_leg.get(src_col)
 
         # ...but the dollar EV levels are the SPREAD's, not the short leg's.
-        _apply_structure_ev(row_out, sold=[short_leg], bought=[long_leg], config=config)
+        _apply_structure_ev(
+            row_out,
+            sold=[short_leg],
+            bought=[long_leg],
+            config=config,
+            atm_iv=atm_ivs.get((spread["symbol"], spread["expiration"])),
+        )
 
         # Spread-specific structural features
         spread_width = abs(float(spread["short_strike"]) - float(spread["long_strike"]))
@@ -424,6 +532,7 @@ def enrich_iron_condors(
         return condors_df.copy()
 
     weights = config.get("iron_condor_weights", DEFAULT_IRON_WEIGHTS)
+    atm_ivs = _atm_iv_lookup(df_scored)
     enriched_rows = []
 
     for _, condor in condors_df.iterrows():
@@ -450,7 +559,13 @@ def enrich_iron_condors(
 
         # ...except the dollar EV levels, where a MEAN of four legs' edges is
         # nobody's edge. Netting gives the condor's own.
-        _apply_structure_ev(row_out, sold=[sp, sc], bought=[lp, lc], config=config)
+        _apply_structure_ev(
+            row_out,
+            sold=[sp, sc],
+            bought=[lp, lc],
+            config=config,
+            atm_iv=atm_ivs.get((sym, exp)),
+        )
 
         # Greeks taken from short-put leg (canonical entry leg).
         for src_col, dst_col in _GREEK_COL_MAP.items():

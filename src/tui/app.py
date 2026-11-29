@@ -276,6 +276,18 @@ class DeskApp(App[None]):
                     yield Static("Select a row to inspect Ticker Dossier.", id="radar-dossier-pane")
 
             with TabPane("[3] WORKBENCH", id="workbench"):
+                _def_risk = "300"
+                _def_acct = "tfsa"
+                try:
+                    from src.profile import load_profile as _lp
+
+                    _p0 = _lp()
+                    _def_risk = f"{float(_p0.risk_budget_usd):.0f}"
+                    _def_acct = str(_p0.account_type or "tfsa").lower()
+                    if _def_acct not in ("tfsa", "taxable"):
+                        _def_acct = "tfsa"
+                except Exception:
+                    pass
                 with Horizontal(id="wb-header"):
                     yield Input(value="SPY", placeholder="Ticker", id="wb-ticker-input")
                     yield Select(
@@ -285,10 +297,10 @@ class DeskApp(App[None]):
                     )
                     yield Input(value="+8%", placeholder="Target", id="wb-target-input")
                     yield Input(value="30", placeholder="Days", id="wb-days-input")
-                    yield Input(value="500", placeholder="Risk $", id="wb-risk-input")
+                    yield Input(value=_def_risk, placeholder="Risk $", id="wb-risk-input")
                     yield Select(
                         [("TFSA", "tfsa"), ("Taxable", "taxable")],
-                        value="tfsa",
+                        value=_def_acct,
                         id="wb-acct-select",
                     )
                     yield Label("100sh:")
@@ -1810,7 +1822,18 @@ class DeskApp(App[None]):
                 snap = self.snapshot or self.provider.get_radar(refresh=False)
                 book = self.provider.get_book()
                 health = self.health or self.provider.get_health()
-                embed = build_morning_embed(snap, book, health)
+                ba = None
+                try:
+                    from src.topdown.best_action import build_best_action
+
+                    ba = build_best_action(
+                        self.provider.get_hub(refresh=False),
+                        chain_db=self.provider.chain_db,
+                        live_options=False,
+                    )
+                except Exception:
+                    ba = None
+                embed = build_morning_embed(snap, book, health, best_action=ba)
                 label = "Morning Dispatch"
 
             if embed is None:
@@ -2287,6 +2310,38 @@ class DeskApp(App[None]):
                 limit_price=float(ex.get("walk_away_limit") or mid),
                 bid=nat,
                 ask=round(2.0 * mid - nat, 2),
+            )
+        elif active_tab == "options" and self._opt_staged_legs and self._opt_chain is not None:
+            from src.tui.options_engine import analyze_custom_legs
+
+            mat = self._opt_chain
+            an = analyze_custom_legs(mat.ticker, mat.spot, self._opt_staged_legs)
+            mid = max(0.05, float(an.net_mid))
+            half = max(0.02, abs(float(an.net_mid) - float(an.net_cross)))
+            is_o1 = mat.ticker == "SPY" and "bull put" in an.structure_name.lower() and 60 <= mat.dte <= 120
+            strikes_s = "/".join(f"{lg.strike:g}{lg.opt_type[0].upper()}" for lg in self._opt_staged_legs)
+            struct_lbl = f"{'O1 ' if is_o1 else ''}{an.structure_name} {strikes_s} {mat.expiration}"
+            modal = LogFillModal(
+                ticker=mat.ticker,
+                structure=struct_lbl[:52],
+                side="SELL" if an.is_credit else "BUY",
+                limit_price=round(an.ladder.p_mid, 2),
+                bid=max(0.01, round(mid - half, 2)),
+                ask=round(mid + half, 2),
+            )
+        elif active_tab == "options" and self._opt_selected_scan is not None:
+            r = self._opt_selected_scan
+            mid = max(0.05, float(r.mid_price))
+            half = max(0.02, round(mid * float(r.friction_pct or 0.08) * 0.5, 2))
+            is_o1 = r.ticker == "SPY" and r.strategy_key == "bull_put" and 60 <= int(r.dte) <= 120
+            struct_lbl = f"{'O1 ' if is_o1 else ''}{r.strategy} {r.strikes_label} {r.expiration}"
+            modal = LogFillModal(
+                ticker=r.ticker,
+                structure=struct_lbl[:52],
+                side="SELL" if r.is_credit else "BUY",
+                limit_price=round(float(r.walk_away_limit or mid), 2),
+                bid=max(0.01, round(mid - half, 2)),
+                ask=round(mid + half, 2),
             )
         elif active_tab == "workbench" and self._last_vehicles and 0 <= self._selected_vehicle_idx < len(self._last_vehicles):
             v = self._last_vehicles[self._selected_vehicle_idx]

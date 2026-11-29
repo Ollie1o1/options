@@ -12,7 +12,7 @@ import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from contextlib import contextmanager
 from datetime import datetime, date
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Mapping, Optional, Any, Sequence, Tuple
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1207,6 +1207,52 @@ class PaperManager:
             return None
         return mid.price - crossed.price
 
+    @staticmethod
+    def _entry_slippage_from_row(row: Any, structure: str) -> Optional[float]:
+        """Sum of one-way entry half-spreads from stored `*_entry` leg quotes, or None."""
+        keys = (
+            ("short_put", "long_put", "short_call", "long_call")
+            if structure == "iron_condor"
+            else ("short", "long")
+        )
+        row_keys = set(row.keys()) if hasattr(row, "keys") else set()
+        total = 0.0
+        for prefix in keys:
+            bk, ak = f"{prefix}_bid_entry", f"{prefix}_ask_entry"
+            if bk not in row_keys or ak not in row_keys:
+                return None
+            bv, av = row[bk], row[ak]
+            if bv is None or av is None:
+                return None
+            try:
+                bf, af = float(bv), float(av)
+            except (TypeError, ValueError):
+                return None
+            if af < bf or af <= 0:
+                return None
+            total += 0.5 * (af - bf)
+        return total
+
+    @staticmethod
+    def _exit_slippage_from_quotes(
+        legs: Sequence[Tuple[float, str, int]],
+        leg_quotes: Mapping[Tuple[float, str], Tuple[Optional[float], Optional[float]]],
+    ) -> Optional[float]:
+        """Sum of one-way exit half-spreads across all legs when two-sided quotes exist."""
+        total = 0.0
+        for strike_v, opt_t, _qty in legs:
+            bv, av = leg_quotes.get((float(strike_v), opt_t), (None, None))
+            if bv is None or av is None:
+                return None
+            try:
+                bf, af = float(bv), float(av)
+            except (TypeError, ValueError):
+                return None
+            if af < bf or af <= 0:
+                return None
+            total += 0.5 * (af - bf)
+        return total
+
     def _fx_per_share(self, premium: float) -> float:
         """Currency conversion cost per share on a round trip of this premium.
 
@@ -1594,7 +1640,7 @@ class PaperManager:
         # a half of all candidates, and reporting that as a spread verdict
         # would be inventing a judgement.
         _dte = _entry_dte(trade_dict)
-        if not trade_dict.get("allow_untradeable") and not _in_calibration(_dte):
+        if not trade_dict.get("allow_untradeable") and not _in_calibration(_dte, symbol=trade_dict.get("ticker")):
             self.untradeable_rejected += 1
             print(
                 f"Skipped {trade_dict['strategy_name']} on {trade_dict.get('ticker')}: "
@@ -1965,6 +2011,21 @@ class PaperManager:
         for _key in ("short_bid", "short_ask", "long_bid", "long_ask"):
             if _key in spread_dict:
                 trade_dict[f"{_key}_entry"] = spread_dict[_key]
+        # Populate `legs` from per-leg quotes so _measured_slippage_per_share measures
+        # actual bid-ask friction instead of silently falling back to flat $0.05/leg.
+        if not trade_dict.get("legs"):
+            _sb = spread_dict.get("short_bid")
+            _sa = spread_dict.get("short_ask")
+            _lb = spread_dict.get("long_bid")
+            _la = spread_dict.get("long_ask")
+            if _sb is not None and _sa is not None and _lb is not None and _la is not None:
+                try:
+                    trade_dict["legs"] = [
+                        {"bid": float(_sb), "ask": float(_sa), "side": "sell"},
+                        {"bid": float(_lb), "ask": float(_la), "side": "buy"},
+                    ]
+                except (TypeError, ValueError):
+                    pass
         if max_profit is not None:
             trade_dict["max_profit_usd"] = float(max_profit)
         if max_loss is not None:
@@ -2015,6 +2076,23 @@ class PaperManager:
                     "long_call_bid", "long_call_ask"):
             if _key in condor_dict:
                 trade_dict[f"{_key}_entry"] = condor_dict[_key]
+        # Populate 4-leg `legs` so _measured_slippage_per_share measures actual bid-ask friction.
+        if not trade_dict.get("legs"):
+            _ic_q = [
+                (condor_dict.get("short_put_bid"), condor_dict.get("short_put_ask"), "sell"),
+                (condor_dict.get("long_put_bid"), condor_dict.get("long_put_ask"), "buy"),
+                (condor_dict.get("short_call_bid"), condor_dict.get("short_call_ask"), "sell"),
+                (condor_dict.get("long_call_bid"), condor_dict.get("long_call_ask"), "buy"),
+            ]
+            if all(b is not None and a is not None for b, a, _ in _ic_q):
+                try:
+                    trade_dict["legs"] = [
+                        {"bid": float(b), "ask": float(a), "side": side}
+                        for b, a, side in _ic_q
+                        if b is not None and a is not None
+                    ]
+                except (TypeError, ValueError):
+                    pass
         if max_risk is not None:
             trade_dict["max_loss_usd"] = float(max_risk)
         if condor_dict.get("max_profit") is not None:
@@ -2525,8 +2603,18 @@ class PaperManager:
                         continue
                     close_cost = _legs_intrinsic_close_value(legs, spot)
                     pnl_raw = (entry_credit - close_cost) / entry_credit
+                    # Entry crossing cost + entry commission + FX still apply even on expiry settlement.
+                    _n_legs = len(legs)
+                    _entry_slip = self._entry_slippage_from_row(row, structure)
+                    _slip_val = _entry_slip if _entry_slip is not None else (self._slippage_per_share * _n_legs)
+                    _exp_fric = (
+                        _slip_val
+                        + (self._commission_per_contract * _n_legs / 100.0)
+                        + self._fx_per_share(entry_credit)
+                    )
+                    _pnl_net = pnl_raw - (_exp_fric / entry_credit)
                     safe_exit, clamped_pct, pnl_usd = _sanitize_close_values(
-                        row["strategy_name"] or "", entry_credit, close_cost, pnl_raw,
+                        row["strategy_name"] or "", entry_credit, close_cost, _pnl_net,
                         multiplier=_get_multiplier(ticker),
                         quantity=_row_lots(row),
                     )
@@ -2534,8 +2622,14 @@ class PaperManager:
                     is_short = _is_short_position(row["strategy_name"] or "")
                     intrinsic = _intrinsic_value(option_type, spot, float(strike))
                     if entry_price and float(entry_price) > 0:
-                        gain = (float(entry_price) - intrinsic) if is_short else (intrinsic - float(entry_price))
-                        pnl_raw = gain / float(entry_price)
+                        _ep = float(entry_price)
+                        gain = (_ep - intrinsic) if is_short else (intrinsic - _ep)
+                        _exp_fric = (
+                            self._slippage_per_share
+                            + (self._commission_per_contract / 100.0)
+                            + self._fx_per_share(_ep)
+                        )
+                        pnl_raw = (gain - _exp_fric) / _ep
                     else:
                         pnl_raw = 0.0
                     safe_exit, clamped_pct, pnl_usd = _sanitize_close_values(
@@ -2620,9 +2714,16 @@ class PaperManager:
                         )
                         should_close = False
                 if should_close:
-                    # Friction: 2 commissions × number of legs (round trip), 2 slippage × legs
+                    # Friction: prefer measured entry + exit half-spreads from real quotes when
+                    # available; fall back to flat slippage_per_share only for legs without quotes.
                     n_legs = len(legs)
-                    friction = (2 * self._slippage_per_share * n_legs) + (2 * self._commission_per_contract * n_legs / 100.0)
+                    _ent_slip = self._entry_slippage_from_row(row, structure)
+                    _ext_slip = self._exit_slippage_from_quotes(legs, leg_quotes)
+                    _slip_rt = (
+                        (_ent_slip if _ent_slip is not None else self._slippage_per_share * n_legs)
+                        + (_ext_slip if _ext_slip is not None else self._slippage_per_share * n_legs)
+                    )
+                    friction = _slip_rt + (2 * self._commission_per_contract * n_legs / 100.0)
                     # Currency conversion is charged on the credit moved, not per
                     # leg — a CAD account converts both ways regardless of how
                     # many legs the structure has.

@@ -221,11 +221,11 @@ def bs_charm(option_type, S, K, T, r, sigma, q=0.0):
             if option_type.lower() == "call":
                 return (charm_raw + q * q_disc * norm_cdf(d1)) / 365.0
             else:
-                return (-charm_raw + q * q_disc * norm_cdf(-d1)) / 365.0
+                return (charm_raw - q * q_disc * norm_cdf(-d1)) / 365.0
         else:
             option_type = np.asanyarray(option_type)
             is_call = np.char.lower(option_type.astype(str)) == "call"
-            charm = np.where(is_call, charm_raw + q * q_disc * norm_cdf(d1), -charm_raw + q * q_disc * norm_cdf(-d1))
+            charm = np.where(is_call, charm_raw + q * q_disc * norm_cdf(d1), charm_raw - q * q_disc * norm_cdf(-d1))
             return charm / 365.0
 
 

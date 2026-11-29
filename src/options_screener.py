@@ -4000,9 +4000,14 @@ def find_credit_spreads(df: pd.DataFrame, config: Optional[Dict] = None) -> pd.D
         return float(leg["strike"])
 
     def _append_pct_wings(short_leg, strikes_ordered: list, potential: list, is_put: bool) -> None:
-        """Add percentage-width long legs (e.g. Test O1 5%-wide wings on 50+ DTE chains)."""
+        """Add percentage-width long legs (3%/5% across all DTEs; Test O1 5%-wide on 50+ DTE)."""
         dte_val = _dte_of_leg(short_leg)
-        pcts = _wing_pcts if _wing_pcts is not None else ([0.05] if (dte_val is not None and dte_val >= 50.0) else [])
+        if _wing_pcts is not None:
+            pcts = _wing_pcts
+        elif dte_val is not None and dte_val >= 50.0:
+            pcts = [0.05]
+        else:
+            pcts = [0.03, 0.05]
         if not pcts:
             return
         spot_v = _spot_of_leg(short_leg)
@@ -4331,10 +4336,12 @@ def find_iron_condors(df: pd.DataFrame, config: Optional[dict] = None) -> pd.Dat
         if total_credit <= min_credit or max_risk <= 0:
             continue
 
-        # Delta Neutrality Check: |short_put_delta + short_call_delta| < max_net_d
-        short_put_delta = best_put_spread['short_put']['delta']
-        short_call_delta = best_call_spread['short_call']['delta']
-        net_delta = short_put_delta + short_call_delta
+        # Delta Neutrality Check: true 4-leg net position delta (short legs negated, long legs added)
+        short_put_delta = float(best_put_spread['short_put']['delta'] or 0.0)
+        long_put_delta = float(best_put_spread['long_put']['delta'] or 0.0)
+        short_call_delta = float(best_call_spread['short_call']['delta'] or 0.0)
+        long_call_delta = float(best_call_spread['long_call']['delta'] or 0.0)
+        net_delta = (-short_put_delta + long_put_delta) + (-short_call_delta + long_call_delta)
 
         if abs(net_delta) >= max_net_d:
             continue  # Too directional
@@ -7834,14 +7841,15 @@ def main():
                                         continue
                                     _ai_lookup[_key] = {c: _r_dict.get(c) for c in _ai_cols_present}
                         for _idx, row in _candidates.iterrows():
+                            _strat_name = _strategy_label_for_mode(mode, row['type'])
+                            _is_short_entry = _strat_name.startswith("Short")
                             _entry_price = (
-                                safe_float(row.get("ask") or None)
+                                safe_float(row.get("bid" if _is_short_entry else "ask") or None)
                                 or safe_float(row.get("lastPrice"))
                                 or safe_float(row.get("premium"), 0.0)
                             )
                             if not _entry_price or _entry_price <= 0:
                                 continue
-                            _strat_name = _strategy_label_for_mode(mode, row['type'])
                             # Phase 1 allowlist (supersedes the legacy auto_log_skip_long_puts flag).
                             # Pass expiration so the cohort DTE floor can quarantine
                             # short-horizon Long Calls (else they slip into the gate).
@@ -8038,6 +8046,8 @@ def main():
                                     top_pick_row = _ranked_one.iloc[0]
                             if top_pick_row is not None:
                                 today_str = datetime.now().strftime("%Y-%m-%d")
+                                _top_strat = _strategy_label_for_mode(mode, top_pick_row['type'])
+                                _top_quote_key = "bid" if _top_strat.startswith("Short") else "ask"
                                 trade_dict = {
                                     "date": today_str,
                                     "ticker": top_pick_row["symbol"],
@@ -8045,12 +8055,12 @@ def main():
                                     "strike": top_pick_row["strike"],
                                     "type": str(top_pick_row["type"]).capitalize(),
                                     "entry_price": (
-                                        safe_float(top_pick_row.get("ask") or None)
+                                        safe_float(top_pick_row.get(_top_quote_key) or None)
                                         or safe_float(top_pick_row.get("lastPrice"))
                                         or safe_float(top_pick_row.get("premium"), 0.0)
                                     ),
                                     "quality_score": top_pick_row["quality_score"],
-                                    "strategy_name": _strategy_label_for_mode(mode, top_pick_row['type']),
+                                    "strategy_name": _top_strat,
                                     "entry_iv": top_pick_row.get("impliedVolatility"),
                                     "entry_delta": top_pick_row.get("delta"),
                                     "entry_gamma": top_pick_row.get("gamma"),

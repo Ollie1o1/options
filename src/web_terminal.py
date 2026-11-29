@@ -67,7 +67,10 @@ def build_desk_overview(
 
     sector_board: List[Dict[str, Any]] = []
     spot_lookup: Dict[str, float] = {}
+    best_action_data: Dict[str, Any] = {}
     try:
+        from src.topdown.best_action import build_best_action
+
         hub = prov.get_hub(refresh=refresh)
         sector_board = hub.board.to_dict().get("rows", [])
         spot_lookup = {
@@ -75,6 +78,52 @@ def build_desk_overview(
             for sym, (_ds, cs, _vs) in (hub.ohlcv or {}).items()
             if len(cs) > 0
         }
+        best_action_data = build_best_action(hub, chain_db=prov.chain_db, live_options=False).to_dict()
+    except Exception:
+        pass
+
+    exec_window: Dict[str, Any] = {}
+    try:
+        from src.radar.live_options import options_execution_window_guidance
+
+        exec_window = options_execution_window_guidance()
+    except Exception:
+        pass
+
+    portfolio_heat: Dict[str, Any] = {}
+    attribution: Dict[str, Any] = {}
+    try:
+        from src.structure.staging import build_pnl_attribution, compute_portfolio_heat
+
+        portfolio_heat = compute_portfolio_heat(
+            own_picks_db=prov.own_picks_db,
+            paper_db=prov.paper_db,
+            ohlcv_db=prov.ohlcv_db,
+        )
+        attribution = build_pnl_attribution(
+            own_picks_db=prov.own_picks_db,
+            paper_db=prov.paper_db,
+        )
+    except Exception:
+        pass
+
+    finra_flow: List[Dict[str, Any]] = []
+    try:
+        from src.finra_flow import scan_finra_flow_signals
+
+        finra_flow = [f.to_dict() for f in scan_finra_flow_signals(limit=15)]
+    except Exception:
+        pass
+
+    capture_health_data: Dict[str, Any] = {}
+    try:
+        from src.capture_health import capture_health as _build_capture_health
+
+        capture_health_data = _build_capture_health(
+            days=5,
+            chain_db=prov.chain_db,
+            equity_db=prov.ohlcv_db,
+        )
     except Exception:
         pass
 
@@ -177,10 +226,27 @@ def build_desk_overview(
     except Exception:
         pass
 
+    universe_stats: Dict[str, Any] = {}
+    try:
+        from src.topdown.broad_screener import get_universe_coverage_stats
+
+        universe_stats = get_universe_coverage_stats(
+            ohlcv_db=prov.ohlcv_db,
+            chain_db=prov.chain_db,
+        )
+    except Exception:
+        pass
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
             "action_plan": plain_english_action_plan(snap),
+            "best_action": best_action_data,
+            "execution_window": exec_window,
+            "portfolio_heat": portfolio_heat,
+            "attribution": attribution,
+            "capture_health": capture_health_data,
+            "universe_stats": universe_stats,
             "morning_ritual": morning_ritual,
             "profile": prof.to_dict(),
             "cash_yield_label": y_lbl,
@@ -192,6 +258,7 @@ def build_desk_overview(
                 "edgar_events": edgar_events,
                 "occ_uoa": occ_uoa,
                 "calendar_spreads": calendar_spreads,
+                "finra_flow": finra_flow,
             },
             "ghost_race": ghost_race,
             "book": book,
@@ -261,22 +328,23 @@ def build_desk_live_options(*, side: str = "bull_put") -> Dict[str, Any]:
     )
 
 
-def run_desk_price_update() -> Dict[str, Any]:
-    """Refresh daily OHLCV prices + FRED rates and rebuild local radar cache."""
+def run_desk_price_update(*, expand: bool = False) -> Dict[str, Any]:
+    """Refresh daily OHLCV prices + FRED rates (optionally expanding to ~800+ tickers) and rebuild radar."""
     from src.tui.state import DeskDataProvider
 
     prov = DeskDataProvider()
-    res = prov.update_prices(expand_universe=False)
+    res = prov.update_prices(expand_universe=bool(expand))
     prov.get_radar(refresh=True)
-    return _clean_json({"ok": True, "result": res})
+    return _clean_json({"ok": True, "expanded": bool(expand), "result": res})
 
 
-def run_desk_alpha_refresh(*, chain_limit: int = 15) -> Dict[str, Any]:
-    """Refresh live Macro Plumbing (4-pt VIX/FRED/COT/Polymarket), SEC EDGAR, Chains & OCC OI."""
+def run_desk_alpha_refresh(*, chain_limit: int = 60, include_hotlist: bool = True) -> Dict[str, Any]:
+    """Refresh live Macro Plumbing, SEC EDGAR, Expanded Chains (+ Dynamic Hotlist), OCC OI & FINRA flow."""
     from src.alpha.edgar_events import refresh_edgar_events
     from src.alpha.macro_plumbing import refresh_macro_plumbing
     from src.alpha.options_for_shares import EXPANDED_CHAIN_UNIVERSE
     from src.chain_archive import archive_symbols
+    from src.equity_playbooks.universe import build_dynamic_hotlist
     from src.occ_archive import archive_occ_daily
 
     out: Dict[str, Any] = {}
@@ -291,15 +359,37 @@ def run_desk_alpha_refresh(*, chain_limit: int = 15) -> Dict[str, Any]:
     except Exception as exc:
         out["edgar"] = {"error": str(exc)}
     try:
-        st: Dict[str, Any] = {}
-        written = archive_symbols(list(EXPANDED_CHAIN_UNIVERSE[: max(1, int(chain_limit))]), stats=st)
-        out["chains"] = {"rows": written, **st}
-    except Exception as exc:
-        out["chains"] = {"error": str(exc)}
-    try:
         out["occ"] = archive_occ_daily()
     except Exception as exc:
         out["occ"] = {"error": str(exc)}
+    try:
+        import datetime as _dt
+        from src.finra_flow import fetch_ats_for_symbols, fetch_regsho_for_symbols
+
+        f_syms = list(EXPANDED_CHAIN_UNIVERSE[: max(40, min(100, int(chain_limit)))])
+        r_sho = fetch_regsho_for_symbols(f_syms, start_date=(_dt.date.today() - _dt.timedelta(days=25)).isoformat())
+        r_ats = fetch_ats_for_symbols(f_syms, start_date=(_dt.date.today() - _dt.timedelta(days=45)).isoformat())
+        out["finra"] = {"regsho_saved": r_sho.get("saved", 0), "ats_saved": r_ats.get("saved", 0)}
+    except Exception as exc:
+        out["finra"] = {"error": str(exc)}
+    try:
+        st: Dict[str, Any] = {}
+        c_syms = list(EXPANDED_CHAIN_UNIVERSE[: max(1, int(chain_limit))])
+        if include_hotlist:
+            for hk in build_dynamic_hotlist(limit=20):
+                if hk not in c_syms:
+                    c_syms.append(hk)
+        written = archive_symbols(c_syms, stats=st)
+        out["chains"] = {"rows": written, "requested": len(c_syms), **st}
+    except Exception as exc:
+        out["chains"] = {"error": str(exc)}
+    try:
+        from src.dolt_earnings import refresh_upcoming_earnings_yf
+
+        e_syms = list(EXPANDED_CHAIN_UNIVERSE[: max(40, min(120, int(chain_limit)))])
+        out["earnings"] = refresh_upcoming_earnings_yf(e_syms)
+    except Exception as exc:
+        out["earnings"] = {"error": str(exc)}
     return _clean_json({"ok": True, **out})
 
 
@@ -554,21 +644,79 @@ def build_desk_options_scan(
     strategy: str = "all",
     query: str = "",
     live: bool = False,
+    scope: str = "auto",
+    tickers: str = "",
     provider: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Multi-strategy options scan (archive-first or opt-in live Yahoo) for Web Cockpit `[8] OPTIONS HUB`."""
+    """Multi-strategy options scan with selectable universe scope (`archive` / `core60` / `broad150` / `hotlist` / `custom`)."""
+    from src.alpha.options_for_shares import CORE_CHAIN_UNIVERSE, EXPANDED_CHAIN_UNIVERSE
+    from src.equity_playbooks.universe import build_dynamic_hotlist
     from src.tui.options_engine import describe_cal_pop_for_row, filter_option_rows
     from src.tui.state import DeskDataProvider
 
     prov = provider or DeskDataProvider()
-    rows, note = prov.scan_options(strategy=strategy, live=live)
+    sc = (scope or "auto").strip().lower()
+    explicit_syms: Optional[List[str]] = None
+    if tickers and tickers.strip():
+        explicit_syms = [
+            s.strip().upper()
+            for s in tickers.replace(";", ",").replace(" ", ",").split(",")
+            if s.strip()
+        ]
+    elif sc == "core60":
+        explicit_syms = list(CORE_CHAIN_UNIVERSE)
+    elif sc == "broad150":
+        explicit_syms = list(EXPANDED_CHAIN_UNIVERSE)
+    elif sc == "hotlist":
+        explicit_syms = build_dynamic_hotlist(limit=40) or list(CORE_CHAIN_UNIVERSE[:25])
+
+    rows, note = prov.scan_options(strategy=strategy, live=live, symbols=explicit_syms)
     filtered = filter_option_rows(rows, query)
     serialized: List[Dict[str, Any]] = []
-    for r in filtered[:80]:
+    for r in filtered[:150]:
         d = r.to_dict()
         d["cal_pop_note"] = describe_cal_pop_for_row(r)
         serialized.append(d)
-    return _clean_json({"count": len(serialized), "total": len(rows), "note": note, "rows": serialized})
+    return _clean_json(
+        {
+            "count": len(serialized),
+            "total": len(rows),
+            "scope": sc,
+            "note": note,
+            "rows": serialized,
+        }
+    )
+
+
+def build_desk_discover(*, provider: Optional[Any] = None) -> Dict[str, Any]:
+    """Assemble all 11 Evidence-Lensed Discovery Scanners + Broad Market 600+ Stock Screener (zero network)."""
+    from src.topdown.broad_screener import build_broad_stock_screen, get_universe_coverage_stats
+    from src.topdown.lenses import run_lenses
+    from src.tui.state import DeskDataProvider
+
+    prov = provider or DeskDataProvider()
+    hub = prov.get_hub(refresh=False)
+    lens_results = run_lenses(hub.ctx)
+    posture_map = {r.etf: r.posture for r in hub.board.rows}
+    screen_rows = build_broad_stock_screen(
+        hub.ohlcv,
+        posture_map=posture_map,
+        chain_db=prov.chain_db,
+        limit=650,
+    )
+    stats = get_universe_coverage_stats(
+        ohlcv_count=len(hub.ohlcv),
+        ohlcv_db=prov.ohlcv_db,
+        chain_db=prov.chain_db,
+    )
+    return _clean_json(
+        {
+            "lenses": [lr.to_dict() for lr in lens_results],
+            "screener_rows": screen_rows,
+            "screener_count": len(screen_rows),
+            "universe_stats": stats,
+        }
+    )
 
 
 def build_desk_options_chain(
@@ -650,6 +798,42 @@ def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _clean_json({"ok": bool(ok)})
 
 
+def build_desk_options_intel(*, provider: Optional[Any] = None) -> Dict[str, Any]:
+    """Return local Flow & Vol Intel bundle (UOA, OCC, fixed IV/RV, Skew/GEX, FINRA, Calendars)."""
+    from src.tui.state import DeskDataProvider
+
+    prov = provider or DeskDataProvider()
+    bundle = prov.get_options_intel()
+    return _clean_json(asdict(bundle))
+
+
+def run_desk_stage_ticket(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Build auto-sized, pre-trade-gated execution ticket & Adaptive Limit Ladder."""
+    from src.structure.staging import build_trade_staging_ticket
+
+    return _clean_json({"ok": True, "ticket": build_trade_staging_ticket(payload)})
+
+
+def run_desk_log_fill(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Log a real brokerage limit-order fill attempt (`data/fills.db`) and return updated O1 k meter."""
+    from src.structure.staging import record_desk_real_fill
+
+    return _clean_json(record_desk_real_fill(payload))
+
+
+def run_desk_close_option(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Close an open option position in `paper_trades.db` with realized P&L & Post-Mortem tag."""
+    from src.structure.staging import close_paper_option
+
+    return _clean_json(
+        close_paper_option(
+            entry_id=int(payload["entry_id"]),
+            exit_price=float(payload["exit_price"]),
+            close_tag=str(payload.get("close_tag") or ""),
+        )
+    )
+
+
 def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Zero-dependency stdlib ThreadingHTTPServer serving `/desk` and all live JSON endpoints."""
 
@@ -728,7 +912,16 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                         strategy=qs.get("strategy", ["all"])[0],
                         query=qs.get("q", [""])[0],
                         live=qs.get("live", ["0"])[0] in ("1", "true", "yes"),
+                        scope=qs.get("scope", ["auto"])[0],
+                        tickers=qs.get("tickers", [""])[0],
                     )
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/api/discover":
+                try:
+                    data = build_desk_discover()
                     self._send(200, json.dumps(data).encode("utf-8"), "application/json")
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
@@ -745,6 +938,23 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
+            if path == "/desk/api/options/intel":
+                try:
+                    data = build_desk_options_intel()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/reports":
+                from pathlib import Path as _Path
+                from src.paths import repo_path as _rp
+
+                rp = _Path(_rp("reports/index.html"))
+                if rp.is_file():
+                    self._send(200, rp.read_bytes(), "text/html; charset=utf-8")
+                else:
+                    self._send(404, b"<h3>No reports/index.html built yet.</h3>", "text/html; charset=utf-8")
+                return
             if path.startswith("/desk/api/card/"):
                 tk = urllib.parse.unquote(path.split("/desk/api/card/", 1)[1]).strip()
                 try:
@@ -760,10 +970,14 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             path = parsed.path.rstrip("/") or "/"
             try:
                 if path == "/desk/api/update-prices":
-                    data = run_desk_price_update()
+                    body = self._read_json()
+                    data = run_desk_price_update(expand=bool(body.get("expand", False)))
                 elif path == "/desk/api/alpha/refresh":
                     body = self._read_json()
-                    data = run_desk_alpha_refresh(chain_limit=int(body.get("chain_limit", 15)))
+                    data = run_desk_alpha_refresh(
+                        chain_limit=int(body.get("chain_limit", 60)),
+                        include_hotlist=bool(body.get("include_hotlist", True)),
+                    )
                 elif path == "/desk/api/log-pick":
                     data = run_desk_log_pick(self._read_json())
                 elif path == "/desk/api/close-pick":
@@ -778,6 +992,12 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                     data = run_desk_options_analyze(self._read_json())
                 elif path == "/desk/api/options/paper-log":
                     data = run_desk_paper_log_option(self._read_json())
+                elif path == "/desk/api/stage-ticket":
+                    data = run_desk_stage_ticket(self._read_json())
+                elif path == "/desk/api/log-fill":
+                    data = run_desk_log_fill(self._read_json())
+                elif path == "/desk/api/close-option":
+                    data = run_desk_close_option(self._read_json())
                 else:
                     self._send(404, b'{"error":"not found"}', "application/json")
                     return
@@ -785,7 +1005,11 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             except Exception as exc:
                 self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
 
-    srv = ThreadingHTTPServer((host, int(port)), _Handler)
+    class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _ReusableThreadingHTTPServer((host, int(port)), _Handler)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -904,6 +1128,11 @@ svg { width: 100%; height: auto; display: block; }
 }
 .modal-bg.open { display: flex; }
 .modal-box { background: var(--surface); border: 1px solid var(--primary); border-radius: 5px; padding: 16px; width: 380px; max-width: 94vw; }
+.modal-box.wide { width: 600px; max-height: 90vh; overflow-y: auto; }
+.gate-row { display: flex; gap: 8px; align-items: flex-start; padding: 4px 8px; margin: 4px 0; border-radius: 3px; background: var(--panel); font-size: 12px; }
+.subcard { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+@media (max-width: 960px) { .kpi-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -912,14 +1141,19 @@ svg { width: 100%; height: auto; display: block; }
   <span id="tb-spy" class="pill">SPY —</span>
   <span id="tb-vix" class="pill">VIX —</span>
   <span id="tb-regime" class="pill">—</span>
+  <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
+  <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
+  <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target & archived chains">UNI —</span>
   <span id="tb-macro" class="muted">Next: —</span>
   <div class="cmdbar">
-    <input id="cmd-in" placeholder="[:] NVDA · NVDA WB · SKEW · REB"/>
+    <input id="cmd-in" placeholder="[:] NVDA · NVDA WB · DISCOVER · SCAN"/>
     <button class="btn" onclick="runCmd()">GO</button>
     <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">LIVE ETFs</button>
-    <button class="btn" onclick="updatePricesLive()">UPD PRICES</button>
+    <button class="btn" onclick="openQuickFillModal()">LOG FILL</button>
+    <button class="btn" onclick="updatePricesLive(false)">UPD PRICES</button>
     <button class="btn" onclick="refreshAlphaLive()">UPD ALPHA</button>
     <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">LIVE TAPE: OFF</button>
+    <a class="btn" href="/desk/reports" target="_blank" style="text-decoration:none">REPORTS</a>
     <button class="btn" onclick="cycleTheme()" title="Shortcut: t">THEME</button>
     <button class="btn" onclick="loadAll(true)">REFRESH</button>
   </div>
@@ -935,6 +1169,7 @@ svg { width: 100%; height: auto; display: block; }
   <button class="btn" data-tab="card" onclick="showTab('card')">[6] EVIDENCE CARD</button>
   <button class="btn" data-tab="sandbox" onclick="showTab('sandbox'); runSandbox()">[7] PAYOFF SANDBOX</button>
   <button class="btn" data-tab="options" onclick="showTab('options'); loadOptionsScan(false)">[8] OPTIONS HUB</button>
+  <button class="btn" data-tab="discover" onclick="showTab('discover'); loadDiscover(false)">[9] DISCOVERY (800+)</button>
   <span id="status-toast" class="toast">Ready</span>
 </div>
 
@@ -950,6 +1185,16 @@ svg { width: 100%; height: auto; display: block; }
   <!-- [1] TODAY -->
   <div id="tab-today" class="tab active">
     <div class="grid">
+      <div class="card c12">
+        <h3>
+          <span>Best Action Today &amp; Calibrated 0DTE→240D Evidence Strip</span>
+          <span id="t-o1-meter" class="muted" style="font-weight:400;text-transform:none"></span>
+        </h3>
+        <div id="t-best-actions" class="kpi-grid" style="margin-bottom:10px"></div>
+        <div style="overflow-x:auto">
+          <table id="t-dte-strip"><thead><tr><th>Bucket</th><th>Evidence</th><th>Example</th><th class="num">Mid / Limit(k≤.35)</th><th class="num">Fric%</th><th class="num">Cal P(Win)</th><th class="num">PF / Tail</th><th>Action</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
       <div class="card c7">
         <h3>Morning Desk Dispatch <span id="t-asof" class="muted"></span></h3>
         <div id="t-plan">Loading…</div>
@@ -967,12 +1212,15 @@ svg { width: 100%; height: auto; display: block; }
           </span>
         </h3>
         <div id="t-live-meta" class="muted" style="margin-bottom:6px">Click "Scan Bull Puts" or "LIVE ETFs" above to pull fresh Yahoo option chains live.</div>
-        <table id="t-live-etfs"><thead><tr><th>Ticker</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Short Δ</th><th class="num">Mid</th><th class="num">Min Limit</th><th class="num">Spread%</th><th class="num">Max Risk</th><th>Flags</th></tr></thead><tbody><tr><td colspan="9" class="muted">Not scanned yet — click Scan Bull Puts.</td></tr></tbody></table>
+        <table id="t-live-etfs"><thead><tr><th>Ticker</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Short Δ</th><th class="num">Mid</th><th class="num">Min Limit</th><th class="num">Spread%</th><th class="num">Max Risk</th><th>Flags</th><th>Stage</th></tr></thead><tbody><tr><td colspan="10" class="muted">Not scanned yet — click Scan Bull Puts.</td></tr></tbody></table>
         <div id="t-live-skipped" class="muted" style="margin-top:6px;font-size:11px"></div>
       </div>
       <div class="card c12">
-        <h3>Unified Opportunity Radar <span class="muted">Click any ticker for Evidence Card</span></h3>
-        <table id="t-radar"><thead><tr><th>Tier</th><th>Ticker</th><th>Strategy</th><th>Dir</th><th class="num">Match</th><th class="num">Cost</th><th>Flags</th><th>Setup</th></tr></thead><tbody></tbody></table>
+        <h3>
+          <span>Unified Opportunity Radar <span class="muted" style="font-weight:400;text-transform:none">Click row for Evidence Card · Stage for auto-sized ticket</span></span>
+          <button class="btn" id="btn-radar-div" onclick="toggleRadarDiversify()">Diversify: OFF</button>
+        </h3>
+        <table id="t-radar"><thead><tr><th>Tier</th><th>Ticker</th><th>Strategy</th><th>Dir</th><th class="num">Match</th><th class="num">Cost</th><th>Flags</th><th>Setup</th><th>Stage</th></tr></thead><tbody></tbody></table>
       </div>
     </div>
   </div>
@@ -1011,6 +1259,10 @@ svg { width: 100%; height: auto; display: block; }
         <table id="a-cal"><thead><tr><th>ETF</th><th>Front/Back</th><th class="num">Strike</th><th class="num">IV Diff</th><th class="num">Mid Debit</th><th class="num">Fric%</th></tr></thead><tbody></tbody></table>
       </div>
       <div class="card c12">
+        <h3>FINRA Reg SHO Daily Short-Volume &amp; ATS Dark-Pool Flow <span class="pill warn">WATCHLIST</span></h3>
+        <table id="a-finra"><thead><tr><th>Ticker</th><th>Date</th><th class="num">Short%</th><th class="num">20d Avg%</th><th class="num">Z-Score</th><th class="num">ATS Avg Blk</th><th>Read</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card c12">
         <h3>SEC EDGAR Events (Form 10 Spinoffs · 13D Activists · 8-K Guidance · 10-K Supply Chain · Buybacks) <span class="pill warn">WATCHLIST</span></h3>
         <table id="a-edgar"><thead><tr><th>Type</th><th>Ticker</th><th>Filed</th><th>Headline / Metric</th><th>Source</th></tr></thead><tbody></tbody></table>
       </div>
@@ -1021,17 +1273,25 @@ svg { width: 100%; height: auto; display: block; }
   <div id="tab-book" class="tab">
     <div class="grid">
       <div class="card c12">
+        <h3>
+          <span>Portfolio Heat &amp; 3-Bucket P&amp;L Attribution (Edge vs Slippage vs Discipline)</span>
+          <button class="btn good-btn" onclick="openQuickFillModal()">+ Log Real Fill</button>
+        </h3>
+        <div id="b-heat-strip" style="margin-bottom:10px"></div>
+        <div id="b-attr-strip" class="kpi-grid"></div>
+      </div>
+      <div class="card c12">
         <h3>Ghost Benchmark Race (Normalized Base = 100) <span id="b-race-meta" class="muted"></span></h3>
         <div id="b-race-svg"></div>
       </div>
       <div class="card c7">
-        <h3>Open &amp; Closed Stock/ETF Picks (data/own_picks.db)</h3>
+        <h3>Open &amp; Closed Stock/ETF Picks (data/own_picks.db) <span id="lg-size-hint" class="muted" style="font-weight:400;text-transform:none"></span></h3>
         <div class="form-row">
-          <input id="lg-tk" class="inp" style="width:76px" placeholder="Ticker"/>
-          <input id="lg-px" class="inp" style="width:82px" placeholder="Price"/>
-          <input id="lg-sh" class="inp" style="width:68px" value="10" placeholder="Shares"/>
-          <input id="lg-st" class="inp" style="width:80px" placeholder="Stop"/>
-          <input id="lg-tg" class="inp" style="width:80px" placeholder="Target"/>
+          <input id="lg-tk" class="inp" style="width:74px" placeholder="Ticker"/>
+          <input id="lg-px" class="inp" style="width:78px" placeholder="Price" oninput="autoSizePickShares()"/>
+          <input id="lg-st" class="inp" style="width:78px" placeholder="Stop" oninput="autoSizePickShares()"/>
+          <input id="lg-sh" class="inp" style="width:68px" placeholder="Auto sh"/>
+          <input id="lg-tg" class="inp" style="width:78px" placeholder="Target"/>
           <select id="lg-pb" class="inp">
             <option value="equity_pullback">equity_pullback</option>
             <option value="vol_managed_outlook">vol_managed_outlook</option>
@@ -1045,10 +1305,11 @@ svg { width: 100%; height: auto; display: block; }
         <h3>CRA TFSA Safety, 15% Tax-Drag &amp; Wealthsimple Sync</h3>
         <div id="b-safety"></div>
         <div class="form-row" style="margin-top:6px">
-          <input id="pf-tfsa" class="inp" style="width:82px" placeholder="TFSA $"/>
-          <input id="pf-cash" class="inp" style="width:74px" placeholder="Cash ETF"/>
-          <input id="pf-room" class="inp" style="width:86px" placeholder="Room CAD"/>
-          <input id="pf-ytd" class="inp" style="width:82px" placeholder="YTD CAD"/>
+          <input id="pf-tfsa" class="inp" style="width:76px" placeholder="TFSA $" title="TFSA Balance (USD)"/>
+          <input id="pf-risk" class="inp" style="width:68px" placeholder="Risk $" title="Per-trade risk budget (USD)"/>
+          <input id="pf-cash" class="inp" style="width:68px" placeholder="Cash ETF"/>
+          <input id="pf-room" class="inp" style="width:78px" placeholder="Room CAD"/>
+          <input id="pf-ytd" class="inp" style="width:74px" placeholder="YTD CAD"/>
           <button class="btn" onclick="saveProfileWeb()">Save Profile</button>
         </div>
         <div id="ws-drop" class="dropzone" onclick="document.getElementById('ws-file').click()">
@@ -1056,6 +1317,10 @@ svg { width: 100%; height: auto; display: block; }
           <input type="file" id="ws-file" accept=".csv" style="display:none" onchange="handleWsFile(this.files[0])"/>
         </div>
         <div id="b-rebal" style="margin-top:10px"></div>
+      </div>
+      <div class="card c12">
+        <h3>Open Paper Options Book (paper_trades.db) <span class="muted">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
+        <table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table>
       </div>
     </div>
   </div>
@@ -1066,6 +1331,10 @@ svg { width: 100%; height: auto; display: block; }
       <div class="card c12">
         <h3>Data Pipeline Heartbeat LEDs</h3>
         <div id="l-leds" class="led-row"></div>
+      </div>
+      <div class="card c12">
+        <h3>Daily Archive Capture Health (5-Session Proof) &amp; Test O1 Fill Meter</h3>
+        <div id="l-capture">Loading capture health…</div>
       </div>
       <div class="card c6">
         <h3>10-Second Post-Mortem Mistake Cost Analytics</h3>
@@ -1098,7 +1367,7 @@ svg { width: 100%; height: auto; display: block; }
           <label>Dir <select id="sb-dir" class="inp"><option value="BULLISH">BULLISH</option><option value="BEARISH">BEARISH</option><option value="NEUTRAL">NEUTRAL</option></select></label>
           <label>Target <input id="sb-tgt" type="range" min="-25" max="25" value="8" oninput="document.getElementById('sb-tgt-v').textContent=(this.value>=0?'+':'')+this.value+'%'" onchange="runSandbox()"/><span id="sb-tgt-v">+8%</span></label>
           <label>Days <input id="sb-days" type="range" min="7" max="180" value="30" oninput="document.getElementById('sb-days-v').textContent=this.value+'d'" onchange="runSandbox()"/><span id="sb-days-v">30d</span></label>
-          <label>Risk $ <input id="sb-risk" class="inp" style="width:74px" value="500"/></label>
+          <label>Risk $ <input id="sb-risk" class="inp" style="width:74px" value="300"/></label>
           <label>Acct <select id="sb-acct" class="inp" onchange="runSandbox()"><option value="tfsa">TFSA</option><option value="taxable">Taxable</option></select></label>
           <label><input id="sb-owns" type="checkbox" onchange="runSandbox()"/> Own 100sh</label>
           <button class="btn good-btn" onclick="runSandbox()">Run Sandbox</button>
@@ -1117,35 +1386,47 @@ svg { width: 100%; height: auto; display: block; }
     </div>
   </div>
 
-  <!-- [8] OPTIONS HUB (Multi-Strategy Scanner + T-Shaped Chain Matrix + 2D Risk Surface) -->
+  <!-- [8] OPTIONS HUB (Multi-Strategy Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) -->
   <div id="tab-options" class="tab">
     <div class="grid">
       <div class="card c12">
         <h3>
-          <span>Multi-Strategy Options Scanner &amp; T-Shaped Chain Matrix</span>
+          <span>Multi-Strategy Options Scanner, T-Shaped Chain Matrix &amp; Flow Intel</span>
           <span>
             <button class="btn active" id="oh-btn-scan" onclick="showOptSub('scan')">Scanner</button>
             <button class="btn" id="oh-btn-chain" onclick="showOptSub('chain')">Chain Matrix</button>
+            <button class="btn" id="oh-btn-intel" onclick="showOptSub('intel')">Flow &amp; Vol Intel</button>
           </span>
         </h3>
         <div id="oh-pane-scan">
           <div class="form-row">
             <select id="oh-strat" class="inp" onchange="loadOptionsScan(false)">
               <option value="all">All Strategies</option>
-              <option value="bull_put">Bull Put [PROMISING · TAX]</option>
+              <option value="surface">Surface Optimizer [BEST · TAX]</option>
+              <option value="covered_call">Covered Calls [TFSA OK]</option>
               <option value="long_call">Long Call [TFSA OK]</option>
               <option value="long_put">Long Put [TFSA OK]</option>
+              <option value="bull_put">Bull Put [O1 · TAX]</option>
               <option value="calendar">Calendar [WATCHLIST · TAX]</option>
               <option value="bear_call">Bear Call [CAUTION · TAX]</option>
               <option value="iron_condor">Iron Condor [CAUTION · TAX]</option>
               <option value="short_put">Short Put [TAXABLE]</option>
             </select>
-            <input id="oh-q" class="inp" style="width:240px" placeholder="Filter: bull_put tfsa clean fric<12% dte>=30" oninput="renderOptScanRows()"/>
-            <button class="btn" onclick="document.getElementById('oh-q').value='bull_put clean';renderOptScanRows()">BullPut Clean</button>
-            <button class="btn" onclick="document.getElementById('oh-q').value='tfsa';renderOptScanRows()">TFSA OK</button>
+            <select id="oh-scope" class="inp" title="Universe Scope for Archive / Live Options Scan">
+              <option value="auto">Scope: All Archived DB</option>
+              <option value="core60">Scope: Core Liquid (60)</option>
+              <option value="broad150">Scope: Broad Market (190+)</option>
+              <option value="hotlist">Scope: Dynamic Flow Hotlist (OCC/FINRA/EDGAR)</option>
+              <option value="custom">Scope: Custom Tickers →</option>
+            </select>
+            <input id="oh-tickers" class="inp" style="width:170px" placeholder="Custom: RKLB,HOOD,SOFI,APP"/>
+            <input id="oh-q" class="inp" style="width:210px" placeholder="Filter: tfsa clean fric<12% dte>=30" oninput="renderOptScanRows()"/>
+            <button class="btn good-btn" onclick="document.getElementById('oh-strat').value='surface';loadOptionsScan(false)">Surface Best</button>
+            <button class="btn" onclick="document.getElementById('oh-strat').value='covered_call';loadOptionsScan(false)">Covered Call</button>
+            <button class="btn" onclick="document.getElementById('oh-q').value='tfsa clean';renderOptScanRows()">TFSA Clean</button>
             <button class="btn" onclick="document.getElementById('oh-q').value='fric<12%';renderOptScanRows()">Fric&lt;12%</button>
             <button class="btn" onclick="loadOptionsScan(false)">Archive Scan</button>
-            <button class="btn good-btn" onclick="loadOptionsScan(true)">Live Yahoo Scan</button>
+            <button class="btn good-btn" onclick="loadOptionsScan(true)">Live Scan</button>
             <span id="oh-scan-note" class="muted"></span>
           </div>
           <div class="grid">
@@ -1153,7 +1434,7 @@ svg { width: 100%; height: auto; display: block; }
               <table id="oh-scan-tbl"><thead><tr><th>Badge</th><th>Ticker</th><th>Strategy</th><th>Exp</th><th>Strikes</th><th class="num">Mid</th><th class="num">Ref Price</th><th class="num">Fric%</th><th class="num">Risk$</th><th>TFSA</th></tr></thead><tbody></tbody></table>
             </div>
             <div class="c5">
-              <div id="oh-scan-insp" class="card" style="background:var(--panel)"><span class="muted">Click any candidate row to inspect its 2D Price×IV Risk Heatmap and Greeks, or jump to its Chain Matrix.</span></div>
+              <div id="oh-scan-insp" class="card" style="background:var(--panel)"><span class="muted">Click any candidate row to inspect its 2D Price×IV Risk Heatmap, Stage an auto-sized ticket, or log a real fill.</span></div>
             </div>
           </div>
         </div>
@@ -1179,9 +1460,95 @@ svg { width: 100%; height: auto; display: block; }
                 <label>T+<span id="oh-t-v">0</span>d <input id="oh-t-sl" type="range" min="0" max="60" value="0" oninput="document.getElementById('oh-t-v').textContent=this.value" onchange="analyzeWebLegs()"/></label>
                 <label>IV <span id="oh-iv-v">0</span>% <input id="oh-iv-sl" type="range" min="-30" max="30" value="0" oninput="document.getElementById('oh-iv-v').textContent=(this.value>=0?'+':'')+this.value" onchange="analyzeWebLegs()"/></label>
               </div>
-              <div id="oh-ch-insp" class="card" style="background:var(--panel)"><span class="muted">Load a ticker to view IV Smile, Dealer GEX walls, or click +B/+S on strikes to build a live multi-leg payoff &amp; 2D Risk Surface.</span></div>
+              <div id="oh-ch-insp" class="card" style="background:var(--panel)"><span class="muted">Load a ticker to view IV Smile, Dealer GEX walls, or click +B/-S on strikes to build a live multi-leg payoff &amp; 2D Risk Surface.</span></div>
             </div>
           </div>
+        </div>
+
+        <div id="oh-pane-intel" style="display:none">
+          <div class="form-row">
+            <button class="btn good-btn" onclick="loadOptionsIntel()">Refresh Local Intel</button>
+            <span id="oh-intel-meta" class="muted">Zero-network Flow &amp; Vol Intel (UOA, OCC, Vol VRP, Skew/GEX, FINRA Reg SHO).</span>
+          </div>
+          <div class="grid">
+            <div class="c6">
+              <div class="subcard">
+                <h4 style="margin:0 0 6px;color:var(--primary)">Vol-Intel VRP (IV vs RV20 &amp; IV/RV Ratio)</h4>
+                <table id="oi-vol"><thead><tr><th>Ticker</th><th class="num">IV%</th><th class="num">RV20%</th><th class="num">VRP(vp)</th><th class="num">IV/RV</th><th class="num">1d ΔIV</th></tr></thead><tbody></tbody></table>
+              </div>
+            </div>
+            <div class="c6">
+              <div class="subcard">
+                <h4 style="margin:0 0 6px;color:var(--primary)">Unusual Options Activity (Chain Archive UOA)</h4>
+                <table id="oi-uoa"><thead><tr><th>Ticker</th><th class="num">Vol</th><th class="num">OI</th><th class="num">Vol/OI</th><th>Flag</th></tr></thead><tbody></tbody></table>
+              </div>
+            </div>
+            <div class="c6">
+              <div class="subcard">
+                <h4 style="margin:0 0 6px;color:var(--primary)">FINRA Reg SHO &amp; ATS Dark-Pool Flow</h4>
+                <table id="oi-finra"><thead><tr><th>Ticker</th><th class="num">Short%</th><th class="num">20d%</th><th class="num">Z</th><th>Signal</th></tr></thead><tbody></tbody></table>
+              </div>
+            </div>
+            <div class="c6">
+              <div class="subcard">
+                <h4 style="margin:0 0 6px;color:var(--primary)">OCC Surges &amp; Skew/GEX Leaders</h4>
+                <table id="oi-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW Spread</th><th class="num">Net GEX($M)</th><th>Read</th></tr></thead><tbody></tbody></table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- [9] BROAD MARKET DISCOVERY (11 Evidence Lenses + 800+ Stock & ETF Screener) -->
+  <div id="tab-discover" class="tab">
+    <div class="grid">
+      <div class="card c12">
+        <h3>
+          <span>Broad Market Discovery (11 Evidence Lenses &amp; Full 800+ Stock/ETF Screener)</span>
+          <span>
+            <button class="btn active" id="disc-btn-screen" onclick="showDiscSub('screen')">Broad Screener</button>
+            <button class="btn" id="disc-btn-lenses" onclick="showDiscSub('lenses')">11 Evidence Lenses</button>
+            <button class="btn good-btn" onclick="updatePricesLive(true)">+ Expand to 800+ Tickers</button>
+            <button class="btn" onclick="loadDiscover(true)">Reload</button>
+          </span>
+        </h3>
+        <div id="d-uni-banner" class="muted" style="margin-bottom:8px">Loading universe coverage…</div>
+
+        <div id="disc-pane-screen">
+          <div class="form-row">
+            <input id="ds-q" class="inp" style="width:200px" placeholder="Search ticker, sector, tag…" oninput="renderBroadScreener()"/>
+            <select id="ds-sec" class="inp" onchange="renderBroadScreener()">
+              <option value="">All Sectors</option>
+              <option value="XLK">XLK Tech</option><option value="SMH">SMH Semis</option>
+              <option value="XLF">XLF Financials</option><option value="XLV">XLV Healthcare</option>
+              <option value="XLE">XLE Energy</option><option value="XLI">XLI Industrials</option>
+              <option value="XLY">XLY Discr</option><option value="XLP">XLP Staples</option>
+              <option value="XLC">XLC Comm</option><option value="XLB">XLB Materials</option>
+              <option value="XLU">XLU Utilities</option><option value="XLRE">XLRE REITs</option>
+            </select>
+            <button class="btn active" id="dsp-all" onclick="setBroadPreset('all')">All</button>
+            <button class="btn good-btn" id="dsp-favor_leaders" onclick="setBroadPreset('favor_leaders')">FAVOR Leaders</button>
+            <button class="btn" id="dsp-pullbacks" onclick="setBroadPreset('pullbacks')">Pullbacks</button>
+            <button class="btn" id="dsp-hot_flow" onclick="setBroadPreset('hot_flow')">Hot Flow</button>
+            <button class="btn" id="dsp-near_high" onclick="setBroadPreset('near_high')">Near 52wH</button>
+            <button class="btn" id="dsp-oversold" onclick="setBroadPreset('oversold')">RSI(2)≤15</button>
+            <button class="btn" id="dsp-options" onclick="setBroadPreset('options')">Has Options</button>
+            <button class="btn" id="dsp-etfs" onclick="setBroadPreset('etfs')">ETFs</button>
+            <span id="ds-count" class="muted"></span>
+          </div>
+          <div style="max-height:560px;overflow:auto">
+            <table id="ds-tbl">
+              <thead><tr><th>Ticker</th><th>Sec</th><th class="num">Spot</th><th class="num">1d%</th><th class="num">5d%</th><th class="num">12-1m%</th><th class="num">vs 200d</th><th class="num">vs 52wH</th><th class="num">RSI(2)</th><th class="num">RV20%</th><th class="num">DV($M)</th><th>Tags / Flags</th><th>Action</th></tr></thead>
+              <tbody><tr><td colspan="13" class="muted">Click [9] DISCOVERY to load full market screen…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="disc-pane-lenses" style="display:none">
+          <div class="form-row" id="dl-pills"></div>
+          <div id="dl-body" class="grid"></div>
         </div>
       </div>
     </div>
@@ -1214,12 +1581,108 @@ svg { width: 100%; height: auto; display: block; }
   </div>
 </div>
 
+<!-- Close Paper Option Modal -->
+<div id="close-opt-modal" class="modal-bg">
+  <div class="modal-box">
+    <h3 style="margin-top:0;color:var(--primary)">Close Paper Option Position</h3>
+    <div id="co-label" style="margin-bottom:8px"></div>
+    <div class="form-row"><label>Exit Price ($) <input id="co-px" class="inp" style="width:110px" placeholder="0.50"/></label></div>
+    <div class="form-row">
+      <label>Post-Mortem Tag
+        <select id="co-tag" class="inp">
+          <option value="PLAN_WORKED">1. Plan Worked (50% TP / 21d)</option>
+          <option value="BAD_FILL">2. Bad Fill / Slippage</option>
+          <option value="THESIS_WRONG">3. Thesis Wrong</option>
+          <option value="REGIME_SHIFT">4. Regime Shift</option>
+          <option value="BROKE_RULES">5. Broke Rules</option>
+          <option value="TIME_EXIT">6. Time Exit</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-row" style="justify-content:flex-end">
+      <button class="btn" onclick="hideCloseOptModal()">Cancel</button>
+      <button class="btn good-btn" onclick="confirmCloseOption()">Close Option</button>
+    </div>
+  </div>
+</div>
+
+<!-- Unified Trade Staging Drawer & Real Fill Logger Modal -->
+<div id="ticket-modal" class="modal-bg">
+  <div class="modal-box wide">
+    <h3 style="margin-top:0;color:var(--primary);display:flex;justify-content:space-between;align-items:center">
+      <span id="tm-title">Trade Staging Ticket &amp; Limit Ladder</span>
+      <button class="btn" onclick="hideTicketModal()">✕ Close</button>
+    </h3>
+    <div id="tm-gates"></div>
+    <div id="tm-sizing" class="subcard" style="margin:8px 0"></div>
+    <pre id="tm-ladder" class="mono-pre" style="padding:8px;background:var(--panel);border-radius:3px;font-size:11px;margin-bottom:8px"></pre>
+    <div class="form-row" style="justify-content:space-between">
+      <span id="tm-o1" class="muted" style="font-size:11px"></span>
+      <span>
+        <button class="btn" onclick="copyStagedTicket()">Copy Broker Ticket</button>
+      </span>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:10px 0"/>
+    <h4 style="margin:0 0 6px;color:var(--primary)">Log Real Brokerage Fill Attempt (data/fills.db · Calibrates k)</h4>
+    <div class="form-row">
+      <select id="lf-broker" class="inp">
+        <option value="wealthsimple">Wealthsimple</option>
+        <option value="ibkr">IBKR</option>
+      </select>
+      <input id="lf-tk" class="inp" style="width:72px" placeholder="Ticker"/>
+      <input id="lf-struct" class="inp" style="width:190px" placeholder="O1 Bull Put 550/520"/>
+      <select id="lf-side" class="inp" onchange="updateLiveFillK()">
+        <option value="BUY">BUY</option>
+        <option value="SELL">SELL</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>Bid <input id="lf-bid" class="inp" style="width:68px" oninput="updateLiveFillK()"/></label>
+      <label>Ask <input id="lf-ask" class="inp" style="width:68px" oninput="updateLiveFillK()"/></label>
+      <label>Limit <input id="lf-lim" class="inp" style="width:68px" oninput="updateLiveFillK()"/></label>
+      <label>Fill <input id="lf-fill" class="inp" style="width:68px" placeholder="opt" oninput="updateLiveFillK()"/></label>
+      <label>Wait(s) <input id="lf-wait" class="inp" style="width:60px" placeholder="120"/></label>
+      <label><input id="lf-filled" type="checkbox" checked onchange="updateLiveFillK()"/> Filled</label>
+    </div>
+    <div class="form-row" style="justify-content:space-between">
+      <span id="lf-k-badge" class="pill info">k = —</span>
+      <span>
+        <input id="lf-notes" class="inp" style="width:200px" placeholder="Notes (optional)"/>
+        <button class="btn good-btn" onclick="submitRealFill()">Save Real Fill</button>
+      </span>
+    </div>
+  </div>
+</div>
+
 <script>
 const THEMES = ['amber_crt', 'quant_desk', 'paper'];
 let STATE = null;
 let LIVE_TAPE_TIMER = null;
 let CLOSING_PICK_ID = null;
+let CLOSING_OPT_ID = null;
 let LAST_TICKET_TEXT = '';
+let LAST_STAGED_TICKET = '';
+let RADAR_DIVERSIFY = false;
+let SB_INIT_DONE = false;
+let OH_INTEL_LOADED = false;
+const BUSY_OPS = {};
+
+async function apiFetch(url, opts = {}) {
+  const resp = await fetch(url, opts);
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = { error: `HTTP ${resp.status} ${resp.statusText || 'Invalid response'}` };
+  }
+  if (!resp.ok) {
+    throw new Error(data?.detail || data?.error || `HTTP ${resp.status}`);
+  }
+  if (data && typeof data === 'object' && data.error && data.ok === false) {
+    throw new Error(data.error);
+  }
+  return data;
+}
 
 function setToast(msg) {
   const el = document.getElementById('status-toast');
@@ -1251,8 +1714,8 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') document.activeElement.blur();
     return;
   }
-  const map = {'0':'ritual','1':'today','2':'sectors','3':'alpha','4':'book','5':'lab','6':'card','7':'sandbox','8':'options'};
-  if (map[e.key]) { showTab(map[e.key]); if (e.key === '7') runSandbox(); if (e.key === '8') loadOptionsScan(false); }
+  const map = {'0':'ritual','1':'today','2':'sectors','3':'alpha','4':'book','5':'lab','6':'card','7':'sandbox','8':'options','9':'discover'};
+  if (map[e.key]) { showTab(map[e.key]); if (e.key === '7') runSandbox(); if (e.key === '8') loadOptionsScan(false); if (e.key === '9') loadDiscover(false); }
   else if (e.key === ':' || e.key === '/') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
   else if (e.key === 't' || e.key === 'T') cycleTheme();
   else if (e.key === 'r') loadAll(true);
@@ -1270,6 +1733,7 @@ async function runCmd() {
   const arg = (parts[1] || '').toUpperCase();
   if (['RITUAL','MORNING'].includes(cmd)) { showTab('ritual'); return; }
   if (['TODAY','SECTORS','ALPHA','BOOK','LAB'].includes(cmd)) { showTab(cmd.toLowerCase()); return; }
+  if (['DISCOVER','DISCOVERY','SCREEN','SCREENER','LENSES'].includes(cmd)) { showTab('discover'); await loadDiscover(false); return; }
   if (['OPTIONS','OPT','SCAN'].includes(cmd)) {
     showTab('options'); showOptSub('scan');
     if (arg) document.getElementById('oh-strat').value = arg.toLowerCase();
@@ -1303,10 +1767,11 @@ async function scanLiveEtfs(side = 'bull_put') {
     const opps = d.opportunities || [];
     const skipped = d.skipped || {};
     const warns = d.warnings || [];
+    window._LIVE_ETF_OPPS = opps;
     document.getElementById('t-live-meta').textContent =
       `${opps.length} live ${side.replace('_',' ')} spread(s) passed <=25% cost · r = ${d.rate_source || 'cache'}` +
       (warns.length ? ' · warnings: ' + warns.slice(0,2).join('; ') : '');
-    document.querySelector('#t-live-etfs tbody').innerHTML = opps.map(o => {
+    document.querySelector('#t-live-etfs tbody').innerHTML = opps.map((o, idx) => {
       const ex = o.extra || {};
       return `<tr class="clickable" onclick="document.getElementById('sb-tk').value='${esc(o.ticker)}';showTab('sandbox');runSandbox()">
         <td><b>${esc(o.ticker)}</b></td>
@@ -1317,8 +1782,9 @@ async function scanLiveEtfs(side = 'bull_put') {
         <td class="num"><b>$${Number(ex.walk_away_limit || 0).toFixed(2)}</b></td>
         <td class="num">${esc(o.friction_label || '')}</td>
         <td class="num">$${Number(ex.max_risk_usd || 0).toLocaleString()}</td>
-        <td class="warn">${esc((o.risk_flags || []).join(', '))}</td></tr>`;
-    }).join('') || '<tr><td colspan="9" class="muted">0 live ETF spreads cleared <=25% spread cost right now.</td></tr>';
+        <td class="warn">${esc((o.risk_flags || []).join(', '))}</td>
+        <td><button class="btn good-btn" onclick="event.stopPropagation();stageLiveEtf(${idx})">Stage</button></td></tr>`;
+    }).join('') || '<tr><td colspan="10" class="muted">0 live ETF spreads cleared <=25% spread cost right now.</td></tr>';
     const skipPairs = Object.entries(skipped).map(([k,v]) => `<b>${esc(k)}</b>: ${esc(v)}`);
     document.getElementById('t-live-skipped').innerHTML = skipPairs.length ? 'Not shown: ' + skipPairs.join(' · ') : '';
     setToast(`Live ETFs: ${opps.length} found`);
@@ -1327,30 +1793,41 @@ async function scanLiveEtfs(side = 'bull_put') {
   }
 }
 
-async function updatePricesLive() {
-  setToast('Updating daily OHLCV prices & FRED…');
+async function updatePricesLive(expand = false) {
+  if (BUSY_OPS.prices) { setToast('Price update already running…'); return; }
+  BUSY_OPS.prices = true;
+  setToast(expand ? 'Expanding OHLCV universe to 800+ liquid stocks & ETFs (may take ~1-2 min)…' : 'Updating daily OHLCV prices & FRED…');
   try {
-    const resp = await fetch('/desk/api/update-prices', { method: 'POST' });
-    const d = await resp.json();
+    const d = await apiFetch('/desk/api/update-prices', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({expand: !!expand})
+    });
     const r = d.result || {};
-    setToast(`Prices updated (${r.updated || 0} new / ${r.symbols || 0} syms)`);
+    setToast(`Prices ${expand ? 'expanded' : 'updated'} (${r.updated || 0} new / ${r.symbols || 0} syms)`);
+    DISCOVER_DATA = null;
     await loadAll(true);
+    if (document.getElementById('tab-discover')?.classList.contains('active')) await loadDiscover(true);
   } catch (err) {
-    setToast('Price update failed: ' + err);
+    setToast('Price update failed: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.prices = false;
   }
 }
 
 async function refreshAlphaLive() {
-  setToast('Refreshing Macro VIX, SEC EDGAR, Chains & OCC OI…');
+  if (BUSY_OPS.alpha) { setToast('Alpha refresh already running…'); return; }
+  BUSY_OPS.alpha = true;
+  setToast('Refreshing Macro VIX, EDGAR, Earnings, OCC, FINRA & 60+ Hotlist Option Chains…');
   try {
-    const resp = await fetch('/desk/api/alpha/refresh', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({chain_limit: 15})
+    const d = await apiFetch('/desk/api/alpha/refresh', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({chain_limit: 60, include_hotlist: true})
     });
-    const d = await resp.json();
-    setToast(`Alpha refreshed: chains ${d.chains?.archived ?? 0}, EDGAR ${d.edgar?.saved ?? 0}, OCC ${d.occ?.saved ?? 0}`);
+    setToast(`Alpha refreshed: chains ${d.chains?.archived ?? 0}/${d.chains?.requested ?? 60}, earn ${d.earnings?.saved ?? 0}, EDGAR ${d.edgar?.saved ?? 0}, FINRA ${d.finra?.regsho_saved ?? 0}`);
+    DISCOVER_DATA = null;
     await loadAll(true);
   } catch (err) {
-    setToast('Alpha refresh failed: ' + err);
+    setToast('Alpha refresh failed: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.alpha = false;
   }
 }
 
@@ -1476,6 +1953,7 @@ function renderSandboxSVG(d, vehIdx = 0) {
 async function saveProfileWeb() {
   const body = {
     tfsa_usd: document.getElementById('pf-tfsa').value,
+    risk_budget_usd: document.getElementById('pf-risk').value,
     cash_etf: document.getElementById('pf-cash').value,
     tfsa_room_cad: document.getElementById('pf-room').value,
     tfsa_contributed_ytd_cad: document.getElementById('pf-ytd').value,
@@ -1486,6 +1964,23 @@ async function saveProfileWeb() {
   else setToast('Profile error: ' + (d.error || ''));
 }
 
+function autoSizePickShares() {
+  const px = parseFloat(document.getElementById('lg-px').value);
+  const st = parseFloat(document.getElementById('lg-st').value);
+  const hint = document.getElementById('lg-size-hint');
+  if (!(px > 0)) { if (hint) hint.textContent = ''; return; }
+  const pf = STATE?.profile || {};
+  const heat = STATE?.portfolio_heat || {};
+  const riskBudget = Math.min(Number(pf.risk_budget_usd || 300), Number(heat.remaining_heat_usd ?? pf.risk_budget_usd ?? 300));
+  const effStop = (st > 0 && st !== px) ? st : (px * 0.93);
+  const riskPerSh = Math.max(0.01, Math.abs(px - effStop));
+  const maxNotional = Number(pf.tfsa_usd || 15000) * 0.20;
+  const rawSh = Math.min(riskBudget / riskPerSh, maxNotional / px);
+  const sh = pf.fractional_shares !== false ? Math.max(0, Math.round(rawSh * 100) / 100) : Math.max(0, Math.floor(rawSh));
+  document.getElementById('lg-sh').value = sh > 0 ? String(sh) : '0';
+  if (hint) hint.textContent = `Auto: ${sh} sh ($${Math.round(sh*px).toLocaleString()} · risk $${Math.round(sh*riskPerSh)} @ $${effStop.toFixed(2)} stop)`;
+}
+
 async function applyRebalanceWeb() {
   const resp = await fetch('/desk/api/rebalance-apply', { method: 'POST' });
   const d = await resp.json();
@@ -1494,6 +1989,7 @@ async function applyRebalanceWeb() {
 }
 
 async function submitLogPick() {
+  if (!document.getElementById('lg-sh').value) autoSizePickShares();
   const body = {
     ticker: document.getElementById('lg-tk').value.trim().toUpperCase(),
     price: Number(document.getElementById('lg-px').value),
@@ -1502,13 +1998,14 @@ async function submitLogPick() {
     target_price: document.getElementById('lg-tg').value || null,
     playbook_id: document.getElementById('lg-pb').value,
   };
-  if (!body.ticker || !(body.price > 0)) { setToast('Enter valid ticker & price'); return; }
+  if (!body.ticker || !(body.price > 0) || !(body.shares > 0)) { setToast('Enter valid ticker, price & shares'); return; }
   const resp = await fetch('/desk/api/log-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
   if (d.ok) {
     setToast(`Logged pick #${d.pick_id} (${body.ticker})`);
     document.getElementById('lg-tk').value = '';
     document.getElementById('lg-px').value = '';
+    document.getElementById('lg-sh').value = '';
     await loadAll(false);
   } else setToast('Log error: ' + (d.error || 'failed'));
 }
@@ -1537,6 +2034,28 @@ async function confirmClosePick() {
   else setToast('Close failed: ' + (d.error || ''));
 }
 
+function openCloseOptModal(eid, ticker, strat, entryPx) {
+  CLOSING_OPT_ID = eid;
+  document.getElementById('co-label').textContent = `Closing Option #${eid} — ${ticker} ${strat} (Entry $${Number(entryPx||0).toFixed(2)})`;
+  document.getElementById('co-px').value = entryPx != null ? (Number(entryPx) * 0.5).toFixed(2) : '';
+  document.getElementById('close-opt-modal').classList.add('open');
+}
+function hideCloseOptModal() { document.getElementById('close-opt-modal').classList.remove('open'); }
+async function confirmCloseOption() {
+  const px = Number(document.getElementById('co-px').value);
+  if (isNaN(px) || px < 0 || !CLOSING_OPT_ID) { setToast('Enter valid exit price (>= 0)'); return; }
+  const resp = await fetch('/desk/api/close-option', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ entry_id: CLOSING_OPT_ID, exit_price: px, close_tag: document.getElementById('co-tag').value }),
+  });
+  const d = await resp.json();
+  hideCloseOptModal();
+  if (d.ok) {
+    setToast(`Closed #${d.entry_id} ${d.ticker}: P&L $${Number(d.pnl_usd||0).toFixed(2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`);
+    await loadAll(false);
+  } else setToast('Close option failed: ' + (d.error || ''));
+}
+
 async function handleWsFile(file) {
   if (!file) return;
   const text = await file.text();
@@ -1547,7 +2066,7 @@ async function handleWsFile(file) {
   });
   const d = await resp.json();
   if (d.ok) {
-    setToast(`Imported ${file.name}: ${d.core_updates} core, ${d.picks_logged} picks (${d.skipped_duplicates} dupes skipped)`);
+    setToast(`Imported ${file.name}: ${d.core_updates} core, ${d.picks_logged} logged, ${d.picks_closed || 0} closed (${d.skipped_duplicates} dupes)`);
     await loadAll(false);
   } else setToast('CSV import error: ' + (d.error || ''));
 }
@@ -1648,16 +2167,155 @@ function renderGhostSVG(race) {
   </svg>`;
 }
 
+function toggleRadarDiversify() {
+  RADAR_DIVERSIFY = !RADAR_DIVERSIFY;
+  const btn = document.getElementById('btn-radar-div');
+  if (btn) {
+    btn.textContent = 'Diversify: ' + (RADAR_DIVERSIFY ? 'ON' : 'OFF');
+    btn.classList.toggle('active', RADAR_DIVERSIFY);
+  }
+  renderRadarTable();
+}
+
+function renderRadarTable() {
+  let opps = (STATE?.snapshot?.opportunities || []).slice();
+  if (RADAR_DIVERSIFY) {
+    const seenTk = new Set();
+    const seenPb = {};
+    opps = opps.filter(o => {
+      const tk = String(o.ticker || '');
+      const pb = String(o.playbook_id || o.playbook_label || '');
+      if (seenTk.has(tk)) return false;
+      seenPb[pb] = (seenPb[pb] || 0) + 1;
+      if (seenPb[pb] > 3) return false;
+      seenTk.add(tk);
+      return true;
+    });
+  }
+  window._RADAR_VIEW = opps;
+  document.querySelector('#t-radar tbody').innerHTML = opps.map((o, idx) => `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
+    <td><span class="pill ${o.evidence_tier==='VALIDATED'?'good':o.evidence_tier==='LEAD'?'info':'warn'}">${esc(o.evidence_tier)}</span></td>
+    <td><b>${esc(o.ticker)}</b></td><td>${esc(o.playbook_label)}</td>
+    <td class="${o.direction==='LONG'?'good':o.direction==='SHORT'?'bad':'muted'}">${esc(o.direction)}</td>
+    <td class="num">${o.confluence_count}</td><td class="num">${esc(o.friction_label)}</td>
+    <td class="warn">${esc((o.risk_flags||[]).join(', ')||'—')}</td><td>${esc(o.setup_summary)}</td>
+    <td><button class="btn good-btn" onclick="event.stopPropagation();stageRadarOpp(${idx})">Stage</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No radar setups right now.</td></tr>';
+}
+
+function stageRadarOpp(idx) {
+  const o = (window._RADAR_VIEW || [])[idx];
+  if (!o) return;
+  const ex = o.extra || {};
+  const isOpt = Boolean(ex.short_strike || String(o.playbook_id || '').includes('spread') || String(o.playbook_label || '').toLowerCase().includes('spread'));
+  if (isOpt) {
+    openStageTicket({
+      asset_type: 'option',
+      ticker: o.ticker,
+      strategy: o.playbook_label || 'Bull Put',
+      spot: Number(ex.spot || 0),
+      is_credit: true,
+      tfsa_legal: false,
+      mid_price: Number(ex.credit_mid || 0),
+      bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
+      ask: Number(ex.credit_mid || 0) + 0.05,
+      max_risk_usd: Number(ex.max_risk_usd || 0),
+      expiration: ex.expiration || '',
+      strikes_label: ex.short_strike != null ? `${ex.short_strike}/${ex.long_strike}` : '',
+    });
+  } else {
+    const px = Number(ex.spot || ex.price || ex.last || 0);
+    const stopPx = ex.stop_price != null ? Number(ex.stop_price) : (px > 0 ? Number((px * 0.93).toFixed(2)) : null);
+    openStageTicket({
+      asset_type: 'stock',
+      ticker: o.ticker,
+      strategy: o.playbook_label || 'Shares',
+      spot: px,
+      price: px,
+      stop_price: stopPx,
+      tfsa_legal: true,
+    });
+  }
+}
+
+function stageLiveEtf(idx) {
+  const o = (window._LIVE_ETF_OPPS || [])[idx];
+  if (!o) return;
+  const ex = o.extra || {};
+  openStageTicket({
+    asset_type: 'option',
+    ticker: o.ticker,
+    strategy: o.playbook_label || 'O1 Bull Put',
+    spot: Number(ex.spot || 0),
+    is_credit: true,
+    tfsa_legal: false,
+    mid_price: Number(ex.credit_mid || 0),
+    bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
+    ask: Number(ex.credit_mid || 0) + 0.05,
+    max_risk_usd: Number(ex.max_risk_usd || 0),
+    expiration: ex.expiration || '',
+    strikes_label: `${ex.short_strike ?? ''}/${ex.long_strike ?? ''}`,
+  });
+}
+
+function stageBestActionDte(idx) {
+  const r = (STATE?.best_action?.dte_rows || [])[idx];
+  if (!r || !r.ticker) return;
+  const mid = Number(r.credit_mid || 0);
+  const lim = Number(r.limit_k035 || Math.max(0.05, mid - 0.05));
+  openStageTicket({
+    asset_type: 'option',
+    ticker: r.ticker,
+    strategy: r.bucket_key === '60_120D' ? 'O1 Bull Put' : 'Bull Put',
+    is_credit: true,
+    tfsa_legal: false,
+    mid_price: mid,
+    bid: lim,
+    ask: mid + Math.max(0.02, mid - lim),
+    max_risk_usd: Number(r.max_risk_usd || 0),
+    expiration: r.expiration || '',
+    strikes_label: r.strikes || '',
+  });
+}
+
 async function loadAll(refresh = false) {
   const url = '/desk/api/overview' + (refresh ? '?refresh=1' : '');
-  const resp = await fetch(url);
-  STATE = await resp.json();
+  try {
+    STATE = await apiFetch(url);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    setToast('Connection error — click REFRESH (' + msg + ')');
+    const tp = document.getElementById('t-plan');
+    if (tp) tp.innerHTML = `<p class="bad">Desk backend unreachable (${esc(msg)}). Make sure <code>Launch_Options_Desk.bat</code> or <code>.venv\\Scripts\\opt.exe web</code> is running, then <button class="btn" onclick="loadAll(false)">Retry</button>.</p>`;
+    return;
+  }
   const s = STATE.snapshot || {};
   document.getElementById('tb-spy').textContent = `SPY $${Number(s.spy_last||0).toFixed(2)} (${s.spy_chg_1d_pct>=0?'+':''}${Number(s.spy_chg_1d_pct||0).toFixed(1)}%)`;
   document.getElementById('tb-vix').textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${s.vix_term||''}`;
   const reg = document.getElementById('tb-regime');
   reg.textContent = s.regime_posture || '—';
   reg.className = 'pill ' + (s.regime_posture === 'RISK_ON' ? 'good' : s.regime_posture === 'RISK_OFF' ? 'bad' : 'warn');
+
+  // H4 Execution Clock & Portfolio Heat topbar pills
+  const ew = STATE.execution_window || {};
+  const tbExec = document.getElementById('tb-exec');
+  if (tbExec) {
+    tbExec.textContent = ew.flag ? `CLK ${ew.flag}` : `CLK ${ew.window || 'OK'}`;
+    tbExec.className = 'pill ' + (ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info'));
+    tbExec.title = ew.note || '';
+  }
+  const ht = STATE.portfolio_heat || {};
+  const tbHeat = document.getElementById('tb-heat');
+  if (tbHeat && ht.heat_cap_usd != null) {
+    tbHeat.textContent = `HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
+    tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
+  }
+  const us = STATE.universe_stats || {};
+  const tbUni = document.getElementById('tb-uni');
+  if (tbUni && us.ohlcv_count != null) {
+    tbUni.textContent = `UNI ${us.ohlcv_count}/${us.expanded_target_count || 800} · OPT ${us.archived_chains_count || 0}`;
+    tbUni.title = `Equities in OHLCV: ${us.ohlcv_count} (expandable to ${us.expanded_target_count}) · Archived Options: ${us.archived_chains_count} · Broad Options: ${us.broad_options_count} · Flow Hotlist: ${us.hotlist_count}`;
+  }
+
   document.getElementById('tb-macro').textContent = 'Next: ' + (s.next_macro_event || '—');
   document.getElementById('t-asof').textContent = (s.generated_at || '').slice(0, 16);
 
@@ -1668,7 +2326,41 @@ async function loadAll(refresh = false) {
     `<div class="ritual-step"><b>${st.step}. ${esc(st.title)}</b> <span class="pill info">${esc(st.status)}</span><div>${esc(st.headline)}</div><div class="muted">${esc(st.detail)}</div></div>`
   ).join('');
 
-  // [1] Today plan & Core
+  // [1] Best Action Today & Calibrated 0DTE->240D Strip
+  const ba = STATE.best_action || {};
+  document.getElementById('t-o1-meter').textContent = ba.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
+  document.getElementById('t-best-actions').innerHTML = (ba.actions || []).map(a => {
+    const cls = ['PROVEN','PROMISING'].includes(a.evidence_label) ? 'good' : (a.evidence_label === 'WAIT' ? 'info' : 'warn');
+    const tk0 = (a.tickers || [])[0] || '';
+    const stageBtn = tk0 ? `<button class="btn" style="float:right" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
+    return `<div class="subcard">
+      <div style="margin-bottom:4px"><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span> ${stageBtn}</div>
+      <div style="font-weight:700;color:var(--ink-strong)">${esc(a.headline)}</div>
+      <div style="font-size:11px;margin-top:3px" class="good">${esc(a.prob_text)}</div>
+      ${a.sizing_text ? `<div style="font-size:11px;margin-top:3px"><b>Sizing:</b> ${esc(a.sizing_text)}</div>` : ''}
+      <div class="muted" style="font-size:11px;margin-top:3px">${esc(a.why)}</div>
+    </div>`;
+  }).join('') || '<div class="muted">Best-action summary unavailable until OHLCV cache loads.</div>';
+
+  document.querySelector('#t-dte-strip tbody').innerHTML = (ba.dte_rows || []).map((r, idx) => {
+    const bCls = r.evidence_label === 'PROMISING' ? 'good' : (r.evidence_label === 'CLOSED' ? 'bad' : 'warn');
+    const pwin = r.p_win != null ? `${(r.p_win*100).toFixed(0)}% (n=${r.n_backtest||0})` : '—';
+    const pfTail = r.pf != null ? `PF ${Number(r.pf).toFixed(2)}${r.avg_loss!=null ? ' · Tail '+(Number(r.avg_loss)*100).toFixed(0)+'%' : ''}` : '—';
+    const exTxt = r.ticker ? `<b>${esc(r.ticker)}</b> ${esc(r.strikes||'')} (${r.dte??'—'}d)` : '<span class="muted">No live quote</span>';
+    const midTxt = r.credit_mid != null ? `$${Number(r.credit_mid).toFixed(2)}${r.limit_k035!=null ? ' / <b>$'+Number(r.limit_k035).toFixed(2)+'</b>' : ''}` : '—';
+    const fricTxt = r.friction_pct != null ? `${(Number(r.friction_pct)*100).toFixed(1)}%` : '—';
+    return `<tr>
+      <td><b>${esc(r.bucket_label)}</b></td>
+      <td><span class="pill ${bCls}">${esc(r.evidence_label)}</span></td>
+      <td>${exTxt}</td>
+      <td class="num">${midTxt}</td>
+      <td class="num">${fricTxt}</td>
+      <td class="num">${esc(pwin)}</td>
+      <td class="num">${esc(pfTail)}</td>
+      <td>${r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No DTE calibration buckets loaded.</td></tr>';
+
+  // [1] Today plan, Core & Radar
   document.getElementById('t-plan').innerHTML = (STATE.action_plan || []).map(x => `<p style="margin:6px 0">${esc(x)}</p>`).join('');
   document.getElementById('t-sgov').textContent = `${STATE.profile?.cash_etf || 'SGOV'} @ ${STATE.cash_yield_label || ''}`;
   document.getElementById('t-core').innerHTML = (s.core_allocation || []).map(c => {
@@ -1676,13 +2368,7 @@ async function loadAll(refresh = false) {
     const tk = c.ticker === 'CASH' ? (STATE.profile?.cash_etf || 'SGOV') + ' (Cash)' : c.ticker;
     return `<div style="margin-bottom:8px"><b>${esc(tk)}</b> <span style="float:right">${pct}%</span><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
   }).join('');
-
-  document.querySelector('#t-radar tbody').innerHTML = (s.opportunities || []).map(o => `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
-    <td><span class="pill ${o.evidence_tier==='VALIDATED'?'good':o.evidence_tier==='LEAD'?'info':'warn'}">${esc(o.evidence_tier)}</span></td>
-    <td><b>${esc(o.ticker)}</b></td><td>${esc(o.playbook_label)}</td>
-    <td class="${o.direction==='LONG'?'good':o.direction==='SHORT'?'bad':'muted'}">${esc(o.direction)}</td>
-    <td class="num">${o.confluence_count}</td><td class="num">${esc(o.friction_label)}</td>
-    <td class="warn">${esc((o.risk_flags||[]).join(', ')||'—')}</td><td>${esc(o.setup_summary)}</td></tr>`).join('');
+  renderRadarTable();
 
   // [2] Sectors + RRG
   const rows = STATE.sector_board || [];
@@ -1716,11 +2402,54 @@ async function loadAll(refresh = false) {
     <td class="num good">+${Number(c.iv_diff_vp).toFixed(1)}vp</td>
     <td class="num">$${Number(c.net_debit_mid).toFixed(2)}</td>
     <td class="num">${(Number(c.friction_pct)*100).toFixed(1)}%</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No front-rich ETF calendars right now.</td></tr>';
+  document.querySelector('#a-finra tbody').innerHTML = (alpha.finra_flow || []).slice(0, 15).map(f => `<tr class="clickable" onclick="openCard('${esc(f.symbol)}')">
+    <td><b>${esc(f.symbol)}</b></td><td>${esc(f.trade_date||'')}</td>
+    <td class="num">${(Number(f.short_ratio||0)*100).toFixed(1)}%</td>
+    <td class="num">${f.avg_20d_ratio!=null?(Number(f.avg_20d_ratio)*100).toFixed(1)+'%':'—'}</td>
+    <td class="num ${(f.ratio_z||0)>=1.5?'warn':(f.ratio_z||0)<=-1.5?'good':''}">${f.ratio_z!=null?Number(f.ratio_z).toFixed(2):'—'}</td>
+    <td class="num">${f.ats_avg_block!=null?Math.round(f.ats_avg_block).toLocaleString():'—'}</td>
+    <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':f.signal_label==='HIGH_SHORT_VOL'?'warn':'info'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No FINRA Reg SHO cache yet — click UPD ALPHA or run `opt alpha finra-flow --refresh`.</td></tr>';
   document.querySelector('#a-edgar tbody').innerHTML = (alpha.edgar_events || []).slice(0, 20).map(e => `<tr class="clickable" onclick="openCard('${esc(e.ticker)}')">
     <td><span class="pill warn">${esc(e.event_type)}</span></td><td><b>${esc(e.ticker)}</b></td>
     <td>${esc(e.filed_date)}</td><td>${esc(e.summary)}</td><td class="muted">${esc(e.source)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Click UPD ALPHA to fetch SEC EDGAR filings.</td></tr>';
 
-  // [4] Book, CRA Safety & Ghost Race
+  // [4] Portfolio Heat, 3-Bucket Attribution, Open Paper Options, Ghost Race & Book
+  const hPctBar = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
+  const fxTxt = ht.usdcad ? ` · USDCAD ${ht.usdcad} (TFSA ≈ $${Number(ht.tfsa_est_cad||0).toLocaleString()} CAD)` : '';
+  const noStopWarn = (ht.no_stop_tickers || []).length ? ` · <span class="bad">NO STOP: ${esc(ht.no_stop_tickers.join(', '))}</span>` : '';
+  document.getElementById('b-heat-strip').innerHTML =
+    `<div style="font-size:12px"><b>Open Heat:</b> $${Number(ht.total_heat_usd||0).toFixed(0)} / $${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}% of $${Number(ht.account_total_usd||0).toLocaleString()} · Equities $${Number(ht.equity_risk_usd||0).toFixed(0)} + Options $${Number(ht.option_risk_usd||0).toFixed(0)} · Remaining $${Number(ht.remaining_heat_usd||0).toFixed(0)})${fxTxt}${noStopWarn}</div>` +
+    `<div class="bar-wrap" style="height:9px"><div class="bar-fill" style="width:${hPctBar}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>`;
+
+  const attr = STATE.attribution || {};
+  const bEdge = attr.strategy_edge || {}, bSlip = attr.execution_slippage || {}, bDisc = attr.discipline_leaks || {};
+  document.getElementById('b-attr-strip').innerHTML = `
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">1. STRATEGY EDGE (Stocks + Closed Opts)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bEdge.pnl_usd||0)>=0?'good':'bad'}">$${Number(bEdge.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bEdge.trades||0} trades${bEdge.win_rate_pct!=null?' · '+bEdge.win_rate_pct+'% win':''})</span></div>
+      <div class="muted" style="font-size:11px">Closed Paper Opts: ${attr.closed_options_count||0} ($${Number(attr.closed_options_pnl_usd||0).toFixed(0)})</div>
+    </div>
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">2. EXECUTION SLIPPAGE (k &amp; BAD_FILL)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bSlip.pnl_usd||0)>=0?'good':'bad'}">$${Number(bSlip.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bSlip.fill_attempts||0} fills logged)</span></div>
+      <div class="muted" style="font-size:11px">${esc(bSlip.o1_progress_line || 'Log real limit fills to calibrate k <= 0.35')}</div>
+    </div>
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">3. DISCIPLINE LEAKS (BROKE_RULES)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bDisc.pnl_usd||0)>=0?'good':'bad'}">$${Number(bDisc.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bDisc.trades||0} trades)</span></div>
+      <div class="muted" style="font-size:11px">Target: $0 unforced rule-break drag</div>
+    </div>`;
+
+  document.querySelector('#b-open-opts tbody').innerHTML = (ht.open_options || []).map(o => `<tr>
+    <td>#${o.entry_id}</td><td><b>${esc(o.ticker)}</b></td><td>${esc(o.strategy_name)}</td>
+    <td>${esc((o.expiration||'').slice(0,10))} (${o.dte!=null?o.dte+'d':'—'})</td>
+    <td>${o.strike ?? '—'}${o.long_strike!=null ? ' / '+o.long_strike : ''}</td>
+    <td class="num">$${Number(o.net_credit || o.entry_price || 0).toFixed(2)}</td>
+    <td class="num">${o.quantity ?? 1}</td>
+    <td class="num">$${Number(o.risk_usd || 0).toLocaleString()}</td>
+    <td class="${o.exit_alert?'bad':'muted'}">${esc(o.exit_alert || 'HOLD')}</td>
+    <td><button class="btn" onclick="openCloseOptModal(${o.entry_id},'${esc(o.ticker)}','${esc(o.strategy_name)}',${Number(o.net_credit || o.entry_price || 0)})">Close</button></td></tr>`).join('') || '<tr><td colspan="10" class="muted">No open paper option positions in paper_trades.db.</td></tr>';
+
   const race = STATE.ghost_race || {};
   document.getElementById('b-race-meta').textContent = `${(race.dates||[])[0]||''} .. ${(race.dates||[]).slice(-1)[0]||''}`;
   document.getElementById('b-race-svg').innerHTML = renderGhostSVG(race);
@@ -1743,19 +2472,37 @@ async function loadAll(refresh = false) {
 
   const pf = STATE.profile || {};
   document.getElementById('pf-tfsa').value = pf.tfsa_usd ?? '';
+  document.getElementById('pf-risk').value = pf.risk_budget_usd ?? '';
   document.getElementById('pf-cash').value = pf.cash_etf ?? 'SGOV';
   document.getElementById('pf-room').value = pf.tfsa_room_cad ?? '';
   document.getElementById('pf-ytd').value = pf.tfsa_contributed_ytd_cad ?? '';
+  if (!SB_INIT_DONE) {
+    if (pf.risk_budget_usd) document.getElementById('sb-risk').value = String(pf.risk_budget_usd);
+    if (pf.account_type) document.getElementById('sb-acct').value = String(pf.account_type).toLowerCase();
+    SB_INIT_DONE = true;
+  }
 
   const reb = STATE.rebalance || {};
   document.getElementById('b-rebal').innerHTML = `<p><b>${esc(reb.due_message||'')}</b> <button class="btn good-btn" style="float:right" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button><br><span class="muted">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}</span></p>` +
     `<table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
     (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table>';
 
-  // [5] Lab LEDs, Mistakes & Playbooks
+  // [5] Lab LEDs, Capture Health, Mistakes & Playbooks
   const pipes = STATE.health?.pipes || {};
   document.getElementById('l-leds').innerHTML = Object.entries(pipes).map(([k, v]) =>
     `<div class="led"><span class="dot ${esc(v.status)}"></span><b>${esc(k.toUpperCase())}</b> <span class="muted">${esc(v.detail)}</span></div>`).join('');
+
+  const ch = STATE.capture_health || {};
+  const chSess = ch.sessions || [];
+  const verN = (ch.verified_sessions || []).length;
+  const chHtml = `<p style="margin:4px 0"><b>Verified Sessions: ${verN} / ${chSess.length}</b> · ${esc(bSlip.o1_progress_line || '')}</p>` +
+    (chSess.length ? `<table><thead><tr><th>Session</th><th>State</th><th>Chain Job</th><th>Research Job</th><th>Issues</th></tr></thead><tbody>` +
+    chSess.map(sr => {
+      const iss = Object.entries(sr.issues || {}).map(([k, v]) => `${k}: ${(v||[]).join('; ')}`).join(' · ');
+      return `<tr><td><b>${esc(sr.session)}</b></td><td><span class="pill ${sr.state==='verified'?'good':sr.state==='pending'?'info':'warn'}">${esc(sr.state)}</span></td><td>${esc(sr.chain_job)}</td><td>${esc(sr.research_job)}</td><td class="muted">${esc(iss || 'Clean')}</td></tr>`;
+    }).join('') + '</tbody></table>' : '<span class="muted">No session receipts yet — install Windows scheduled task via scripts/install_archive_task.ps1.</span>');
+  document.getElementById('l-capture').innerHTML = chHtml;
+
   const mrows = STATE.book?.mistake_costs?.by_tag || [];
   document.querySelector('#l-mistakes tbody').innerHTML = mrows.map(m => `<tr>
     <td><b>${esc(m.tag)}</b></td><td class="num">${m.count}</td>
@@ -1768,7 +2515,107 @@ async function loadAll(refresh = false) {
     <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
 }
 
-// ── [8] OPTIONS HUB (Scanner + T-Shaped Chain Matrix + 2D Heatmap) ──
+// ── Unified Trade Staging Modal & Real Fill Logger ──
+async function openStageTicket(payload, focusFill = false) {
+  setToast(`Staging ticket for ${payload.ticker || ''}…`);
+  try {
+    const resp = await fetch('/desk/api/stage-ticket', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
+    });
+    const d = await resp.json();
+    if (!d.ok || !d.ticket) { setToast('Stage error: ' + (d.error || '')); return; }
+    const tk = d.ticket;
+    document.getElementById('tm-title').textContent = `Stage Ticket // ${tk.ticker} ${tk.strategy} (${tk.tfsa_legal ? 'TFSA OK' : 'TAXABLE ONLY'})`;
+    document.getElementById('tm-gates').innerHTML = (tk.gates || []).map(g => {
+      const cls = g.level === 'GREEN' ? 'good' : (g.level === 'RED' ? 'bad' : 'warn');
+      return `<div class="gate-row"><span class="pill ${cls}">${esc(g.code)}</span><span>${esc(g.msg)}</span></div>`;
+    }).join('');
+    const sz = tk.sizing || {};
+    document.getElementById('tm-sizing').innerHTML =
+      `<b>Auto-Size (${esc(tk.heat_status || 'OK')}):</b> <span class="${sz.fits_cap?'good':'bad'}">${esc(sz.note || '')}</span>`;
+    const lad = tk.ladder || {};
+    LAST_STAGED_TICKET = `${tk.broker_ticket}\\n${lad.step1_label || ''}\\n${lad.step2_label || ''}\\n${lad.abort_label || ''}`;
+    document.getElementById('tm-ladder').textContent = LAST_STAGED_TICKET;
+    document.getElementById('tm-o1').textContent = tk.o1_fill_meter || '';
+
+    // Pre-fill Real Fill Logger inputs cleanly
+    document.getElementById('lf-broker').value = tk.tfsa_legal ? 'wealthsimple' : 'ibkr';
+    document.getElementById('lf-tk').value = tk.ticker || '';
+    document.getElementById('lf-struct').value = tk.default_fill_structure || tk.strategy || '';
+    document.getElementById('lf-side').value = tk.side || 'BUY';
+    document.getElementById('lf-bid').value = tk.bid != null ? Number(tk.bid).toFixed(2) : '';
+    document.getElementById('lf-ask').value = tk.ask != null ? Number(tk.ask).toFixed(2) : '';
+    document.getElementById('lf-lim').value = lad.p_mid != null ? Number(lad.p_mid).toFixed(2) : '';
+    document.getElementById('lf-fill').value = '';
+    document.getElementById('lf-wait').value = '';
+    document.getElementById('lf-notes').value = '';
+    document.getElementById('lf-filled').checked = true;
+    updateLiveFillK();
+    document.getElementById('ticket-modal').classList.add('open');
+    if (focusFill) document.getElementById('lf-fill').focus();
+    setToast(`Staged ${tk.ticker}`);
+  } catch (err) {
+    setToast('Stage ticket error: ' + err);
+  }
+}
+
+function openQuickFillModal() {
+  openStageTicket({
+    asset_type: 'option', ticker: 'SPY', strategy: 'O1 Bull Put',
+    is_credit: true, tfsa_legal: false, mid_price: 2.50, bid: 2.35, ask: 2.65, max_risk_usd: 1500,
+  }, true);
+}
+function hideTicketModal() { document.getElementById('ticket-modal').classList.remove('open'); }
+function copyStagedTicket() {
+  if (!LAST_STAGED_TICKET) return;
+  navigator.clipboard?.writeText(LAST_STAGED_TICKET).then(() => setToast('Broker ticket copied!')).catch(() => setToast('Copy blocked'));
+}
+function updateLiveFillK() {
+  const side = document.getElementById('lf-side').value;
+  const bid = parseFloat(document.getElementById('lf-bid').value);
+  const ask = parseFloat(document.getElementById('lf-ask').value);
+  const lim = parseFloat(document.getElementById('lf-lim').value);
+  const fp = parseFloat(document.getElementById('lf-fill').value);
+  const eff = !isNaN(fp) ? fp : lim;
+  const badge = document.getElementById('lf-k-badge');
+  if (!badge) return;
+  if (isNaN(bid) || isNaN(ask) || isNaN(eff) || ask <= bid) {
+    badge.textContent = 'k = —'; badge.className = 'pill info'; return;
+  }
+  const mid = (bid + ask) / 2.0, half = (ask - bid) / 2.0;
+  const k = side === 'SELL' ? (mid - eff) / half : (eff - mid) / half;
+  badge.textContent = `k = ${k.toFixed(2)} (${k <= 0.35 ? 'PASS <=0.35' : 'OVER 0.35'})`;
+  badge.className = 'pill ' + (k <= 0.35 ? 'good' : 'bad');
+}
+async function submitRealFill() {
+  const body = {
+    broker: document.getElementById('lf-broker').value,
+    ticker: document.getElementById('lf-tk').value.trim().toUpperCase(),
+    structure: document.getElementById('lf-struct').value.trim(),
+    side: document.getElementById('lf-side').value,
+    bid: parseFloat(document.getElementById('lf-bid').value),
+    ask: parseFloat(document.getElementById('lf-ask').value),
+    limit_posted: parseFloat(document.getElementById('lf-lim').value),
+    fill_price: document.getElementById('lf-fill').value !== '' ? parseFloat(document.getElementById('lf-fill').value) : null,
+    wait_seconds: document.getElementById('lf-wait').value !== '' ? parseInt(document.getElementById('lf-wait').value, 10) : null,
+    filled: document.getElementById('lf-filled').checked,
+    notes: document.getElementById('lf-notes').value.trim(),
+  };
+  if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
+    setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
+  }
+  const resp = await fetch('/desk/api/log-fill', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  const d = await resp.json();
+  if (d.ok) {
+    hideTicketModal();
+    setToast(`Fill #${d.fill_id} saved (k=${Number(d.realized_k||0).toFixed(2)}) · ${d.o1_progress_line || ''}`);
+    await loadAll(false);
+  } else setToast('Log fill error: ' + (d.error || ''));
+}
+
+// ── [8] OPTIONS HUB (Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) ──
 let OH_SCAN_ROWS = [];
 let OH_CHAIN = null;
 let OH_LEGS = [];
@@ -1776,23 +2623,66 @@ let OH_LEGS = [];
 function showOptSub(sub) {
   document.getElementById('oh-pane-scan').style.display = sub === 'scan' ? 'block' : 'none';
   document.getElementById('oh-pane-chain').style.display = sub === 'chain' ? 'block' : 'none';
+  document.getElementById('oh-pane-intel').style.display = sub === 'intel' ? 'block' : 'none';
   document.getElementById('oh-btn-scan').classList.toggle('active', sub === 'scan');
   document.getElementById('oh-btn-chain').classList.toggle('active', sub === 'chain');
+  document.getElementById('oh-btn-intel').classList.toggle('active', sub === 'intel');
   if (sub === 'chain' && !OH_CHAIN) loadWebChain(false);
+  if (sub === 'intel' && !OH_INTEL_LOADED) loadOptionsIntel();
+}
+
+async function loadOptionsIntel() {
+  setToast('Loading local Flow & Vol Intel…');
+  try {
+    const resp = await fetch('/desk/api/options/intel');
+    const d = await resp.json();
+    OH_INTEL_LOADED = true;
+    document.getElementById('oh-intel-meta').textContent = `As of ${d.as_of || 'local cache'} · ${(d.vol_rows||[]).length} VRP · ${(d.uoa_rows||[]).length} UOA · ${(d.finra_rows||[]).length} FINRA`;
+    document.querySelector('#oi-vol tbody').innerHTML = (d.vol_rows || []).slice(0, 15).map(v => `<tr class="clickable" onclick="openCard('${esc(v.symbol)}')">
+      <td><b>${esc(v.symbol)}</b></td><td class="num">${v.iv_pct!=null?v.iv_pct+'%':'—'}</td>
+      <td class="num">${v.rv_pct!=null?v.rv_pct+'%':'—'}</td>
+      <td class="num ${(v.vrp_vp||0)>=0?'good':'bad'}">${v.vrp_vp!=null?(v.vrp_vp>=0?'+':'')+v.vrp_vp+'vp':'—'}</td>
+      <td class="num">${v.iv_rv_ratio!=null?Number(v.iv_rv_ratio).toFixed(2)+'x':'—'}</td>
+      <td class="num">${v.iv_chg_vp!=null?(v.iv_chg_vp>=0?'+':'')+v.iv_chg_vp+'vp':'—'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No archived VRP rows yet.</td></tr>';
+    document.querySelector('#oi-uoa tbody').innerHTML = (d.uoa_rows || []).slice(0, 15).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol||u.ticker)}')">
+      <td><b>${esc(u.symbol||u.ticker||'')}</b></td><td class="num">${Number(u.total_volume||u.volume||0).toLocaleString()}</td>
+      <td class="num">${Number(u.total_oi||u.open_interest||0).toLocaleString()}</td>
+      <td class="num">${u.vol_oi_ratio!=null?Number(u.vol_oi_ratio).toFixed(2)+'x':'—'}</td>
+      <td>${esc((u.flags||[]).join(', ') || u.signal || 'ACTIVE')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Need >=2 archived sessions for day-over-day UOA.</td></tr>';
+    document.querySelector('#oi-finra tbody').innerHTML = (d.finra_rows || []).slice(0, 15).map(f => `<tr class="clickable" onclick="openCard('${esc(f.symbol)}')">
+      <td><b>${esc(f.symbol)}</b></td><td class="num">${(Number(f.short_ratio||0)*100).toFixed(1)}%</td>
+      <td class="num">${f.avg_20d_ratio!=null?(Number(f.avg_20d_ratio)*100).toFixed(1)+'%':'—'}</td>
+      <td class="num">${f.ratio_z!=null?Number(f.ratio_z).toFixed(2):'—'}</td>
+      <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':'warn'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No FINRA Reg SHO cache yet.</td></tr>';
+    document.querySelector('#oi-skew tbody').innerHTML = (d.skew_rows || []).slice(0, 15).map(x => `<tr class="clickable" onclick="openCard('${esc(x.ticker)}')">
+      <td><b>${esc(x.ticker)}</b></td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
+      <td class="num ${(x.cw_iv_spread_vp||0)>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?Number(x.cw_iv_spread_vp).toFixed(2)+'vp':'—'}</td>
+      <td class="num ${(x.net_gex_m||0)>=0?'good':'bad'}">${x.net_gex_m!=null?Number(x.net_gex_m).toFixed(1):'—'}</td>
+      <td>${esc(x.signal_label||'')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No Skew/GEX rows yet.</td></tr>';
+    setToast('Options Intel loaded');
+  } catch (err) {
+    setToast('Options Intel error: ' + err);
+  }
 }
 
 async function loadOptionsScan(live = false) {
+  if (BUSY_OPS.optScan) { setToast('Options scan already running…'); return; }
+  BUSY_OPS.optScan = true;
   const strat = document.getElementById('oh-strat').value || 'all';
-  setToast(live ? 'Running live Yahoo options scan…' : 'Scanning archived chains…');
+  const customTk = (document.getElementById('oh-tickers')?.value || '').trim();
+  const scope = customTk ? 'custom' : (document.getElementById('oh-scope')?.value || 'auto');
+  setToast(live ? `Running live options scan (${scope})…` : `Scanning archived chains (${scope})…`);
   try {
-    const resp = await fetch(`/desk/api/options/scan?strategy=${encodeURIComponent(strat)}&live=${live ? 1 : 0}`);
-    const d = await resp.json();
+    const url = `/desk/api/options/scan?strategy=${encodeURIComponent(strat)}&live=${live ? 1 : 0}&scope=${encodeURIComponent(scope)}&tickers=${encodeURIComponent(customTk)}`;
+    const d = await apiFetch(url);
     OH_SCAN_ROWS = d.rows || [];
     document.getElementById('oh-scan-note').textContent = d.note || '';
     renderOptScanRows();
-    setToast(`Options scan: ${OH_SCAN_ROWS.length} candidates`);
+    setToast(`Options scan (${scope}): ${OH_SCAN_ROWS.length} candidates`);
   } catch (err) {
-    setToast('Options scan error: ' + err);
+    setToast('Options scan error: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.optScan = false;
   }
 }
 
@@ -1800,17 +2690,18 @@ function renderOptScanRows() {
   const q = (document.getElementById('oh-q').value || '').trim().toLowerCase();
   const toks = q ? q.split(/\\s+/) : [];
   const filtered = OH_SCAN_ROWS.filter(r => toks.every(t => {
-    if (['bull_put','bear_call','long_call','long_put','iron_condor','calendar','short_put'].includes(t)) return r.strategy_key === t;
+    if (['bull_put','bear_call','long_call','long_put','iron_condor','calendar','short_put','covered_call'].includes(t)) return r.strategy_key === t;
+    if (t === 'cc') return r.strategy_key === 'covered_call';
     if (t === 'tfsa') return !!r.tfsa_legal;
     if (t === 'taxable') return !r.tfsa_legal;
-    if (t === 'clean') return !(r.risk_flags||[]).some(f => f.startsWith('EARN_') || f === 'WIDE_SPREAD' || f === 'HIST_WEAK_EDGE');
+    if (t === 'clean') return !(r.risk_flags||[]).some(f => (f.startsWith('EARN_') && f !== 'EARN_UNKNOWN') || f === 'WIDE_SPREAD' || f === 'HIST_WEAK_EDGE' || f === 'DIV_ASSIGN_RISK');
     if (t.startsWith('fric<')) { const lim = parseFloat(t.slice(5)) / (t.includes('%') ? 100 : 1); return r.friction_pct <= lim; }
     if (t.startsWith('dte>=')) return r.dte >= parseInt(t.slice(5), 10);
     if (t.startsWith('risk<')) return r.max_risk_usd <= parseFloat(t.slice(5));
     return `${r.ticker} ${r.strategy} ${r.strikes_label} ${r.expiration} ${(r.risk_flags||[]).join(' ')}`.toLowerCase().includes(t);
   }));
   window._OH_VIEW_ROWS = filtered;
-  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 60).map((r, i) => `<tr class="clickable" onclick="inspectOptRow(${i})">
+  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 120).map((r, i) => `<tr class="clickable" onclick="inspectOptRow(${i})">
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
     <td><b>${esc(r.ticker)}</b></td><td>${esc(r.strategy)}</td><td>${esc((r.expiration||'').slice(5))} (${r.dte}d)</td>
     <td>${esc(r.strikes_label)}</td>
@@ -1841,6 +2732,27 @@ function renderHeatmapHTML(an) {
   return h + '</tbody></table>';
 }
 
+function stageOptScanRow(idx, focusFill = false) {
+  const r = (window._OH_VIEW_ROWS || [])[idx];
+  if (!r) return;
+  const mid = Number(r.mid_price || 0);
+  const half = Math.max(0.02, mid * Number(r.friction_pct || 0.08) * 0.5);
+  openStageTicket({
+    asset_type: 'option',
+    ticker: r.ticker,
+    strategy: r.strategy,
+    spot: Number(r.spot || 0),
+    is_credit: !!r.is_credit,
+    tfsa_legal: !!r.tfsa_legal,
+    mid_price: mid,
+    bid: Number(Math.max(0.01, mid - half).toFixed(2)),
+    ask: Number((mid + half).toFixed(2)),
+    max_risk_usd: Number(r.max_risk_usd || 0),
+    expiration: (r.expiration || '').slice(0, 10),
+    strikes_label: r.strikes_label || '',
+  }, focusFill);
+}
+
 async function inspectOptRow(idx) {
   const r = (window._OH_VIEW_ROWS || [])[idx];
   if (!r) return;
@@ -1855,7 +2767,7 @@ async function inspectOptRow(idx) {
       const d = await resp.json();
       if (d.ok && d.analysis) {
         const an = d.analysis;
-        greekHtml = `<p class="muted">Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt PoP ${Math.round(an.pop_mkt*100)}% · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')}</p>`;
+        greekHtml = `<p class="muted">Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}% · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')}</p>`;
         heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an);
         ladHtml = `<pre class="mono-pre" style="margin-top:8px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.step2_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
       }
@@ -1866,8 +2778,10 @@ async function inspectOptRow(idx) {
     <div class="form-row" style="justify-content:space-between">
       <b>${esc(r.ticker)} ${esc(r.strategy)} ${esc(r.strikes_label)}</b>
       <span>
-        <button class="btn" onclick="openWebChainFromScan('${esc(r.ticker)}','${esc((r.expiration||'').slice(0,10))}')">Open Chain</button>
-        <button class="btn good-btn" onclick="paperLogWebScan(${idx})">Paper Log</button>
+        <button class="btn good-btn" onclick="stageOptScanRow(${idx}, false)">Stage Ticket</button>
+        <button class="btn" onclick="stageOptScanRow(${idx}, true)">Log Fill</button>
+        <button class="btn" onclick="openWebChainFromScan('${esc(r.ticker)}','${esc((r.expiration||'').slice(0,10))}')">Chain</button>
+        <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
     </div>
     <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${r.dte}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
@@ -1897,6 +2811,7 @@ async function paperLogWebScan(idx) {
   });
   const d = await resp.json();
   setToast(d.ok ? `Paper-logged ${r.ticker} ${r.strategy} into paper_trades.db` : ('Paper log err: ' + (d.error||'')));
+  if (d.ok) await loadAll(false);
 }
 
 async function loadWebChain(live = false, forceExp = null) {
@@ -1978,6 +2893,45 @@ function stageWebLeg(rowIdx, optType, side) {
   analyzeWebLegs();
 }
 
+function stageWebChainLegs() {
+  const an = window._OH_LAST_ANALYSIS;
+  if (!an || !OH_CHAIN) return;
+  const half = Math.max(0.02, Math.abs(Number(an.net_mid || 0) - Number(an.net_cross || an.net_mid || 0)));
+  openStageTicket({
+    asset_type: 'option',
+    ticker: OH_CHAIN.ticker,
+    strategy: an.structure_name,
+    spot: OH_CHAIN.spot,
+    is_credit: !!an.is_credit,
+    tfsa_legal: !!an.tfsa_legal,
+    mid_price: Number(an.net_mid || 0),
+    bid: Number(Math.max(0.01, Number(an.net_mid || 0) - half).toFixed(2)),
+    ask: Number((Number(an.net_mid || 0) + half).toFixed(2)),
+    max_risk_usd: Number(an.max_risk_usd || 0),
+    expiration: (OH_CHAIN.expiration || '').slice(0, 10),
+    strikes_label: OH_LEGS.map(l => `${l.strike}${l.opt_type[0].toUpperCase()}`).join('/'),
+  });
+}
+
+async function paperLogWebChainLegs() {
+  const an = window._OH_LAST_ANALYSIS;
+  if (!an || !OH_CHAIN || !OH_LEGS.length) return;
+  const primary = OH_LEGS.find(l => l.side === 'SELL') || OH_LEGS[0];
+  const wing = OH_LEGS.find(l => l !== primary) || null;
+  const resp = await fetch('/desk/api/options/paper-log', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      ticker: OH_CHAIN.ticker, strategy_name: an.structure_name, expiration: (OH_CHAIN.expiration||'').slice(0,10),
+      strike: primary.strike, long_strike: wing ? wing.strike : null, opt_type: primary.opt_type,
+      entry_price: an.net_mid, quantity: 1, max_loss_usd: an.max_risk_usd,
+      entry_iv: primary.iv || null, entry_delta: primary.delta || null,
+    }),
+  });
+  const d = await resp.json();
+  setToast(d.ok ? `Paper-logged ${OH_CHAIN.ticker} ${an.structure_name}` : ('Paper log err: ' + (d.error||'')));
+  if (d.ok) await loadAll(false);
+}
+
 async function analyzeWebLegs() {
   if (!OH_CHAIN || !OH_LEGS.length) { renderWebChainDefaultInspector(); return; }
   const days = parseInt(document.getElementById('oh-t-sl').value || '0', 10);
@@ -1989,15 +2943,165 @@ async function analyzeWebLegs() {
   const d = await resp.json();
   if (!d.ok || !d.analysis) return;
   const an = d.analysis;
+  window._OH_LAST_ANALYSIS = an;
   const legLines = OH_LEGS.map(l => `<span class="pill ${l.side==='BUY'?'good':'bad'}">${l.side} ${l.strike}${l.opt_type[0].toUpperCase()}</span>`).join(' ');
   document.getElementById('oh-ch-insp').innerHTML = `
-    <div><b>${esc(an.structure_name)}</b> ${an.tfsa_legal?'<span class="pill good">TFSA OK</span>':'<span class="pill warn">TAXABLE</span>'}</div>
+    <div class="form-row" style="justify-content:space-between">
+      <span><b>${esc(an.structure_name)}</b> ${an.tfsa_legal?'<span class="pill good">TFSA OK</span>':'<span class="pill warn">TAXABLE</span>'}</span>
+      <span>
+        <button class="btn good-btn" onclick="stageWebChainLegs()">Stage Ticket</button>
+        <button class="btn" onclick="paperLogWebChainLegs()">Paper Log</button>
+      </span>
+    </div>
     <div style="margin:6px 0">${legLines}</div>
     <p class="muted" style="font-size:12px">Net ${an.is_credit?'Credit':'Debit'} <b>$${an.net_mid}</b> · Fric ${(an.friction_pct*100).toFixed(1)}% · Risk $${Number(an.max_risk_usd).toLocaleString()} · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')||'—'}<br>
-    Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt PoP ${Math.round(an.pop_mkt*100)}%</p>
+    Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}%</p>
     ${renderHeatmapHTML(an)}
-    <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.abort_label)}</pre>`;
+    <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
 }
+// ── [9] BROAD MARKET DISCOVERY (11 Evidence Lenses + 800+ Stock/ETF Screener) ──
+let DISCOVER_DATA = null;
+let BROAD_PRESET = 'all';
+let ACTIVE_LENS = 'ALL';
+
+function showDiscSub(sub) {
+  document.getElementById('disc-pane-screen').style.display = sub === 'screen' ? 'block' : 'none';
+  document.getElementById('disc-pane-lenses').style.display = sub === 'lenses' ? 'block' : 'none';
+  document.getElementById('disc-btn-screen').classList.toggle('active', sub === 'screen');
+  document.getElementById('disc-btn-lenses').classList.toggle('active', sub === 'lenses');
+}
+
+async function loadDiscover(force = false) {
+  if (DISCOVER_DATA && !force) { renderBroadScreener(); renderDiscoverLenses(); return; }
+  if (BUSY_OPS.discover) { setToast('Discovery scan already running…'); return; }
+  BUSY_OPS.discover = true;
+  setToast('Scanning all tracked equities & 11 discovery lenses…');
+  try {
+    DISCOVER_DATA = await apiFetch('/desk/api/discover');
+    const u = DISCOVER_DATA.universe_stats || {};
+    const hotPreview = (u.hotlist_tickers || []).slice(0, 12).join(', ');
+    document.getElementById('d-uni-banner').innerHTML =
+      `<b>OHLCV Coverage:</b> ${u.ohlcv_count || 0} / ${u.expanded_target_count || 800} tickers` +
+      ` · <b>Archived Options:</b> ${u.archived_chains_count || 0} (Broad list: ${u.broad_options_count || 190})` +
+      ` · <b>OCC Universe:</b> ${(u.occ_symbols_count || 0).toLocaleString()} syms` +
+      ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click UPD ALPHA')}</span>`;
+    renderBroadScreener();
+    renderDiscoverLenses();
+    setToast(`Discovery ready: ${DISCOVER_DATA.screener_count || 0} liquid tickers screened`);
+  } catch (err) {
+    setToast('Discovery error: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.discover = false;
+  }
+}
+
+function setBroadPreset(preset) {
+  BROAD_PRESET = preset;
+  ['all','favor_leaders','pullbacks','hot_flow','near_high','oversold','options','etfs'].forEach(p => {
+    const el = document.getElementById('dsp-' + p);
+    if (el) el.classList.toggle('active', p === preset);
+  });
+  renderBroadScreener();
+}
+
+function renderBroadScreener() {
+  const rows = DISCOVER_DATA?.screener_rows || [];
+  const q = (document.getElementById('ds-q')?.value || '').trim().toLowerCase();
+  const sec = (document.getElementById('ds-sec')?.value || '').trim().toUpperCase();
+  const filtered = rows.filter(r => {
+    const tags = r.tags || [];
+    if (sec && r.sector_etf !== sec) return false;
+    if (BROAD_PRESET === 'favor_leaders' && !(tags.includes('FAVOR_SEC') && (r.mom_12_1_pct || 0) > 10 && !(r.flags || []).includes('BELOW_200D'))) return false;
+    if (BROAD_PRESET === 'pullbacks' && !(tags.includes('PULLBACK') || tags.includes('NEAR_PULLBACK'))) return false;
+    if (BROAD_PRESET === 'hot_flow' && !tags.includes('HOT_FLOW')) return false;
+    if (BROAD_PRESET === 'near_high' && !tags.includes('NEAR_52W_HIGH')) return false;
+    if (BROAD_PRESET === 'oversold' && !(r.rsi_2 != null && r.rsi_2 <= 15)) return false;
+    if (BROAD_PRESET === 'options' && !r.in_chain_archive) return false;
+    if (BROAD_PRESET === 'etfs' && r.asset_class !== 'etf') return false;
+    if (q) {
+      const hay = `${r.ticker} ${r.sector_etf} ${r.sector_posture} ${tags.join(' ')} ${(r.flags||[]).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  window._BROAD_VIEW = filtered;
+  const cnt = document.getElementById('ds-count');
+  if (cnt) cnt.textContent = `${filtered.length} / ${rows.length} shown`;
+  document.querySelector('#ds-tbl tbody').innerHTML = filtered.slice(0, 150).map((r, i) => {
+    const tagPills = (r.tags || []).slice(0, 4).map(t => `<span class="pill ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}">${esc(t)}</span>`).join(' ');
+    const flagPills = (r.flags || []).slice(0, 2).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
+    return `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
+      <td><b>${esc(r.ticker)}</b></td>
+      <td class="${r.sector_posture==='FAVOR'?'good':r.sector_posture==='AVOID'?'bad':'muted'}">${esc(r.sector_etf)}</td>
+      <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
+      <td class="num ${(r.chg_1d_pct||0)>=0?'good':'bad'}">${r.chg_1d_pct>=0?'+':''}${Number(r.chg_1d_pct||0).toFixed(1)}%</td>
+      <td class="num ${(r.chg_5d_pct||0)>=0?'good':'bad'}">${r.chg_5d_pct>=0?'+':''}${Number(r.chg_5d_pct||0).toFixed(1)}%</td>
+      <td class="num ${(r.mom_12_1_pct||0)>=0?'good':'bad'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
+      <td class="num ${(r.dist_sma200_pct||0)>=0?'good':'bad'}">${r.dist_sma200_pct!=null?(r.dist_sma200_pct>=0?'+':'')+r.dist_sma200_pct+'%':'—'}</td>
+      <td class="num">${r.dist_52w_high_pct!=null?r.dist_52w_high_pct+'%':'—'}</td>
+      <td class="num ${(r.rsi_2!=null && r.rsi_2<=15)?'good':''}">${r.rsi_2!=null?r.rsi_2:'—'}</td>
+      <td class="num">${r.rv20_pct!=null?r.rv20_pct+'%':'—'}</td>
+      <td class="num">${r.dv20_m!=null?Math.round(r.dv20_m).toLocaleString():'—'}</td>
+      <td>${tagPills} ${flagPills}</td>
+      <td>
+        <button class="btn good-btn" onclick="event.stopPropagation();stageBroadStock(${i})">Stage</button>
+        <button class="btn" onclick="event.stopPropagation();openWebChainFromScan('${esc(r.ticker)}','');showTab('options')">Opt</button>
+      </td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="muted">No tickers matched current filter.</td></tr>';
+}
+
+function stageBroadStock(idx) {
+  const r = (window._BROAD_VIEW || [])[idx];
+  if (!r) return;
+  const px = Number(r.spot || 0);
+  openStageTicket({
+    asset_type: 'stock',
+    ticker: r.ticker,
+    strategy: (r.tags || []).includes('PULLBACK') ? 'Uptrend Pullback (Shares)' : 'TFSA Shares',
+    spot: px,
+    price: px,
+    stop_price: px > 0 ? Number((px * 0.93).toFixed(2)) : null,
+    tfsa_legal: true,
+  });
+}
+
+function selectDiscLens(id) {
+  ACTIVE_LENS = id;
+  renderDiscoverLenses();
+}
+
+function renderDiscoverLenses() {
+  const lenses = DISCOVER_DATA?.lenses || [];
+  const pillBox = document.getElementById('dl-pills');
+  if (pillBox) {
+    pillBox.innerHTML = `<button class="btn ${ACTIVE_LENS==='ALL'?'active':''}" onclick="selectDiscLens('ALL')">All (${lenses.length})</button>` +
+      lenses.map(lr => {
+        const l = lr.lens || {};
+        const n = (lr.rows || []).length;
+        return `<button class="btn ${ACTIVE_LENS===l.id?'active':''}" onclick="selectDiscLens('${esc(l.id)}')">${esc(l.title.split('(')[0].trim())} (${n})</button>`;
+      }).join('');
+  }
+  const shown = ACTIVE_LENS === 'ALL' ? lenses : lenses.filter(lr => (lr.lens || {}).id === ACTIVE_LENS);
+  document.getElementById('dl-body').innerHTML = shown.map(lr => {
+    const l = lr.lens || {};
+    const rows = lr.rows || [];
+    const cls = ['PROVEN','PROMISING'].includes(l.label) ? 'good' : (l.label === 'AVOID' ? 'bad' : 'warn');
+    const bodyHtml = rows.length
+      ? `<table><thead><tr><th>Ticker</th><th>Sec</th><th>Why</th><th>Flags</th><th>Action</th></tr></thead><tbody>` +
+        rows.slice(0, 15).map(r => `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
+          <td><b>${esc(r.ticker)}</b></td><td class="muted">${esc(r.sector_etf || '—')}</td>
+          <td>${esc(r.why || '')}</td>
+          <td class="warn">${esc((r.flags || []).join(', ') || '—')}</td>
+          <td><button class="btn" onclick="event.stopPropagation();document.getElementById('sb-tk').value='${esc(r.ticker)}';showTab('sandbox');runSandbox()">WB</button></td></tr>`).join('') + '</tbody></table>'
+      : `<div class="muted">${esc(lr.note || '0 matches on current snapshot.')}</div>`;
+    return `<div class="card c6">
+      <h3><span>${esc(l.title)}</span> <span class="pill ${cls}">${esc(l.label)}</span></h3>
+      <div class="muted" style="font-size:11px;margin-bottom:6px">${esc(l.evidence || '')}</div>
+      ${bodyHtml}
+    </div>`;
+  }).join('');
+}
+
 loadAll(false);
 </script>
 </body>

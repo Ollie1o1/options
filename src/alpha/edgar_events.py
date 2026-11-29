@@ -717,12 +717,14 @@ def load_quality_buyback_leaders(
     *,
     db_path: str = DEFAULT_FUNDAMENTALS_DB,
     min_buyback_pct: float = 0.5,
+    max_age_days: int = 450,
     limit: int = 30,
 ) -> List[Dict[str, Any]]:
-    """Rank cached SEC XBRL issuers by Net Share Buyback Yield + Novy-Marx Gross Profitability (GP/A)."""
+    """Rank recent SEC XBRL issuers by Net Share Buyback Yield + Novy-Marx Gross Profitability (GP/A)."""
     full = repo_path(db_path)
     if not os.path.exists(full):
         return []
+    cutoff = (dt.date.today() - dt.timedelta(days=max_age_days)).isoformat() if max_age_days > 0 else "0000-01-01"
     con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     try:
@@ -732,8 +734,9 @@ def load_quality_buyback_leaders(
             INNER JOIN (SELECT ticker, MAX(period_end) AS mx FROM sec_fundamentals GROUP BY ticker) m
             ON f.ticker = m.ticker AND f.period_end = m.mx
             WHERE COALESCE(f.net_buyback_pct, -999) >= ?
+              AND COALESCE(f.period_end, '') >= ?
             """,
-            (float(min_buyback_pct),),
+            (float(min_buyback_pct), cutoff),
         ).fetchall()
         out = [dict(r) for r in rows]
     except sqlite3.Error:
@@ -750,6 +753,41 @@ def load_quality_buyback_leaders(
         )
     )
     return out[:limit]
+
+
+def load_heavy_diluters(
+    *,
+    db_path: str = DEFAULT_FUNDAMENTALS_DB,
+    max_buyback_pct: float = -3.0,
+    max_age_days: int = 450,
+    limit: int = 20,
+) -> List[Dict[str, Any]]:
+    """Return recent SEC XBRL issuers with heavy net share dilution (Study 2D Q1 anti-dilution filter)."""
+    full = repo_path(db_path)
+    if not os.path.exists(full):
+        return []
+    cutoff = (dt.date.today() - dt.timedelta(days=max_age_days)).isoformat() if max_age_days > 0 else "0000-01-01"
+    con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            """
+            SELECT f.* FROM sec_fundamentals f
+            INNER JOIN (SELECT ticker, MAX(period_end) AS mx FROM sec_fundamentals GROUP BY ticker) m
+            ON f.ticker = m.ticker AND f.period_end = m.mx
+            WHERE f.net_buyback_pct IS NOT NULL
+              AND f.net_buyback_pct <= ?
+              AND COALESCE(f.period_end, '') >= ?
+            ORDER BY f.net_buyback_pct ASC
+            LIMIT ?
+            """,
+            (float(max_buyback_pct), cutoff, int(limit)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
 
 
 def save_edgar_events(events: Sequence[EdgarEvent], db_path: str = DEFAULT_EDGAR_DB) -> int:
@@ -873,26 +911,30 @@ def refresh_edgar_events(
     except Exception as exc:
         errors.append(f"sc13d: {exc}")
 
-    # 3. Form 8-K Item 2.02 / 7.01 Guidance & Outlook Updates (last 14 days)
+    # 3. Form 8-K Item 2.02 / 7.01 Guidance Raises vs Cuts (strictly split by polarity, last 14 days)
     start_14 = (today - dt.timedelta(days=14)).isoformat()
-    try:
-        q = urllib.parse.urlencode(
-            {
-                "q": '"raises guidance" OR "raises full-year" OR "updates outlook" OR "lowers guidance"',
-                "forms": "8-K",
-                "dateRange": "custom",
-                "startdt": start_14,
-                "enddt": end_d,
-            }
-        )
-        payload = fetch(f"{EFTS_SEARCH_URL}?{q}")
-        all_ev.extend(
-            parse_efts_hits(
-                payload, event_type="GUIDANCE_8K", source_label="SEC EFTS Form 8-K Guidance", cik_to_ticker=cik_to_tk
-            )[:15]
-        )
-    except Exception as exc:
-        errors.append(f"guidance_8k: {exc}")
+    for ev_kind, q_expr, lbl in (
+        ("GUIDANCE_RAISE_8K", '"raises guidance" OR "raises full-year" OR "increases guidance"', "SEC EFTS 8-K Guidance Raise"),
+        ("GUIDANCE_CUT_8K", '"lowers guidance" OR "cuts guidance" OR "reduces full-year" OR "lowers outlook"', "SEC EFTS 8-K Guidance Cut"),
+    ):
+        try:
+            q = urllib.parse.urlencode(
+                {
+                    "q": q_expr,
+                    "forms": "8-K",
+                    "dateRange": "custom",
+                    "startdt": start_14,
+                    "enddt": end_d,
+                }
+            )
+            payload = fetch(f"{EFTS_SEARCH_URL}?{q}")
+            all_ev.extend(
+                parse_efts_hits(
+                    payload, event_type=ev_kind, source_label=lbl, cik_to_ticker=cik_to_tk
+                )[:10]
+            )
+        except Exception as exc:
+            errors.append(f"{ev_kind.lower()}: {exc}")
 
     # 4. Form 10-K Major Customer / Supply-Chain Concentration Disclosures (last 60 days)
     start_60 = (today - dt.timedelta(days=60)).isoformat()

@@ -96,7 +96,11 @@ def _pctile(values: Sequence[float], x: float) -> Optional[float]:
 
 
 def vol_regime(*, base_dir: str = CBOE_DIR, today: Optional[dt.date] = None, stale_days: int = 5) -> Dict[str, Any]:
-    """Real VIX / VIX3M / VVIX / SKEW: last close, 1y percentile, term ratio, as-of."""
+    """Real VIX / VIX3M / VVIX / SKEW: last close, 1y percentile, term ratio, as-of.
+
+    Prefers Cboe CSV histories in `base_dir`; when absent, falls back cleanly to
+    `data/macro_plumbing.json` (live 4-pt VIX curve) and then `data/fred_cache.json` (VIXCLS).
+    """
     today = today or dt.date.today()
     out: Dict[str, Any] = {"source": f"Cboe daily histories ({base_dir}/*_History.csv)"}
     last_dates: List[str] = []
@@ -112,6 +116,45 @@ def vol_regime(*, base_dir: str = CBOE_DIR, today: Optional[dt.date] = None, sta
         out[f"{key}_pctile_1y"] = _pctile(trail, v)
         out[f"{key}_as_of"] = d
         last_dates.append(d)
+
+    # Fallback 1: live 4-point Cboe VIX curve cached by macro_plumbing.py
+    if out.get("vix") is None and base_dir == CBOE_DIR:
+        try:
+            plumb_path = repo_path("data/macro_plumbing.json")
+            if os.path.exists(plumb_path):
+                with open(plumb_path, encoding="utf-8") as fh:
+                    plumb = json.load(fh)
+                if isinstance(plumb, dict) and plumb.get("vix_spot") is not None:
+                    v_spot = float(plumb["vix_spot"])
+                    p_date = str(plumb.get("as_of") or today.isoformat())[:10]
+                    out["vix"] = round(v_spot, 2)
+                    out["vix_as_of"] = p_date
+                    last_dates.append(p_date)
+                    if plumb.get("vix_3m") is not None:
+                        out["vix3m"] = round(float(plumb["vix_3m"]), 2)
+                        out["vix3m_as_of"] = p_date
+                    if plumb.get("vix_9d") is not None:
+                        out["vix9d"] = round(float(plumb["vix_9d"]), 2)
+                    if plumb.get("vix_6m") is not None:
+                        out["vix6m"] = round(float(plumb["vix_6m"]), 2)
+                    out["source"] = "Cboe 4-pt VIX curve (data/macro_plumbing.json)"
+        except Exception:
+            pass
+
+    # Fallback 2: FRED VIXCLS
+    if out.get("vix") is None and base_dir == CBOE_DIR:
+        try:
+            fred = load_fred_cache()
+            obs = (fred.get("VIXCLS") or {}).get("obs") or []
+            if obs:
+                vd, vv = obs[-1]
+                out["vix"] = round(float(vv), 2)
+                out["vix_as_of"] = str(vd)[:10]
+                last_dates.append(str(vd)[:10])
+                out["source"] = "FRED VIXCLS (data/fred_cache.json)"
+        except Exception:
+            pass
+
     vix, v3 = out.get("vix"), out.get("vix3m")
     if vix is not None and v3:
         ratio = float(vix) / float(v3)

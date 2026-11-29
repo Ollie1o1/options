@@ -125,8 +125,10 @@ All Phase 3 lenses are free public feeds labelled `WATCHLIST` or `CONTEXT` (neve
 | `opt lab cleanup` | Dry-run report of reclaimable disk space from `CLOSED` research studies (deletes nothing) |
 | `opt lab cleanup --confirm` | Actually reclaim disk space from `CLOSED` research studies |
 | `opt lab study run` | Paper study: capture every archived session, build the generic bull-put selector and its matched liquidity-first baseline, record later marks, print the readout ([prereg](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md)) |
-| `opt lab capture-health` | Read recent exchange-session receipts, chain coverage, price coverage, and paper marks |
+| `opt lab capture-health` | Read recent exchange-session receipts, chain coverage, price coverage, and paper marks; separate skipped jobs, provider failures, missing stock prices and unusable exit quotes by date |
 | `opt lab study call-comparison --out audit.json` | Run the [historical OPRA call comparison](PAPER_CALL_COMPARISON.md) and export the matched and missing cases |
+| `opt lab study expiry-comparison --out audit.json` | Run the [earlier vs later expiration comparison](RESULT_LATER_EXPIRY_20261128.md) and export every case |
+| `opt lab study pullback-peers --out audit.json` | Run the [pullback rule vs same-sector peers comparison](RESULT_PULLBACK_PEERS_20261128.md) and export every signal |
 | `opt lab study capture` / `mark` / `readout` | The same three steps one at a time (`--session`, `--json`, `--study-db`, `--chain-db`) |
 | `opt lab study demo --dir FOLDER` | The whole workflow on **synthetic** data in a scratch folder; never touches `data/` |
 

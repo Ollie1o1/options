@@ -60,6 +60,7 @@ def test_research_job_waits_for_archive_then_advances_both_studies(monkeypatch, 
     monkeypatch.setattr(research_capture.sector_forward, "PRICES", str(tmp_path / "ohlcv.db"))
     monkeypatch.setattr(research_capture.sector_forward, "load_protocol", lambda: {"members": {"ABC": "XLK"}})
     monkeypatch.setattr(research_capture, "refresh_universe", lambda *a, **kw: {"symbols": {}})
+    monkeypatch.setattr(research_capture, "refresh_price_cache", lambda now: "complete")
     monkeypatch.setattr(research_capture.sector_forward, "record", lambda day, protocol: {"status": "recorded"})
     monkeypatch.setattr(research_capture, "_selector_study_enabled", lambda: True)
     selector_calls = []
@@ -77,6 +78,31 @@ def test_research_job_waits_for_archive_then_advances_both_studies(monkeypatch, 
     monkeypatch.setattr(research_capture, "receipt", lambda _: ("complete", 40, 40, "18:30"))
     assert run_research(monday)["sector"]["status"] == "recorded"
     assert selector_calls == [{"sessions": ["2026-11-30"], "today": "2026-11-30", "earnings": {}}]
+
+
+def test_evening_job_refreshes_the_full_price_cache_once(tmp_path):
+    from src import maintenance
+
+    state = str(tmp_path / "state.json")
+    calls = []
+
+    def collect():
+        calls.append(1)
+        return {"complete": True}
+
+    monday = dt.datetime(2026, 11, 30, 20, 15)
+    assert research_capture.refresh_price_cache(monday, collect=collect, state_path=state) == "complete"
+    assert maintenance.load_state(state)["last_discovery_prices"] == "2026-11-30"
+    assert research_capture.refresh_price_cache(monday, collect=collect, state_path=state) == "already_current"
+    assert len(calls) == 1
+    other = str(tmp_path / "other.json")
+    assert research_capture.refresh_price_cache(monday, collect=lambda: {"complete": False}, state_path=other) == "incomplete"
+    assert "last_discovery_prices" not in maintenance.load_state(other)
+
+    def broken():
+        raise ConnectionError("offline")
+
+    assert research_capture.refresh_price_cache(monday, collect=broken, state_path=other) == "failed:ConnectionError"
 
 
 def test_preflight_refuses_invalid_archive_without_fetching(tmp_path):

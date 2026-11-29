@@ -71,15 +71,28 @@ resolved and missing observations while the readouts are locked. [Sector study p
 
 `opt lab capture-health` checks the last five completed exchange sessions. It shows option archive receipts
 and symbol counts, SPY price coverage, research receipts, and the marks and gaps recorded for the paper study.
+Each session is **Verified**, **Pending** (a job's evening window is still open) or lists its issues, kept
+separate by kind: a **skipped job** (no receipt after the window closed), a **provider failure** (a failed job or
+an error, empty response or feed outage for a symbol), **missing stock prices** (daily bars or the stock price
+saved with option rows), and an **unusable exit quote** (an open contract from the previous archived session
+that was not re-captured or lacks a two-sided quote). Coverage counts list the affected dates.
 Add `--days` for a longer window or run `opt --json lab capture-health` for the underlying counts.
 
 ### Guided paper comparison
 
-From **Today** or **Discover**, open **Review a scenario** and enter a ticker. Search the option archive or choose
-**Worked example**. The scenario shows the modeled cost and break-even for each contract and compares the
-same starting dollars in shares over the same window. A completed session with no quote capture stays visible.
-When a ticker has at least two archive dates, the latest recorded session is the default comparison date.
-**Save paper replay** keeps the inputs in **Book** for later review.
+**Today** starts with a stock or ETF search. It leads with the latest archived quote date, the comparison
+dates available and any missing exchange sessions, then offers **Review a scenario** for that ticker. When the
+archive has fewer than two quote dates for it, **Open the worked example** is offered directly.
+
+The review puts shares and the earlier- and later-expiring options side by side, in that order (narrow
+screens stack the cards in the same order). Each card shows starting dollars, maximum loss, the after-cost
+outcome on the comparison date and break-even at expiry, which is also explained in plain English. The outcome
+stays hidden until you pick what you expect to finish best and choose **Save my expectation and reveal**. Book
+then opens the replay with one sentence about what happened, followed by the stock move, each option's quoted
+price change, its spread cost and fees. **Edit these inputs in Review** restores the ticker, dates, costs and
+saved expectation. **Data and methods** holds the exact quotes, timestamps, contract IDs, benchmark
+assumptions and a JSON audit export. A completed session with no quote capture stays visible, and an
+unavailable exit quote stays unavailable.
 
 ### Delivery plan
 
@@ -169,6 +182,12 @@ evidence threshold: [PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md](PREREG_SELE
 snapshots with aligned stock bars. It includes after-cost results, equal-dollar and delta-matched shares
 benchmarks, and a wider-spread scenario. Use `--out` to preserve the individual paper cases and candidates.
 [Protocol and historical readout](PAPER_CALL_COMPARISON.md)
+
+`opt lab study expiry-comparison` asks whether a ~90-day call beats a ~30-day call at similar delta over the same
+one-week (and, secondarily, three-week) window, on the same grid. `opt lab study pullback-peers` compares the
+shares pullback rule's picks with same-sector peers matched on pre-entry volatility over the same days. Both
+accept `--out` for the case audit. Neither separated from its comparison:
+[later expiry](RESULT_LATER_EXPIRY_20261128.md) · [pullback peers](RESULT_PULLBACK_PEERS_20261128.md)
 
 ## Card verdicts
 

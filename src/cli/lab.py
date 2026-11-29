@@ -35,7 +35,11 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
     if not report["sessions"]:
         click.echo("Exchange session calendar unavailable.")
         return
-    table = Table("Session", "Chain job", "Chain symbols", "Price symbols", "SPY close", "Research job", "Marks / gaps")
+    from src.capture_health import ISSUE_LABELS
+
+    job_labels = {"no_receipt": "No receipt", "never_scheduled": "Never ran", "pending": "Pending"}
+    table = Table("Session", "State", "Chain job", "Chain symbols", "Exit quotes usable", "Price symbols",
+                  "SPY close", "Research job", "Marks / gaps")
     table.columns[0].no_wrap = True
     table.columns[0].min_width = 10
     for row in report["sessions"]:
@@ -43,11 +47,52 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
             "chain_symbols", "equity_symbols", "selector_usable_marks", "selector_gaps",
         )]
         spy = {True: "Recorded", False: "Missing", None: "Unavailable"}[row["spy_session_present"]]
-        table.add_row(row["session"], row["archive_run"] or "No receipt", counts[0], counts[1], spy,
-                      row["research_run"] or "No receipt", f"{counts[2]} / {counts[3]}")
+        exits = row.get("exit_quotes") or {}
+        usable = (f"{exits['checked'] - exits['not_recaptured'] - exits['one_sided']} / {exits['checked']}"
+                  if exits.get("checked") else "—")
+        state = {"verified": "Verified", "pending": "Pending"}.get(row["state"], f"{len(row['issues'])} issue(s)")
+        table.add_row(row["session"], state, job_labels.get(row["chain_job"], row["chain_job"]), counts[0], usable,
+                      counts[1], spy, job_labels.get(row["research_job"], row["research_job"]), f"{counts[2]} / {counts[3]}")
     make_console(no_color=bool((ctx.obj or {}).get("no_color"))).print(table)
+    verified = report["verified_sessions"]
+    click.echo(f"Verified sessions · {len(verified)} of {len(report['sessions'])}"
+               + (f" ({', '.join(verified)})" if verified else ""))
+    if report.get("first_receipt") is None:
+        click.echo("No scheduled receipt has been written yet. Sessions before the first scheduled run show as skipped.")
+    for kind, label in ISSUE_LABELS.items():
+        cover = report["coverage"][kind]
+        if not cover["sessions"]:
+            click.echo(f"{label} · none")
+            continue
+        extra = (f" · {cover['contracts']} of {cover['checked']} open contracts unusable"
+                 if kind == "unusable_exit_quote" and cover.get("checked") else "")
+        click.echo(f"{label} · {cover['sessions']} session(s){extra}")
+        for row in report["sessions"]:
+            for reason in row["issues"].get(kind, ()):
+                click.echo(f"  {row['session']} · {reason}")
     if report["unavailable_tables"]:
         click.echo("Unavailable tables · " + ", ".join(report["unavailable_tables"]))
+
+
+@lab_group.command("replay-archive")
+@click.pass_context
+def lab_replay_archive(ctx: click.Context) -> None:
+    """Rebuild the historical weekly quotes (SPY, QQQ, IWM at 15:45 ET) that Review can replay."""
+    import sqlite3
+
+    from src.topdown.opra_replay import REPLAY_DB, build
+
+    try:
+        report = build()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise click.ClickException(f"OPRA cache or minute bars unavailable. {exc}") from exc
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(report, indent=2))
+        return
+    for symbol, row in report["symbols"].items():
+        click.echo(f"{symbol} · {row['dates']} dates {row['first']}..{row['last']} · "
+                   f"{row['with_stock_price']} with a stock price · {row['rows']:,} quotes")
+    click.echo(f"Saved {REPLAY_DB} at {report['built_at']}")
 
 
 @lab_group.command("scan-audit")
@@ -280,6 +325,73 @@ def lab_call_comparison(ctx: click.Context, out: TextIO | None) -> None:
         click.echo(f"Tighter spread minus nearest strike · {primary['mean']:+.2%} [{low:+.2%}, {high:+.2%}] "
                    f"of baseline entry cost across {primary['weeks']} marked weeks")
     click.echo("See docs/PAPER_CALL_COMPARISON.md for the protocol. Use --json for all aggregate metrics.")
+
+
+def _audit(ctx: click.Context, evaluate: Any, out: TextIO | None) -> dict | None:
+    """Run a fixed historical estimator and write its full case audit, as `call-comparison` does."""
+    import sqlite3
+
+    try:
+        report = evaluate()
+    except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+        raise click.ClickException(f"Historical sources unavailable. {exc}") from exc
+    if out is not None:
+        click.echo(json.dumps(report, indent=2, allow_nan=False), file=out)
+        if out.name == "<stdout>":
+            return None
+    brief = {key: value for key, value in report.items() if key != "cases"}
+    if "holds" in brief:
+        brief["holds"] = {k: {x: y for x, y in v.items() if x != "cases"} for k, v in brief["holds"].items()}
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(brief, indent=2, allow_nan=False))
+        return None
+    return brief
+
+
+def _interval(stat: dict) -> str:
+    if stat.get("mean") is None:
+        return "unavailable"
+    ci = stat.get("ci95")
+    return f"{stat['mean']:+.2%}" + (f" [{ci[0]:+.2%}, {ci[1]:+.2%}]" if ci else " (too few dates for an interval)")
+
+
+@lab_study.command("expiry-comparison")
+@click.option("--out", type=click.File("w", encoding="utf-8", atomic=True), help="Save the full candidate and outcome audit.")
+@click.pass_context
+def lab_expiry_comparison(ctx: click.Context, out: TextIO | None) -> None:
+    """Compare earlier and later call expirations over the same holding window."""
+    from scripts.paper_expiry_comparison import evaluate
+
+    brief = _audit(ctx, evaluate, out)
+    if brief is None:
+        return
+    click.echo(f"Historical paper comparison · {' / '.join(brief['symbols'])} · {brief['clock_et']} ET")
+    for label, hold in brief["holds"].items():
+        summary = hold["summary"]
+        click.echo(f"{hold['hold_days']}-day hold · {summary['matched_cases']} of {summary['planned']} matched · "
+                   f"coverage {summary['coverage']}")
+        click.echo(f"  Later minus earlier, per dollar paid · {_interval(summary['later_minus_earlier'])}")
+        click.echo(f"  Wider spreads · {_interval(summary['later_minus_earlier_wider_spread'])}")
+    click.echo(f"See {brief['protocol']} for the protocol. Use --json for all aggregate metrics.")
+
+
+@lab_study.command("pullback-peers")
+@click.option("--out", type=click.File("w", encoding="utf-8", atomic=True), help="Save the full signal and peer audit.")
+@click.pass_context
+def lab_pullback_peers(ctx: click.Context, out: TextIO | None) -> None:
+    """Compare pullback-rule picks with same-sector peers over the same days."""
+    from scripts.paper_pullback_peers import evaluate
+
+    brief = _audit(ctx, evaluate, out)
+    if brief is None:
+        return
+    for label, window in brief["windows"].items():
+        click.echo(f"{label.title()} {window['start']}..{window['end']}")
+        for key, name in (("primary", "Same-sector peers"), ("trend_peers", "Uptrend peers")):
+            stat = window[key]
+            click.echo(f"  {name} · {stat['trades_compared']} trades on {stat['signal_minus_peer']['dates']} dates · "
+                       f"signal minus peers {_interval(stat['signal_minus_peer'])}")
+    click.echo(f"See {brief['protocol']} for the protocol. Use --json for all aggregate metrics.")
 
 
 @lab_study.command("demo")

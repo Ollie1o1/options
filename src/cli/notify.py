@@ -19,8 +19,8 @@ from src.notifications import (
     format_status_pill,
     load_notify_state,
     save_notify_state,
+    send_desktop_notification,
     send_discord_embed,
-    send_macos_notification,
     summarize_for_macos,
 )
 from src.paths import load_project_env
@@ -38,7 +38,7 @@ from src.tui.state import DeskDataProvider
 @click.option("--only-if-good", is_flag=True, help="With --options: only ping Discord when setups pass the liquidity, cost, and event screen.")
 @click.option("--check", is_flag=True, help="Check for new action-only events (open pick exits, clean TFSA setups, stale pipes).")
 @click.option("--pill", is_flag=True, help="Print compact 1-line status pill for macOS menu bar / prompt.")
-@click.option("--test-macos", is_flag=True, help="Send one clean test macOS notification.")
+@click.option("--test-macos", "--test-desktop", "test_macos", is_flag=True, help="Send one clean test desktop notification (macOS / Windows Toast).")
 @click.option("--test-discord", is_flag=True, help="Send one test Bloomberg embed to DISCORD_WEBHOOK_URL.")
 @click.option("--dry-run", is_flag=True, help="Preview payloads without sending or advancing dedupe state.")
 @click.option("--refresh", is_flag=True, help="Refresh local radar before checking.")
@@ -65,14 +65,14 @@ def notify_cmd(
     use_json = bool((ctx.obj or {}).get("json"))
 
     if test_macos:
-        ok, backend = send_macos_notification(
+        ok, backend = send_desktop_notification(
             "Options Desk",
             "Zero-clutter alerts active — banners only fire on open-pick exits or broken pipes.",
             subtitle="Test Notification",
             sound=False,
         )
         out = {"ok": ok, "backend": backend}
-        click.echo(json.dumps(out, indent=2) if use_json else f"{'✓' if ok else '✗'} macOS notification ({backend})")
+        click.echo(json.dumps(out, indent=2) if use_json else f"{'✓' if ok else '✗'} Desktop notification ({backend})")
         return
 
     if test_discord:
@@ -245,7 +245,7 @@ def notify_cmd(
             result["discord_sent"] = send_discord_embed(embed)
             if mac is not None:
                 sub, body, snd = mac
-                ok_m, bk = send_macos_notification("Options Desk", body, subtitle=sub, sound=snd)
+                ok_m, bk = send_desktop_notification("Options Desk", body, subtitle=sub, sound=snd)
                 result["macos_sent"] = ok_m
                 result["macos_backend"] = bk
             else:
@@ -267,7 +267,7 @@ def notify_cmd(
                 result["discord_sent"] = send_discord_embed(embed)
                 if mac is not None:
                     sub, body, snd = mac
-                    ok_m, bk = send_macos_notification("Options Desk", body, subtitle=sub, sound=snd)
+                    ok_m, bk = send_desktop_notification("Options Desk", body, subtitle=sub, sound=snd)
                     result["macos_sent"] = ok_m
                     result["macos_backend"] = bk
                 for e in unsent:

@@ -253,6 +253,19 @@ class ExposureBreakdown:
     by_sector: Dict[str, float]
 
 
+_BROAD_INDEX_CLUSTER = frozenset({"SPY", "QQQ", "IWM", "DIA", "VTI", "VOO"})
+
+
+def _cluster_for_ticker(ticker: str, sector_map: Mapping[str, str]) -> Optional[str]:
+    """Return sector cluster key, grouping correlated broad US index ETFs together."""
+    sym = str(ticker or "").upper()
+    if not sym:
+        return None
+    if sym in _BROAD_INDEX_CLUSTER:
+        return "BROAD_INDEX"
+    return sector_map.get(sym)
+
+
 def open_risk_breakdown(conn: sqlite3.Connection,
                         cfg: Mapping[str, Any]) -> ExposureBreakdown:
     """Dollars at risk across positions opened in the SIZED era, and how.
@@ -298,7 +311,7 @@ def open_risk_breakdown(conn: sqlite3.Connection,
         ticker = str(record.get("ticker") or "").upper()
         if ticker:
             by_ticker[ticker] = by_ticker.get(ticker, 0.0) + stored
-            sector = SECTOR_MAP.get(ticker)
+            sector = _cluster_for_ticker(ticker, SECTOR_MAP)
             if sector:
                 by_sector[sector] = by_sector.get(sector, 0.0) + stored
     return ExposureBreakdown(total, by_ticker, by_sector)
@@ -317,15 +330,15 @@ def sector_open_risk_for(breakdown: ExposureBreakdown,
                         ticker: Optional[str]) -> Optional[float]:
     """The sector bucket's open risk for ``ticker``'s sector, or ``None``.
 
-    ``None`` means ``ticker`` has no entry in ``data_fetching.SECTOR_MAP`` —
-    the caller passes this straight to ``size()``'s ``sector_open_risk``,
-    where ``None`` skips the sector cap rather than reading it as zero.
+    ``None`` means ``ticker`` has no entry in ``data_fetching.SECTOR_MAP``
+    and is not a broad US equity index ETF — the caller passes this straight
+    to ``size()``'s ``sector_open_risk``, where ``None`` skips the sector cap.
     """
     from .data_fetching import SECTOR_MAP
 
     if not ticker:
         return None
-    sector = SECTOR_MAP.get(str(ticker).upper())
+    sector = _cluster_for_ticker(str(ticker), SECTOR_MAP)
     if not sector:
         return None
     return breakdown.by_sector.get(sector, 0.0)
