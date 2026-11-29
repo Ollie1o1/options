@@ -1,0 +1,638 @@
+{
+  "schema_version": 1,
+  "protocol": "docs/PREREG_LATER_EXPIRY_20261128.md",
+  "symbols": [
+    "SPY",
+    "QQQ",
+    "IWM"
+  ],
+  "clock_et": "15:45",
+  "costs": {
+    "option_fee_per_side": 1.0,
+    "shares_cost_per_side": 0.0005,
+    "wider_spread_half_spread_factor": 1.5
+  },
+  "holds": {
+    "primary_7d": {
+      "hold_days": 7,
+      "summary": {
+        "planned": 228,
+        "coverage": {
+          "matched": 221,
+          "missing_exit_quote": 2,
+          "no_entry_candidate": 2,
+          "no_later_match": 1,
+          "missing_exit_spot": 1,
+          "missing_entry_spot": 1
+        },
+        "matched_cases": 221,
+        "matched_weeks": 74,
+        "later_minus_earlier": {
+          "weeks": 74,
+          "mean": 0.0058716222972742945,
+          "ci95": [
+            -0.029576381230620244,
+            0.04351443965248325
+          ]
+        },
+        "later_minus_earlier_wider_spread": {
+          "weeks": 74,
+          "mean": 0.006912836926614555,
+          "ci95": [
+            -0.028359171108598195,
+            0.04440564942483804
+          ]
+        },
+        "earlier_minus_shares": {
+          "weeks": 74,
+          "mean": 0.0008722620296291402,
+          "ci95": [
+            -0.0892620714011074,
+            0.08563078486943625
+          ]
+        },
+        "later_minus_shares": {
+          "weeks": 74,
+          "mean": 0.006743884326903436,
+          "ci95": [
+            -0.04756411827437055,
+            0.05646577702702578
+          ]
+        },
+        "returns": {
+          "earlier": {
+            "n": 221,
+            "mean": 0.0014778665994668336,
+            "median": -0.02357920193470381,
+            "p10": -0.5896032831737346,
+            "worst": -0.8558823529411764,
+            "large_losses": 79
+          },
+          "later": {
+            "n": 221,
+            "mean": 0.007893680381616638,
+            "median": -0.0025662959794697476,
+            "p10": -0.3564390078151547,
+            "worst": -0.6299401197604791,
+            "large_losses": 38
+          },
+          "earlier_wider_spread": {
+            "n": 221,
+            "mean": -0.003403378590928648,
+            "median": -0.027660217654171704,
+            "p10": -0.5923392612859097,
+            "worst": -0.8584558823529411,
+            "large_losses": 79
+          },
+          "later_wider_spread": {
+            "n": 221,
+            "mean": 0.004050241851352332,
+            "median": -0.006201881950385248,
+            "p10": -0.359072375127421,
+            "worst": -0.6373502994011977,
+            "large_losses": 38
+          },
+          "shares": {
+            "n": 221,
+            "mean": 0.001871931350479099,
+            "median": 0.003840227645563703,
+            "p10": -0.027637883372764835,
+            "worst": -0.06742901079222967,
+            "large_losses": 0
+          }
+        },
+        "mean_starting_dollars": {
+          "earlier": 1121.0859728506787,
+          "later": 1933.8733031674208
+        },
+        "dollars_per_contract": {
+          "earlier": 18.117647058823536,
+          "later": 20.70588235294118
+        },
+        "delta_shares_dollars": {
+          "earlier": 47.12110010196171,
+          "later": 46.47153180515065
+        },
+        "mean_round_trip_spread_cost": {
+          "earlier": 11.504524886877826,
+          "later": 15.477375565610867
+        }
+      },
+      "by_year": {
+        "2025": {
+          "planned": 156,
+          "coverage": {
+            "matched": 149,
+            "missing_exit_quote": 2,
+            "no_entry_candidate": 2,
+            "no_later_match": 1,
+            "missing_exit_spot": 1,
+            "missing_entry_spot": 1
+          },
+          "matched_cases": 149,
+          "matched_weeks": 50,
+          "later_minus_earlier": {
+            "weeks": 50,
+            "mean": -0.0019217083926955736,
+            "ci95": [
+              -0.04063740569961701,
+              0.048138120846136334
+            ]
+          },
+          "later_minus_earlier_wider_spread": {
+            "weeks": 50,
+            "mean": -0.0009775232473739689,
+            "ci95": [
+              -0.039752585897417675,
+              0.048950703993941365
+            ]
+          },
+          "earlier_minus_shares": {
+            "weeks": 50,
+            "mean": 0.016537079581971714,
+            "ci95": [
+              -0.10812610490190994,
+              0.11266411080917885
+            ]
+          },
+          "later_minus_shares": {
+            "weeks": 50,
+            "mean": 0.01461537118927614,
+            "ci95": [
+              -0.06003337200268383,
+              0.07260296161939618
+            ]
+          },
+          "returns": {
+            "earlier": {
+              "n": 149,
+              "mean": 0.016967270320108335,
+              "median": 0.034948371723590076,
+              "p10": -0.6137583429228999,
+              "worst": -0.8558823529411764,
+              "large_losses": 45
+            },
+            "later": {
+              "n": 149,
+              "mean": 0.015800414192295435,
+              "median": 0.046465645081562076,
+              "p10": -0.3715864246250986,
+              "worst": -0.5820652173913045,
+              "large_losses": 26
+            },
+            "earlier_wider_spread": {
+              "n": 149,
+              "mean": 0.012675020423468181,
+              "median": 0.032764098490865846,
+              "p10": -0.6180529344073648,
+              "worst": -0.8584558823529411,
+              "large_losses": 45
+            },
+            "later_wider_spread": {
+              "n": 149,
+              "mean": 0.012446643463263952,
+              "median": 0.04337617399901141,
+              "p10": -0.37603454803293074,
+              "worst": -0.5841032608695652,
+              "large_losses": 26
+            },
+            "shares": {
+              "n": 149,
+              "mean": 0.002203300811756811,
+              "median": 0.005352883039183583,
+              "p10": -0.030786119992547413,
+              "worst": -0.06095433389751145,
+              "large_losses": 0
+            }
+          },
+          "mean_starting_dollars": {
+            "earlier": 1039.020134228188,
+            "later": 1778.751677852349
+          },
+          "dollars_per_contract": {
+            "earlier": 22.087248322147662,
+            "later": 27.751677852348994
+          },
+          "delta_shares_dollars": {
+            "earlier": 50.25894413877219,
+            "later": 48.902026537710086
+          },
+          "mean_round_trip_spread_cost": {
+            "earlier": 9.03691275167785,
+            "later": 11.79530201342282
+          }
+        },
+        "2026": {
+          "planned": 72,
+          "coverage": {
+            "matched": 72
+          },
+          "matched_cases": 72,
+          "matched_weeks": 24,
+          "later_minus_earlier": {
+            "weeks": 24,
+            "mean": 0.022107727901378188,
+            "ci95": [
+              -0.02675277481968385,
+              0.08847769314949039
+            ]
+          },
+          "later_minus_earlier_wider_spread": {
+            "weeks": 24,
+            "mean": 0.023351087289090647,
+            "ci95": [
+              -0.025308899127333168,
+              0.08953751352233183
+            ]
+          },
+          "earlier_minus_shares": {
+            "weeks": 24,
+            "mean": -0.03176277453775122,
+            "ci95": [
+              -0.17622837186563053,
+              0.08115847681267965
+            ]
+          },
+          "later_minus_shares": {
+            "weeks": 24,
+            "mean": -0.009655046636373033,
+            "ci95": [
+              -0.09015329346305083,
+              0.056566226720766666
+            ]
+          },
+          "returns": {
+            "earlier": {
+              "n": 72,
+              "mean": -0.030576593877971833,
+              "median": -0.23410752979414953,
+              "p10": -0.552033978505449,
+              "worst": -0.8468292682926829,
+              "large_losses": 34
+            },
+            "later": {
+              "n": 72,
+              "mean": -0.008468865976593649,
+              "median": -0.11106978599587011,
+              "p10": -0.3190738308265222,
+              "worst": -0.6299401197604791,
+              "large_losses": 12
+            },
+            "earlier_wider_spread": {
+              "n": 72,
+              "mean": -0.0366767321068332,
+              "median": -0.23702092361863486,
+              "p10": -0.5546836726989001,
+              "worst": -0.8509756097560974,
+              "large_losses": 34
+            },
+            "later_wider_spread": {
+              "n": 72,
+              "mean": -0.01332564481774255,
+              "median": -0.11357148723484141,
+              "p10": -0.3231708790765907,
+              "worst": -0.6373502994011977,
+              "large_losses": 12
+            },
+            "shares": {
+              "n": 72,
+              "mean": 0.0011861806597793893,
+              "median": -0.003672052473498946,
+              "p10": -0.020750647332927356,
+              "worst": -0.06742901079222967,
+              "large_losses": 0
+            }
+          },
+          "mean_starting_dollars": {
+            "earlier": 1290.9166666666667,
+            "later": 2254.8888888888887
+          },
+          "dollars_per_contract": {
+            "earlier": 9.902777777777775,
+            "later": 6.125000000000008
+          },
+          "delta_shares_dollars": {
+            "earlier": 40.627506192451136,
+            "later": 41.441757983604035
+          },
+          "mean_round_trip_spread_cost": {
+            "earlier": 16.611111111111114,
+            "later": 23.09722222222224
+          }
+        }
+      }
+    },
+    "secondary_21d": {
+      "hold_days": 21,
+      "summary": {
+        "planned": 228,
+        "coverage": {
+          "matched": 209,
+          "missing_exit_quote": 8,
+          "no_entry_candidate": 2,
+          "excluded_exit": 6,
+          "no_later_match": 1,
+          "missing_exit_spot": 1,
+          "missing_entry_spot": 1
+        },
+        "matched_cases": 209,
+        "matched_weeks": 70,
+        "later_minus_earlier": {
+          "weeks": 70,
+          "mean": 0.03541294076715676,
+          "ci95": [
+            -0.06361425123058334,
+            0.12133037209553829
+          ]
+        },
+        "later_minus_earlier_wider_spread": {
+          "weeks": 70,
+          "mean": 0.03825432041912089,
+          "ci95": [
+            -0.05938999598291327,
+            0.12343454021652733
+          ]
+        },
+        "earlier_minus_shares": {
+          "weeks": 70,
+          "mean": -0.016513877224754267,
+          "ci95": [
+            -0.23476697008316924,
+            0.21435227597164727
+          ]
+        },
+        "later_minus_shares": {
+          "weeks": 70,
+          "mean": 0.018899063542402488,
+          "ci95": [
+            -0.11691424377462073,
+            0.15553061456219325
+          ]
+        },
+        "returns": {
+          "earlier": {
+            "n": 209,
+            "mean": -0.004838878983512405,
+            "median": -0.06676136363636366,
+            "p10": -0.9413794295592048,
+            "worst": -1.0,
+            "large_losses": 90
+          },
+          "later": {
+            "n": 209,
+            "mean": 0.0292554024721245,
+            "median": 0.04801829268292685,
+            "p10": -0.5703237960143275,
+            "worst": -0.9396739130434782,
+            "large_losses": 61
+          },
+          "earlier_wider_spread": {
+            "n": 209,
+            "mean": -0.01159836518779615,
+            "median": -0.0713778409090909,
+            "p10": -0.947044820348191,
+            "worst": -1.0013227513227512,
+            "large_losses": 90
+          },
+          "later_wider_spread": {
+            "n": 209,
+            "mean": 0.02534928605038221,
+            "median": 0.04385964912280701,
+            "p10": -0.5744586356549004,
+            "worst": -0.9414402173913042,
+            "large_losses": 61
+          },
+          "shares": {
+            "n": 209,
+            "mean": 0.007505811395535268,
+            "median": 0.013583938020574018,
+            "p10": -0.042212487229666,
+            "worst": -0.11668209476389393,
+            "large_losses": 0
+          }
+        },
+        "mean_starting_dollars": {
+          "earlier": 1120.7129186602872,
+          "later": 1930.3253588516745
+        },
+        "dollars_per_contract": {
+          "earlier": 15.870813397129186,
+          "later": 65.29665071770334
+        },
+        "delta_shares_dollars": {
+          "earlier": 189.3190569149654,
+          "later": 187.57550167155196
+        },
+        "mean_round_trip_spread_cost": {
+          "earlier": 17.29425837320574,
+          "later": 15.562200956937799
+        }
+      },
+      "by_year": {
+        "2025": {
+          "planned": 156,
+          "coverage": {
+            "matched": 149,
+            "missing_exit_quote": 2,
+            "no_entry_candidate": 2,
+            "no_later_match": 1,
+            "missing_exit_spot": 1,
+            "missing_entry_spot": 1
+          },
+          "matched_cases": 149,
+          "matched_weeks": 50,
+          "later_minus_earlier": {
+            "weeks": 50,
+            "mean": -0.003735552093900819,
+            "ci95": [
+              -0.1170434211199401,
+              0.10936290829211756
+            ]
+          },
+          "later_minus_earlier_wider_spread": {
+            "weeks": 50,
+            "mean": -0.0008975757371953687,
+            "ci95": [
+              -0.11178132318278725,
+              0.11098773272148502
+            ]
+          },
+          "earlier_minus_shares": {
+            "weeks": 50,
+            "mean": 0.05977459220207228,
+            "ci95": [
+              -0.23526362186721483,
+              0.33908059914248145
+            ]
+          },
+          "later_minus_shares": {
+            "weeks": 50,
+            "mean": 0.05603904010817145,
+            "ci95": [
+              -0.12921578700833283,
+              0.22560867459811515
+            ]
+          },
+          "returns": {
+            "earlier": {
+              "n": 149,
+              "mean": 0.0754634921185638,
+              "median": 0.024143302180685364,
+              "p10": -0.9388012185833968,
+              "worst": -1.0,
+              "large_losses": 56
+            },
+            "later": {
+              "n": 149,
+              "mean": 0.06961553540071194,
+              "median": 0.09126984126984121,
+              "p10": -0.5961713982151527,
+              "worst": -0.9396739130434782,
+              "large_losses": 38
+            },
+            "earlier_wider_spread": {
+              "n": 149,
+              "mean": 0.06910462973703431,
+              "median": 0.018691588785046575,
+              "p10": -0.9411351865955825,
+              "worst": -1.0013227513227512,
+              "large_losses": 56
+            },
+            "later_wider_spread": {
+              "n": 149,
+              "mean": 0.06611144490605837,
+              "median": 0.08754960317460297,
+              "p10": -0.5977867079453922,
+              "worst": -0.9414402173913042,
+              "large_losses": 38
+            },
+            "shares": {
+              "n": 149,
+              "mean": 0.009328842734078753,
+              "median": 0.016270009897603594,
+              "p10": -0.04735882131925167,
+              "worst": -0.11668209476389393,
+              "large_losses": 0
+            }
+          },
+          "mean_starting_dollars": {
+            "earlier": 1040.9395973154362,
+            "later": 1781.1946308724832
+          },
+          "dollars_per_contract": {
+            "earlier": 113.17449664429532,
+            "later": 151.8523489932886
+          },
+          "delta_shares_dollars": {
+            "earlier": 225.17130148920958,
+            "later": 223.58913201193232
+          },
+          "mean_round_trip_spread_cost": {
+            "earlier": 14.956375838926174,
+            "later": 12.489932885906047
+          }
+        },
+        "2026": {
+          "planned": 72,
+          "coverage": {
+            "matched": 60,
+            "excluded_exit": 6,
+            "missing_exit_quote": 6
+          },
+          "matched_cases": 60,
+          "matched_weeks": 20,
+          "later_minus_earlier": {
+            "weeks": 20,
+            "mean": 0.1332841729198007,
+            "ci95": [
+              0.026362600390988596,
+              0.2328123533139942
+            ]
+          },
+          "later_minus_earlier_wider_spread": {
+            "weeks": 20,
+            "mean": 0.13613406080991153,
+            "ci95": [
+              0.030256176246462364,
+              0.23451566092056067
+            ]
+          },
+          "earlier_minus_shares": {
+            "weeks": 20,
+            "mean": -0.2072350507918206,
+            "ci95": [
+              -0.4437534191103245,
+              0.023970398600242155
+            ]
+          },
+          "later_minus_shares": {
+            "weeks": 20,
+            "mean": -0.07395087787201993,
+            "ci95": [
+              -0.21443132586025077,
+              0.05770246355328594
+            ]
+          },
+          "returns": {
+            "earlier": {
+              "n": 60,
+              "mean": -0.20425643388700165,
+              "median": -0.380754645360536,
+              "p10": -0.9450971169758732,
+              "worst": -0.9932546374367622,
+              "large_losses": 34
+            },
+            "later": {
+              "n": 60,
+              "mean": -0.07097226096720097,
+              "median": -0.13321052949022563,
+              "p10": -0.5541937486144978,
+              "worst": -0.753220727168623,
+              "large_losses": 23
+            },
+            "earlier_wider_spread": {
+              "n": 60,
+              "mean": -0.21201080258445848,
+              "median": -0.38484451892909166,
+              "p10": -0.9509408090385355,
+              "worst": -0.9987352445193929,
+              "large_losses": 34
+            },
+            "later_wider_spread": {
+              "n": 60,
+              "mean": -0.07587674177454692,
+              "median": -0.13531020000283436,
+              "p10": -0.561054145422301,
+              "worst": -0.7600200400801603,
+              "large_losses": 23
+            },
+            "shares": {
+              "n": 60,
+              "mean": 0.0029786169048189467,
+              "median": 0.002208406525678894,
+              "p10": -0.03298259489575179,
+              "worst": -0.06461675675270225,
+              "large_losses": 0
+            }
+          },
+          "mean_starting_dollars": {
+            "earlier": 1318.8166666666666,
+            "later": 2300.6666666666665
+          },
+          "dollars_per_contract": {
+            "earlier": -225.76666666666668,
+            "later": -149.64999999999998
+          },
+          "delta_shares_dollars": {
+            "earlier": 100.2859828889256,
+            "later": 98.14165299294073
+          },
+          "mean_round_trip_spread_cost": {
+            "earlier": 23.09999999999999,
+            "later": 23.191666666666652
+          }
+        }
+      }
+    }
+  }
+}

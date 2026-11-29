@@ -306,6 +306,73 @@ def lab_call_comparison(ctx: click.Context, out: TextIO | None) -> None:
     click.echo("See docs/PAPER_CALL_COMPARISON.md for the protocol. Use --json for all aggregate metrics.")
 
 
+def _audit(ctx: click.Context, evaluate: Any, out: TextIO | None) -> dict | None:
+    """Run a fixed historical estimator and write its full case audit, as `call-comparison` does."""
+    import sqlite3
+
+    try:
+        report = evaluate()
+    except (OSError, sqlite3.Error, ValueError, KeyError) as exc:
+        raise click.ClickException(f"Historical sources unavailable. {exc}") from exc
+    if out is not None:
+        click.echo(json.dumps(report, indent=2, allow_nan=False), file=out)
+        if out.name == "<stdout>":
+            return None
+    brief = {key: value for key, value in report.items() if key != "cases"}
+    if "holds" in brief:
+        brief["holds"] = {k: {x: y for x, y in v.items() if x != "cases"} for k, v in brief["holds"].items()}
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(brief, indent=2, allow_nan=False))
+        return None
+    return brief
+
+
+def _interval(stat: dict) -> str:
+    if stat.get("mean") is None:
+        return "unavailable"
+    ci = stat.get("ci95")
+    return f"{stat['mean']:+.2%}" + (f" [{ci[0]:+.2%}, {ci[1]:+.2%}]" if ci else " (too few dates for an interval)")
+
+
+@lab_study.command("expiry-comparison")
+@click.option("--out", type=click.File("w", encoding="utf-8", atomic=True), help="Save the full candidate and outcome audit.")
+@click.pass_context
+def lab_expiry_comparison(ctx: click.Context, out: TextIO | None) -> None:
+    """Compare earlier and later call expirations over the same holding window."""
+    from scripts.paper_expiry_comparison import evaluate
+
+    brief = _audit(ctx, evaluate, out)
+    if brief is None:
+        return
+    click.echo(f"Historical paper comparison · {' / '.join(brief['symbols'])} · {brief['clock_et']} ET")
+    for label, hold in brief["holds"].items():
+        summary = hold["summary"]
+        click.echo(f"{hold['hold_days']}-day hold · {summary['matched_cases']} of {summary['planned']} matched · "
+                   f"coverage {summary['coverage']}")
+        click.echo(f"  Later minus earlier, per dollar paid · {_interval(summary['later_minus_earlier'])}")
+        click.echo(f"  Wider spreads · {_interval(summary['later_minus_earlier_wider_spread'])}")
+    click.echo(f"See {brief['protocol']} for the protocol. Use --json for all aggregate metrics.")
+
+
+@lab_study.command("pullback-peers")
+@click.option("--out", type=click.File("w", encoding="utf-8", atomic=True), help="Save the full signal and peer audit.")
+@click.pass_context
+def lab_pullback_peers(ctx: click.Context, out: TextIO | None) -> None:
+    """Compare pullback-rule picks with same-sector peers over the same days."""
+    from scripts.paper_pullback_peers import evaluate
+
+    brief = _audit(ctx, evaluate, out)
+    if brief is None:
+        return
+    for label, window in brief["windows"].items():
+        click.echo(f"{label.title()} {window['start']}..{window['end']}")
+        for key, name in (("primary", "Same-sector peers"), ("trend_peers", "Uptrend peers")):
+            stat = window[key]
+            click.echo(f"  {name} · {stat['trades_compared']} trades on {stat['signal_minus_peer']['dates']} dates · "
+                       f"signal minus peers {_interval(stat['signal_minus_peer'])}")
+    click.echo(f"See {brief['protocol']} for the protocol. Use --json for all aggregate metrics.")
+
+
 @lab_study.command("demo")
 @click.option("--dir", "directory", required=True, type=click.Path(file_okay=False),
               help="Empty scratch folder for the synthetic archive and study database.")
