@@ -42,7 +42,8 @@ from src.structure.express import _build_lognormal_density, compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
 from src.topdown.scenario_review import BOOK_DB
 from src.topdown.scenario_web import (
-    DRAFT_KEY, draft_from_scenario, render_paper_book, render_scenario_review, render_today_search,
+    DRAFT_KEY, best_mode, draft_from_scenario, md_dollars, render_paper_book, render_scenario_review,
+    render_today_search,
 )
 from src.tui.app import filter_opportunities
 from src.tui.state import DeskDataProvider
@@ -259,13 +260,13 @@ def render_shares_comparison(st: Any, provider: DeskDataProvider, dos_wb: Ticker
             owns_100_shares=bool(wb_owns),
         )
         vehicles = provider.get_express(view_wb, spot=spot_wb, iv=iv_wb)
-        st.info(plain_english_vehicle_verdict(vehicles, view_wb))
+        st.info(md_dollars(plain_english_vehicle_verdict(vehicles, view_wb)))
         rec_v = next((v for v in vehicles if v.recommended), vehicles[0] if vehicles else None)
         if rec_v and rec_v.walk_away_steps:
-            st.info(
+            st.info(md_dollars(
                 f"**{rec_v.vehicle} — 3-Step Walk-Away Limit Ladder:**\n"
                 + "\n".join(f"- {s}" for s in rec_v.walk_away_steps)
-            )
+            ))
 
         vdf = pd.DataFrame(
             [
@@ -359,18 +360,18 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
                               just_saved=st.session_state.pop("scenario-just-saved", False), on_edit=edit_in_review)
         return
 
-    def start_review(ticker: str, mode: int = 0) -> None:
+    def start_review(ticker: str, mode: str | None = None) -> None:
         draft = st.session_state.setdefault(DRAFT_KEY, {})
         if ticker != draft.get("ticker"):
             draft.update(ticker=ticker)
             for field in ("comparison", "quote_day", "strike", "expirations", "expectation"):
                 draft.pop(field, None)
-        draft["mode"] = mode
+        draft["mode"] = mode or best_mode(ticker, chain_db=provider.chain_db)
         st.session_state["focused_ticker"] = ticker
         st.session_state["scenario-page"] = "review"
 
     def start_example() -> None:
-        start_review(st.session_state.get("focused_ticker", "SPY"), mode=1)
+        start_review(st.session_state.get("focused_ticker", "SPY"), mode="example")
 
     if "radar_snap" not in st.session_state:
         st.session_state.radar_snap = provider.get_radar(refresh=False)

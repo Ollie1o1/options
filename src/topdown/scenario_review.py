@@ -21,6 +21,7 @@ from .expiry_replay import (
 )
 
 BOOK_DB = "data/scenario_replays.db"
+ARCHIVES = ("daily", "opra")
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class PaperScenario:
     shares_fee_per_side: float
     example_marks: tuple[ReplayMark, ...] = ()
     expectation: str | None = None  # "shares", "option:<expiration>" or "unsure", saved before the reveal
+    archive: str = "daily"  # "daily" evening archive or "opra" weekly historical quotes
 
     @property
     def first(self) -> ReplayQuote:
@@ -126,7 +128,12 @@ def paper_outcome(scenario: PaperScenario, marks: Sequence[ReplayMark]) -> Paper
     return PaperOutcome(entry, end, tuple(results))
 
 
-def load_paper_outcome(scenario: PaperScenario, *, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB) -> PaperOutcome:
+def load_paper_outcome(scenario: PaperScenario, *, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB,
+                       opra_db: str | None = None) -> PaperOutcome:
+    if scenario.archive == "opra":
+        from .opra_replay import REPLAY_DB
+
+        chain_db = opra_db or REPLAY_DB
     if scenario.example_marks:
         marks = scenario.example_marks
     else:
@@ -158,9 +165,12 @@ def _decode(payload: str) -> PaperScenario:
                    for q in quotes]
         example = [mark for mark in _read_timeline([*(asdict(mark) for mark in entries), *example], quotes) if mark.day == day]
     expectation = data.get("expectation") if data["version"] == 2 else None
+    archive = data.get("archive", "daily") if data["version"] == 2 else "daily"
+    if archive not in ARCHIVES:
+        raise ValueError("Unknown paper scenario archive.")
     if expectation is not None and expectation not in expectation_choices(quotes):
         raise ValueError("The saved expectation does not match these contracts.")
-    return PaperScenario(quotes, day, *fees, example_marks=tuple(example), expectation=expectation)
+    return PaperScenario(quotes, day, *fees, example_marks=tuple(example), expectation=expectation, archive=archive)
 
 
 def expectation_choices(quotes: Sequence[ReplayQuote]) -> tuple[str, ...]:

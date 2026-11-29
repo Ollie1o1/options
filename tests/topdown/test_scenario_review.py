@@ -79,7 +79,7 @@ def test_today_to_book_and_reopen_as_a_first_time_user(monkeypatch, tmp_path):
     assert app.button(key="review-from-today").label == "Review a scenario for SPY"
     app.button(key="example-from-today").click().run()
     assert not app.exception and app.header[0].value == "Review a scenario"
-    assert app.radio(key="scenario-source").value == "Worked example"
+    assert app.radio(key="scenario-source").value == "example"
     app.number_input(key="scenario-option-fee").set_value(1.0).run()
     app.number_input(key="scenario-shares-fee").set_value(0.5).run()
     assert not app.exception
@@ -97,7 +97,7 @@ def test_today_to_book_and_reopen_as_a_first_time_user(monkeypatch, tmp_path):
     assert "this call still lost" not in text
     save = _button(app, "Save my expectation and reveal")
     assert save.disabled
-    expectation = next(radio for radio in app.radio if radio.key.startswith("scenario-expectation"))
+    expectation = next(radio for radio in app.radio if (radio.key or "").startswith("scenario-expectation"))
     assert expectation.value is None
     expectation.set_value("option:2026-03-06").run()
     _button(app, "Save my expectation and reveal").click().run()
@@ -121,9 +121,9 @@ def test_today_to_book_and_reopen_as_a_first_time_user(monkeypatch, tmp_path):
     # Editing from Book restores ticker, dates, costs and the saved expectation.
     _button(app, "Edit these inputs in Review").click().run()
     assert not app.exception and app.header[0].value == "Review a scenario"
-    assert app.radio(key="scenario-source").value == "Worked example"
+    assert app.radio(key="scenario-source").value == "example"
     assert (app.number_input(key="scenario-option-fee").value, app.number_input(key="scenario-shares-fee").value) == (1.0, 0.5)
-    assert next(r for r in app.radio if r.key.startswith("scenario-expectation")).value == "option:2026-03-06"
+    assert next(r for r in app.radio if (r.key or "").startswith("scenario-expectation")).value == "option:2026-03-06"
 
     item, = saved_scenarios(db_path=db)
     assert item.reviewed and item.scenario.option_fee == 1.0 and item.scenario.shares_fee_per_side == 0.5
@@ -213,12 +213,13 @@ def test_partial_archive_keeps_original_entry_and_exact_comparison_day(tmp_path)
     assert any("best choice cannot be confirmed" in item.value for item in book.info)
 
 
-def _today(archive, now):
+def _today(archive, now, opra="missing-opra.db"):
     return AppTest.from_string(
         "import datetime as dt\nimport streamlit as st\n"
         "from src.topdown.scenario_web import render_today_search\n"
         f"render_today_search(st, ticker='SPY', chain_db={archive!r}, now=dt.datetime.fromisoformat({now!r}),\n"
-        "    on_review=lambda t: st.session_state.update(reviewed=t), on_example=lambda: None)",
+        "    on_review=lambda t, m: st.session_state.update(reviewed=(t, m)), on_example=lambda: None,\n"
+        f"    opra_db={opra!r})",
         default_timeout=15,
     ).run()
 
@@ -244,9 +245,90 @@ def test_today_ticker_search_leads_with_archive_dates_and_gaps(tmp_path):
     assert review.label == "Review a scenario for SPY" and review.proto.type == "primary"
     assert not any(button.key == "example-from-today" for button in app.button)
     review.click().run()
-    assert app.session_state["reviewed"] == "SPY"
+    assert app.session_state["reviewed"] == ("SPY", "archive")
 
     app.text_input(key="today-ticker").set_value("qqq").run()
     assert {m.label: m.value for m in app.metric}["Comparison dates available"] == "0"
     assert any("QQQ has 1 archived quote date." in item.value for item in app.info)
     assert app.button(key="example-from-today").label == "Open the worked example"
+
+
+def _opra_fixture(tmp_path):
+    """Two weekly QQQ snapshots at 15:45 ET and the minute bars ending then."""
+    import pandas as pd
+
+    opra = str(tmp_path / "opra.db")
+    rows = []
+    for day, quotes in (("2025-01-08", {("2025-02-21", 500): (10.0, 10.2), ("2025-03-21", 500): (16.0, 16.3),
+                                        ("2025-02-21", 900): (0.0, 0.05)}),
+                        ("2025-01-15", {("2025-02-21", 500): (12.0, 12.2), ("2025-03-21", 500): (18.5, 18.8)})):
+        for (expiry, strike), (bid, ask) in quotes.items():
+            contract = f"QQQ{dt.date.fromisoformat(expiry):%y%m%d}C{strike * 1000:08d}"
+            rows.append(("QQQ", day, "15:45", f"{day}T20:45:00Z", contract, expiry, strike, "call", bid, ask, 5, 5))
+    rows.append(("QQQ", "2025-01-08", "15:45", "2025-01-08T20:45:00Z", "QQQ250221C00505000", "2025-02-21", 505, "call",
+                 9.0, 9.1, 0, 5))  # no displayed bid size: dropped
+    with closing(sqlite3.connect(opra)) as conn, conn:
+        conn.execute("CREATE TABLE opra_chain (symbol,date,clock_et,ts_event,contract,expiration,strike,type,bid,ask,"
+                     "bid_size,ask_size,dataset DEFAULT 'OPRA.PILLAR',schema DEFAULT 'cbbo-1m')")
+        conn.executemany("INSERT INTO opra_chain (symbol,date,clock_et,ts_event,contract,expiration,strike,type,bid,ask,"
+                         "bid_size,ask_size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    bars = tmp_path / "intraday" / "QQQ"
+    bars.mkdir(parents=True)
+    pd.DataFrame({"t": pd.to_datetime(["2025-01-08T20:44:00Z", "2025-01-15T20:44:00Z", "2025-01-15T20:45:00Z"]),
+                  "c": [505.0, 510.0, 999.0]}).to_parquet(bars / "2025-01.parquet")
+    return opra, str(tmp_path / "intraday")
+
+
+def test_historical_weekly_quotes_flow_from_today_to_book(monkeypatch, tmp_path):
+    from src.topdown import opra_replay
+
+    opra, intraday = _opra_fixture(tmp_path)
+    replay = str(tmp_path / "opra_replay.db")
+    report = opra_replay.build(out_path=replay, opra_db=opra, intraday_dir=intraday, symbols=("QQQ",), first_day="2025-01-01")
+    assert report["symbols"]["QQQ"] == {"dates": 2, "with_stock_price": 2, "rows": 4, "first": "2025-01-08",
+                                        "last": "2025-01-15"}
+    assert opra_replay.summary("qqq", replay) == {"dates": 2, "first": "2025-01-08", "last": "2025-01-15",
+                                                  "with_stock_price": 2}
+    assert opra_replay.summary("SPY", replay) is None
+
+    daily = str(tmp_path / "daily.db")
+    with closing(sqlite3.connect(daily)) as conn, conn:
+        conn.execute("CREATE TABLE chain_snapshots (symbol,snap_date,contract,type,expiration,strike,bid,ask)")
+    today = AppTest.from_string(
+        "import streamlit as st\nfrom src.topdown.scenario_web import render_today_search\n"
+        f"render_today_search(st, ticker='QQQ', chain_db={daily!r}, opra_db={replay!r},\n"
+        "    on_review=lambda t, m: st.session_state.update(reviewed=(t, m)), on_example=lambda: None)",
+        default_timeout=15).run()
+    assert any("Historical weekly quotes · 2 dates from 2025-01-08 to 2025-01-15" in c.value for c in today.caption)
+    assert any("Review opens the historical weekly quotes instead." in i.value for i in today.info)
+    today.button(key="review-from-today").click().run()
+    assert today.session_state["reviewed"] == ("QQQ", "opra")
+
+    book = str(tmp_path / "book.db")
+    app = AppTest.from_string(
+        "import streamlit as st\nfrom src.topdown.scenario_web import DRAFT_KEY, render_scenario_review, render_paper_book\n"
+        "st.session_state.setdefault(DRAFT_KEY, {'ticker': 'QQQ', 'mode': 'opra'})\n"
+        "if st.session_state.get('saved'):\n"
+        f"    render_paper_book(st, chain_db={daily!r}, equity_db={daily!r}, book_db={book!r}, opra_db={replay!r})\n"
+        "else:\n"
+        f"    render_scenario_review(st, ticker='QQQ', chain_db={daily!r}, book_db={book!r}, opra_db={replay!r},\n"
+        "        on_saved=lambda key: st.session_state.update(saved=key, open_paper_replay=key))",
+        default_timeout=15).run()
+    assert not app.exception
+    assert app.radio(key="scenario-source").value == "opra"
+    assert app.selectbox(key="scenario-w-comparison-QQQ").value == "2025-01-15"
+    assert _cards(app, "2025-01-15")[1:] == [
+        ("**Earlier-expiring call**", ["$1,020.00", "$1,020.00", "Hidden until you save", "$510.20"]),
+        ("**Later-expiring call**", ["$1,630.00", "$1,630.00", "Hidden until you save", "$516.30"]),
+    ]
+    next(r for r in app.radio if (r.key or "").startswith("scenario-expectation")).set_value("shares").run()
+    _button(app, "Save my expectation and reveal").click().run()
+    assert not app.exception
+    text = _text(app)
+    assert ("QQQ rose 0.99% from $505.00 to $510.00 between 2025-01-08 and 2025-01-15, and earlier-expiring call "
+            "(2025-02-21) finished best after costs (+$180.00, +17.6% of starting dollars).") in text
+    assert any("Historical weekly quotes" in item.value for item in app.markdown)
+    item, = saved_scenarios(db_path=book)
+    assert item.scenario.archive == "opra" and item.scenario.expectation == "shares"
+    captions = " ".join(c.value for c in app.caption)
+    assert "Alpaca minute bar" in captions

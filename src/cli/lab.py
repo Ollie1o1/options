@@ -74,6 +74,27 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
         click.echo("Unavailable tables · " + ", ".join(report["unavailable_tables"]))
 
 
+@lab_group.command("replay-archive")
+@click.pass_context
+def lab_replay_archive(ctx: click.Context) -> None:
+    """Rebuild the historical weekly quotes (SPY, QQQ, IWM at 15:45 ET) that Review can replay."""
+    import sqlite3
+
+    from src.topdown.opra_replay import REPLAY_DB, build
+
+    try:
+        report = build()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise click.ClickException(f"OPRA cache or minute bars unavailable. {exc}") from exc
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(report, indent=2))
+        return
+    for symbol, row in report["symbols"].items():
+        click.echo(f"{symbol} · {row['dates']} dates {row['first']}..{row['last']} · "
+                   f"{row['with_stock_price']} with a stock price · {row['rows']:,} quotes")
+    click.echo(f"Saved {REPLAY_DB} at {report['built_at']}")
+
+
 @lab_group.command("scan-audit")
 @click.option("--ticker", "tickers", multiple=True, help="Limit the scan to one or more tickers.")
 @click.option("--live", is_flag=True, help="Fetch Yahoo chains. Default: read local chain snapshots.")

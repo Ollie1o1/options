@@ -11,6 +11,7 @@ from src.breakout.refresh import completed_session
 from src.data_quality import is_trading_day
 from src.paths import repo_path
 
+from . import opra_replay
 from .expiry_replay import ARCHIVE_DB, EQUITY_DB, ReplayMark, ReplayQuote, expiry_outcome, load_replay_quotes, replay_sessions
 from .replay_examples import worked_example
 from .scenario_review import (
@@ -21,7 +22,7 @@ from .scenario_review import (
 
 DRAFT_KEY = "paper_scenario_draft"
 _KINDS = ("Call · price up", "Put · price down")
-_MODES = ("Search the archive", "Worked example")
+MODES = {"archive": "Daily archive", "opra": "Historical weekly quotes", "example": "Worked example"}
 _STUDY_SYMBOLS = ("SPY", "QQQ", "IWM")
 
 
@@ -32,13 +33,15 @@ def _money(value: float | None, *, signed: bool = False) -> str:
     return f"{sign}${abs(value):,.2f}"
 
 
-def _md(text: str) -> str:
+def md_dollars(text: str) -> str:
     """Escape dollar signs so Streamlit markdown never reads two amounts as a LaTeX span."""
     return text.replace("$", "\\$")
 
 
 def _price(value: float) -> str:
-    return f"${value:,.4f}".rstrip("0").rstrip(".")
+    """Dollars with two to four decimals: $510.20, $696.3725."""
+    text = f"${value:,.4f}"
+    return text[:-2] + text[-2:].rstrip("0")
 
 
 def _quote_context(
@@ -56,7 +59,7 @@ def _quote_context(
 
 
 def _share_context(scenario: PaperScenario, day: str) -> str:
-    if scenario.example_marks:
+    if scenario.example_marks or scenario.archive == "opra":
         previous = dt.datetime.fromisoformat(f"{day}T20:45:00+00:00") - dt.timedelta(minutes=1)
         return f"Alpaca minute bar · {previous:%Y-%m-%d %H:%M} UTC bar start"
     return f"{scenario.first.source or 'Source unavailable'} option archive · {day} · share quote time unavailable"
@@ -66,7 +69,8 @@ def draft_from_scenario(scenario: PaperScenario) -> dict[str, Any]:
     """Restore a saved replay's ticker, dates, contracts, costs and expectation into the Review form."""
     first = scenario.first
     return {
-        "ticker": first.symbol, "mode": 1 if scenario.example_marks else 0,
+        "ticker": first.symbol,
+        "mode": "example" if scenario.example_marks else "opra" if scenario.archive == "opra" else "archive",
         "comparison": dt.date.fromisoformat(scenario.comparison_day), "quote_day": first.snapshot_date,
         "kind": 0 if first.option_type == "call" else 1, "strike": (first.source, first.strike),
         "expirations": [q.expiration for q in scenario.quotes],
@@ -75,12 +79,22 @@ def draft_from_scenario(scenario: PaperScenario) -> dict[str, Any]:
     }
 
 
+def best_mode(symbol: str, *, chain_db: str = ARCHIVE_DB, opra_db: str = opra_replay.REPLAY_DB) -> str:
+    """Daily archive when it can compare dates; otherwise historical weekly quotes when they cover the ticker."""
+    try:
+        if not ticker_archive(symbol, chain_db=chain_db).thin:
+            return "archive"
+    except sqlite3.Error:
+        pass
+    return "opra" if opra_replay.summary(symbol, opra_db) is not None else "archive"
+
+
 # ── Today ──────────────────────────────────────────────────────────────────────────────────────────
 
 
 def render_today_search(
-    st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, on_review: Callable[[str], None],
-    on_example: Callable[[], None], now: dt.datetime | None = None,
+    st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, on_review: Callable[[str, str], None],
+    on_example: Callable[[], None], now: dt.datetime | None = None, opra_db: str = opra_replay.REPLAY_DB,
 ) -> None:
     """Prominent ticker search that leads with what the archive can compare."""
     st.markdown("### Look up a stock or ETF")
@@ -110,13 +124,20 @@ def render_today_search(
                        + (f" and {len(archive.gaps) - 6} earlier sessions" if len(archive.gaps) > 6 else ""))
         elif archive.sessions and archive.completed_session:
             st.caption(f"Every exchange session from {archive.sessions[0]} to {archive.completed_session} was captured.")
+    history = opra_replay.summary(symbol, opra_db)
+    if history is not None:
+        st.caption(f"Historical weekly quotes · {history['dates']} dates from {history['first']} to {history['last']} "
+                   f"at {opra_replay.CLOCK} ET, {history['with_stock_price']} with a matching stock price.")
+    mode = "opra" if history is not None and (archive is None or archive.thin) else "archive"
     st.button(f"Review a scenario for {symbol}", type="primary", key="review-from-today",
-              on_click=on_review, args=(symbol,))
+              on_click=on_review, args=(symbol, mode),
+              help="Opens the historical weekly quotes while the daily archive is thin." if mode == "opra" else None)
     if archive is None or archive.thin:
         count = len(archive.sessions) if archive is not None else 0
         if archive is not None:
+            fallback = " Review opens the historical weekly quotes instead." if history is not None else ""
             st.info(f"{symbol} has {count} archived quote date{'s' if count != 1 else ''}. A comparison needs a "
-                    "starting date and a later date, so the archive is still thin for this ticker.")
+                    f"starting date and a later date, so the daily archive is still thin for this ticker.{fallback}")
         st.button("Open the worked example", key="example-from-today", on_click=on_example,
                   help="A saved SPY case with quotes on both dates.")
 
@@ -240,7 +261,7 @@ def _render_break_even_text(st: Any, scenario: PaperScenario) -> None:
     shares_even = _shares_break_even(scenario, entry)
     if shares_even is not None:
         lines.append(f"- Shares have no expiry. Selling above {_money(shares_even)} covers the share fees.")
-    st.markdown("**Break-even at expiry, in plain English**\n" + _md("\n".join(lines)))
+    st.markdown("**Break-even at expiry, in plain English**\n" + md_dollars("\n".join(lines)))
     st.caption("Before expiry, an option's own quoted price sets the result, so the comparison date can differ from these "
                "break-even prices. One option covers 100 shares.")
 
@@ -265,7 +286,7 @@ def _render_data_methods(st: Any, scenario: PaperScenario, outcome: PaperOutcome
             } for q, r in zip(scenario.quotes, outcome.results)], width="stretch", hide_index=True)
             st.caption("Share price source · " + _share_context(scenario, scenario.comparison_day))
         st.markdown("**Benchmark assumptions**")
-        st.markdown(_md(
+        st.markdown(md_dollars(
             f"- Options buy at the recorded ask and sell at the recorded bid, with {_money(scenario.option_fee)} per contract each way.\n"
             f"- Shares put the earliest option's starting dollars into fractional shares at the recorded share prices, "
             f"with {_money(scenario.shares_fee_per_side)} each way. No dividends; idle cash earns zero.\n"
@@ -279,8 +300,9 @@ def _render_data_methods(st: Any, scenario: PaperScenario, outcome: PaperOutcome
 
 
 def _archived_selection(
-    st: Any, ticker: str, draft: dict[str, Any], *, chain_db: str,
+    st: Any, ticker: str, draft: dict[str, Any], *, chain_db: str, weekly: bool = False,
 ) -> tuple[tuple[ReplayQuote, ...], str, int | None]:
+    prefix = "scenario-w" if weekly else "scenario"
     symbol = st.text_input("Stock or ETF ticker", value=ticker, key="scenario-symbol").strip().upper()
     if symbol != draft.get("ticker"):
         for field in ("comparison", "quote_day", "strike", "expirations", "expectation"):
@@ -294,8 +316,26 @@ def _archived_selection(
         st.info("The option archive is unavailable. The worked example has its own saved quotes.")
         return (), "", None
     if not sessions:
-        st.info(f"No archived option quotes for {symbol}.")
+        if weekly:
+            st.info(f"Historical weekly quotes cover {', '.join(opra_replay.SYMBOLS)}. Choose one of those, "
+                    "or use the daily archive for other tickers.")
+        else:
+            st.info(f"No archived option quotes for {symbol}.")
         return (), "", 0
+    if weekly:
+        comparisons = sessions[:-1]
+        if not comparisons:
+            st.info(f"Only one weekly snapshot is available for {symbol}.")
+            return (), "", len(sessions)
+        saved_day = draft["comparison"].isoformat() if isinstance(draft.get("comparison"), dt.date) else None
+        day = st.selectbox(
+            "Date to compare results", comparisons, index=comparisons.index(saved_day) if saved_day in comparisons else 0,
+            key=f"{prefix}-comparison-{symbol}",
+            help=f"Weekly OPRA snapshots at {opra_replay.CLOCK} ET. The stock price is the minute bar ending then.",
+        )
+        draft["comparison"] = dt.date.fromisoformat(day)
+        st.caption(f"{symbol} · Historical weekly quotes · {len(sessions)} recent dates · {opra_replay.SOURCE}")
+        return _contract_selection(st, symbol, day, sessions, draft, chain_db=chain_db, prefix=prefix)
     latest = dt.date.fromisoformat(sessions[0])
     completed = completed_session()
     st.caption(f"{symbol} · Latest archived quotes {latest} · Latest completed exchange session {completed or 'unavailable'}")
@@ -314,12 +354,18 @@ def _archived_selection(
     elif day not in sessions and completed and day <= completed:
         st.info(f"No {symbol} quote capture for {day}. The replay can show the starting cost and break-even. "
                 "The option result on this date will be unavailable.")
+    return _contract_selection(st, symbol, day, sessions, draft, chain_db=chain_db, prefix=prefix)
+
+
+def _contract_selection(
+    st: Any, symbol: str, day: str, sessions: list[str], draft: dict[str, Any], *, chain_db: str, prefix: str,
+) -> tuple[tuple[ReplayQuote, ...], str, int | None]:
     earlier = [date for date in sessions if date < day]
     if not earlier:
         st.info(f"No archived quote date for {symbol} before {day}. Try a later date or open the worked example.")
         return (), day, len(sessions)
     quote_index = earlier.index(draft["quote_day"]) if draft.get("quote_day") in earlier else 0
-    quote_day = st.selectbox("Starting quote date", earlier, index=quote_index, key=f"scenario-quote-{symbol}")
+    quote_day = st.selectbox("Starting quote date", earlier, index=quote_index, key=f"{prefix}-quote-{symbol}")
     draft["quote_day"] = quote_day
     kind = st.radio("Which move do you want to explore?", _KINDS, index=draft.get("kind", 0), horizontal=True)
     draft["kind"] = _KINDS.index(kind)
@@ -345,7 +391,7 @@ def _archived_selection(
         "Contract price level (strike) and quote source", choices, index=default,
         format_func=lambda key: f"{_money(key[1])} · {key[0] or 'Source unavailable'}",
         help="The strike is the stock price written into the contract. Using the same strike keeps the expirations comparable.",
-        key=f"scenario-strike-{symbol}-{quote_day}-{kind}",
+        key=f"{prefix}-strike-{symbol}-{quote_day}-{kind}",
     )
     draft["strike"] = selected
     matching = pairs[selected]
@@ -354,7 +400,7 @@ def _archived_selection(
     selected_dates = st.multiselect(
         "Expiration dates", expirations, default=saved or expirations[:2], max_selections=3,
         help="Pick two or three contracts. Each one ends on its own expiration date.",
-        key=f"scenario-expirations-{symbol}-{quote_day}-{kind}-{selected}",
+        key=f"{prefix}-expirations-{symbol}-{quote_day}-{kind}-{selected}",
     )
     draft["expirations"] = selected_dates
     if len(selected_dates) < 2:
@@ -364,25 +410,32 @@ def _archived_selection(
 
 
 def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, book_db: str = BOOK_DB,
-                           on_saved: Callable[[str], None] | None = None) -> None:
+                           on_saved: Callable[[str], None] | None = None,
+                           opra_db: str = opra_replay.REPLAY_DB) -> None:
     st.header("Review a scenario")
     st.caption("Compare two or three options with the same starting dollars in shares, then save what you expect "
                "before the historical result is revealed.")
     draft = st.session_state.setdefault(DRAFT_KEY, {"ticker": ticker})
-    mode = st.radio("Choose a case", _MODES, index=draft.get("mode", 0), horizontal=True, key="scenario-source")
-    draft["mode"] = _MODES.index(mode)
+    keys = list(MODES)
+    saved_mode = draft.get("mode") if draft.get("mode") in MODES else "archive"
+    mode = st.radio("Choose a case", keys, index=keys.index(saved_mode), format_func=MODES.__getitem__,
+                    horizontal=True, key="scenario-source",
+                    help="The daily archive grows each evening. Historical weekly quotes cover SPY, QQQ and IWM.")
+    draft["mode"] = mode
     sessions = None
     marks: tuple[ReplayMark, ...] = ()
-    if mode == _MODES[1]:
+    if mode == "example":
         quotes, marks, day = worked_example()
         st.write(f"**Date to compare results** · {day}")
         st.caption(f"SPY · Starting quote date {quotes[0].snapshot_date} · Two calls at the same $688 strike. "
                    "Historical example · 1 case selected for teaching.")
     else:
-        quotes, day, sessions = _archived_selection(st, draft.get("ticker") or ticker, draft, chain_db=chain_db)
+        weekly = mode == "opra"
+        quotes, day, sessions = _archived_selection(st, draft.get("ticker") or ticker, draft,
+                                                    chain_db=opra_db if weekly else chain_db, weekly=weekly)
         if not quotes or sessions is None or sessions < 2:
             def open_example() -> None:
-                st.session_state["scenario-source"] = _MODES[1]
+                st.session_state["scenario-source"] = "example"
 
             st.button("Open worked example", on_click=open_example)
 
@@ -404,7 +457,8 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
         return
 
     choices = expectation_choices(quotes)
-    probe = PaperScenario(quotes, day, option_fee, shares_fee, marks)
+    archive = "opra" if mode == "opra" else "daily"
+    probe = PaperScenario(quotes, day, option_fee, shares_fee, marks, archive=archive)
     first = probe.first
     st.markdown(f"**{first.symbol} · Quote date {first.snapshot_date} · Compare on {day}**")
     entry = shared_stock([q.recorded_stock_price for q in quotes])
@@ -420,7 +474,7 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
         format_func=lambda key: choice_label(probe, key), key=f"scenario-expectation-{'-'.join(choices)}",
     )
     draft["expectation"] = expectation
-    scenario = PaperScenario(quotes, day, option_fee, shares_fee, marks, expectation)
+    scenario = PaperScenario(quotes, day, option_fee, shares_fee, marks, expectation, archive)
     _render_data_methods(st, scenario, None)
 
     def save() -> None:
@@ -450,7 +504,7 @@ def render_scenario_review(st: Any, *, ticker: str, chain_db: str = ARCHIVE_DB, 
 def render_replay(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> None:
     """Lead with one sentence, then the cards, then each option's cost breakdown."""
     st.subheader(f"{scenario.first.symbol} · What happened on {scenario.comparison_day}?")
-    st.markdown(f"**{_md(headline(scenario, outcome))}**")
+    st.markdown(f"**{md_dollars(headline(scenario, outcome))}**")
     best = best_choice(scenario, outcome)
     if scenario.expectation is not None:
         expected = choice_label(scenario, scenario.expectation)
@@ -474,7 +528,7 @@ def render_replay(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> No
         stock = (f"{_money(move, signed=True)} per share ({move / outcome.entry_stock:+.2%})"  # type: ignore[operator]
                  if move is not None else "Unavailable")
         verb = "fell" if option.midpoint_change < 0 else "rose" if option.midpoint_change > 0 else "stayed flat"
-        st.markdown(_md(
+        st.markdown(md_dollars(
             f"- Stock move · {stock}\n"
             f"- Option's quoted price · midpoint {verb} {_money(abs(option.midpoint_change))} per contract\n"
             f"- Spread cost · {_money(option.spread_cost)} (buying at the ask and selling at the bid)\n"
@@ -482,7 +536,7 @@ def render_replay(st: Any, scenario: PaperScenario, outcome: PaperOutcome) -> No
             f"- **After costs · {_money(option.net, signed=True)}**"
         ))
         if move is not None and move > 0 and quote.option_type == "call" and option.net < 0:
-            st.markdown(_md(f"**Shares rose and this call still lost {_money(abs(option.net))}.**"))
+            st.markdown(md_dollars(f"**Shares rose and this call still lost {_money(abs(option.net))}.**"))
     first_shares = outcome.results[0].shares_net if outcome.results else None
     if first_shares is None:
         reason = ("a share price is missing or inconsistent across the quotes"
@@ -497,6 +551,8 @@ def _book_label(scenario: PaperScenario) -> str:
     label = (f"{scenario.first.symbol} · {scenario.first.snapshot_date} → {scenario.comparison_day} "
              f"· {scenario.first.option_type.title()} {_money(scenario.first.strike)} · {expirations} "
              f"· {_money(scenario.option_fee)} option fee / {_money(scenario.shares_fee_per_side)} share fee each way")
+    if scenario.archive == "opra":
+        label += " · Historical weekly quotes"
     if scenario.expectation:
         label += f" · Expected: {choice_label(scenario, scenario.expectation)}"
     return label
@@ -505,6 +561,7 @@ def _book_label(scenario: PaperScenario) -> str:
 def render_paper_book(
     st: Any, *, chain_db: str = ARCHIVE_DB, equity_db: str = EQUITY_DB, book_db: str = BOOK_DB,
     just_saved: bool = False, on_edit: Callable[[PaperScenario], None] | None = None,
+    opra_db: str = opra_replay.REPLAY_DB,
 ) -> None:
     st.subheader("Paper replays")
     if just_saved:
@@ -528,7 +585,7 @@ def render_paper_book(
         if scenario.comparison_day > completed:
             group = "Waiting for comparison date"
         else:
-            result = load_paper_outcome(scenario, chain_db=chain_db, equity_db=equity_db)
+            result = load_paper_outcome(scenario, chain_db=chain_db, equity_db=equity_db, opra_db=opra_db)
             outcomes[item.id] = result
             group = ("Reviewed" if item.reviewed else "Ready to review") if result.complete else "Coverage gaps"
         groups[group].append((item.id, _book_label(scenario)))
@@ -538,7 +595,7 @@ def render_paper_book(
         st.markdown(f"**{group}**")
         for key, label in replays:
             left, right = st.columns([5, 1])
-            left.markdown(_md(label))
+            left.markdown(md_dollars(label))
             if right.button("Open replay", key=f"open-paper-{key}"):
                 st.session_state["open_paper_replay"] = key
     opened = st.session_state.get("open_paper_replay")
