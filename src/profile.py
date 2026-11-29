@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from src.own_picks import log_equity_pick
+from src.own_picks import close_equity_pick, list_equity_picks, log_equity_pick
 from src.paths import repo_path
 
 DEFAULT_PROFILE_PATH = "data/tfsa_profile.json"
@@ -220,13 +220,14 @@ def import_wealthsimple_csv(
     seen = set(profile.imported_hashes)
     core_updates = 0
     picks_logged = 0
+    picks_closed = 0
     skipped_dupes = 0
     skipped_other = 0
 
     with p.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            tx = _col(row, "transaction", "activity", "type", "action").upper()
+            tx = _col(row, "transaction", "activity", "activity_type", "transaction_type", "type", "action").upper()
             if not any(tok in tx for tok in ("BUY", "SELL")):
                 skipped_other += 1
                 continue
@@ -275,13 +276,72 @@ def import_wealthsimple_csv(
                 )
                 picks_logged += 1
             else:
-                skipped_other += 1
+                # FIFO-match non-core stock SELL against OPEN own_picks.db positions
+                open_matches = [
+                    r for r in list_equity_picks(status="OPEN", db_path=own_picks_db)
+                    if str(r.get("ticker") or "").upper() == sym
+                ]
+                open_matches.sort(key=lambda r: (str(r.get("date") or ""), int(r.get("pick_id") or 0)))
+                rem = qty_abs
+                matched_any = False
+                for m in open_matches:
+                    if rem <= 1e-6:
+                        break
+                    pid = int(m["pick_id"])
+                    m_sh = float(m.get("shares") or 0.0)
+                    if m_sh <= rem + 1e-6:
+                        close_equity_pick(
+                            pid,
+                            float(px),
+                            exit_date=date_s or None,
+                            notes=f"Closed via {p.name}",
+                            db_path=own_picks_db,
+                        )
+                        rem = max(0.0, rem - m_sh)
+                        picks_closed += 1
+                        matched_any = True
+                    else:
+                        # Partial sell: close sold slice and keep remainder open
+                        import sqlite3 as _sq
+
+                        close_equity_pick(
+                            pid,
+                            float(px),
+                            exit_date=date_s or None,
+                            notes=f"Partial sell ({rem:g} of {m_sh:g} sh) via {p.name}",
+                            db_path=own_picks_db,
+                        )
+                        con_u = _sq.connect(own_picks_db)
+                        try:
+                            con_u.execute("UPDATE picks SET shares=? WHERE pick_id=?", (round(rem, 6), pid))
+                            con_u.commit()
+                        finally:
+                            con_u.close()
+                        log_equity_pick(
+                            sym,
+                            float(m.get("entry_price") or px),
+                            shares=round(m_sh - rem, 6),
+                            side=str(m.get("side") or "LONG"),
+                            asset_class=str(m.get("asset_class") or "stock"),
+                            stop_price=m.get("stop_price"),
+                            target_price=m.get("target_price"),
+                            playbook_id=str(m.get("playbook_id") or "wealthsimple_import"),
+                            notes=f"Remaining after partial sell ({p.name})",
+                            entry_date=str(m.get("date") or "")[:10] or None,
+                            db_path=own_picks_db,
+                        )
+                        rem = 0.0
+                        picks_closed += 1
+                        matched_any = True
+                if not matched_any:
+                    skipped_other += 1
 
     save_profile(profile, path=profile_path)
     return {
         "file": str(p),
         "core_updates": core_updates,
         "picks_logged": picks_logged,
+        "picks_closed": picks_closed,
         "skipped_duplicates": skipped_dupes,
         "skipped_non_trade": skipped_other,
         "core_holdings": dict(profile.core_holdings),

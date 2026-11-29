@@ -24,6 +24,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 
 from src.paths import load_project_env, repo_path
 from src.radar.schema import RadarSnapshot
@@ -462,13 +463,17 @@ SESSION_TITLES: Dict[str, Tuple[str, str]] = {
 
 
 def resolve_market_session(session: str = "auto", now_utc: Optional[dt.datetime] = None) -> str:
-    """Resolve `auto` into `morning` / `midday` / `afternoon` / `manual` using US Eastern hours."""
+    """Resolve `auto` into `morning` / `midday` / `afternoon` / `manual` using DST-aware US Eastern hours."""
     s = (session or "auto").strip().lower()
     if s in SESSION_TITLES:
         return s
     now = now_utc or dt.datetime.now(dt.timezone.utc)
-    # Approximate ET (UTC-5 EST / UTC-4 EDT — close enough for session bucketing)
-    et_hour = (now.hour - 5) % 24
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt.timezone.utc)
+    try:
+        et_hour = now.astimezone(ZoneInfo("America/New_York")).hour
+    except Exception:
+        et_hour = (now.hour - 5) % 24
     if 6 <= et_hour < 10:
         return "morning"
     if 10 <= et_hour < 14:
@@ -618,7 +623,7 @@ def build_options_embed(
 
         if r.is_credit:
             sd = _safe_float(getattr(r, "short_delta", None))
-            delta_s = f" · Δ`{sd:.2f}` (≈`{(1.0 - abs(sd)) * 100:.0f}%` PoP)" if sd is not None else ""
+            delta_s = f" · Δ`{sd:.2f}` (≈`{(1.0 - abs(sd)) * 100:.0f}%` PoP, Δ-impl)" if sd is not None else ""
             ror = _safe_float(getattr(r, "ror_pct", None))
             ror_s = f" · RoR `{ror:.0f}%`" if ror is not None else ""
             return (
@@ -1018,20 +1023,56 @@ def build_morning_api_embed(payload: Dict[str, Any]) -> Dict[str, Any]:
     open_eq = [p for p in eq_picks if isinstance(p, dict) and str(p.get("status") or "").upper() == "OPEN"]
     book_txt = "**EXIT ALERTS:**\n" + "\n".join(f"• {a}" for a in exits[:4]) if exits else f"{len(open_eq)} open stock/ETF pick(s) · 0 exit alerts"
 
+    heat = _as_dict(payload.get("portfolio_heat"))
+    if heat.get("heat_cap_usd") is not None:
+        book_txt += (
+            f"\nHeat: `${float(heat.get('total_heat_usd') or 0):,.0f}` / "
+            f"`${float(heat.get('heat_cap_usd') or 0):,.0f}` "
+            f"(`{float(heat.get('heat_pct') or 0):.1f}%` · `{heat.get('status') or 'OK'}`)"
+        )
+
+    ew = _as_dict(payload.get("execution_window"))
+    ew_line = ""
+    if ew.get("window"):
+        ew_tag = f"⚠ `{ew['flag']}`" if ew.get("flag") else f"🟢 `{ew['window']}`"
+        ew_line = f"\nOPRA Window: {ew_tag}"
+
+    ba = _as_dict(payload.get("best_action"))
+    ba_lines: List[str] = []
+    for card in _as_list(ba.get("actions"))[:3]:
+        if isinstance(card, dict) and card.get("headline"):
+            ba_lines.append(
+                f"• **[{card.get('evidence_label', '')} · {card.get('account', '')}]** {str(card['headline'])[:140]}"
+            )
+    o1_meter = str(ba.get("o1_fill_meter") or "").strip()
+    if o1_meter:
+        ba_lines.append(f"• {o1_meter}")
+
+    fields: List[Dict[str, Any]] = [
+        {
+            "name": "Market Telemetry",
+            "value": (
+                f"SPY `{spy_s}` · QQQ `{qqq_s}` · VIX `{vix_s}` · RV20 `{rv_s}`\n"
+                f"Next: `{snap.get('next_macro_event') or '—'}`{ew_line}"
+            ),
+            "inline": False,
+        },
+        {"name": "Core TFSA Sleeve", "value": core_txt, "inline": False},
+    ]
+    if ba_lines:
+        fields.append({"name": "Best Action & O1 Fill Meter", "value": "\n".join(ba_lines)[:1000], "inline": False})
+    fields.extend(
+        [
+            {"name": "TFSA Satellite Watch", "value": setup_txt[:1000], "inline": False},
+            {"name": "Open Book & Heat", "value": book_txt[:1000], "inline": False},
+        ]
+    )
+
     color = COLOR_BAD if exits else (COLOR_GOOD if posture == "RISK_ON" else (COLOR_BAD if posture == "RISK_OFF" else COLOR_WARN))
     return {
         "title": f"Options Desk Brief · {dt.date.today().isoformat()} · [{posture}]",
         "color": color,
-        "fields": [
-            {
-                "name": "Market Telemetry",
-                "value": f"SPY `{spy_s}` · QQQ `{qqq_s}` · VIX `{vix_s}` · RV20 `{rv_s}`\nNext: `{snap.get('next_macro_event') or '—'}`",
-                "inline": False,
-            },
-            {"name": "Core TFSA Sleeve", "value": core_txt, "inline": False},
-            {"name": "TFSA Satellite Watch", "value": setup_txt[:1000], "inline": False},
-            {"name": "Open Book", "value": book_txt[:1000], "inline": False},
-        ],
+        "fields": fields,
         "footer": {"text": "Options Desk · Use /options or /chain <ticker> for live options scans"},
     }
 
@@ -1123,6 +1164,78 @@ def send_macos_notification(
         return (rc == 0), "osascript"
     except Exception:
         return False, "error"
+
+
+def _escape_xml(text: str) -> str:
+    return (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+        .replace("\n", " ")
+    )
+
+
+def send_windows_notification(
+    title: str,
+    message: str,
+    *,
+    subtitle: str = "",
+    runner: Optional[Callable[[List[str]], Any]] = None,
+) -> Tuple[bool, str]:
+    """Deliver a native Windows 10/11 Toast notification via PowerShell WinRT (zero external deps)."""
+    if sys.platform != "win32" and runner is None:
+        return False, "non-windows"
+    ps = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
+    exec_fn = runner or (lambda cmd: subprocess.run(cmd, check=False, capture_output=True, timeout=8))
+    hdr = _escape_xml(f"{title} — {subtitle}" if subtitle else title)
+    body = _escape_xml(message)
+    ps_script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; "
+        f"$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+        f"$xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">{hdr}</text><text id=\"2\">{body}</text></binding></visual></toast>'); "
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); "
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Options Desk').Show($toast);"
+    )
+    try:
+        res = exec_fn([ps, "-NoProfile", "-NonInteractive", "-Command", ps_script])
+        rc = getattr(res, "returncode", 0)
+        return (rc == 0), "windows-toast"
+    except Exception:
+        return False, "error"
+
+
+def send_desktop_notification(
+    title: str,
+    message: str,
+    *,
+    subtitle: str = "",
+    group: str = "options-desk",
+    sound: bool = False,
+    open_cmd: Optional[str] = None,
+    runner: Optional[Callable[[List[str]], Any]] = None,
+) -> Tuple[bool, str]:
+    """Cross-platform desktop notification dispatcher (macOS Notification Center / Windows Toast)."""
+    if sys.platform == "darwin":
+        return send_macos_notification(
+            title,
+            message,
+            subtitle=subtitle,
+            group=group,
+            sound=sound,
+            open_cmd=open_cmd,
+            runner=runner,
+        )
+    if sys.platform == "win32":
+        return send_windows_notification(title, message, subtitle=subtitle, runner=runner)
+    if runner is not None:
+        return send_macos_notification(
+            title, message, subtitle=subtitle, group=group, sound=sound, open_cmd=open_cmd, runner=runner
+        )
+    return False, "unsupported"
 
 
 def summarize_for_macos(events: Sequence[AlertEvent]) -> Optional[Tuple[str, str, bool]]:

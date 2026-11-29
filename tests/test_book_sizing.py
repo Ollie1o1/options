@@ -403,9 +403,9 @@ class ConfigLoading(unittest.TestCase):
         self.assertEqual(cfg["max_risk_pct"], 0.02)
         self.assertEqual(cfg["max_open_risk_pct"], 0.10)
         self.assertEqual(cfg["equity_basis_date"], "2026-08-05")
-        # Shipped 2026-09-07 in "report" mode, matching how earnings_projection
-        # was rolled out: watch it on the live board before it starts refusing.
-        self.assertEqual(cfg["cluster_cap_mode"], "report")
+        # Shipped 2026-09-07 in "report" mode; promoted to "refuse" 2026-11-29
+        # alongside the BROAD_INDEX cluster to enforce per-ticker/sector caps.
+        self.assertEqual(cfg["cluster_cap_mode"], "refuse")
         self.assertEqual(cfg["max_ticker_risk_pct"], 0.04)
         self.assertEqual(cfg["max_sector_risk_pct"], 0.06)
 

@@ -403,13 +403,14 @@ async def desk_api_express(
 
 
 @app.post("/desk/api/update-prices")
-async def desk_api_update_prices():
+async def desk_api_update_prices(body: Dict[str, Any] = Body(default={})):
     import asyncio
     from .web_terminal import run_desk_price_update
 
+    expand = bool((body or {}).get("expand", False))
     loop = asyncio.get_event_loop()
     try:
-        payload = await loop.run_in_executor(_executor, run_desk_price_update)
+        payload = await loop.run_in_executor(_executor, lambda: run_desk_price_update(expand=expand))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     return JSONResponse(payload)
@@ -420,10 +421,14 @@ async def desk_api_alpha_refresh(body: Dict[str, Any] = Body(default={})):
     import asyncio
     from .web_terminal import run_desk_alpha_refresh
 
-    limit = int((body or {}).get("chain_limit", 15))
+    limit = int((body or {}).get("chain_limit", 60))
+    include_hotlist = bool((body or {}).get("include_hotlist", True))
     loop = asyncio.get_event_loop()
     try:
-        payload = await loop.run_in_executor(_executor, lambda: run_desk_alpha_refresh(chain_limit=limit))
+        payload = await loop.run_in_executor(
+            _executor,
+            lambda: run_desk_alpha_refresh(chain_limit=limit, include_hotlist=include_hotlist),
+        )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     return JSONResponse(payload)
@@ -484,13 +489,33 @@ async def desk_api_options_scan(
     strategy: str = Query(default="all"),
     q: str = Query(default=""),
     live: int = Query(default=0, ge=0, le=1),
+    scope: str = Query(default="auto"),
+    tickers: str = Query(default=""),
 ):
     import asyncio
     from .web_terminal import build_desk_options_scan
 
     try:
-        data = await asyncio.to_thread(build_desk_options_scan, strategy=strategy, query=q, live=bool(live))
+        data = await asyncio.to_thread(
+            build_desk_options_scan,
+            strategy=strategy,
+            query=q,
+            live=bool(live),
+            scope=scope,
+            tickers=tickers,
+        )
         return JSONResponse(data)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/desk/api/discover")
+async def desk_api_discover():
+    import asyncio
+    from .web_terminal import build_desk_discover
+
+    try:
+        return JSONResponse(await asyncio.to_thread(build_desk_discover))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -536,3 +561,55 @@ async def desk_api_options_paper_log(body: Dict[str, Any] = Body(...)):
         return JSONResponse(run_desk_paper_log_option(body))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/desk/api/options/intel")
+async def desk_api_options_intel():
+    import asyncio
+    from .web_terminal import build_desk_options_intel
+
+    try:
+        return JSONResponse(await asyncio.to_thread(build_desk_options_intel))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/desk/api/stage-ticket")
+async def desk_api_stage_ticket(body: Dict[str, Any] = Body(...)):
+    from .web_terminal import run_desk_stage_ticket
+
+    try:
+        return JSONResponse(run_desk_stage_ticket(body))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/desk/api/log-fill")
+async def desk_api_log_fill(body: Dict[str, Any] = Body(...)):
+    from .web_terminal import run_desk_log_fill
+
+    try:
+        return JSONResponse(run_desk_log_fill(body))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/desk/api/close-option")
+async def desk_api_close_option(body: Dict[str, Any] = Body(...)):
+    from .web_terminal import run_desk_close_option
+
+    try:
+        return JSONResponse(run_desk_close_option(body))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/desk/reports", response_class=HTMLResponse)
+async def desk_reports_hub():
+    from pathlib import Path as _Path
+    from .paths import repo_path as _rp
+
+    rp = _Path(_rp("reports/index.html"))
+    if rp.is_file():
+        return HTMLResponse(content=rp.read_text(encoding="utf-8", errors="replace"))
+    return HTMLResponse(content="<h3>No reports/index.html generated yet.</h3>", status_code=404)

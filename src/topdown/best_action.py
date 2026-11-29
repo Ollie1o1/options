@@ -278,8 +278,10 @@ def _best_archived_spread_for_bucket(
                 cr_cross = sb - la
                 if width <= 0 or cr_mid <= 0.05 or cr_cross <= 0 or cr_mid >= width:
                     continue
-                fric = ((sa - sb) + (la - lb)) / cr_mid
-                if fric > 0.30:
+                rt = (sa - sb) + (la - lb)
+                fric = rt / cr_cross
+                max_fric = 0.25 if str(bucket.get("key")) == "60_120D" else 0.35
+                if fric > max_fric:
                     continue
                 half_sum = 0.5 * ((sa - sb) + (la - lb))
                 limit_k035 = round(max(cr_cross, cr_mid - 0.35 * half_sum), 2)
@@ -351,8 +353,10 @@ def _best_live_spread_for_bucket(
         cr_cross = sp.bid - lp.ask
         if cr_mid <= 0.05 or cr_cross <= 0 or cr_mid >= width:
             continue
-        fric = ((sp.ask - sp.bid) + (lp.ask - lp.bid)) / cr_mid
-        if fric > 0.30:
+        rt = (sp.ask - sp.bid) + (lp.ask - lp.bid)
+        fric = rt / cr_cross
+        max_fric = 0.25 if str(bucket.get("key")) == "60_120D" else 0.35
+        if fric > max_fric:
             continue
         half_sum = 0.5 * ((sp.ask - sp.bid) + (lp.ask - lp.bid))
         limit_k035 = round(max(cr_cross, cr_mid - 0.35 * half_sum), 2)
@@ -495,6 +499,23 @@ def build_best_action(
         except Exception:
             pass
 
+    tax_drag_note = ""
+    try:
+        from src.tfsa_tax import estimate_tfsa_tax_drag
+
+        alloc_usd_map = {
+            str(d["ticker"]): prof.tfsa_usd * float(d["target_weight"])
+            for d in core_alloc_dicts
+            if d.get("ticker") != "CASH" and float(d.get("target_weight") or 0.0) > 0
+        }
+        if cash_usd >= 1.0:
+            alloc_usd_map[cash_etf] = cash_usd
+        _drows, tot_drag_usd, w_bps = estimate_tfsa_tax_drag(alloc_usd_map)
+        if w_bps >= 20.0:
+            tax_drag_note = f" Est. TFSA 15% US div WHT drag ~${tot_drag_usd:,.0f}/yr ({w_bps:.0f} bps)."
+    except Exception:
+        pass
+
     actions.append(
         ActionCard(
             slot="TFSA_CORE",
@@ -505,6 +526,7 @@ def build_best_action(
             why=(
                 "Historical ETF portfolio, 2006–26 · Sharpe 0.82 · Drawdown -17.3% vs SPY -55%. "
                 + ("Basket volatility unavailable." if basket_rv is None else f"Basket volatility {basket_rv:.1%} ({regime}).")
+                + tax_drag_note
             ),
             sizing_text=core_sizing,
             tickers=tuple(r.etf for r in held_rows),
@@ -512,9 +534,28 @@ def build_best_action(
         )
     )
 
-    # ── 2. TFSA Stock Satellite (PROMISING: equity_pullback + Exact Sizing) ──
+    # ── 2. TFSA Stock Satellite (PROMISING: strict equity_pullback only, sector-diversified) ──
     pb_lens = hub.lens("pullbacks")
-    clean_pbs = [r for r in (pb_lens.rows if pb_lens else ()) if not r.flags]
+    # Strictly exclude untested NEAR_PULLBACK (CONTEXT) rows and flagged/bear rows!
+    clean_pbs = [
+        r for r in (pb_lens.rows if pb_lens else ())
+        if not r.flags and (r.evidence_label in (None, "PROMISING", "PROVEN"))
+    ]
+    # Diversify: prefer names outside already-held core sector ETFs and cap at 1 stock per sector
+    held_etf_set = {r.etf for r in held_rows}
+    if clean_pbs:
+        clean_pbs.sort(key=lambda r: (1 if r.sector_etf in held_etf_set else 0, r.ticker))
+        dedup_sec: List[Any] = []
+        seen_secs: set[str] = set()
+        for r in clean_pbs:
+            sk = r.sector_etf or r.ticker
+            if sk in seen_secs:
+                continue
+            seen_secs.add(sk)
+            dedup_sec.append(r)
+        clean_pbs = dedup_sec
+
+    regime_posture = str(getattr(getattr(hub, "snapshot", None), "regime_posture", "") or "").upper()
     pb_ev = (ev or {}).get("equity_pullback") or {}
     pb_regimes = pb_ev.get("regimes") or {}
     pb_reg: dict[str, Any] = {}
@@ -545,6 +586,18 @@ def build_best_action(
                 sizing_text="Share sizing unavailable for this regime",
             )
         )
+    elif regime_posture == "RISK_OFF":
+        actions.append(
+            ActionCard(
+                slot="TFSA_STOCK",
+                account="TFSA",
+                evidence_label="WAIT",
+                headline="WAIT — Elevated market volatility (RISK_OFF; stay in TFSA Core)",
+                prob_text=pb_txt,
+                why="Radar posture is RISK_OFF (RV20 >= 28%): short-term stock dip-buying is paused.",
+                sizing_text="Share sizing paused while RISK_OFF",
+            )
+        )
     elif clean_pbs:
         top_pb = clean_pbs[:3]
         slot_usd = min(prof.tfsa_usd * 0.20, prof.risk_budget_usd / 0.07)
@@ -561,9 +614,12 @@ def build_best_action(
                 slot="TFSA_STOCK",
                 account="TFSA",
                 evidence_label="PROMISING",
-                headline="Shares matched the pullback screen · " + ", ".join(r.ticker for r in top_pb),
+                headline="Strict pullbacks (sector-diversified) · " + ", ".join(r.ticker for r in top_pb),
                 prob_text=pb_txt,
-                why="Study used shares, exit above the 5-day average or after 10 sessions, and 10 bps in costs.",
+                why=(
+                    "Caveat: Nov 28 peer study showed +0.12% [-0.06, +0.30] vs peers (-0.01% vs uptrend peers); "
+                    "keep TFSA turnover low (<5d trades invite CRA scrutiny)."
+                ),
                 sizing_text=f"Paper sizing · 20% cap · 7% modeled loss ≈ ${stop_risk:,.0f} · " + " · ".join(pb_sizes),
                 tickers=tuple(r.ticker for r in top_pb),
             )
@@ -574,7 +630,7 @@ def build_best_action(
                 slot="TFSA_STOCK",
                 account="TFSA",
                 evidence_label="WAIT",
-                headline="No shares matched the pullback screen",
+                headline="No strict pullbacks firing — stay in TFSA Core",
                 prob_text=pb_txt,
                 why="Historical group results are shown for context.",
             )
@@ -591,7 +647,7 @@ def build_best_action(
             if sp_e:
                 spot_map[sym] = sp_e
             try:
-                sls = load_live_chain_slices(sym, min_dte=0, max_dte=245, max_expirations=6, spot=spot_map.get(sym))
+                sls = load_live_chain_slices(sym, min_dte=0, max_dte=245, max_expirations=12, spot=spot_map.get(sym))
                 if sls:
                     live_slices_map[sym] = sls
             except Exception:

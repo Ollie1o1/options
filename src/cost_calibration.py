@@ -65,7 +65,12 @@ from typing import Any, Dict, Optional
 # is the same "authoritative number outside its evidence" this module exists
 # to stop.
 CALIBRATED_MAX_DTE = 67
-CALIBRATED_DTE = (10, CALIBRATED_MAX_DTE)   # the measured band, for reference
+CALIBRATED_DTE = (10, CALIBRATED_MAX_DTE)   # the measured Dolt band, for reference
+
+# Multi-ETF OPRA.PILLAR cbbo-1m Studies 3A/4A/5A (2015-2026, 3.72M+ rows) measured
+# 60-120 DTE friction across these 6 ETFs (SPY/QQQ/IWM/TLT/GLD/XLE).
+OPRA_CALIBRATED_ETFS = frozenset({"SPY", "QQQ", "IWM", "TLT", "GLD", "XLE"})
+OPRA_CALIBRATED_MAX_DTE = 120
 
 OUT_OF_RANGE_REASON = (
     f"tenor beyond the cost model's calibrated range "
@@ -105,12 +110,17 @@ def entry_dte(row: Dict[str, Any]) -> Optional[int]:
     return (exp - start).days
 
 
-def in_calibration(dte: Optional[int]) -> bool:
+def in_calibration(dte: Optional[int], *, symbol: Optional[str] = None) -> bool:
     """True unless the tenor is LONGER than anything the thresholds were fitted on.
 
     Ceiling only — see `CALIBRATED_MAX_DTE`. Short and even negative tenors
     pass: an already-expired contract is a different defect with its own
     validation, and this guard has nothing to say about it.
+
+    When `symbol` is one of the 6 ETFs empirically calibrated through 120 DTE
+    on OPRA cbbo-1m (Studies 3A/4A/5A), the ceiling is `OPRA_CALIBRATED_MAX_DTE`
+    (120 DTE), unblocking Test O1 (60-120 DTE) without generalising to unmeasured
+    single stocks.
 
     An unknown tenor counts as in-range. Ungrading everything whose DTE cannot
     be read would be a far larger behaviour change than this guard is entitled
@@ -119,4 +129,5 @@ def in_calibration(dte: Optional[int]) -> bool:
     """
     if dte is None:
         return True
-    return int(dte) <= CALIBRATED_MAX_DTE
+    cap = OPRA_CALIBRATED_MAX_DTE if (symbol and str(symbol).upper() in OPRA_CALIBRATED_ETFS) else CALIBRATED_MAX_DTE
+    return int(dte) <= cap

@@ -432,6 +432,8 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
             yield Input(value=f"{self._bid:.2f}", placeholder="Bid (spread: natural credit)", id="lf-bid")
             yield Input(value=f"{self._ask:.2f}", placeholder="Ask (spread: far side)", id="lf-ask")
             yield Input(value=f"{self._limit:.2f}", placeholder="Limit Posted", id="lf-limit")
+            yield Input(value="", placeholder="Actual Fill Price (optional, blank = Limit)", id="lf-fill-price")
+            yield Input(value="", placeholder="Wait Seconds (optional, e.g. 120)", id="lf-wait-s")
             with Horizontal(id="lf-filled-row"):
                 yield Label("Order Filled?")
                 yield Switch(value=True, id="lf-filled")
@@ -458,10 +460,14 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
                 bid = float(self.query_one("#lf-bid", Input).value.strip())
                 ask = float(self.query_one("#lf-ask", Input).value.strip())
                 lim = float(self.query_one("#lf-limit", Input).value.strip())
+                raw_fp = self.query_one("#lf-fill-price", Input).value.strip()
+                fp = float(raw_fp) if raw_fp else lim
+                raw_ws = self.query_one("#lf-wait-s", Input).value.strip()
+                wait_s = int(float(raw_ws)) if raw_ws else None
                 filled = bool(self.query_one("#lf-filled", Switch).value)
                 note = self.query_one("#lf-note", Input).value.strip()
-                if not tk or bid <= 0 or ask < bid or lim <= 0:
-                    raise ValueError("Require ticker, positive bid <= ask, and positive limit.")
+                if not tk or bid <= 0 or ask < bid or lim <= 0 or fp <= 0:
+                    raise ValueError("Require ticker, positive bid <= ask, and positive limit/fill.")
             except ValueError as exc:
                 self.query_one("#lf-err", Static).update(f"[#e06c75]{exc}[/]")
                 return
@@ -475,7 +481,8 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
                     "ask": ask,
                     "limit_price": lim,
                     "filled": filled,
-                    "fill_price": lim if filled else None,
+                    "fill_price": fp if filled else None,
+                    "wait_seconds": wait_s,
                     "notes": note,
                 }
             )
@@ -761,6 +768,7 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
                 yield Select(
                     [
                         ("Bull Put", "Bull Put"),
+                        ("Covered Call", "Covered Call"),
                         ("Bear Call", "Bear Call"),
                         ("Long Call", "Long Call"),
                         ("Long Put", "Long Put"),
@@ -769,7 +777,7 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
                         ("Calendar", "Calendar"),
                     ],
                     value=self._strategy if self._strategy in (
-                        "Bull Put", "Bear Call", "Long Call", "Long Put", "Iron Condor", "Short Put", "Calendar"
+                        "Bull Put", "Covered Call", "Bear Call", "Long Call", "Long Put", "Iron Condor", "Short Put", "Calendar"
                     ) else "Long Call",
                     id="po-strategy",
                 )

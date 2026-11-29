@@ -100,8 +100,12 @@ class ChainSlice:
         min_strike: Optional[float] = None,
         max_strike: Optional[float] = None,
         min_bid: float = 0.05,
+        max_delta_diff: Optional[float] = 0.12,
+        otm_only: bool = False,
     ) -> Optional[ChainContract]:
-        """Find the two-sided contract closest to `target_abs_delta`."""
+        """Find the two-sided contract closest to `target_abs_delta` within tolerance."""
+        is_put = str(opt_type).lower().startswith("p")
+        spot = self.spot
         pool = [
             c for c in self.contracts(opt_type)
             if c.bid >= min_bid
@@ -110,10 +114,38 @@ class ChainSlice:
             and math.isfinite(c.delta)
             and (min_strike is None or c.strike >= min_strike)
             and (max_strike is None or c.strike <= max_strike)
+            and (
+                not otm_only
+                or spot is None
+                or spot <= 0
+                or (c.strike <= spot if is_put else c.strike >= spot)
+            )
+            and (
+                max_delta_diff is None
+                or abs(abs(c.delta) - target_abs_delta) <= max_delta_diff
+            )
         ]
         if not pool:
             return None
         return min(pool, key=lambda c: abs(abs(c.delta or 0.0) - target_abs_delta))
+
+
+def cached_dividend_yield(symbol: str) -> float:
+    """Offline trailing dividend yield (decimal) for ETFs & known symbols, else 0.0."""
+    sym = str(symbol or "").upper().strip()
+    if not sym:
+        return 0.0
+    try:
+        from src.tfsa_tax import ETF_YIELD_ESTIMATES
+
+        info = ETF_YIELD_ESTIMATES.get(sym)
+        if info is not None:
+            y = float(info.get("yield_pct") or 0.0) / 100.0
+            if 0.0 <= y <= 0.15:
+                return y
+    except Exception:
+        pass
+    return 0.0
 
 
 def _clean_float(val: Any) -> Optional[float]:
@@ -328,15 +360,34 @@ def load_live_chain_slice(
     build_rnd: bool = True,
     max_expiry_checks: int = 1,
     diagnostics: Optional[Dict[str, int]] = None,
+    use_multi_provider: bool = True,
 ) -> Optional[ChainSlice]:
-    """Fetch eligible Yahoo expiries in order of proximity, within a request budget."""
+    """Fetch the closest eligible live expiry using CBOE -> Alpaca -> Yahoo (with yfinance fallback)."""
+    sym = str(symbol).upper().strip()
+    if use_multi_provider and diagnostics is None:
+        try:
+            sls = load_live_chain_slices(
+                sym,
+                min_dte=min_dte,
+                max_dte=max_dte,
+                max_expirations=max(1, min(3, max_expiry_checks)),
+                target_dte=target_dte,
+                spot=spot,
+                build_rnd=build_rnd,
+                providers=("cboe", "alpaca"),
+            )
+            if sls:
+                return min(sls, key=lambda s: abs(int(s.dte) - target_dte))
+        except Exception:
+            pass
+
     try:
         import yfinance as yf
     except ImportError:
         return None
 
-    sym = str(symbol).upper().strip()
     today = dt.date.today()
+    q_yield = cached_dividend_yield(sym)
     try:
         tkr = yf.Ticker(sym)
         exps = list(tkr.options or ())
@@ -383,7 +434,7 @@ def load_live_chain_slice(
             mid = 0.5 * (b + a)
             iv = None
             if spot is not None and spot > 0 and b > 0:
-                iv = implied_vol_from_price(ot, spot, k, T, r_rate, mid)
+                iv = implied_vol_from_price(ot, spot, k, T, r_rate, mid, q_yield)
             if iv is None:
                 raw_iv = _clean_float(r.get("impliedVolatility"))
                 if raw_iv is not None and 0.02 <= raw_iv <= 4.0:
@@ -391,8 +442,8 @@ def load_live_chain_slice(
             dl = th = None
             if spot is not None and spot > 0 and iv is not None and 0.02 <= iv <= 4.0:
                 try:
-                    dl = float(bs_delta(ot, spot, k, T, r_rate, iv))
-                    th = float(bs_theta(ot, spot, k, T, r_rate, iv))
+                    dl = float(bs_delta(ot, spot, k, T, r_rate, iv, q_yield))
+                    th = float(bs_theta(ot, spot, k, T, r_rate, iv, q_yield))
                 except Exception:
                     pass
             oi = _clean_float(r.get("openInterest")) or 0.0
@@ -517,6 +568,7 @@ def _slices_from_provider_rows(
         T = max(dte, 1) / 365.0
         calls: List[ChainContract] = []
         puts: List[ChainContract] = []
+        q_yield = cached_dividend_yield(symbol)
         for rec in by_exp.get(exp) or []:
             k = _clean_float(rec.get("strike"))
             b = _clean_float(rec.get("bid"))
@@ -529,13 +581,13 @@ def _slices_from_provider_rows(
             if iv is not None and iv > 5.0:
                 iv = iv / 100.0
             if (iv is None or not (0.02 <= iv <= 4.0)) and inferred_spot and inferred_spot > 0 and b > 0:
-                iv = implied_vol_from_price(ot, inferred_spot, k, T, r_rate, mid)
+                iv = implied_vol_from_price(ot, inferred_spot, k, T, r_rate, mid, q_yield)
             dl = _clean_float(rec.get("delta"))
             th = _clean_float(rec.get("theta"))
             if dl is None and inferred_spot and inferred_spot > 0 and iv and 0.02 <= iv <= 4.0:
                 try:
-                    dl = float(bs_delta(ot, inferred_spot, k, T, r_rate, iv))
-                    th = float(bs_theta(ot, inferred_spot, k, T, r_rate, iv))
+                    dl = float(bs_delta(ot, inferred_spot, k, T, r_rate, iv, q_yield))
+                    th = float(bs_theta(ot, inferred_spot, k, T, r_rate, iv, q_yield))
                 except Exception:
                     pass
             contract = ChainContract(

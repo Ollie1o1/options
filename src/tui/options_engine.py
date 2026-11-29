@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from src.alpha.options_for_shares import EXPANDED_CHAIN_UNIVERSE
+from src.alpha.options_for_shares import CORE_CHAIN_UNIVERSE, EXPANDED_CHAIN_UNIVERSE
 from src.paths import repo_path
 from src.radar.scanners import LIQUID_ETF_UNIVERSE
 from src.structure.chain_data import (
@@ -178,12 +178,13 @@ class MultiLegAnalysis:
 
 @dataclass
 class OptionsIntelBundle:
-    """Zero-network Options Intelligence snapshot (Flow + Vol/VRP + Skew/GEX + Calendars)."""
+    """Zero-network Options Intelligence snapshot (Flow + Vol/VRP + Skew/GEX + FINRA + Calendars)."""
 
     uoa_rows: List[Dict[str, Any]] = field(default_factory=list)
     occ_rows: List[Dict[str, Any]] = field(default_factory=list)
     vol_rows: List[Dict[str, Any]] = field(default_factory=list)
     skew_rows: List[Dict[str, Any]] = field(default_factory=list)
+    finra_rows: List[Dict[str, Any]] = field(default_factory=list)
     calendar_rows: List[Dict[str, Any]] = field(default_factory=list)
     as_of: str = ""
 
@@ -192,17 +193,20 @@ class OptionsIntelBundle:
 
 SCAN_STRATEGIES: Tuple[Tuple[str, str], ...] = (
     ("All Strategies", "all"),
-    ("Bull Put Spreads [PROMISING · TAX]", "bull_put"),
+    ("Surface Optimizer [BEST · TAX]", "surface"),
+    ("Covered Calls [TFSA OK]", "covered_call"),
     ("Long Calls [TFSA OK]", "long_call"),
     ("Long Puts [TFSA OK]", "long_put"),
+    ("Bull Put Spreads [O1 · TAX]", "bull_put"),
     ("Calendars [WATCHLIST · TAX]", "calendar"),
     ("Bear Call Spreads [CAUTION · TAX]", "bear_call"),
     ("Iron Condors [CAUTION · TAX]", "iron_condor"),
     ("Short Puts [TAXABLE]", "short_put"),
 )
 
-# Full 60-ticker broad-market liquid universe (24 Macro/Sector ETFs + 36 Large-Cap Leaders)
-DEFAULT_LIVE_SCAN_UNIVERSE: Tuple[str, ...] = EXPANDED_CHAIN_UNIVERSE
+# Fast 60-ticker default live universe + 150-ticker broad market expansion
+DEFAULT_LIVE_SCAN_UNIVERSE: Tuple[str, ...] = CORE_CHAIN_UNIVERSE
+BROAD_LIVE_SCAN_UNIVERSE: Tuple[str, ...] = EXPANDED_CHAIN_UNIVERSE
 
 
 def _clean_float(val: Any) -> Optional[float]:
@@ -395,17 +399,28 @@ def _build_candidates_for_slice(
     iv_vs_rv = round(atm_iv / rv20, 2) if (atm_iv is not None and rv20 is not None and rv20 > 0.02) else None
     skew = sl.skew_25d_vp
 
+    from src.structure.execution_plan import calibrated_limit_k
+
+    k_cap = calibrated_limit_k()
     base_flags: List[str] = []
     if earnings_days is not None and 0 <= earnings_days <= sl.dte:
         base_flags.append(f"EARN_{earnings_days}d")
     elif earnings_days is None and sl.symbol not in LIQUID_ETF_UNIVERSE:
         base_flags.append("EARN_UNKNOWN")
+    try:
+        from src.radar.live_options import options_execution_window_guidance
+
+        _ew = options_execution_window_guidance()
+        if _ew.get("flag"):
+            base_flags.append(str(_ew["flag"]))
+    except Exception:
+        pass
 
     want_all = strategy_filter == "all"
 
     # A) Generic bull-put screen. The O1 research rule lives in Radar.
     if want_all or strategy_filter == "bull_put":
-        sp = sl.match_by_delta("put", 0.25, min_bid=0.10)
+        sp = sl.match_by_delta("put", 0.25, min_bid=0.10, otm_only=True)
         if sp is not None:
             width_tgt = max(1.0, spot * 0.05)
             lp = sl.match_contract("put", sp.strike - width_tgt, max_rel_dist=0.06, min_bid=0.02)
@@ -416,6 +431,7 @@ def _build_candidates_for_slice(
                 if cr_mid > 0.10 and cr_cross > 0 and cr_mid < width:
                     rt_spread = (sp.ask - sp.bid) + (lp.ask - lp.bid)
                     fric = rt_spread / cr_mid
+                    fric_cross = rt_spread / cr_cross
                     if fric <= max_friction_pct:
                         lad = build_walk_away_ladder(
                             structure="Bull Put",
@@ -423,11 +439,12 @@ def _build_candidates_for_slice(
                             p_mid=cr_mid,
                             p_cross=cr_cross,
                             ev_view_gross_per_share=0.0,
+                            max_concession_k=k_cap,
                         )
-                        max_risk = max(1.0, (width - cr_mid) * 100.0)
+                        max_risk = max(1.0, (width - lad.p_walk) * 100.0)
                         max_prof = cr_mid * 100.0
                         flags = list(base_flags) + ["TAXABLE_ONLY"]
-                        if fric > 0.20:
+                        if fric_cross > 0.25 or fric > 0.20:
                             flags.append("WIDE_SPREAD")
                         if iv_vs_rv is not None and iv_vs_rv < 0.90:
                             flags.append("VOL_CHEAP_SHORT")
@@ -470,7 +487,7 @@ def _build_candidates_for_slice(
 
     # B) Bear Call Credit Spread (explicitly tagged CAUTION due to historical negative expectancy)
     if want_all or strategy_filter == "bear_call":
-        sc = sl.match_by_delta("call", 0.25, min_bid=0.10)
+        sc = sl.match_by_delta("call", 0.25, min_bid=0.10, otm_only=True)
         if sc is not None:
             width_tgt = max(1.0, spot * 0.05)
             lc = sl.match_contract("call", sc.strike + width_tgt, max_rel_dist=0.06, min_bid=0.02)
@@ -488,8 +505,9 @@ def _build_candidates_for_slice(
                             p_mid=cr_mid,
                             p_cross=cr_cross,
                             ev_view_gross_per_share=0.0,
+                            max_concession_k=k_cap,
                         )
-                        max_risk = max(1.0, (width - cr_mid) * 100.0)
+                        max_risk = max(1.0, (width - lad.p_walk) * 100.0)
                         max_prof = cr_mid * 100.0
                         flags = list(base_flags) + ["TAXABLE_ONLY", "HIST_WEAK_EDGE"]
                         bc_legs: Tuple[OptionLeg, ...] = (
@@ -534,6 +552,14 @@ def _build_candidates_for_slice(
         if lc is not None and lc.mid > 0.15:
             fric = (lc.ask - lc.bid) / lc.mid
             if fric <= max_friction_pct:
+                lad_lc = build_walk_away_ladder(
+                    structure="Long Call",
+                    is_credit=False,
+                    p_mid=lc.mid,
+                    p_cross=lc.ask,
+                    ev_view_gross_per_share=None,
+                    max_concession_k=k_cap,
+                )
                 flags = list(base_flags)
                 if iv_vs_rv is not None and iv_vs_rv >= 1.25:
                     flags.append("IV_RICH_FOR_LONG")
@@ -553,9 +579,9 @@ def _build_candidates_for_slice(
                         short_delta=round(abs(lc.delta or 0.45), 2),
                         mid_price=round(lc.mid, 2),
                         is_credit=False,
-                        walk_away_limit=round(lc.mid, 2),
+                        walk_away_limit=lad_lc.p_walk,
                         friction_pct=round(fric, 4),
-                        max_risk_usd=round(lc.mid * 100.0, 0),
+                        max_risk_usd=round(lad_lc.p_walk * 100.0, 0),
                         max_profit_usd=None,
                         ror_pct=None,
                         iv_pct=round((lc.iv or atm_iv or 0.0) * 100.0, 1) if (lc.iv or atm_iv) else None,
@@ -569,7 +595,7 @@ def _build_candidates_for_slice(
                         legs=lc_legs,
                         source=sl.source,
                         as_of=sl.snap_date,
-                        summary=f"Buy {lc.strike:g}C (Δ {abs(lc.delta or 0):.2f}) · Mid ${lc.mid:.2f} · TFSA OK",
+                        summary=f"Buy {lc.strike:g}C (Δ {abs(lc.delta or 0):.2f}) · Mid ${lc.mid:.2f} · Max ${lad_lc.p_walk:.2f} · TFSA OK",
                     )
                 )
 
@@ -579,6 +605,14 @@ def _build_candidates_for_slice(
         if lp is not None and lp.mid > 0.15:
             fric = (lp.ask - lp.bid) / lp.mid
             if fric <= max_friction_pct:
+                lad_lp = build_walk_away_ladder(
+                    structure="Long Put",
+                    is_credit=False,
+                    p_mid=lp.mid,
+                    p_cross=lp.ask,
+                    ev_view_gross_per_share=None,
+                    max_concession_k=k_cap,
+                )
                 flags = list(base_flags)
                 if iv_vs_rv is not None and iv_vs_rv >= 1.25:
                     flags.append("IV_RICH_FOR_LONG")
@@ -595,10 +629,10 @@ def _build_candidates_for_slice(
                         short_delta=round(abs(lp.delta or 0.40), 2),
                         mid_price=round(lp.mid, 2),
                         is_credit=False,
-                        walk_away_limit=round(lp.mid, 2),
+                        walk_away_limit=lad_lp.p_walk,
                         friction_pct=round(fric, 4),
-                        max_risk_usd=round(lp.mid * 100.0, 0),
-                        max_profit_usd=round(max(0.0, lp.strike - lp.mid) * 100.0, 0),
+                        max_risk_usd=round(lad_lp.p_walk * 100.0, 0),
+                        max_profit_usd=round(max(0.0, lp.strike - lad_lp.p_walk) * 100.0, 0),
                         ror_pct=None,
                         iv_pct=round((lp.iv or atm_iv or 0.0) * 100.0, 1) if (lp.iv or atm_iv) else None,
                         iv_vs_rv=iv_vs_rv,
@@ -611,14 +645,14 @@ def _build_candidates_for_slice(
                         legs=lp_legs,
                         source=sl.source,
                         as_of=sl.snap_date,
-                        summary=f"Buy {lp.strike:g}P (Δ -{abs(lp.delta or 0):.2f}) · Mid ${lp.mid:.2f} · TFSA OK",
+                        summary=f"Buy {lp.strike:g}P (Δ -{abs(lp.delta or 0):.2f}) · Mid ${lp.mid:.2f} · Max ${lad_lp.p_walk:.2f} · TFSA OK",
                     )
                 )
 
     # E) Iron Condor (4-leg defined risk — tagged CAUTION per historical book record)
     if strategy_filter == "iron_condor" or (want_all and sl.dte >= 25):
-        sp = sl.match_by_delta("put", 0.20, min_bid=0.08)
-        sc = sl.match_by_delta("call", 0.20, min_bid=0.08)
+        sp = sl.match_by_delta("put", 0.20, min_bid=0.08, otm_only=True)
+        sc = sl.match_by_delta("call", 0.20, min_bid=0.08, otm_only=True)
         if sp is not None and sc is not None and sp.strike < spot < sc.strike:
             w_tgt = max(1.0, spot * 0.04)
             lp = sl.match_contract("put", sp.strike - w_tgt, max_rel_dist=0.05, min_bid=0.01)
@@ -681,7 +715,7 @@ def _build_candidates_for_slice(
 
     # F) Short Put (Cash-secured / taxable single-leg)
     if strategy_filter == "short_put":
-        sp = sl.match_by_delta("put", 0.25, min_bid=0.15)
+        sp = sl.match_by_delta("put", 0.25, min_bid=0.15, otm_only=True)
         if sp is not None and sp.mid > 0.15:
             fric = (sp.ask - sp.bid) / sp.mid
             if fric <= max_friction_pct:
@@ -691,8 +725,9 @@ def _build_candidates_for_slice(
                     p_mid=sp.mid,
                     p_cross=sp.bid,
                     ev_view_gross_per_share=0.0,
+                    max_concession_k=k_cap,
                 )
-                max_risk = max(1.0, (sp.strike - sp.mid) * 100.0)
+                max_risk = max(1.0, (sp.strike - lad.p_walk) * 100.0)
                 max_prof = sp.mid * 100.0
                 flags = list(base_flags) + ["TAXABLE_ONLY", "CSP_CASH_REQ"]
                 sp_legs: Tuple[OptionLeg, ...] = (_contract_to_leg(sp, side="SELL", expiration=sl.expiration, dte=sl.dte, fallback_iv=atm_iv or 0.25),)
@@ -725,6 +760,76 @@ def _build_candidates_for_slice(
                         source=sl.source,
                         as_of=sl.snap_date,
                         summary=f"Sell {sp.strike:g}P (CSP) · Cr ${sp.mid:.2f} · ROR {max_prof/max_risk*100:.1f}%",
+                    )
+                )
+
+    # G) Covered Call (100% CRA TFSA-legal overwriting on >=100 shares; ~0.25Δ OTM call)
+    if strategy_filter == "covered_call":
+        cc = sl.match_by_delta("call", 0.25, min_bid=0.10, otm_only=True)
+        if cc is not None and cc.mid > 0.10:
+            fric = (cc.ask - cc.bid) / cc.mid
+            if fric <= max_friction_pct:
+                lad_cc = build_walk_away_ladder(
+                    structure="Covered Call",
+                    is_credit=True,
+                    p_mid=cc.mid,
+                    p_cross=cc.bid,
+                    ev_view_gross_per_share=0.0,
+                    max_concession_k=k_cap,
+                )
+                lot_cost = spot * 100.0
+                ann_yield = (cc.mid / max(spot, 1.0)) * (365.0 / max(sl.dte, 1)) * 100.0
+                flags = list(base_flags) + ["REQUIRES_100_SH"]
+                if iv_vs_rv is not None and iv_vs_rv < 0.90:
+                    flags.append("VOL_CHEAP_SHORT")
+                if fric > 0.15:
+                    flags.append("WIDE_SPREAD")
+                # Dividend early-assignment check: estimate quarterly div vs call extrinsic value
+                try:
+                    from src.structure.chain_data import cached_dividend_yield
+
+                    q_div = cached_dividend_yield(sl.symbol)
+                    est_qtr_div = spot * q_div / 4.0
+                    extrinsic = max(0.0, cc.mid - max(0.0, spot - cc.strike))
+                    if est_qtr_div > 0 and extrinsic < est_qtr_div * 1.25:
+                        flags.append("DIV_ASSIGN_RISK")
+                except Exception:
+                    pass
+                cc_legs: Tuple[OptionLeg, ...] = (
+                    _contract_to_leg(cc, side="SELL", expiration=sl.expiration, dte=sl.dte, fallback_iv=atm_iv or 0.25),
+                )
+                out.append(
+                    OptionScanRow(
+                        ticker=sl.symbol,
+                        strategy="Covered Call",
+                        strategy_key="covered_call",
+                        expiration=sl.expiration,
+                        dte=sl.dte,
+                        strikes_label=f"-${cc.strike:g}C (100sh)",
+                        spot=round(spot, 2),
+                        short_delta=round(abs(cc.delta or 0.25), 2),
+                        mid_price=round(cc.mid, 2),
+                        is_credit=True,
+                        walk_away_limit=lad_cc.p_walk,
+                        friction_pct=round(fric, 4),
+                        max_risk_usd=round(max(1.0, lot_cost - cc.mid * 100.0), 0),
+                        max_profit_usd=round(((cc.strike - spot) + cc.mid) * 100.0, 0),
+                        ror_pct=round(ann_yield, 1),
+                        iv_pct=round((cc.iv or atm_iv or 0.0) * 100.0, 1) if (cc.iv or atm_iv) else None,
+                        iv_vs_rv=iv_vs_rv,
+                        skew_vp=skew,
+                        min_oi=cc.open_interest,
+                        total_vol=cc.volume,
+                        tfsa_legal=True,
+                        evidence_badge="WATCHLIST",
+                        risk_flags=tuple(flags),
+                        legs=cc_legs,
+                        source=sl.source,
+                        as_of=sl.snap_date,
+                        summary=(
+                            f"Sell {cc.strike:g}C (Δ {abs(cc.delta or 0):.2f}) · Cr ${cc.mid:.2f} "
+                            f"· ~{ann_yield:.1f}% ann · Lot ${lot_cost:,.0f} · TFSA OK"
+                        ),
                     )
                 )
 
@@ -788,10 +893,21 @@ def scan_surface_verticals(
                 if cr_mid <= 0.10 or cr_cross <= 0 or cr_mid >= width:
                     continue
                 rt_spread = (short.ask - short.bid) + (long.ask - long.bid)
-                fric = rt_spread / cr_mid
-                if fric > max_friction_pct:
+                fric_mid = rt_spread / cr_mid
+                fric_cross = rt_spread / cr_cross
+                if fric_cross > max_friction_pct:
                     continue
 
+                from src.structure.execution_plan import calibrated_limit_k
+
+                lad_s = build_walk_away_ladder(
+                    structure="Bull Put" if is_put else "Bear Call",
+                    is_credit=True,
+                    p_mid=cr_mid,
+                    p_cross=cr_cross,
+                    ev_view_gross_per_share=0.0,
+                    max_concession_k=calibrated_limit_k(),
+                )
                 skew_capture_vp: Optional[float] = None
                 if short.iv is not None and long.iv is not None:
                     skew_capture_vp = round((short.iv - long.iv) * 100.0, 2)
@@ -811,7 +927,11 @@ def scan_surface_verticals(
                     flags.append("THIN_DEPTH")
                 if ex_div_date and sl.snap_date <= ex_div_date <= sl.expiration:
                     flags.append(f"EX_DIV:{ex_div_date}")
-                if fric > 0.18:
+                    if not is_put:
+                        extrinsic = max(0.0, short.mid - max(0.0, spot - short.strike))
+                        if extrinsic < max(0.25, spot * 0.005):
+                            flags.append("DIV_ASSIGN_RISK")
+                if fric_cross > 0.18:
                     flags.append("WIDE_SPREAD")
 
                 candidates.append(
@@ -828,8 +948,10 @@ def scan_surface_verticals(
                         "net_delta": net_delta,
                         "credit_mid": round(cr_mid, 2),
                         "credit_cross": round(cr_cross, 2),
-                        "friction_pct": round(fric, 4),
-                        "ror_pct": round(cr_mid / max(width - cr_mid, 0.01) * 100.0, 1),
+                        "walk_away_limit": lad_s.p_walk,
+                        "friction_pct": round(fric_cross, 4),
+                        "friction_mid_pct": round(fric_mid, 4),
+                        "ror_pct": round(cr_mid / max(width - lad_s.p_walk, 0.01) * 100.0, 1),
                         "skew_capture_vp": skew_capture_vp,
                         "credit_per_delta": credit_per_delta,
                         "min_oi": min(short.open_interest, long.open_interest),
@@ -837,6 +959,13 @@ def scan_surface_verticals(
                         "source": sl.source,
                         "execution_window": exec_win["window"],
                         "flags": flags,
+                        "legs": [
+                            asdict(_contract_to_leg(short, side="SELL", expiration=sl.expiration, dte=sl.dte, fallback_iv=float(sl.atm_iv or 0.25))),
+                            asdict(_contract_to_leg(long, side="BUY", expiration=sl.expiration, dte=sl.dte, fallback_iv=float(sl.atm_iv or 0.25))),
+                        ],
+                        "snap_date": sl.snap_date,
+                        "atm_iv": sl.atm_iv,
+                        "total_vol": short.volume + long.volume,
                     }
                 )
 
@@ -849,6 +978,78 @@ def scan_surface_verticals(
         )
     )
     return candidates
+
+
+def surface_verticals_to_scan_rows(
+    slices: Sequence[ChainSlice],
+    spot: float,
+    *,
+    rv20: Optional[float] = None,
+    earnings_days: Optional[int] = None,
+    ex_div_date: Optional[str] = None,
+    max_friction_pct: float = 0.25,
+    top_n: int = 2,
+) -> List[OptionScanRow]:
+    """Promote `scan_surface_verticals` into Desk `OptionScanRow`s (top N per ticker)."""
+    raw = scan_surface_verticals(
+        slices,
+        spot,
+        side="bull_put",
+        max_friction_pct=max_friction_pct,
+        ex_div_date=ex_div_date,
+    )
+    out: List[OptionScanRow] = []
+    for c in raw[: max(1, int(top_n))]:
+        raw_legs = c.get("legs") or []
+        if len(raw_legs) < 2:
+            continue
+        legs = tuple(OptionLeg(**lg) for lg in raw_legs)
+        atm_iv = c.get("atm_iv")
+        iv_pct = round(float(atm_iv) * 100.0, 1) if atm_iv is not None else None
+        iv_vs_rv = round(float(atm_iv) / rv20, 2) if (atm_iv is not None and rv20 is not None and rv20 > 0.02) else None
+        flags = list(c.get("flags") or [])
+        if earnings_days is not None and 0 <= earnings_days <= int(c["dte"]):
+            flags.append(f"EARN_{earnings_days}d")
+        is_spy_o1 = c["ticker"] == "SPY" and 60 <= int(c["dte"]) <= 120 and float(c["friction_pct"]) <= 0.25
+        max_risk = max(1.0, (float(c["width"]) - float(c["walk_away_limit"])) * 100.0)
+        max_prof = float(c["credit_mid"]) * 100.0
+        sk_txt = f" · Skew {c['skew_capture_vp']:+.1f}vp" if c.get("skew_capture_vp") is not None else ""
+        dp_txt = f" · Depth {c['min_depth']}" if c.get("min_depth") is not None else ""
+        out.append(
+            OptionScanRow(
+                ticker=str(c["ticker"]),
+                strategy="Bull Put (Surface)",
+                strategy_key="bull_put",
+                expiration=str(c["expiration"]),
+                dte=int(c["dte"]),
+                strikes_label=f"{c['short_strike']:g}/{c['long_strike']:g}P ({c['width_pct']*100:.0f}%w)",
+                spot=round(spot, 2),
+                short_delta=round(float(c["short_delta"]), 2),
+                mid_price=float(c["credit_mid"]),
+                is_credit=True,
+                walk_away_limit=float(c["walk_away_limit"]),
+                friction_pct=float(c["friction_pct"]),
+                max_risk_usd=round(max_risk, 0),
+                max_profit_usd=round(max_prof, 0),
+                ror_pct=float(c["ror_pct"]),
+                iv_pct=iv_pct,
+                iv_vs_rv=iv_vs_rv,
+                skew_vp=c.get("skew_capture_vp"),
+                min_oi=int(c["min_oi"]),
+                total_vol=int(c.get("total_vol") or 0),
+                tfsa_legal=False,
+                evidence_badge="PROMISING" if is_spy_o1 else "WATCHLIST",
+                risk_flags=tuple(dict.fromkeys(flags)),
+                legs=legs,
+                source=str(c["source"]),
+                as_of=str(c.get("snap_date") or ""),
+                summary=(
+                    f"Surface {c['short_strike']:g}/{c['long_strike']:g}P · "
+                    f"Cr ${c['credit_mid']:.2f} · Min ${c['walk_away_limit']:.2f}{sk_txt}{dp_txt}"
+                ),
+            )
+        )
+    return out
 
 
 def _live_calendars_from_slices(
@@ -1052,21 +1253,35 @@ def scan_options_desk(
                 return {**coverage, "status": "missing underlying spot"}, [], []
             built: List[OptionScanRow] = []
             seen_local: set[Tuple[str, str, str, str]] = set()
-            for sl in slices:
-                sl.spot = spot_est
-                if strat != "calendar":
-                    for cand in _build_candidates_for_slice(
-                        sl,
+            if strat == "surface":
+                for sl in slices:
+                    sl.spot = spot_est
+                built.extend(
+                    surface_verticals_to_scan_rows(
+                        slices,
                         spot_est,
                         rv20=rv_map.get(tk),
                         earnings_days=earnings.get(tk),
-                        strategy_filter=strat,
                         max_friction_pct=max_friction_pct,
-                    ):
-                        k_id = (cand.ticker, cand.strategy_key, cand.expiration, cand.strikes_label)
-                        if k_id not in seen_local:
-                            seen_local.add(k_id)
-                            built.append(cand)
+                        top_n=2,
+                    )
+                )
+            else:
+                for sl in slices:
+                    sl.spot = spot_est
+                    if strat != "calendar":
+                        for cand in _build_candidates_for_slice(
+                            sl,
+                            spot_est,
+                            rv20=rv_map.get(tk),
+                            earnings_days=earnings.get(tk),
+                            strategy_filter=strat,
+                            max_friction_pct=max_friction_pct,
+                        ):
+                            k_id = (cand.ticker, cand.strategy_key, cand.expiration, cand.strikes_label)
+                            if k_id not in seen_local:
+                                seen_local.add(k_id)
+                                built.append(cand)
             if strat in ("all", "calendar") and len(slices) >= 2:
                 built.extend(_live_calendars_from_slices(slices, spot_est, max_friction_pct=max_friction_pct))
             return (
@@ -1138,9 +1353,9 @@ def scan_options_desk(
 
         _loc_sp, rv_map, chg_map = _load_local_ohlcv_stats(ohlcv_db, list(spots.keys()))
         archive_coverage: List[Dict[str, Any]] = []
-        # Scan both a 35d swing slice and a 90d O1 wide-spread slice when strat is all/bull_put
+        # Scan both a 35d swing slice and a 90d O1 wide-spread slice when strat is all/bull_put/surface
         dte_targets = [(90, 60, 125)] if strat == "bull_put" else (
-            [(35, 14, 58), (90, 60, 125)] if strat == "all" else [(target_dte, min_dte, max_dte)]
+            [(35, 14, 58), (90, 60, 125)] if strat in ("all", "surface") else [(target_dte, min_dte, max_dte)]
         )
         seen_keys: set[Tuple[str, str, str, str]] = set()
         for tk in dict.fromkeys(sym_list):
@@ -1149,6 +1364,7 @@ def scan_options_desk(
             calendars_found = sum(r.ticker == tk and r.strategy_key == "calendar" for r in rows)
             expiries: List[str] = []
             two_sided = 0
+            arch_slices_for_tk: List[ChainSlice] = []
             for tgt, lo_d, hi_d in (dte_targets if sp is not None else []):
                 arch_sl = load_archived_chain_slice(
                     tk,
@@ -1161,19 +1377,34 @@ def scan_options_desk(
                 )
                 if arch_sl is None or sp is None:
                     continue
+                arch_sl.spot = sp
+                arch_slices_for_tk.append(arch_sl)
                 expiries.append(arch_sl.expiration)
                 two_sided += sum(c.bid > 0 for c in arch_sl.calls + arch_sl.puts)
                 if research_inputs is not None:
-                    arch_sl.spot = sp
                     research_inputs.append(_selector_inputs(arch_sl, rv_map.get(tk), earnings.get(tk),
                                                             strat, max_friction_pct))
-                for cand in _build_candidates_for_slice(
-                    arch_sl,
+                if strat != "surface":
+                    for cand in _build_candidates_for_slice(
+                        arch_sl,
+                        sp,
+                        rv20=rv_map.get(tk),
+                        earnings_days=earnings.get(tk),
+                        strategy_filter=strat,
+                        max_friction_pct=max_friction_pct,
+                    ):
+                        key = (cand.ticker, cand.strategy_key, cand.expiration, cand.strikes_label)
+                        if key not in seen_keys:
+                            seen_keys.add(key)
+                            rows.append(cand)
+            if strat == "surface" and sp is not None and arch_slices_for_tk:
+                for cand in surface_verticals_to_scan_rows(
+                    arch_slices_for_tk,
                     sp,
                     rv20=rv_map.get(tk),
                     earnings_days=earnings.get(tk),
-                    strategy_filter=strat,
                     max_friction_pct=max_friction_pct,
+                    top_n=2,
                 ):
                     key = (cand.ticker, cand.strategy_key, cand.expiration, cand.strikes_label)
                     if key not in seen_keys:
@@ -1266,8 +1497,10 @@ def filter_option_rows(rows: Sequence[OptionScanRow], query: str) -> List[Option
     for r in rows:
         ok = True
         for tok in tokens:
-            if tok in ("bull_put", "bear_call", "long_call", "long_put", "iron_condor", "calendar", "short_put"):
+            if tok in ("bull_put", "bear_call", "long_call", "long_put", "iron_condor", "calendar", "short_put", "covered_call"):
                 ok = r.strategy_key == tok
+            elif tok == "cc":
+                ok = r.strategy_key == "covered_call"
             elif tok == "condor":
                 ok = r.strategy_key == "iron_condor"
             elif tok == "credit":
@@ -1279,7 +1512,11 @@ def filter_option_rows(rows: Sequence[OptionScanRow], query: str) -> List[Option
             elif tok == "taxable":
                 ok = not r.tfsa_legal
             elif tok == "clean":
-                ok = not any(f.startswith("EARN_") or f in ("WIDE_SPREAD", "HIST_WEAK_EDGE") for f in r.risk_flags)
+                ok = not any(
+                    (f.startswith("EARN_") and f != "EARN_UNKNOWN")
+                    or f in ("WIDE_SPREAD", "HIST_WEAK_EDGE", "DIV_ASSIGN_RISK")
+                    for f in r.risk_flags
+                )
             elif tok == "promising":
                 ok = r.evidence_badge == "PROMISING"
             elif tok == "iv_cheap":
@@ -1641,17 +1878,21 @@ def analyze_custom_legs(
     rt_spread = sum(lg.qty * max(0.0, lg.ask - lg.bid) for lg in leg_list)
     fric = rt_spread / max(net_mid, 0.05)
 
-    # Greeks at spot
+    # Greeks at spot (with continuous dividend yield q)
+    from src.structure.chain_data import cached_dividend_yield
+    from src.structure.execution_plan import calibrated_limit_k
+
+    q_yield = cached_dividend_yield(ticker)
     d_tot = g_tot = th_tot = v_tot = 0.0
     min_dte = max(1, min((lg.dte for lg in leg_list), default=30))
     for lg in leg_list:
         T = max(lg.dte, 1) / 365.0
         sig = max(0.05, lg.iv or 0.25)
         sq = lg.signed_qty * 100.0
-        d_tot += sq * float(bs_delta(lg.opt_type, spot, lg.strike, T, r, sig))
-        g_tot += sq * float(bs_gamma(spot, lg.strike, T, r, sig))
-        th_tot += sq * float(bs_theta(lg.opt_type, spot, lg.strike, T, r, sig))
-        v_tot += sq * float(bs_vega(spot, lg.strike, T, r, sig))
+        d_tot += sq * float(bs_delta(lg.opt_type, spot, lg.strike, T, r, sig, q_yield))
+        g_tot += sq * float(bs_gamma(spot, lg.strike, T, r, sig, q_yield))
+        th_tot += sq * float(bs_theta(lg.opt_type, spot, lg.strike, T, r, sig, q_yield))
+        v_tot += sq * float(bs_vega(spot, lg.strike, T, r, sig, q_yield))
 
     # Price grid (±22% around spot) for expiry and shocked T+days curve
     grid = np.linspace(spot * 0.78, spot * 1.22, 45)
@@ -1668,12 +1909,12 @@ def analyze_custom_legs(
         if rem_exp <= 1e-5:
             val_exp = np.maximum(grid - lg.strike, 0.0) if lg.opt_type == "call" else np.maximum(lg.strike - grid, 0.0)
         else:
-            val_exp = np.asarray(bs_price(lg.opt_type, grid, lg.strike, rem_exp, r, sig), dtype=float)
+            val_exp = np.asarray(bs_price(lg.opt_type, grid, lg.strike, rem_exp, r, sig, q_yield), dtype=float)
         exp_pnl += sq * (val_exp - lg.mid)
 
         # Value at T + days_elapsed with IV shock
         rem_t = max(1, lg.dte - eff_elapsed) / 365.0
-        val_shk = np.asarray(bs_price(lg.opt_type, grid, lg.strike, rem_t, r, sig * iv_mult), dtype=float)
+        val_shk = np.asarray(bs_price(lg.opt_type, grid, lg.strike, rem_t, r, sig * iv_mult, q_yield), dtype=float)
         shk_pnl += sq * (val_shk - lg.mid)
 
     # Breakevens where expiry P&L crosses zero
@@ -1693,7 +1934,7 @@ def analyze_custom_legs(
         if rem_exp <= 1e-5:
             val = np.maximum(wide - lg.strike, 0.0) if lg.opt_type == "call" else np.maximum(lg.strike - wide, 0.0)
         else:
-            val = np.asarray(bs_price(lg.opt_type, wide, lg.strike, rem_exp, r, max(0.05, lg.iv or 0.25)), dtype=float)
+            val = np.asarray(bs_price(lg.opt_type, wide, lg.strike, rem_exp, r, max(0.05, lg.iv or 0.25), q_yield), dtype=float)
         wide_pnl += sq * (val - lg.mid)
 
     min_pnl = float(np.min(wide_pnl))
@@ -1702,14 +1943,14 @@ def analyze_custom_legs(
     has_unbounded_upside = sum(lg.signed_qty for lg in leg_list if lg.opt_type == "call") > 0
     max_profit_usd = None if has_unbounded_upside else round(max(0.0, max_pnl), 0)
 
-    # Lognormal market-implied PoP at expiry
+    # Lognormal market-implied PoP at expiry evaluated over the full wide domain (captures tails)
     avg_iv = float(np.mean([max(0.05, lg.iv or 0.25) for lg in leg_list])) if leg_list else 0.25
     T_exp = min_dte / 365.0
     sd = max(avg_iv * math.sqrt(T_exp), 0.02)
-    mu = math.log(spot) + (r - 0.5 * avg_iv * avg_iv) * T_exp
-    pdf = np.exp(-0.5 * ((np.log(grid) - mu) / sd) ** 2) / (grid * sd * math.sqrt(2.0 * math.pi))
-    weights = pdf / max(float(np.sum(pdf)), 1e-12)
-    pop_mkt = float(np.sum(weights[exp_pnl > 0]))
+    mu = math.log(spot) + (r - q_yield - 0.5 * avg_iv * avg_iv) * T_exp
+    pdf_w = np.exp(-0.5 * ((np.log(wide) - mu) / sd) ** 2) / (wide * sd * math.sqrt(2.0 * math.pi))
+    weights_w = pdf_w / max(float(np.sum(pdf_w)), 1e-12)
+    pop_mkt = float(np.sum(weights_w[wide_pnl > 0]))
 
     # 2D Price x IV Shock P&L grid (9 price cols x 5 IV rows, fast vectorized)
     p_shocks = [-0.15, -0.10, -0.06, -0.03, 0.0, 0.03, 0.06, 0.10, 0.15]
@@ -1723,17 +1964,19 @@ def analyze_custom_legs(
             sq = lg.signed_qty * 100.0
             rem_t = max(1, lg.dte - eff_elapsed) / 365.0
             sig = max(0.05, (lg.iv or 0.25) * mult)
-            val = np.asarray(bs_price(lg.opt_type, S_vec, lg.strike, rem_t, r, sig), dtype=float)
+            val = np.asarray(bs_price(lg.opt_type, S_vec, lg.strike, rem_t, r, sig, q_yield), dtype=float)
             row_pnl += sq * (val - lg.mid)
         grid_2d.append([round(float(x), 0) for x in row_pnl])
 
+    # Spread-cost-honest Walk-Away Ladder (never fabricate an arbitrary +10% debit EV edge)
     ladder = build_walk_away_ladder(
         structure=struct_name,
         is_credit=is_credit,
         p_mid=net_mid,
         p_cross=net_cross,
-        ev_view_gross_per_share=net_mid * (1.0 if is_credit else 1.10),
+        ev_view_gross_per_share=None,
         exit_half_spread_per_share=rt_spread * 0.5,
+        max_concession_k=calibrated_limit_k(),
     )
 
     return MultiLegAnalysis(
@@ -1749,7 +1992,7 @@ def analyze_custom_legs(
         max_risk_usd=max_risk_usd,
         max_profit_usd=max_profit_usd,
         breakevens=breakevens,
-        delta_dollars=round(d_tot * spot / 100.0, 0),
+        delta_dollars=round(d_tot * spot, 0),
         gamma_dollars=round(g_tot * spot * spot * 0.0001, 1),
         theta_per_day_usd=round(th_tot, 2),
         vega_per_1pct_usd=round(v_tot, 2),
@@ -1820,6 +2063,7 @@ def load_options_intel(
     chain_db: str = "data/chain_archive.db",
     ohlcv_db: str = "data/equity_ohlcv.db",
     occ_db: str = "data/occ_oi.db",
+    finra_db: str = "data/finra_flow.db",
 ) -> OptionsIntelBundle:
     """Aggregate local UOA flow, OCC surges, Vol-Intel VRP, Skew/GEX, and Calendars."""
     bundle = OptionsIntelBundle()
@@ -1855,13 +2099,20 @@ def load_options_intel(
             for v in vrp_rows:
                 sym = v["symbol"]
                 m = mv_by_sym.get(sym, {})
+                iv_f = float(v["iv"]) if v.get("iv") is not None else None
+                rv_f = float(v["rv"]) if v.get("rv") is not None else None
+                iv_rv = (
+                    round(float(v["ratio"]), 2)
+                    if v.get("ratio") is not None
+                    else (round(iv_f / rv_f, 2) if (iv_f is not None and rv_f is not None and rv_f > 0.01) else None)
+                )
                 merged_vol.append(
                     {
                         "symbol": sym,
-                        "iv_pct": round(float(v["iv"]) * 100.0, 1) if v.get("iv") is not None else None,
-                        "rv_pct": round(float(v["rv"]) * 100.0, 1) if v.get("rv") is not None else None,
+                        "iv_pct": round(iv_f * 100.0, 1) if iv_f is not None else None,
+                        "rv_pct": round(rv_f * 100.0, 1) if rv_f is not None else None,
                         "vrp_vp": round(float(v["vrp"]) * 100.0, 1) if v.get("vrp") is not None else None,
-                        "iv_rv_ratio": round(float(v["ratio"]), 2) if v.get("ratio") is not None else None,
+                        "iv_rv_ratio": iv_rv,
                         "iv_chg_vp": round(float(m["d_iv"]) * 100.0, 1) if m.get("d_iv") is not None else None,
                         "rv_pctile": round(float(v["rv_pctile"]) * 100.0, 0) if v.get("rv_pctile") is not None else None,
                     }
@@ -1879,6 +2130,15 @@ def load_options_intel(
             bundle.skew_rows = [s.to_dict() for s in scan_option_signals_for_shares(chain_db=chain_db)[:30]]
         except Exception:
             pass
+
+    # 5. FINRA Reg SHO daily short-volume & ATS flow (zero network, local cache)
+    try:
+        from src.finra_flow import scan_finra_flow_signals
+
+        if os.path.exists(repo_path(finra_db)):
+            bundle.finra_rows = [f.to_dict() for f in scan_finra_flow_signals(db_path=finra_db, limit=25)]
+    except Exception:
+        pass
 
     # 5. Taxable ETF Calendars
     if os.path.exists(full_ch):

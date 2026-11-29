@@ -1,13 +1,15 @@
 param(
     [string]$PythonPath,
     [switch]$Research,
+    [switch]$Notify,
     [switch]$Check,
     [switch]$Remove
 )
 
 $ErrorActionPreference = 'Stop'
-$taskName = if ($Research) { 'OptionsDesk_ResearchSnapshot' } else { 'OptionsDesk_ChainArchive' }
-$module = if ($Research) { 'src.research_capture' } else { 'src.daily_archive' }
+if ($Research -and $Notify) { throw 'Choose at most one of -Research or -Notify.' }
+$taskName = if ($Research) { 'OptionsDesk_ResearchSnapshot' } elseif ($Notify) { 'OptionsDesk_LocalAlerts' } else { 'OptionsDesk_ChainArchive' }
+$module = if ($Research) { 'src.research_capture' } elseif ($Notify) { 'src.cli.main' } else { 'src.daily_archive' }
 if ($Remove) {
     if ($Check) { throw 'Choose either -Check or -Remove.' }
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
@@ -34,7 +36,8 @@ try {
         $resolved = (Resolve-Path -LiteralPath $candidate).Path
         $ErrorActionPreference = 'Continue'
         try {
-            $diagnostic = & $resolved -X utf8 -m $module --check 2>&1
+            $checkArgs = if ($Notify) { @('-X', 'utf8', '-m', $module, 'notify', '--check', '--dry-run') } else { @('-X', 'utf8', '-m', $module, '--check') }
+            $diagnostic = & $resolved @checkArgs 2>&1
             if ($LASTEXITCODE -eq 0) {
                 $python = $resolved
                 $preflight = $diagnostic
@@ -56,15 +59,20 @@ if ($Check) {
     return
 }
 
-$action = New-ScheduledTaskAction -Execute $python -Argument "-X utf8 -m $module" -WorkingDirectory $repoRoot
-$times = if ($Research) { @('20:15','21:15') } else { @('18:15','18:45','19:15','19:40') }
-$limit = if ($Research) { 45 } else { 24 }
+$argLine = if ($Notify) { "-X utf8 -m $module notify --check" } else { "-X utf8 -m $module" }
+$action = New-ScheduledTaskAction -Execute $python -Argument $argLine -WorkingDirectory $repoRoot
+$times = if ($Research) { @('20:15','21:15') } elseif ($Notify) { @('10:05','14:35') } else { @('18:15','18:45','19:15','19:40') }
+$limit = if ($Research) { 45 } elseif ($Notify) { 10 } else { 24 }
 $triggers = foreach ($time in $times) {
     New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At ([datetime]::ParseExact($time,'HH:mm',$null))
 }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-$description = if ($Research) { 'Collect local research observations and settle matured paper studies.' } else {
+$description = if ($Research) {
+    'Collect local research observations and settle matured paper studies.'
+} elseif ($Notify) {
+    'Run action-only Options Desk exit & pipe health alerts (Windows Toast / Discord).'
+} else {
     'Capture configured option chains within the Eastern evening window.'
 }
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings `

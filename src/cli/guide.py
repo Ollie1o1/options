@@ -64,17 +64,27 @@ def plain_english_action_plan(snap: RadarSnapshot) -> List[str]:
             f"2. Core Portfolio (PROVEN · TFSA $0 comm): Target mix is {mix}. "
             "Rebalance once a month; no daily trading needed."
         )
-    pullbacks = [o for o in snap.opportunities if o.playbook_id == "equity_pullback"]
-    if pullbacks:
+    pullbacks = [
+        o for o in snap.opportunities
+        if o.playbook_id == "equity_pullback"
+        and o.evidence_tier in ("VALIDATED", "LEAD")
+        and not o.risk_flags
+    ]
+    if snap.regime_posture == "RISK_OFF":
+        steps.append(
+            "3. Active Swing Ideas: PAUSED while market posture is RISK_OFF (SPY below 200d or RV20 >= 28%). "
+            "Stay in your Core ETF sleeve + T-bill cash buffer rather than catching falling knives."
+        )
+    elif pullbacks:
         names = ", ".join(o.ticker for o in pullbacks[:4])
         steps.append(
-            f"3. Active Swing Ideas (PROMISING · Shares Only): {len(pullbacks)} dip-buy setup(s) firing ({names}). "
-            "Inspect one below before buying; sell when price closes above its 5-day average or after 10 days."
+            f"3. Active Swing Ideas (LEAD · Shares Only): {len(pullbacks)} strict, flag-free pullback(s) ({names}). "
+            "Note: Nov 28 peer study showed flat excess vs uptrend peers; watch TFSA <5d turnover for CRA safety."
         )
     else:
         steps.append(
             "3. Active Swing Ideas: None firing right now (that's normal in a choppy/defensive tape). "
-            "Your best move today is sticking to your Core ETFs above, or scanning 60–120d ETF option spreads if using IBKR."
+            "Your best move today is sticking to your Core ETFs above, or reviewing TFSA-legal Covered Calls / IBKR 60–120d SPY spreads."
         )
     return steps
 
@@ -181,7 +191,7 @@ PLAIN-ENGLISH GUIDE TO YOUR TRADING DESK
 @click.option(
     "--expand",
     is_flag=True,
-    help="Expand data/equity_ohlcv.db to the curated ~250+ liquid stock/ETF universe (audited Yahoo refresh).",
+    help="Expand data/equity_ohlcv.db to the broad ~800+ liquid US & Canadian stock/ETF universe (audited Yahoo refresh).",
 )
 @click.pass_context
 def refresh_cmd(ctx: click.Context, expand: bool) -> None:
@@ -191,7 +201,7 @@ def refresh_cmd(ctx: click.Context, expand: bool) -> None:
     cache_path = (ctx.obj or {}).get("cache_path", "data/radar_cache.json")
     console = make_console(no_color=no_color)
     step_msg = (
-        "Updating & expanding daily prices (~250+ liquid stocks/ETFs) from Yahoo Finance…"
+        "Updating & expanding daily prices (~800+ liquid stocks/ETFs) from Yahoo Finance…"
         if expand
         else "Updating daily prices from Yahoo Finance…"
     )

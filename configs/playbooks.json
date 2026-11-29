@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-24",
+  "updated_at": "2026-11-29",
   "playbooks": [
     {
       "id": "vol_managed_outlook",
@@ -46,7 +46,7 @@
         "win_rate": 0.603
       },
       "default_friction_bps": 10,
-      "notes": "Passed H-A on both broad & liquid holdouts at 10 bps; failed H-B vs SPY and loses in bear years (2018/2022). Trade in shares only."
+      "notes": "Passed H-A on both broad & liquid holdouts at 10 bps; failed H-B vs SPY and loses in bear years (2018/2022). Nov 28 peer study: no robust excess over market-regime peers. Trade in shares only (keep TFSA holds >=5 days to avoid CRA frequent-trading scrutiny)."
     },
     {
       "id": "etf_bear_call",
@@ -89,7 +89,7 @@
         "median_friction": 0.0493
       },
       "default_friction_bps": null,
-      "notes": "Test O1: O1-M (TP50/no-stop/21-DTE, 5%-wide SPY Bull Put) missed full-touch CI by 27 bps (+1.12% [-0.27%, +2.25%]) but PASSED at k=0.35 limit fills (+1.59% [+0.26%, +2.67%], PF 2.41, x_dyn +0.70%). Requires measured limit fills via IBKR taxable/margin (CRA prohibits credit spreads in Canadian TFSAs) — NEVER market orders."
+      "notes": "Test O1: O1-M (TP50/no-stop/21-DTE, 5%-wide SPY Bull Put) PASSED at k=0.35 limit fills (+1.59% [+0.26%, +2.67%], PF 2.41). Study 5A (11-yr): SPY is the sole O1 LEAD; QQQ/IWM/TLT closed/non-robust. Requires measured limit fills (k<=0.35) via IBKR taxable/margin (CRA prohibits credit spreads in Canadian TFSAs) — NEVER market orders."
     },
     {
       "id": "pre_earnings_runup",

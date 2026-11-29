@@ -41,8 +41,9 @@ def _ensure(db_path: str) -> str:
     import os
     resolved = repo_path(db_path)
     os.makedirs(os.path.dirname(resolved) or ".", exist_ok=True)
-    conn = sqlite3.connect(resolved)
+    conn = sqlite3.connect(resolved, timeout=15.0)
     try:
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute(_DDL_EARN)
         conn.execute(_DDL_EARN_FETCHED)
         conn.commit()
@@ -103,7 +104,7 @@ def earnings_dates(symbol: str, db_path: str = DEFAULT_CACHE,
     symbol = symbol.upper()
     resolved = _ensure(db_path)
     fetch = fetcher or _fetch_live
-    conn = sqlite3.connect(resolved)
+    conn = sqlite3.connect(resolved, timeout=15.0)
     try:
         row = conn.execute("SELECT fetched_at FROM earnings_fetched WHERE symbol=?",
                            (symbol,)).fetchone()
@@ -283,6 +284,100 @@ def iv_crush(symbol: str, db_path: str = DEFAULT_CACHE,
                                                 if e["rel_crush"] is not None), 4)
         out["events"] = events
     return out
+
+
+def _fetch_yf_next_earnings(symbol: str) -> Optional[str]:
+    """Return next upcoming earnings date (YYYY-MM-DD) from Yahoo Finance calendar, or None."""
+    try:
+        import yfinance as yf
+
+        cal = yf.Ticker(symbol).calendar
+        raw: Any = None
+        if isinstance(cal, dict):
+            raw = cal.get("Earnings Date") or cal.get("earningsDate")
+        elif cal is not None and hasattr(cal, "loc") and "Earnings Date" in getattr(cal, "index", []):
+            raw = cal.loc["Earnings Date"]
+        if raw is None:
+            return None
+        items = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+        today = _dt.date.today()
+        future_dates: List[str] = []
+        for item in items:
+            if item is None:
+                continue
+            d_obj = item.date() if hasattr(item, "date") and callable(item.date) else item
+            if isinstance(d_obj, _dt.date):
+                if d_obj >= today:
+                    future_dates.append(d_obj.isoformat())
+            else:
+                s = str(d_obj)[:10]
+                try:
+                    if _dt.date.fromisoformat(s) >= today:
+                        future_dates.append(s)
+                except ValueError:
+                    pass
+        return min(future_dates) if future_dates else None
+    except Exception:
+        return None
+
+
+def refresh_upcoming_earnings_yf(
+    symbols: List[str],
+    *,
+    db_path: str = DEFAULT_CACHE,
+    max_workers: int = 6,
+    fetcher: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Fast parallel refresh of upcoming earnings dates into `earnings_cal` (never deletes past rows)."""
+    import concurrent.futures
+    from src.equity_playbooks.universe import CORE_ETFS
+    from src.radar.scanners import LIQUID_ETF_UNIVERSE
+
+    etf_set = frozenset(LIQUID_ETF_UNIVERSE) | frozenset(CORE_ETFS)
+    targets = sorted({
+        str(s).upper().strip()
+        for s in symbols
+        if s and str(s).upper().strip() not in etf_set and "." not in str(s)
+    })
+    if not targets:
+        return {"checked": 0, "saved": 0, "failed": 0}
+
+    fn = fetcher or _fetch_yf_next_earnings
+    resolved = _ensure(db_path)
+    now_s = _dt.datetime.now().isoformat(timespec="seconds")
+    saved = 0
+    failed = 0
+
+    def _one(sym: str) -> tuple[str, Optional[str], bool]:
+        try:
+            return sym, fn(sym), True
+        except Exception:
+            return sym, None, False
+
+    results: List[tuple[str, Optional[str], bool]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(int(max_workers), len(targets)))) as pool:
+        results = list(pool.map(_one, targets))
+
+    conn = sqlite3.connect(resolved, timeout=15.0)
+    try:
+        for sym, d_str, ok in results:
+            if not ok:
+                failed += 1
+                continue
+            if d_str:
+                conn.execute(
+                    "INSERT OR REPLACE INTO earnings_cal (symbol, date, whn) VALUES (?, ?, ?)",
+                    (sym, d_str[:10], "Yahoo Calendar"),
+                )
+                saved += 1
+            conn.execute(
+                "INSERT OR REPLACE INTO earnings_fetched (symbol, fetched_at) VALUES (?, ?)",
+                (sym, now_s),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"checked": len(targets), "saved": saved, "failed": failed}
 
 
 def _cli():

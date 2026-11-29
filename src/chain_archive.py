@@ -249,9 +249,12 @@ def fetch_yfinance_chain(
                 vol = _f(rec.get("volume")) or 0.0
                 if oi < 1 and (bid is None or bid <= 0):
                     continue
+                from src.structure.chain_data import cached_dividend_yield
+
+                q_yield = cached_dividend_yield(sym)
                 iv = None
                 if bid is not None and ask is not None and bid > 0 and ask >= bid:
-                    iv = implied_vol_from_price(opt_type, spot, strike, T, r_rate, 0.5 * (bid + ask))
+                    iv = implied_vol_from_price(opt_type, spot, strike, T, r_rate, 0.5 * (bid + ask), q_yield)
                 if iv is None:
                     raw_iv = _f(rec.get("impliedVolatility"))
                     if raw_iv is not None and 0.02 <= raw_iv <= 4.0:
@@ -259,10 +262,10 @@ def fetch_yfinance_chain(
                 delta = gamma = theta = vega = None
                 if iv is not None and 0.02 <= iv <= 4.0:
                     try:
-                        delta = float(bs_delta(opt_type, spot, strike, T, r_rate, iv))
-                        gamma = float(bs_gamma(spot, strike, T, r_rate, iv))
-                        theta = float(bs_theta(opt_type, spot, strike, T, r_rate, iv))
-                        vega = float(bs_vega(spot, strike, T, r_rate, iv))
+                        delta = float(bs_delta(opt_type, spot, strike, T, r_rate, iv, q_yield))
+                        gamma = float(bs_gamma(spot, strike, T, r_rate, iv, q_yield))
+                        theta = float(bs_theta(opt_type, spot, strike, T, r_rate, iv, q_yield))
+                        vega = float(bs_vega(spot, strike, T, r_rate, iv, q_yield))
                     except Exception:
                         pass
                 contract = str(rec.get("contractSymbol") or f"{sym}{exp.replace('-', '')[2:]}{opt_type[0].upper()}{int(round(strike * 1000)):08d}")

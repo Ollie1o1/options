@@ -320,6 +320,22 @@ class DeskDataProvider:
             payload["entry_delta"] = float(entry_delta)
         return bool(mgr.log_trade(payload))
 
+    def close_paper_option(
+        self,
+        *,
+        entry_id: int,
+        exit_price: float,
+        close_tag: str = "",
+    ) -> Dict[str, Any]:
+        from src.structure.staging import close_paper_option as _close_opt
+
+        return _close_opt(
+            entry_id=int(entry_id),
+            exit_price=float(exit_price),
+            close_tag=close_tag,
+            paper_db=self.paper_db,
+        )
+
     def _load_longterm_summary(self, ohlcv: Dict[str, Any]) -> List[Dict[str, Any]]:
         full_plan = repo_path(self.plan_path)
         if not os.path.exists(full_plan):
@@ -475,6 +491,7 @@ class DeskDataProvider:
         limit_price: float,
         filled: bool,
         fill_price: Optional[float] = None,
+        wait_seconds: Optional[int] = None,
         notes: str = "",
     ) -> int:
         return log_real_fill(
@@ -487,6 +504,7 @@ class DeskDataProvider:
             limit_posted=limit_price,
             filled=filled,
             fill_price=fill_price,
+            wait_seconds=wait_seconds,
             notes=notes,
             db_path=self.fills_db,
         )

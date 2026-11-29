@@ -2455,17 +2455,36 @@ def fetch_options_yfinance(symbol: str, max_expiries: int,
         except Exception:
             pass
 
-    # Next ex-dividend date — disk-cached 24h
+    # Next ex-dividend date — prefer Alpaca corporate actions (yfinance .dividends is historical-only),
+    # falling back to yfinance calendar/dividends when Alpaca credentials are absent.
     next_ex_div = None
     try:
-        divs = _yf_cached(symbol, "dividends", lambda: tkr.dividends, ttl_s=86400)
-        if divs is not None and not divs.empty:
-            future_divs = divs[divs.index > pd.Timestamp.now(tz='UTC')]
-            next_ex_div = future_divs.index[0].date() if not future_divs.empty else None
-        else:
-            next_ex_div = None
+        from src.alpaca_data import has_credentials as _apca_ok, upcoming_ex_dividend_dates as _apca_exdiv
+
+        if _apca_ok():
+            _ex_map = _apca_exdiv([symbol], days_ahead=120)
+            _ex_s = _ex_map.get(symbol.upper())
+            if _ex_s:
+                next_ex_div = datetime.strptime(_ex_s[:10], "%Y-%m-%d").date()
     except Exception:
-        next_ex_div = None
+        pass
+    if next_ex_div is None:
+        try:
+            _cal = _yf_cached(symbol, "calendar", lambda: tkr.calendar, ttl_s=86400)
+            if isinstance(_cal, dict) and _cal.get("Ex-Dividend Date") is not None:
+                _ex_ts = pd.to_datetime(_cal.get("Ex-Dividend Date"), errors="coerce")
+                if pd.notna(_ex_ts) and _ex_ts.date() >= datetime.now(timezone.utc).date():
+                    next_ex_div = _ex_ts.date()
+        except Exception:
+            pass
+    if next_ex_div is None:
+        try:
+            divs = _yf_cached(symbol, "dividends", lambda: tkr.dividends, ttl_s=86400)
+            if divs is not None and not divs.empty:
+                future_divs = divs[divs.index > pd.Timestamp.now(tz='UTC')]
+                next_ex_div = future_divs.index[0].date() if not future_divs.empty else None
+        except Exception:
+            next_ex_div = None
 
     # 4. Fetch Options Chains — expirations list disk-cached 30min
     try:
@@ -2583,9 +2602,14 @@ def fetch_options_yfinance(symbol: str, max_expiries: int,
     df["fib_50"] = fib_50
     df["fib_618"] = fib_618
 
-    # IV Rank Calculation
+    # IV Rank Calculation — filter garbage Yahoo IVs (0.0001 / >400%) before median
     df["impliedVolatility"] = pd.to_numeric(df["impliedVolatility"], errors="coerce")
-    median_iv = df["impliedVolatility"].median(skipna=True)
+    _clean_ivs = df["impliedVolatility"].where(
+        (df["impliedVolatility"] >= 0.02) & (df["impliedVolatility"] <= 4.0)
+    )
+    median_iv = _clean_ivs.median(skipna=True)
+    if pd.isna(median_iv):
+        median_iv = df["impliedVolatility"].median(skipna=True)
 
     # VRP: Volatility Risk Premium computation
     _vrp_iv = float(median_iv) if pd.notna(median_iv) and median_iv > 0 else (hv_30d or 0.25)

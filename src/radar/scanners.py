@@ -566,9 +566,25 @@ def scan_equity_pullbacks(
     sector_map = get_sector_map()
     opps: List[Opportunity] = []
 
+    spy_last_date: Optional[dt.date] = None
+    if "SPY" in ohlcv and ohlcv["SPY"][0]:
+        try:
+            spy_last_date = dt.date.fromisoformat(str(ohlcv["SPY"][0][-1])[:10])
+        except ValueError:
+            spy_last_date = None
+
     for sym, (ds, cs, vs) in sorted(ohlcv.items()):
+        if sym in LIQUID_ETF_UNIVERSE:
+            continue
         if len(cs) < 253:
             continue
+        if spy_last_date is not None and ds:
+            try:
+                sym_d = dt.date.fromisoformat(str(ds[-1])[:10])
+                if (spy_last_date - sym_d).days > 7:
+                    continue
+            except ValueError:
+                pass
         spot = float(cs[-1])
         if spot < 10.0:
             continue
@@ -952,6 +968,10 @@ def scan_archived_etf_wide_spreads(
 
         # Share the exact Test O1 -0.25 delta rule (`wide_spread_rule.select_legs`)
         # with the live scanner and backtest replay.
+        from src.structure.chain_data import cached_dividend_yield
+        from src.structure.execution_plan import calibrated_limit_k
+
+        q_yield = cached_dividend_yield(sym_u)
         leg_quotes: List[LegQuote] = []
         t_yr = max(float(sl.dte), 1.0) / 365.0
         for c in sl.puts:
@@ -960,9 +980,9 @@ def scan_archived_etf_wide_spreads(
                 from src.data_quality import implied_vol_from_price
                 from src.utils import bs_delta
 
-                iv_sol = c.iv or implied_vol_from_price("put", spot, c.strike, t_yr, r_rate, c.mid, 0.0)
+                iv_sol = c.iv or implied_vol_from_price("put", spot, c.strike, t_yr, r_rate, c.mid, q_yield)
                 if iv_sol is not None:
-                    dl = float(bs_delta("put", spot, c.strike, t_yr, r_rate, iv_sol, 0.0))
+                    dl = float(bs_delta("put", spot, c.strike, t_yr, r_rate, iv_sol, q_yield))
             leg_quotes.append(
                 LegQuote(
                     strike=c.strike,
@@ -999,11 +1019,15 @@ def scan_archived_etf_wide_spreads(
             p_cross=cr_cross,
             ev_view_gross_per_share=cr_mid,
             max_friction_to_credit=max_friction_to_credit,
+            max_concession_k=calibrated_limit_k(),
         )
         max_risk_usd = (width - ladder.p_walk) * 100.0
         flags = ["LIMIT_ONLY_NO_MKT", "TAXABLE_ONLY"]
+        is_closed_5a = sym_u in ("TLT", "QQQ", "IWM")
         if sym_u != "SPY":
             flags.append("TESTED_ON_SPY_ONLY")
+        if is_closed_5a:
+            flags.append("STUDY5A_11YR_CLOSED")
         if abs(legs.width_pct - 0.05) > 0.01:
             flags.append(f"WING_{legs.width_pct * 100:.1f}PCT_NOT_5")
         opps.append(
@@ -1012,7 +1036,7 @@ def scan_archived_etf_wide_spreads(
                 asset_class="option",
                 playbook_id=pb.id,
                 playbook_label=pb.label,
-                evidence_tier=pb.evidence_tier,
+                evidence_tier="CONTEXT" if is_closed_5a else pb.evidence_tier,
                 direction="LONG",
                 spot=round(spot, 2),
                 chg_1d_pct=None,
@@ -1247,14 +1271,25 @@ def scan_cached_insider_clusters(
                 raw = json.load(fh)
             if isinstance(raw, dict):
                 hits = []
+                today_d = dt.date.today()
                 for sym, payload in raw.items():
                     if not isinstance(payload, dict):
                         continue
+                    sym_u = str(sym).upper().strip()
+                    if not sym_u or sym_u in ("FIRST", "SECOND", "TEST") or len(sym_u) > 6:
+                        continue
+                    seen_s = str(payload.get("as_of") or "")[:10]
+                    if seen_s:
+                        try:
+                            if (today_d - dt.date.fromisoformat(seen_s)).days > 60:
+                                continue
+                        except ValueError:
+                            pass
                     summ = payload.get("summary") or {}
                     n_buyers = int(summ.get("n_buyers") or 0)
                     buy_val = float(summ.get("buy_value") or 0.0)
                     if n_buyers >= 2:
-                        hits.append((n_buyers, buy_val, str(sym).upper(), str(payload.get("as_of") or "")))
+                        hits.append((n_buyers, buy_val, sym_u, seen_s))
                 hits.sort(key=lambda x: (-x[0], -x[1], x[2]))
                 for n_buyers, buy_val, sym, seen_dt in hits[:15]:
                     spot = float(ohlcv[sym][1][-1]) if sym in ohlcv and len(ohlcv[sym][1]) else 0.0
@@ -1276,7 +1311,7 @@ def scan_cached_insider_clusters(
                             friction_label="0.30% stk",
                             friction_value=0.0030,
                             confluence_count=1,
-                            as_of=as_of,
+                            as_of=seen_dt or as_of,
                             extra={"buyer_count": n_buyers, "buy_value_usd": buy_val, "seen_date": seen_dt},
                         )
                     )
