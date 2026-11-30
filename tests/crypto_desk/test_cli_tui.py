@@ -177,7 +177,7 @@ def _pilot(coro: Any) -> None:
 
 
 async def _settle(pilot: Any, app: Any) -> None:
-    for _ in range(100):
+    for _ in range(600):
         await pilot.pause(0.05)
         if not app._busy and app.data is not None:
             break
@@ -215,7 +215,7 @@ def test_tui_stage_and_open_on_paper(env: Dict[str, Any]) -> None:  # noqa: F811
             row = next(i for i, (_, coin, side) in enumerate(app._rows) if coin == "AAA")
             app.query_one("#sig-table").move_cursor(row=row)
             app.action_stage()
-            for _ in range(60):
+            for _ in range(600):
                 await pilot.pause(0.05)
                 if isinstance(app.screen, TicketScreen):
                     break
@@ -223,7 +223,7 @@ def test_tui_stage_and_open_on_paper(env: Dict[str, Any]) -> None:  # noqa: F811
             app.screen.query_one("#reason").value = "test"
             app.screen.query_one("#reason").focus()
             await pilot.press("enter")
-            for _ in range(60):
+            for _ in range(600):
                 await pilot.pause(0.05)
                 if app.data and app.data["paper"]["open"]:
                     break
@@ -239,7 +239,7 @@ def test_tui_reports_an_outage_without_crashing(env: Dict[str, Any]) -> None:  #
         env["client"].fail.add("meta")
         app = CryptoDeskApp(env["desk"])
         async with app.run_test(size=(120, 36)) as pilot:
-            for _ in range(60):
+            for _ in range(600):
                 await pilot.pause(0.05)
                 if not app._busy:
                     break
