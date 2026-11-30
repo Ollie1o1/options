@@ -756,9 +756,9 @@ def test_macro_catalyst_throttle_postures_and_wide_quote_immunity() -> None:
     assert severe.binary_catalyst_risk is True
     assert severe.alerts[0].macro_theme == "REGULATORY"
 
-    # 6. No tight quotes -> DEGRADED status, defaults to DEPLOY cleanly
+    # 6. No tight quotes -> DEGRADED status, fails closed to HALF_SIZE
     degraded = assess_macro_catalyst_throttle([], now_ms=now_ms)
-    assert degraded.posture == "DEPLOY"
+    assert degraded.posture == "HALF_SIZE"
     assert degraded.binary_catalyst_risk is False
     assert degraded.data_status == "DEGRADED"
 

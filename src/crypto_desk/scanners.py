@@ -86,6 +86,23 @@ DEFAULT_TBILL_HURDLE_APR: float = 0.045  # 4.5% annualized risk-free hurdle
 DEFAULT_MIN_CARRY_FUNDING_APR: float = 0.25  # 25% APR minimum funding scan hurdle
 DEFAULT_CARRY_EXPECTED_HOLD_DAYS: float = 14.0
 
+# Holding periods shared with the walk-forward validator so live signals use the horizon that was tested
+HORIZON_HOURS: Dict[str, float] = {
+    PLAYBOOK_XSECT_MOMENTUM: 120.0,
+    PLAYBOOK_OI_WASHOUT: 48.0,
+    PLAYBOOK_NEG_FUNDING_SQUEEZE: 96.0,
+}
+# Momentum is rebalanced on a clock and lets winners run; the two event playbooks take profit at target
+EXIT_PLANS: Dict[str, Dict[str, Any]] = {
+    PLAYBOOK_XSECT_MOMENTUM: {"take_profit": False, "time_exit_hours": HORIZON_HOURS[PLAYBOOK_XSECT_MOMENTUM]},
+    PLAYBOOK_OI_WASHOUT: {"take_profit": True, "time_exit_hours": HORIZON_HOURS[PLAYBOOK_OI_WASHOUT]},
+    PLAYBOOK_NEG_FUNDING_SQUEEZE: {
+        "take_profit": True,
+        "time_exit_hours": HORIZON_HOURS[PLAYBOOK_NEG_FUNDING_SQUEEZE],
+    },
+}
+FUNDING_TAILWIND_HALF_LIFE_HOURS: float = 24.0
+
 _VALID_TIERS: frozenset[str] = frozenset({"VALIDATED", "LEAD", "SPECULATIVE", "DEAD"})
 
 
@@ -272,6 +289,43 @@ def _truncate_df_asof(df: pd.DataFrame, asof_ms: Optional[int]) -> pd.DataFrame:
         idx = df.index.tz_convert("UTC") if df.index.tz is not None else df.index.tz_localize("UTC")
         return df[idx <= asof_dt]
     return df
+
+
+def drop_incomplete_bars(df: Optional[pd.DataFrame], asof_ms: int) -> pd.DataFrame:
+    """Keep only bars whose full interval has elapsed by `asof_ms`."""
+    norm = _normalize_candle_df(df)
+    if norm.empty:
+        return norm
+    bar_ms = int(round(_bar_spacing_hours(norm) * 3_600_000.0))
+    opens = pd.to_numeric(norm["open_time_ms"], errors="coerce")
+    return norm[opens + bar_ms <= int(asof_ms)]
+
+
+def credited_funding_hours(
+    hold_hours: float,
+    *,
+    favourable: bool,
+    half_life_hours: float = FUNDING_TAILWIND_HALF_LIFE_HOURS,
+) -> float:
+    """Hours of the current funding rate to count over a hold.
+
+    Extreme funding mean-reverts, so income is credited on an exponential decay while a cost is
+    charged for every hour. The asymmetry is deliberate: it can only understate a signal.
+    """
+    hrs = max(0.0, float(hold_hours))
+    if not favourable or half_life_hours <= 0.0:
+        return hrs
+    return (half_life_hours / math.log(2.0)) * (1.0 - 2.0 ** (-hrs / half_life_hours))
+
+
+def shrink_oos_edge_bps(mean_bps: float, se_bps: Optional[float]) -> float:
+    """Positive-part James-Stein shrinkage of an out-of-sample mean toward zero by its standard error."""
+    m = float(mean_bps)
+    if m <= 0.0:
+        return m
+    if se_bps is None or not math.isfinite(float(se_bps)):
+        return 0.75 * m
+    return m * max(0.0, 1.0 - (float(se_bps) / m) ** 2)
 
 
 def resample_candles_daily(
@@ -550,8 +604,6 @@ def _compute_oi_change_window(
         return None
     prior_candidates = win[win.index <= end_bound]
     if prior_candidates.empty:
-        prior_candidates = win.iloc[:-1]
-    if prior_candidates.empty:
         return None
     peak_prior = float(prior_candidates.max())
     earliest_prior = float(win.iloc[0])
@@ -757,7 +809,10 @@ def _build_leverage_shout(
             raw_price_bps = float(details_map["avg_gross_bps"]) - float(details_map.get("avg_funding_bps") or 0.0)
         if raw_price_bps is not None and n_oos_trades >= 10:
             oos_gross_price_bps = float(raw_price_bps)
-            shrunk_bps = (0.75 * oos_gross_price_bps) if oos_gross_price_bps > 0.0 else oos_gross_price_bps
+            raw_se = details_map.get("se_gross_price_bps")
+            shrunk_bps = shrink_oos_edge_bps(
+                oos_gross_price_bps, float(raw_se) if raw_se is not None else None
+            )
             expected_move_frac = shrunk_bps / 10_000.0
             ev_source = "oos_scoreboard"
 
@@ -841,15 +896,18 @@ def _build_leverage_shout(
     )
     final_notional = max(sizing_plan.notional_usd, HL_MIN_NOTIONAL_USD)
 
+    funding_is_tailwind = float(side_sign) * asset.funding_hourly < 0.0
+    funding_hours = credited_funding_hours(horizon_hours, favourable=funding_is_tailwind)
     net_ev = compute_net_ev(
         side=side,
         notional_usd=final_notional,
         expected_move_frac=expected_move_frac,
-        hold_hours=horizon_hours,
+        hold_hours=funding_hours,
         hourly_funding_rate=asset.funding_hourly,
         entry_slippage_bps=entry_slip_bps,
         exit_slippage_bps=exit_slip_bps,
         fee_schedule=fee_schedule,
+        stop_exit_prob=1.0 - p_win,
     )
 
     val_status, val_note = _resolve_playbook_validation(
@@ -897,6 +955,9 @@ def _build_leverage_shout(
         {
             "assumed_win_rate": p_win,
             "ev_calibration_source": ev_source,
+            "exit_plan": dict(EXIT_PLANS.get(playbook_id, {"take_profit": True, "time_exit_hours": horizon_hours})),
+            "funding_hours_credited": funding_hours,
+            "funding_is_tailwind": funding_is_tailwind,
             "oos_gross_price_bps": oos_gross_price_bps,
             "reward_risk_ratio": rr_ratio,
             "target_dist_frac": target_dist_frac,
@@ -1006,7 +1067,7 @@ def scan_xsect_momentum(
     universe_limit: int = DEFAULT_UNIVERSE_LIMIT,
     top_decile_frac: float = 0.10,
     allow_shorts_in_bull: bool = False,
-    horizon_hours: float = 120.0,
+    horizon_hours: float = HORIZON_HOURS[PLAYBOOK_XSECT_MOMENTUM],
     base_atr_mult: float = 2.5,
     reward_risk_mult: float = 2.2,
     requested_leverage: Optional[float] = None,
@@ -1015,9 +1076,7 @@ def scan_xsect_momentum(
 ) -> List[LeverageShout]:
     """Playbook 1: Vol-managed multi-horizon cross-sectional momentum across 50-150 HL perps."""
     prof = (profile if profile is not None else CryptoProfile()).validate()
-    fees = fee_schedule if fee_schedule is not None else FeeSchedule(
-        staking_discount_pct=prof.hl_staking_discount_pct
-    )
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
     now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
     tiers = (
         dict(validation_tiers)
@@ -1343,9 +1402,7 @@ def scan_funding_carry(
 ) -> List[CarryOpportunity]:
     """Playbook 2: Delta-Neutral Long Spot + Short 1x-2x HL Perp Funding Carry Harvester."""
     prof = (profile if profile is not None else CryptoProfile()).validate()
-    fees = fee_schedule if fee_schedule is not None else FeeSchedule(
-        staking_discount_pct=prof.hl_staking_discount_pct
-    )
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
     now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
     tiers = (
         dict(validation_tiers)
@@ -1421,7 +1478,7 @@ def scan_funding_carry(
         )
 
         # Match Hyperliquid Native Spot vs Cross-Venue DEX Spot (preserving k-prefix scaling!)
-        matched_spot = match_spot_for_perp(asset.coin, spot_contexts)
+        matched_spot = match_spot_for_perp(asset.coin, spot_contexts, perp_px=asset.mark_px)
         tags: List[str] = []
         gates: List[str] = []
 
@@ -1649,7 +1706,7 @@ def scan_oi_washout(
     min_oi_drop_frac: float = -0.10,
     max_funding_hourly_reset: float = 0.0,
     wick_stop_buffer_frac: float = 0.005,
-    horizon_hours: float = 24.0,
+    horizon_hours: float = HORIZON_HOURS[PLAYBOOK_OI_WASHOUT],
     reward_risk_mult: float = 2.0,
     requested_leverage: Optional[float] = None,
     open_portfolio_risk_usd: float = 0.0,
@@ -1657,9 +1714,7 @@ def scan_oi_washout(
 ) -> List[LeverageShout]:
     """Playbook 3: Post-flush OI washout & forced-liquidation cascade reversal (LONG only)."""
     prof = (profile if profile is not None else CryptoProfile()).validate()
-    fees = fee_schedule if fee_schedule is not None else FeeSchedule(
-        staking_discount_pct=prof.hl_staking_discount_pct
-    )
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
     now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
     tiers = (
         dict(validation_tiers)
@@ -1686,7 +1741,8 @@ def scan_oi_washout(
         if asset.funding_hourly > float(max_funding_hourly_reset) + 1e-12:
             continue
 
-        raw_df = _truncate_df_asof(_normalize_candle_df(_lookup_coin_map(candles_by_coin, asset.coin)), now_ms)
+        # A "reclaim" is a closed candle; the bar still forming is only the live mark price
+        raw_df = drop_incomplete_bars(_lookup_coin_map(candles_by_coin, asset.coin), now_ms)
         if len(raw_df) < 12:
             continue
 
@@ -1905,7 +1961,7 @@ def scan_neg_funding_squeeze(
     max_funding_apr: float = -0.20,          # Deeply negative: <= -20% APR
     min_oi_rise_frac: float = 0.03,          # +3% rising OI over 24h-72h when OI available
     allow_unconfirmed_oi: bool = True,
-    horizon_hours: float = 72.0,
+    horizon_hours: float = HORIZON_HOURS[PLAYBOOK_NEG_FUNDING_SQUEEZE],
     atr_stop_mult: float = 2.0,
     reward_risk_mult: float = 2.2,
     requested_leverage: Optional[float] = None,
@@ -1914,9 +1970,7 @@ def scan_neg_funding_squeeze(
 ) -> List[LeverageShout]:
     """Playbook 4: Negative-Funding Short Squeeze ('Paid-to-Be-Long' Momentum)."""
     prof = (profile if profile is not None else CryptoProfile()).validate()
-    fees = fee_schedule if fee_schedule is not None else FeeSchedule(
-        staking_discount_pct=prof.hl_staking_discount_pct
-    )
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
     now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
     tiers = (
         dict(validation_tiers)
@@ -2100,11 +2154,17 @@ def run_all_playbooks(
     validation_tiers: Optional[Mapping[str, Mapping[str, Any]]] = None,
     db_path: Optional[str] = DEFAULT_MARKET_DB_PATH,
     asof_ms: Optional[int] = None,
-    min_day_vlm_usd: float = DEFAULT_SCANNER_MIN_DAY_VLM_USD,
-    min_oi_usd: float = DEFAULT_SCANNER_MIN_OI_USD,
+    min_day_vlm_usd: Optional[float] = None,
+    min_oi_usd: Optional[float] = None,
     universe_limit: int = DEFAULT_UNIVERSE_LIMIT,
 ) -> DeskScanBundle:
-    """Run all four Option B playbooks consistently against one market snapshot."""
+    """Run all four Option B playbooks consistently against one market snapshot.
+
+    Liquidity floors default to the profile (`min_24h_volume_usd` / `min_oi_usd`).
+    """
+    profile = (profile if profile is not None else CryptoProfile()).validate()
+    min_day_vlm_usd = profile.min_24h_volume_usd if min_day_vlm_usd is None else float(min_day_vlm_usd)
+    min_oi_usd = profile.min_oi_usd if min_oi_usd is None else float(min_oi_usd)
     now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
     tiers = (
         dict(validation_tiers)
@@ -2202,6 +2262,8 @@ def run_all_playbooks(
 
 __all__ = [
     "CarryOpportunity",
+    "EXIT_PLANS",
+    "HORIZON_HOURS",
     "DEFAULT_CARRY_EXPECTED_HOLD_DAYS",
     "DEFAULT_MIN_CARRY_FUNDING_APR",
     "DEFAULT_SCANNER_MIN_DAY_VLM_USD",
@@ -2216,6 +2278,9 @@ __all__ = [
     "PLAYBOOK_XSECT_MOMENTUM",
     "compute_atr",
     "compute_ema",
+    "credited_funding_hours",
+    "drop_incomplete_bars",
+    "shrink_oos_edge_bps",
     "estimate_conservative_slippage_bps",
     "is_weekend_momentum_window",
     "load_validation_tiers",

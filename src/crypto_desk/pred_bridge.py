@@ -1946,16 +1946,19 @@ def assess_macro_catalyst_throttle(
             reasons.append(
                 f"Contested macro binary approaching in {nearest_contested_h:.1f}h (<= {imminent_window_hours:.0f}h)"
             )
+    elif valid_count == 0:
+        # Fail closed: an unreadable macro calendar is unknown risk, not an all-clear
+        posture = "HALF_SIZE"
+        binary_risk = False
+        lev_mult = 0.50
+        reasons.append(
+            "No tight-spread macro prediction quotes available; half size until the macro calendar can be read"
+        )
     else:
         posture = "DEPLOY"
         binary_risk = False
         lev_mult = 1.0
-        if valid_count == 0:
-            reasons.append(
-                "No tight-spread macro prediction quotes available; posture defaults to DEPLOY without macro confirmation"
-            )
-        else:
-            reasons.append("No imminent contested macro binary (<48h) or >=8 pt 24h repricing shock")
+        reasons.append("No imminent contested macro binary (<48h) or >=8 pt 24h repricing shock")
 
     data_status = "LIVE" if valid_count > 0 else "DEGRADED"
     return MacroCatalystAssessment(

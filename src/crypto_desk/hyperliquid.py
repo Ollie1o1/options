@@ -59,6 +59,9 @@ _ENDPOINT_WEIGHTS: Dict[str, int] = {
 HL_FUNDING_PAGE_LIMIT = 500
 HL_CANDLE_PAGE_LIMIT = 5000
 
+# A spot token further than this from the perp is a different asset that shares the ticker
+MAX_PLAUSIBLE_SPOT_BASIS: float = 0.05
+
 VALID_CANDLE_INTERVALS: Dict[str, int] = {
     "1m": 60_000,
     "3m": 180_000,
@@ -551,8 +554,15 @@ def match_spot_for_perp(
     spot_contexts: Sequence[SpotAssetContext],
     *,
     quote: str = "USDC",
+    perp_px: Optional[float] = None,
+    max_basis_frac: float = MAX_PLAUSIBLE_SPOT_BASIS,
 ) -> Optional[SpotAssetContext]:
-    """Find the best liquid Hyperliquid spot pair corresponding to perp `coin`."""
+    """Find the best liquid Hyperliquid spot pair corresponding to perp `coin`.
+
+    HyperCore spot tickers are permissionless, so a token named `TRUMP` or `PEPE` need not be the
+    asset behind the perp. Pass `perp_px` to reject any pair whose unit-scaled price is further than
+    `max_basis_frac` from the perp.
+    """
     canon = canonical_coin_key(coin)
     target = canon.upper()
     alt_targets = {target}
@@ -567,6 +577,10 @@ def match_spot_for_perp(
         and (s.canonical_coin.upper() in alt_targets or s.base_token.upper() in alt_targets)
         and (s.mark_px > 0.0 or (s.mid_px is not None and s.mid_px > 0.0))
     ]
+    if perp_px is not None and perp_px > 0.0:
+        matches = [
+            s for s in matches if abs(spot_px_for_perp(coin, s) / perp_px - 1.0) <= float(max_basis_frac)
+        ]
     if not matches:
         return None
     matches.sort(key=lambda s: (s.is_canonical, s.day_ntl_vlm), reverse=True)

@@ -502,7 +502,7 @@ def test_funding_carry_kbonk_scaling_cross_venue_tagging_and_auto_exit() -> None
 def _make_washout_4h_candles(asof_ms: int, *, reclaim: bool = True) -> pd.DataFrame:
     bar_ms = 4 * 3_600_000
     n = 30
-    start_ms = asof_ms - (n - 1) * bar_ms
+    start_ms = asof_ms - n * bar_ms  # the last bar closes exactly at asof
     rows: List[Dict[str, Any]] = []
     for i in range(n):
         ts = start_ms + i * bar_ms

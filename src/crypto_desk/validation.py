@@ -8,6 +8,8 @@ Evaluates every Option B playbook (`xsect_momentum`, `funding_carry`,
      computed from historical candles (`close * volume`) using ONLY bars `<= t`.
   3. Causal execution: signal observed at bar `t` close -> entered at bar `t + 1` open,
      with conservative intrabar stop-loss precedence on held bars.
+     Parameters are fixed in advance: nothing is fitted on the train slice, which only supplies
+     indicator warm-up, so the "walk-forward" windows are consecutive untouched test blocks.
   4. Exact signed hourly funding accrual over `(entry_ts_ms, exit_ts_ms]` — NEVER
      omitted (longs pay positive funding / earn negative; shorts earn positive / pay negative).
   5. Dual execution accounting:
@@ -28,7 +30,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -49,6 +51,7 @@ from src.crypto_desk.scanners import (
     DEFAULT_MIN_CARRY_FUNDING_APR,
     DEFAULT_SCANNER_MIN_DAY_VLM_USD,
     DEFAULT_TBILL_HURDLE_APR,
+    HORIZON_HOURS,
     PLAYBOOK_FUNDING_CARRY,
     PLAYBOOK_NEG_FUNDING_SQUEEZE,
     PLAYBOOK_OI_WASHOUT,
@@ -252,6 +255,10 @@ class WalkForwardReport:
     weekend_vs_weekday: Dict[str, Any] = field(default_factory=dict)
     avg_gross_price_bps: float = 0.0
     funding_missing_frac: float = 0.0
+    se_gross_price_bps: Optional[float] = None   # clustered by entry bar
+    net_tstat_maker: float = 0.0
+    net_tstat_taker: float = 0.0
+    oos_days: int = 0
 
 
 # ── Causal Data Alignment, Funding Accrual & Window Slicing ───────────────
@@ -261,6 +268,17 @@ class _FundingIndex:
     ts_ms: np.ndarray        # int64 sorted ascending
     rates: np.ndarray        # float64 per-print funding rate
     hourly: np.ndarray       # float64 hourly-normalized rate
+    premium: Optional[np.ndarray] = None  # float64 perp premium over oracle (NaN where unavailable)
+
+    def premium_at(self, ts_ms: int) -> Optional[float]:
+        """Latest observed premium at or before `ts_ms` (within 6h), else None."""
+        if self.premium is None or len(self.ts_ms) == 0:
+            return None
+        i = int(np.searchsorted(self.ts_ms, int(ts_ms), side="right")) - 1
+        if i < 0 or int(ts_ms) - int(self.ts_ms[i]) > 6 * 3_600_000:
+            return None
+        val = float(self.premium[i])
+        return val if math.isfinite(val) else None
 
 
 def _build_funding_index(df: Optional[pd.DataFrame]) -> Optional[_FundingIndex]:
@@ -280,6 +298,11 @@ def _build_funding_index(df: Optional[pd.DataFrame]) -> Optional[_FundingIndex]:
         if "interval_hours" in work.columns
         else pd.Series(1.0, index=work.index)
     )
+    prem = (
+        pd.to_numeric(work["premium"], errors="coerce")
+        if "premium" in work.columns
+        else pd.Series(np.nan, index=work.index)
+    )
     valid = ts.notna() & rates.notna() & (iv_h > 0.0)
     if not valid.any():
         return None
@@ -288,6 +311,7 @@ def _build_funding_index(df: Optional[pd.DataFrame]) -> Optional[_FundingIndex]:
             "ts_ms": ts[valid].astype("int64"),
             "rate": rates[valid].astype(float),
             "hourly": (rates[valid] / iv_h[valid]).astype(float),
+            "premium": prem[valid].astype(float),
         }
     )
     clean = clean.drop_duplicates(subset=["ts_ms"], keep="last").sort_values("ts_ms")
@@ -295,7 +319,17 @@ def _build_funding_index(df: Optional[pd.DataFrame]) -> Optional[_FundingIndex]:
         ts_ms=clean["ts_ms"].to_numpy(dtype=np.int64),
         rates=clean["rate"].to_numpy(dtype=float),
         hourly=clean["hourly"].to_numpy(dtype=float),
+        premium=clean["premium"].to_numpy(dtype=float) if clean["premium"].notna().any() else None,
     )
+
+
+def carry_basis_pnl(funding_idx: Optional[_FundingIndex], entry_ts_ms: int, exit_ts_ms: int) -> float:
+    """Price PnL of long spot / short perp: basis at entry minus basis at exit (0 when unobserved)."""
+    if funding_idx is None:
+        return 0.0
+    p0 = funding_idx.premium_at(entry_ts_ms)
+    p1 = funding_idx.premium_at(exit_ts_ms)
+    return (p0 - p1) if (p0 is not None and p1 is not None) else 0.0
 
 
 def accrue_funding_between(
@@ -733,6 +767,7 @@ def _calendar_portfolio_metrics(
             "taker_stress2x_sharpe": 0.0,
             "maker_max_drawdown_pct": 0.0,
             "taker_max_drawdown_pct": 0.0,
+            "n_days": 0.0,
         }
 
     # Aggregate onto daily UTC calendar buckets (covering full trade exit timestamps on non-midnight bars)
@@ -830,7 +865,8 @@ def _calendar_portfolio_metrics(
                 seg_hi = min(int(tr.exit_ts_ms), day_hi_ms)
                 if seg_hi > seg_lo:
                     day_f_pnl, _ = accrue_funding_between(panel.funding_idx, seg_lo, seg_hi, "carry")
-                    _add_gross(day_i, day_f_pnl * scale)
+                    day_b_pnl = carry_basis_pnl(panel.funding_idx, seg_lo, seg_hi)
+                    _add_gross(day_i, (day_f_pnl + day_b_pnl) * scale)
             _book_costs(d_entry, d_exit, tr, scale)
         else:
             # Standalone fallback without panels: book closed-trade PnL on exit day (no artificial smoothing!)
@@ -875,6 +911,7 @@ def _calendar_portfolio_metrics(
         "taker_stress2x_sharpe": t2_sh,
         "maker_max_drawdown_pct": m_dd,
         "taker_max_drawdown_pct": t_dd,
+        "n_days": float(n_days),
     }
 
 
@@ -891,7 +928,7 @@ def _run_xsect_momentum_window(
     btc_coin: str,
     min_daily_dollar_vlm: float,
     cost_model: BacktestCostModel,
-    rebalance_days: float = 5.0,
+    rebalance_days: float = HORIZON_HOURS[PLAYBOOK_XSECT_MOMENTUM] / 24.0,
     top_decile_frac: float = 0.10,
     base_atr_mult: float = 2.5,
 ) -> Tuple[List[SimulatedTrade], float]:
@@ -1063,8 +1100,13 @@ def _run_funding_carry_window(
     perp_leverage: float = 2.0,
     max_hold_days: float = 21.0,
     max_concurrent: int = 5,
+    hl_spot_coins: Optional[Iterable[str]] = None,
 ) -> Tuple[List[SimulatedTrade], float]:
     """Delta-neutral Long Spot + Short Perp carry walk-forward OOS simulation.
+
+    Only coins in `hl_spot_coins` are charged Hyperliquid spot fees; every other coin pays the
+    cross-venue DEX swap cost, because most perps have no Hyperliquid spot pair to hedge with.
+    Price PnL is the change in perp premium over oracle between entry and exit.
 
     Accrues ACTUAL hourly funding prints strictly over `(entry_ts_ms, exit_ts_ms]`
     and auto-exits when causal trailing 24h funding falls `<= 0` or `< T-bill hurdle`.
@@ -1085,6 +1127,7 @@ def _run_funding_carry_window(
     ).liq_dist_frac
     rebalance_pump_mult = 1.0 + 0.75 * max(0.10, short_liq_dist)
 
+    native_coins = {canonical_coin_key(c) for c in (hl_spot_coins or ())}
     trades: List[SimulatedTrade] = []
     uni_counts: List[int] = []
     # Active positions: coin -> (signal_idx, entry_idx, entry_adv, entry_px)
@@ -1116,7 +1159,9 @@ def _run_funding_carry_window(
             if not (math.isfinite(entry_px) and entry_px > 0.0 and math.isfinite(exit_px) and exit_px > 0.0):
                 continue
             fund_pnl, fund_cnt = accrue_funding_between(p.funding_idx, entry_ts_ms, exit_ts_ms, "carry")
-            maker_cost, taker_cost = cost_model.carry_costs(ent_adv, hl_native_spot=True)
+            basis_pnl = carry_basis_pnl(p.funding_idx, entry_ts_ms, exit_ts_ms)
+            gross_pnl = fund_pnl + basis_pnl
+            maker_cost, taker_cost = cost_model.carry_costs(ent_adv, hl_native_spot=coin in native_coins)
             if reason == "margin_rebalance_unwind":
                 # Urgent margin unwind crosses both books on exit (half maker entry + half taker exit)
                 maker_cost = 0.5 * maker_cost + 0.5 * taker_cost
@@ -1135,17 +1180,17 @@ def _run_funding_carry_window(
                     exit_reason=reason,
                     weight=w,
                     adv_14d_usd=ent_adv,
-                    gross_price_ret=0.0,  # Delta-neutral spot+perp hedge
+                    gross_price_ret=basis_pnl,
                     funding_pnl_ret=fund_pnl,
                     funding_prints_used=fund_cnt,
                     funding_missing=(fund_cnt == 0),
-                    gross_total_ret=fund_pnl,
+                    gross_total_ret=gross_pnl,
                     maker_cost_ret=maker_cost,
                     taker_cost_ret=taker_cost,
-                    maker_net_ret=fund_pnl - maker_cost,
-                    taker_net_ret=fund_pnl - taker_cost,
-                    maker_stress2x_net_ret=fund_pnl - 2.0 * maker_cost,
-                    taker_stress2x_net_ret=fund_pnl - 2.0 * taker_cost,
+                    maker_net_ret=gross_pnl - maker_cost,
+                    taker_net_ret=gross_pnl - taker_cost,
+                    maker_stress2x_net_ret=gross_pnl - 2.0 * maker_cost,
+                    taker_stress2x_net_ret=gross_pnl - 2.0 * taker_cost,
                     capital_efficiency=cap_eff,
                     is_weekend_entry=is_weekend_momentum_window(entry_ts_ms),
                     entry_idx=ent_i,
@@ -1169,7 +1214,7 @@ def _run_funding_carry_window(
             f_72h = trailing_funding_apr(p.funding_idx, ts_now, lookback_hours=72.0)
             if f_24h is None or f_24h < float(min_entry_apr):
                 continue
-            if f_72h is not None and f_72h < float(min_entry_apr) * 0.75:
+            if f_72h is not None and f_72h < float(min_entry_apr):
                 continue
             candidates.append((coin, f_24h, adv))
         uni_counts.append(eligible_n)
@@ -1193,7 +1238,9 @@ def _run_funding_carry_window(
         if not (math.isfinite(entry_px) and entry_px > 0.0 and math.isfinite(exit_px) and exit_px > 0.0):
             continue
         fund_pnl, fund_cnt = accrue_funding_between(p.funding_idx, entry_ts_ms, exit_ts_ms, "carry")
-        maker_cost, taker_cost = cost_model.carry_costs(ent_adv, hl_native_spot=True)
+        basis_pnl = carry_basis_pnl(p.funding_idx, entry_ts_ms, exit_ts_ms)
+        gross_pnl = fund_pnl + basis_pnl
+        maker_cost, taker_cost = cost_model.carry_costs(ent_adv, hl_native_spot=coin in native_coins)
         w = 1.0 / float(max(1, max_concurrent))
         trades.append(
             SimulatedTrade(
@@ -1209,17 +1256,17 @@ def _run_funding_carry_window(
                 exit_reason="window_end",
                 weight=w,
                 adv_14d_usd=ent_adv,
-                gross_price_ret=0.0,
+                gross_price_ret=basis_pnl,
                 funding_pnl_ret=fund_pnl,
                 funding_prints_used=fund_cnt,
                 funding_missing=(fund_cnt == 0),
-                gross_total_ret=fund_pnl,
+                gross_total_ret=gross_pnl,
                 maker_cost_ret=maker_cost,
                 taker_cost_ret=taker_cost,
-                maker_net_ret=fund_pnl - maker_cost,
-                taker_net_ret=fund_pnl - taker_cost,
-                maker_stress2x_net_ret=fund_pnl - 2.0 * maker_cost,
-                taker_stress2x_net_ret=fund_pnl - 2.0 * taker_cost,
+                maker_net_ret=gross_pnl - maker_cost,
+                taker_net_ret=gross_pnl - taker_cost,
+                maker_stress2x_net_ret=gross_pnl - 2.0 * maker_cost,
+                taker_stress2x_net_ret=gross_pnl - 2.0 * taker_cost,
                 capital_efficiency=cap_eff,
                 is_weekend_entry=is_weekend_momentum_window(entry_ts_ms),
                 entry_idx=ent_i,
@@ -1244,7 +1291,7 @@ def _run_oi_washout_window(
     cost_model: BacktestCostModel,
     has_real_oi: bool,
     min_oi_drop_frac: float = -0.10,
-    hold_days: float = 2.0,
+    hold_days: float = HORIZON_HOURS[PLAYBOOK_OI_WASHOUT] / 24.0,
     reward_risk_mult: float = 2.0,
     max_concurrent: int = 4,
 ) -> Tuple[List[SimulatedTrade], float]:
@@ -1385,7 +1432,7 @@ def _run_neg_funding_squeeze_window(
     has_real_oi: bool,
     max_funding_apr: float = -0.20,
     min_oi_rise_frac: float = 0.03,
-    hold_days: float = 4.0,
+    hold_days: float = HORIZON_HOURS[PLAYBOOK_NEG_FUNDING_SQUEEZE] / 24.0,
     atr_stop_mult: float = 2.0,
     reward_risk_mult: float = 2.2,
     max_concurrent: int = 4,
@@ -1507,6 +1554,8 @@ def _run_neg_funding_squeeze_window(
     return trades, avg_u
 
 
+LEAD_MIN_TSTAT: float = 1.645  # one-sided 5% on the daily OOS net return series
+
 # ── Honest Validation Tier Assignment ─────────────────────────────────────
 
 def assign_validation_tier(
@@ -1520,6 +1569,8 @@ def assign_validation_tier(
     max_drawdown_pct_maker: float,
     total_trades: int,
     oos_passing_stress2x_maker: Optional[int] = None,
+    avg_net_bps_taker: Optional[float] = None,
+    net_tstat_maker: Optional[float] = None,
     funding_missing_frac: float = 0.0,
     survivorship_caveat: bool = True,
     forward_paper_confirmed: bool = False,
@@ -1533,6 +1584,8 @@ def assign_validation_tier(
       - Proxy-only OI backtests without real OI history -> capped at `SPECULATIVE`.
       - Backtest-only runs on surviving HL universe (`survivorship_caveat=True` or
         `forward_paper_confirmed=False`) are permanently capped at `LEAD` (NEVER `VALIDATED`).
+      - An edge that exists only if every resting order fills (`avg_net_bps_taker <= 0`) or whose daily
+        OOS series has one-sided t < 1.645 cannot reach `LEAD`.
       - Strategies that fail the 2x cost stress test (overall OR <50% OOS windows) cannot reach `LEAD`.
     """
     caveats: List[str] = []
@@ -1599,8 +1652,13 @@ def assign_validation_tier(
             f"{oos_passing_maker}/{oos_windows} OOS, Maker Sharpe {net_sharpe_maker:.2f})",
         )
 
+    taker_ok = avg_net_bps_taker is None or float(avg_net_bps_taker) > 0.0
+    significant = net_tstat_maker is None or float(net_tstat_maker) >= LEAD_MIN_TSTAT
+
     meets_strong_bar = (
-        oos_windows >= 3
+        taker_ok
+        and significant
+        and oos_windows >= 3
         and pass_rate >= 0.65
         and net_sharpe_maker >= 0.75
         and avg_net_bps_maker > 0.0
@@ -1628,6 +1686,12 @@ def assign_validation_tier(
 
     # Positive Maker EV but fails 2x stress or strong OOS consistency bar -> SPECULATIVE
     weak_reasons: List[str] = []
+    if not taker_ok:
+        caveats.append("MAKER_ONLY_EDGE")
+        weak_reasons.append(f"no edge after taker costs ({float(avg_net_bps_taker or 0.0):+.1f} bps)")
+    if not significant:
+        caveats.append("NOT_SIGNIFICANT")
+        weak_reasons.append(f"t = {float(net_tstat_maker or 0.0):.2f} < {LEAD_MIN_TSTAT:.2f} on daily OOS returns")
     if avg_stress2x_bps_maker <= 0.0 or stress2x_sharpe_maker < 0.25 or stress2x_pass_rate < 0.50:
         caveats.append("FAILS_2X_COST_STRESS")
         weak_reasons.append(
@@ -1903,6 +1967,19 @@ def backtest_playbook(
         win_m = win_t = avg_gp_bps = avg_g_bps = avg_f_bps = avg_m_bps = avg_t_bps = avg_m2_bps = avg_t2_bps = 0.0
         funding_missing_frac = 0.0
 
+    # Trades opened on the same bar share one market move, so the edge SE clusters by entry bar
+    by_entry: Dict[int, List[float]] = {}
+    for x in all_trades:
+        by_entry.setdefault(x.entry_ts_ms, []).append(x.gross_price_ret * 10_000.0)
+    entry_means = np.array([float(np.mean(v)) for v in by_entry.values()], dtype=float)
+    se_gp_bps: Optional[float] = (
+        float(entry_means.std(ddof=1)) / math.sqrt(len(entry_means)) if len(entry_means) >= 5 else None
+    )
+    oos_days = int(agg["n_days"])
+    t_scale = math.sqrt(oos_days / DAYS_PER_YEAR) if oos_days > 0 else 0.0
+    tstat_m = agg["maker_net_sharpe"] * t_scale
+    tstat_t = agg["taker_net_sharpe"] * t_scale
+
     # Weekend (Fri 21:00 -> Sun 21:00 UTC) vs Weekday OOS split
     wknd_tr = [x for x in all_trades if x.is_weekend_entry]
     wkdy_tr = [x for x in all_trades if not x.is_weekend_entry]
@@ -1929,6 +2006,8 @@ def backtest_playbook(
         max_drawdown_pct_maker=agg["maker_max_drawdown_pct"],
         total_trades=tot_tr,
         oos_passing_stress2x_maker=oos_pass_m2,
+        avg_net_bps_taker=avg_t_bps,
+        net_tstat_maker=tstat_m,
         funding_missing_frac=funding_missing_frac,
         survivorship_caveat=survivorship_caveat,
         forward_paper_confirmed=forward_paper_confirmed,
@@ -1970,6 +2049,10 @@ def backtest_playbook(
         weekend_vs_weekday=weekend_split,
         avg_gross_price_bps=avg_gp_bps,
         funding_missing_frac=funding_missing_frac,
+        se_gross_price_bps=se_gp_bps,
+        net_tstat_maker=tstat_m,
+        net_tstat_taker=tstat_t,
+        oos_days=oos_days,
     )
 
 
@@ -1995,6 +2078,10 @@ def persist_validation_report(
         "win_rate_maker": report.win_rate_maker,
         "win_rate_taker": report.win_rate_taker,
         "avg_gross_price_bps": report.avg_gross_price_bps,
+        "se_gross_price_bps": report.se_gross_price_bps,
+        "net_tstat_maker": report.net_tstat_maker,
+        "net_tstat_taker": report.net_tstat_taker,
+        "oos_days": report.oos_days,
         "avg_gross_bps": report.avg_gross_bps,
         "avg_funding_bps": report.avg_funding_bps,
         "avg_net_bps_maker": report.avg_net_bps_maker,
@@ -2037,10 +2124,12 @@ def backtest_all_playbooks(
     embargo_days: int = 3,
     min_daily_dollar_vlm: float = DEFAULT_SCANNER_MIN_DAY_VLM_USD,
     cost_model: Optional[BacktestCostModel] = None,
+    hl_spot_coins: Optional[Iterable[str]] = None,
     persist_db_path: Optional[str] = None,
 ) -> Dict[str, WalkForwardReport]:
     """Run walk-forward OOS validation for all 4 Option B playbooks and optionally persist."""
     reports: Dict[str, WalkForwardReport] = {}
+    native = set(hl_spot_coins or ())
     for pid in (
         PLAYBOOK_XSECT_MOMENTUM,
         PLAYBOOK_FUNDING_CARRY,
@@ -2058,6 +2147,7 @@ def backtest_all_playbooks(
             embargo_days=embargo_days,
             min_daily_dollar_vlm=min_daily_dollar_vlm,
             cost_model=cost_model,
+            playbook_kwargs={"hl_spot_coins": native} if pid == PLAYBOOK_FUNDING_CARRY else None,
         )
         reports[pid] = rep
         if persist_db_path is not None:
@@ -2080,7 +2170,9 @@ __all__ = [
     "WalkForwardReport",
     "WalkForwardWindowResult",
     "accrue_funding_between",
+    "LEAD_MIN_TSTAT",
     "assign_validation_tier",
+    "carry_basis_pnl",
     "backtest_all_playbooks",
     "backtest_playbook",
     "compute_causal_adv_14d",

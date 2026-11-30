@@ -42,6 +42,17 @@ DAYS_PER_YEAR: float = 365.0
 
 STANDARD_SLIPPAGE_NOTIONALS: Tuple[float, ...] = (2_000.0, 10_000.0, 25_000.0, 50_000.0)
 
+# Hyperliquid 14d-volume fee tiers 0-6: (perp taker, perp maker, spot taker, spot maker)
+HL_FEE_TIERS: Tuple[Tuple[float, float, float, float], ...] = (
+    (0.00045, 0.00015, 0.00070, 0.00040),
+    (0.00040, 0.00012, 0.00060, 0.00030),
+    (0.00035, 0.00008, 0.00050, 0.00020),
+    (0.00030, 0.00004, 0.00040, 0.00010),
+    (0.00028, 0.00000, 0.00035, 0.00000),
+    (0.00026, 0.00000, 0.00030, 0.00000),
+    (0.00024, 0.00000, 0.00025, 0.00000),
+)
+
 
 def _normalize_side(side: str) -> Tuple[str, int]:
     """Return `(canonical_side, sign)` where long -> +1 and short -> -1."""
@@ -89,6 +100,19 @@ class FeeSchedule:
     staking_discount_pct: float = 0.0      # 0-40% HYPE staking discount
     dex_swap_fee_one_way: float = 0.0015   # 15 bps default for Phantom/Jupiter/EVM DEX spot leg
     dex_fixed_gas_usd: float = 0.50        # Fixed gas/priority fee round-trip in USD
+
+    @classmethod
+    def for_profile(cls, profile: Any) -> "FeeSchedule":
+        """Fee schedule for a profile's 14d-volume tier (`hl_fee_tier`) and HYPE staking discount."""
+        tier = max(0, min(len(HL_FEE_TIERS) - 1, int(getattr(profile, "hl_fee_tier", 0) or 0)))
+        perp_t, perp_m, spot_t, spot_m = HL_FEE_TIERS[tier]
+        return cls(
+            perp_maker=perp_m,
+            perp_taker=perp_t,
+            spot_maker=spot_m,
+            spot_taker=spot_t,
+            staking_discount_pct=float(getattr(profile, "hl_staking_discount_pct", 0.0) or 0.0),
+        )
 
     @property
     def discount_multiplier(self) -> float:
@@ -1214,6 +1238,7 @@ class NetEVBreakdown:
     maker_savings_usd: float
     positive_ev_maker: bool
     positive_ev_taker: bool
+    stop_exit_prob: float = 0.0       # Share of exits assumed to be taker stop-outs on the maker path
 
 
 def compute_net_ev(
@@ -1226,6 +1251,7 @@ def compute_net_ev(
     entry_slippage_bps: float = 0.0,
     exit_slippage_bps: float = 0.0,
     fee_schedule: Optional[FeeSchedule] = None,
+    stop_exit_prob: float = 0.0,
 ) -> NetEVBreakdown:
     """Compute exact Net EV for both Maker ALO and Taker Crossing execution paths.
 
@@ -1259,9 +1285,15 @@ def compute_net_ev(
     funding_cost_frac = float(s) * f_hr * hrs
     funding_cost_usd = ntl * funding_cost_frac
 
-    # Path 1: Maker ALO entry + Maker ALO TP exit (passive limit ladder)
-    maker_fees_usd = ntl * fees.perp_round_trip("maker_alo")
-    maker_slippage_usd = 0.0
+    # Path 1: Maker ALO entry; the stopped share of exits crosses the book as a taker order,
+    # the rest exits passively. A resting limit cannot close a position that is running away.
+    p_stop = max(0.0, min(1.0, float(stop_exit_prob)))
+    maker_fees_usd = ntl * (
+        fees.effective_perp_maker
+        + (1.0 - p_stop) * fees.effective_perp_maker
+        + p_stop * fees.effective_perp_taker
+    )
+    maker_slippage_usd = ntl * p_stop * x_slip
     maker_net_ev_usd = expected_move_usd - maker_fees_usd - maker_slippage_usd - funding_cost_usd
     maker_net_ev_bps = (maker_net_ev_usd / ntl) * 10_000.0
 
@@ -1299,6 +1331,7 @@ def compute_net_ev(
         maker_savings_usd=maker_savings_usd,
         positive_ev_maker=maker_net_ev_usd > 0.0,
         positive_ev_taker=taker_net_ev_usd > 0.0,
+        stop_exit_prob=p_stop,
     )
 
 

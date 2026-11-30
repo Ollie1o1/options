@@ -691,6 +691,7 @@ def get_historical_oi(
     interval: str = "4h",
     days: int = 30,
     min_native_points: int = 24,
+    min_native_span_hours: float = 24.0,
     end_ms: Optional[int] = None,
     coinalyze_api_key: Optional[str] = None,
     db_path: str = DEFAULT_MARKET_DB_PATH,
@@ -706,7 +707,13 @@ def get_historical_oi(
     start_t = end_t - max(1, int(days)) * 86_400_000
 
     native_df = load_oi_snapshots(c, venue="hyperliquid", start_ms=start_t, end_ms=end_t, db_path=db_path)
-    if len(native_df) >= int(min_native_points):
+    native_span_h = (
+        (float(native_df["ts_ms"].max()) - float(native_df["ts_ms"].min())) / 3_600_000.0
+        if len(native_df) >= 2
+        else 0.0
+    )
+    # Point count alone is not history: 24 scans in one hour say nothing about a 4h-24h change
+    if len(native_df) >= int(min_native_points) and native_span_h >= float(min_native_span_hours):
         return {
             "coin": c,
             "source": "hyperliquid",
