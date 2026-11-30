@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from src.crypto_desk.alerts import detect_crypto_events
 from src.crypto_desk.hyperliquid import match_spot_for_perp
+from src.crypto_desk.coin_call import READ_DATE, CoinCall
 from src.crypto_desk.high_risk import section
 from src.crypto_desk.ideas import decide
 from src.crypto_desk.live import PLAYBOOK_LABELS, PLAYBOOK_ORDER, DeskSnapshot
@@ -158,6 +159,14 @@ def carry_row(o: CarryOpportunity) -> Dict[str, Any]:
         "tags": list(o.tags),
         "rationale": o.rationale,
     }
+
+
+def call_payload(c: CoinCall, *, logged: int) -> Dict[str, Any]:
+    out: Dict[str, Any] = clean(c)
+    out["logged"], out["read_date"] = logged, READ_DATE
+    notional = c.risk_usd / c.stop_frac if c.stop_frac else None
+    out["notional_usd"], out["qty"] = notional, notional / c.price if notional else None
+    return out
 
 
 def ticket_payload(t: Union[LeverageTicket, CarryTicket]) -> Dict[str, Any]:

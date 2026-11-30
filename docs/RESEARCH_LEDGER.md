@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 2 lead · 8 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 49 questions.
+**2 validated · 3 lead · 7 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 49 questions.
 
 ## Status meanings
 
@@ -20,9 +20,9 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 |---|---|---|---|---|---|
 | VALIDATED | Are option spreads wider early in the session? | 09:45 ET spreads are much wider; 12:00 and 15:45 ET are the most liquid. | — | [PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127](PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127.md) | [RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127](RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127.md) |
 | VALIDATED | Volatility-managed sector rotation for the core sleeve | Passed; the dashboard labels it the validated core allocation (VM_OUTLOOK_TOP3). | — | [PREREG_VOL_MANAGED_OUTLOOK_20261124](PREREG_VOL_MANAGED_OUTLOOK_20261124.md) | [RESULT_VOL_MANAGED_OUTLOOK_20261124](RESULT_VOL_MANAGED_OUTLOOK_20261124.md) |
+| LEAD | Does the coin-call trend lean show timing skill on Bitcoin 2014 to 2019? | Passed its rule (t 2.58, timing p 0.020). Longs carried it; shorts lost slightly and are unsupported. Pre-2020 only; paper tracking. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | [RESULT_CRYPTO_BTC_TREND_20261130](RESULT_CRYPTO_BTC_TREND_20261130.md) |
 | LEAD | Do uptrend pullbacks in shares earn after costs? | Positive absolute holdout return; no excess over SPY on the same days. | — | [PREREG_EQUITY_PULLBACKS_20261124](PREREG_EQUITY_PULLBACKS_20261124.md) | [RESULT_EQUITY_PULLBACKS_20261124](RESULT_EQUITY_PULLBACKS_20261124.md) |
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
-| LOCKED | Does the coin-call trend lean show timing skill on Bitcoin 2014 to 2019? | Registered; not run yet. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | — |
 | LOCKED until 2028-01-03 | Do weekly BTC, ETH and SOL coin calls point the right way? | Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
@@ -77,6 +77,7 @@ A historical sample answers one registered question. Reusing it for the next ide
 - **SPY 60-120 DTE OPRA bull puts 2024-2026 (O1)** — read by options-dte-o1, multi-etf-o1-calendars, opra-10yr-non-spy, dte-curve-0dte. Spent. O1 continues only through the forward fill experiment.
 - **Hyperliquid perp candles and funding, 2024-06-13..2026-11-29, with Bybit OI 2024-12..2026-11** — read by crypto-playbooks. Spent for the four playbooks and variants of them. A new crypto question needs data from before 2024-06-13 or a forward sample.
 - **Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)** — read by crypto-ideas. Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread.
+- **Bitstamp BTC/USD daily, 2014-01-05..2019-12-31** — read by crypto-btc-trend. Spent for Bitcoin trend rules.
 
 ## Before registering a new study
 

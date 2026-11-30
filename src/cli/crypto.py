@@ -115,6 +115,43 @@ def book_cmd(ctx: click.Context) -> None:
     _show(ctx, {"book": d["book"], "paper": d["paper"]}, r.header_text(d), r.book_table(d))
 
 
+@crypto_group.command("call")
+@click.argument("coin", required=False)
+@click.option("--open", "do_open", is_flag=True, help="Open the call on paper.")
+@click.option("--reason", default=None, help="Required with --open: calls have no proven edge. Stored with the trade.")
+@click.option("--taker", is_flag=True, help="Cross the spread instead of resting.")
+@click.pass_context
+def call_cmd(ctx: click.Context, coin: Optional[str], do_open: bool, reason: Optional[str], taker: bool) -> None:
+    """Lean, size and exit for BTC, ETH or SOL, e.g. `opt crypto call BTC`."""
+    from src.crypto_desk import paper_book as pb
+    from src.crypto_desk import render as r
+    from src.crypto_desk.coin_call import COINS
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import call_payload
+
+    desk = _desk()
+    name = coin.upper() if coin else None
+    if do_open:
+        if name is None:
+            _fail("Name a coin to open its call.")
+        _scan(desk)        # the portfolio, heat and loss limits need current marks
+        try:
+            ticket = desk.stage_call(str(name), order_mode="taker" if taker else None)
+        except DeskError as exc:
+            _fail(str(exc))
+        _finish_ticket(ctx, desk, ticket, True, reason)
+        return
+    calls = []
+    for c in (name,) if name else COINS:
+        try:
+            calls.append(call_payload(desk.coin_call(c), logged=pb.call_log_count(db_path=desk.paper_db)))
+        except DeskError as exc:
+            if name:
+                _fail(str(exc))
+            click.echo(f"✗ {c}: {exc}", err=True)
+    _show(ctx, calls if name is None else calls[0], *[r.call_panel(c) for c in calls])
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")

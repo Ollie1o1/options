@@ -28,6 +28,8 @@
    limitation (see its result).
 2. Token-unlock short: feasibility checked, not registered (`docs/FEASIBILITY_TOKEN_UNLOCKS_20261130.md`). The user wants
    a paper desk for now. Next candidate: funding carry on Hyperliquid stock perps, feasibility first.
+   Coin call built 2026-11-30 (`src/crypto_desk/coin_call.py`, `opt crypto call`, web): registered Bitcoin 2014 to 2019 test
+   passed (t 2.58, timing p 0.020), longs only (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). Forward log locked to 2028-01-03.
 3. Ask the user about merging, pushing for CI (Python 3.11 / Linux has not run), and installing
    `scripts/install_crypto_task.ps1`.
 4. Known minors (paper only): the carry ticket does not apply the gross exposure cap, and can leave the spot leg on a

@@ -53,6 +53,24 @@ Four simpler long/short rules were then tested on unspent 2020 to 2023 Binance h
 The Desk tab and `opt crypto` answer it in one place: longs, shorts and no trade, ranked by tier and then by expected
 value per dollar risked. Every blocked candidate shows its most decisive reason. "No trade" is a normal answer.
 
+## Coin call: BTC, ETH or SOL
+
+Pick one coin and get a lean, a size and an exit: the **Coin call** buttons on the web Desk tab (or any of the three coins'
+own panels), or `opt crypto call BTC` (`opt crypto call` shows all three).
+
+- **Lean.** Long if the 28-day return is positive and the last daily close is above its 100-day average; short if both are
+  negative; otherwise **no lean**, which is a normal answer. Only completed daily bars count.
+- **Size follows evidence.** A BTC long risks 1% of bankroll at the stop: the rule passed its registered test on Bitcoin
+  2014 to 2019, and the longs carried it. Shorts lost slightly in that test, so BTC shorts, and every ETH and SOL call, risk
+  0.5%. Nothing shows the edge survives today (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). You can lower the size, never raise
+  it. It is halved when you already hold the same side in another of the three.
+- **Exit.** A stop 2 ATR away, or 7 days. The card also gives the daily close that ends the lean.
+- **Options odds.** What Deribit options charge for, not a forecast. They are usually near 50/50. "Unavailable" means the
+  chain could not be read; they are never extended past the listed expiries.
+- **Opening one on paper** needs a written reason, because no call has a proven edge.
+- **Forward log.** One call per coin per week is stored on the first scan of Monday (UTC). Results stay unread until
+  **2028-01-03**; only the count is shown.
+
 ## High risk (paper only)
 
 Fixed $100 bets on volatile coins that can win a few times the stake or lose all of it. On the web Desk tab, in the

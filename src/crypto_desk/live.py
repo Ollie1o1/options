@@ -60,6 +60,7 @@ from src.crypto_desk.staging import (
     build_carry_ticket,
     build_leverage_ticket,
 )
+from src.crypto_desk import coin_call as cc
 from src.crypto_desk.high_risk import HighRiskBet, build_bet, find_bets
 from src.crypto_desk.sync import DAY_MS, sync_candles, sync_funding
 from src.crypto_desk.vehicle import CryptoVehicleComparison, compare_perp_vs_option, select_deribit_option_for_view
@@ -71,6 +72,7 @@ PLAYBOOK_LABELS: Dict[str, str] = {
     PLAYBOOK_OI_WASHOUT: "Washout reversal",
     PLAYBOOK_NEG_FUNDING_SQUEEZE: "Short squeeze",
     "manual": "Manual idea",
+    "coin_call": "Coin call",
 }
 PLAYBOOK_ORDER: Tuple[str, ...] = (
     PLAYBOOK_XSECT_MOMENTUM, PLAYBOOK_FUNDING_CARRY, PLAYBOOK_OI_WASHOUT, PLAYBOOK_NEG_FUNDING_SQUEEZE,
@@ -100,6 +102,7 @@ class DeskFeeds:
     oi_history: Callable[[str], Dict[str, Any]]
     kraken: Callable[[], Dict[str, Dict[str, Any]]]
     context: Callable[[], Dict[str, Any]]
+    usdc_chain: Callable[[str], pd.DataFrame] = lambda coin: pd.DataFrame()
 
     @classmethod
     def production(cls, db_path: str = DEFAULT_MARKET_DB_PATH) -> "DeskFeeds":
@@ -127,6 +130,7 @@ class DeskFeeds:
             oi_history=lambda coin: feeds_mod.get_historical_oi(coin, days=7, db_path=db_path),
             kraken=lambda: feeds_mod.get_kraken_futures_tickers(db_path=db_path),
             context=context,
+            usdc_chain=feeds_mod.get_deribit_usdc_chain,
         )
 
 
@@ -265,6 +269,7 @@ class CryptoDesk:
             "context": _Cached("vol and sentiment", 900.0, 6 * 3600.0),
             "kraken": _Cached("Kraken funding", 300.0, 1800.0),
         }
+        self._call_chain: Dict[str, _Cached] = {}
         self._chain: Dict[str, _Cached] = {
             c: _Cached(f"Deribit {c}", 600.0, 1800.0) for c in ("BTC", "ETH")
         }
@@ -446,6 +451,7 @@ class CryptoDesk:
         state = pb.book_state(profile, marks=marks, now_ms=now_ms, spot_marks=spot_marks, db_path=self.paper_db)
         if self.record_shadow:
             self._log_shadow(bundle, assets, spots, books, profile, now_ms)
+            self._log_calls(now_ms)
         try:
             wallet = read_wallet(profile, client, assets=assets, now_ms=now_ms)
         except Exception as exc:
@@ -734,6 +740,73 @@ class CryptoDesk:
         )
         self._remember(ticket)
         return ticket
+
+    # ── Coin call ─────────────────────────────────────────────────────────
+
+    def _call_surface(self, coin: str, spot_px: float, now_ms: int) -> Optional[bridge.DeribitSurface]:
+        """The option surface for a coin call, or None: a missing chain is shown as unavailable."""
+        cache = self._call_chain.setdefault(coin, _Cached(f"{coin} options for calls", 300.0, 1800.0))
+
+        def fetch() -> Optional[pd.DataFrame]:
+            df = self.feeds.usdc_chain(coin) if coin == "SOL" else self.feeds.deribit_chain(coin)
+            return None if df is None or df.empty else df
+
+        chain = cache.get(fetch, now_ms / 1000.0)
+        if chain is None:
+            return None
+        try:
+            surface = bridge.build_deribit_surface(chain, currency=coin, now_ms=now_ms, spot_px=spot_px)
+        except Exception:
+            return None
+        return surface if surface.slices else None
+
+    def coin_call(self, coin: str) -> cc.CoinCall:
+        """Lean, size and exit for BTC, ETH or SOL at live prices. Only completed daily bars decide the lean."""
+        if coin not in cc.COINS:
+            raise DeskError(f"Coin calls cover {', '.join(cc.COINS)} only.")
+        now_ms = int(self.clock() * 1000)
+        asset = self._fresh_asset(coin)
+        try:
+            daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+        except Exception as exc:
+            raise DeskError(f"No price history for {coin}: {exc}") from exc
+        state = self._book_state(self.profile(), now_ms)
+        return cc.build_call(
+            coin, daily, asset, now_ms=now_ms, surface=self._call_surface(coin, asset.oracle_px, now_ms),
+            held=[(e.coin, e.side) for e in state.exposures], bankroll_usd=max(1.0, float(state.equity_usd)),
+        )
+
+    def stage_call(
+        self, coin: str, *, risk_pct: Optional[float] = None, leverage: Optional[float] = None, order_mode: Optional[str] = None
+    ) -> LeverageTicket:
+        """An order ticket for the current call. The size can be lowered but never raised above the evidence."""
+        call = self.coin_call(coin)
+        if call.side is None or call.stop_px is None:
+            raise DeskError(f"There is no lean on {coin} right now, so there is nothing to size.")
+        risk = call.risk_pct if risk_pct is None else min(call.risk_pct, float(risk_pct))
+        ticket = self.stage_manual(
+            coin, call.side, stop_px=call.stop_px, hold_hours=cc.HOLD_DAYS * 24.0, risk_pct=risk, leverage=leverage,
+            order_mode=order_mode,
+        )
+        ticket = dataclasses.replace(
+            ticket, playbook_id="coin_call", playbook_name="Coin call", validation_status=call.evidence.upper(),
+            validation_note=call.evidence_text, rationale=f"{call.headline}. {call.evidence_text}",
+        )
+        self._remember(ticket)
+        return ticket
+
+    def _log_calls(self, now_ms: int) -> None:
+        """One forward row per coin per UTC week, only in the first 24 hours of Monday (see the registration)."""
+        week = cc.log_week(now_ms)
+        if week is None:
+            return
+        done = pb.logged_calls(week, db_path=self.paper_db)
+        for coin in cc.COINS:
+            if coin not in done:
+                try:
+                    pb.log_call(week, self.coin_call(coin), db_path=self.paper_db)
+                except DeskError:
+                    continue      # no price or history now; a later scan in the window tries again
 
     def open_paper(self, ticket_id: str, *, override_reason: Optional[str] = None) -> int:
         ticket = self._tickets.get(ticket_id)

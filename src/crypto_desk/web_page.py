@@ -303,6 +303,7 @@ function renderDesk(s) {
     <dt>Weekend window</dt><dd>${m.weekend_window?'open':'closed'}</dd>
     <dt>Coins scanned</dt><dd>${m.universe_size}</dd></dl>
     <p class="muted" style="margin-top:10px">${s.macro.reasons.map(esc).join(' ')}</p></div>
+  <div class="c12"><h2>Coin call</h2><p class="muted">Pick a coin for a lean, a size that matches its evidence, and an exit.</p>${['BTC','ETH','SOL'].map(c=>`<button class="btn" data-coin="${c}">${c}</button>`).join(' ')}</div>
   <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
     <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
     <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
@@ -410,18 +411,32 @@ function ticketHtml(t) {
 }
 async function stage() {
   const q = S.ticket; const body = {coin:q.coin, side:q.side, risk_pct:q.risk_pct, leverage:q.leverage, order_mode:q.order_mode};
-  try { const t = q.manual ? await api('stage-manual', {...body, stop_px:q.stop_px, target_px:q.target_px, hold_hours:q.hold_hours}) : await api('stage', {...body, playbook_id:q.playbook_id}); openDlg(ticketHtml(t)); }
+  try { const t = q.call ? await api('stage-call', body) : q.manual ? await api('stage-manual', {...body, stop_px:q.stop_px, target_px:q.target_px, hold_hours:q.hold_hours}) : await api('stage', {...body, playbook_id:q.playbook_id}); openDlg(ticketHtml(t)); }
   catch (e) { const el = $('tk-err') || $('cp-err'); if (el) el.textContent = e.message; else openDlg(dlgHead('Cannot stage this')+`<p class="liq">${esc(e.message)}</p>`); }
 }
 
 /* ── Coin panel ───────────────────────────────────────────────────────── */
+const CALL_COINS = ['BTC','ETH','SOL'];
+function callHtml(k) {
+  const o = k.odds, li = (xs, cls) => xs.map(x=>`<li class="${cls}">${esc(x)}</li>`).join('');
+  return `<p><b class="${k.evidence==='supported'?'good':k.evidence==='weak'?'warn':'muted'}">${esc(k.headline)}</b></p><p class="muted">${esc(k.evidence_text)}</p><dl>${k.side?`
+    <dt>Size</dt><dd>${esc(k.side)} ${num(k.qty,4)} ${esc(k.coin)}, about ${usd(k.notional_usd)}</dd><dt>Risk at the stop</dt><dd>${usd(k.risk_usd,2)} (${num(k.risk_pct,2)}%)</dd>
+    <dt>Exit</dt><dd>stop ${px(k.stop_px)} (${pct(k.stop_frac,1)} away), or after ${k.hold_days} days</dd><dt>Lean ends if</dt><dd>a daily close ${k.side==='long'?'below':'above'} ${px(k.flip_px)}</dd>`:''}
+    <dt>Options, one week</dt><dd>${o?`${pct(o.p_below,0)} finish lower, normal move ${pct(o.sd_frac,1)}${ok(o.p_touch_stop)?`, ${pct(o.p_touch_stop,0)} touch the stop`:''}`:'unavailable'}</dd></dl>
+    ${k.side?`<div class="two"><div><h3>For</h3><ul>${li(k.reasons_for,'')}</ul></div><div><h3>Against</h3><ul>${li(k.reasons_against,'')}</ul></div></div><button class="btn go" data-call="${esc(k.coin)}|${k.risk_pct}">Size this on paper</button>`:''}
+    <p class="muted">${k.logged} weekly calls logged. Their results stay unread until ${esc(k.read_date)}.</p>`;
+}
+async function loadCall(c) {
+  const put = h => { const el = $('cc-call'); if (el && S.coin===c) el.innerHTML = h; };
+  try { const k = await api('call/'+encodeURIComponent(c)); put(callHtml(k)); } catch (e) { put(`<p class="liq">${esc(e.message)}</p>`); }
+}
 async function coinPanel(c) {
   S.coin = c; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Reading the market…</p>');
   let d; try { d = await api('coin/'+encodeURIComponent(c)); } catch (e) { openDlg(dlgHead(esc(c))+`<p class="liq">${esc(e.message)}</p>`); return; }
   if (S.coin!==c) return;
   const dp = d.atr14 ? d.atr14*2 : d.mark_px*0.05, sug = side => Number((side==='long'?d.mark_px-dp:d.mark_px+dp).toPrecision(5));
   openDlg(dlgHead(`${esc(c)} ${px(d.mark_px)} <span class="${sgn(d.return_24h)}">${spct(d.return_24h)}</span>`)+`
-  <div id="ch-px"></div>
+  ${CALL_COINS.includes(c)?'<h3>Coin call</h3><div id="cc-call"><p class="muted scanning">Reading the trend and the options…</p></div>':''}<div id="ch-px"></div>
   <div class="two" style="margin-top:12px"><dl><dt>Funding now</dt><dd>${spct(d.funding_apr)} a year</dd><dt>7-day average</dt><dd>${spct(d.funding_7d_avg_apr)}</dd><dt>Realized vol, 20 days</dt><dd>${pct(d.rv20,0)}</dd><dt>Daily range (ATR)</dt><dd>${pct(d.atr_pct)}</dd></dl><dl><dt>Open interest</dt><dd>${big(d.open_interest_usd)}</dd><dt>24h volume</dt><dd>${big(d.day_volume_usd)}</dd><dt>Spread</dt><dd>${ok(d.spread_bps)?num(d.spread_bps,1)+' bps':na}</dd><dt>Venue maximum</dt><dd>${d.max_leverage}x</dd></dl></div>
   <div class="two"><div><h3>Funding, last 7 days</h3><div id="ch-f"></div><p class="muted">Above zero, longs pay shorts.</p></div><div><h3>Highest safe leverage by stop distance</h3><div id="ch-lv"></div></div></div>
   <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button></div></form><p class="err" id="cp-err" role="alert"></p>
@@ -430,6 +445,7 @@ async function coinPanel(c) {
   chart('ch-px', {h:210, series:[{name:c, color:'var(--long)', pts:d.candles.map(k=>[k.t,k.c])}], yf:axp, xf:day, label:c+' daily close', tip:p=>`${day(p[0])}: ${px(p[1])}`});
   chart('ch-f', {kind:'bar', h:130, zero:true, series:[{name:'Funding', pts:d.funding_7d.map((k,i)=>[i,k.apr])}], yf:v=>pct(v,0), label:'Hourly funding, yearly rate', tip:(p,i)=>`${when(d.funding_7d[i].t)}: ${spct(p[1])} a year`, empty:'No funding history.'});
   chart('ch-lv', {h:170, series:[{name:'long', color:'var(--long)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.long])},{name:'short', color:'var(--short)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.short])}], yf:v=>num(v,0)+'x', xf:v=>num(v,0)+'% stop', label:'Highest safe leverage by stop distance', tip:p=>{const k=d.leverage_curve.find(q=>q.stop_pct===p[0]); return `${p[0]}% stop: long ${num(k.long,1)}x, short ${num(k.short,1)}x`;}});
+  if (CALL_COINS.includes(c)) loadCall(c);
   $('f-man').side.onchange = e => { $('f-man').stop_px.value = sug(e.target.value); };
 }
 
@@ -440,6 +456,7 @@ document.addEventListener('click', async e => {
   if (ds.tab) show(ds.tab);
   else if (ds.coin) coinPanel(ds.coin);
   else if (ds.stage) { const [p,c,sd] = ds.stage.split('|'); S.coin=null; S.ticket={playbook_id:p, coin:c, side:sd||undefined}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
+  else if (ds.call) { const [c,rk] = ds.call.split('|'); S.ticket={call:true, coin:c, risk_pct:+rk}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
   else if (ds.hr) { const [c,sd] = ds.hr.split('|'); if (!confirm(`Open a ${sd} paper bet on ${c}? It can lose its whole ${usd(S.data.snapshot.high_risk.stake_usd)} stake.`)) return; t.disabled = true; try { await api('high-risk/open', {coin:c, side:sd}); load(true); } catch (err) { t.disabled=false; alert(err.message); } }
   else if ('x' in ds) { S.coin=null; $('dlg').close(); }
   else if (ds.open) { t.disabled = true; try { await api('paper/open', {ticket_id:ds.open, reason:($('tk-reason')||{}).value}); $('dlg').close(); show('book'); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
