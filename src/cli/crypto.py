@@ -1,0 +1,320 @@
+"""`opt crypto` — ring-fenced Option B crypto and leverage desk commands."""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from typing import Any, Dict, Optional
+
+import click
+
+from src.cli.render import make_console
+
+
+def _desk() -> Any:
+    from src.crypto_desk.live import CryptoDesk
+
+    return CryptoDesk()
+
+
+def _use_json(ctx: click.Context) -> bool:
+    return bool((ctx.obj or {}).get("json"))
+
+
+def _console(ctx: click.Context) -> Any:
+    return make_console(no_color=bool((ctx.obj or {}).get("no_color")))
+
+
+def _fail(message: str) -> None:
+    click.echo(f"✗ {message}", err=True)
+    raise SystemExit(1)
+
+
+def _scan(desk: Any) -> Dict[str, Any]:
+    from src.crypto_desk import paper_book as pb
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import snapshot_payload
+
+    try:
+        snap = desk.refresh()
+    except DeskError as exc:
+        _fail(str(exc))
+    return snapshot_payload(snap, pb.list_positions(status=("closed",), db_path=desk.paper_db)[:50])
+
+
+def _show(ctx: click.Context, data: Any, *views: Any) -> None:
+    if _use_json(ctx):
+        click.echo(json.dumps(data, indent=2))
+        return
+    # A redirected Windows stdout is cp1252 and cannot encode the rail; switch it rather than crash
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure) and "utf" not in str(getattr(sys.stdout, "encoding", None) or "utf-8").lower():
+        reconfigure(encoding="utf-8")
+    console = _console(ctx)
+    for view in views:
+        console.print(view)
+        console.print()
+
+
+@click.group("crypto", invoke_without_command=True)
+@click.pass_context
+def crypto_group(ctx: click.Context) -> None:
+    """Option B: crypto perps, funding carry and leverage (paper, read-only wallet, separate from the TFSA desk)."""
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(scan_cmd)
+
+
+@crypto_group.command("scan")
+@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze"]), default=None, help="Show one playbook.")
+@click.pass_context
+def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
+    """Scan the market: alerts, signals with liquidation rails, carry, and the paper book."""
+    from src.crypto_desk import render as r
+
+    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze"}.get(playbook or "")
+    d = _scan(_desk())
+    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
+
+
+@crypto_group.command("carry")
+@click.pass_context
+def carry_cmd(ctx: click.Context) -> None:
+    """Funding carry, perp versus Deribit option, and prediction-market gaps."""
+    from src.crypto_desk import render as r
+
+    d = _scan(_desk())
+    view = {k: d[k] for k in ("carry", "vehicles", "divergence")}
+    _show(ctx, view, r.header_text(d), r.carry_table(d), r.vehicles_table(d), r.odds_table(d))
+
+
+@crypto_group.command("book")
+@click.pass_context
+def book_cmd(ctx: click.Context) -> None:
+    """Paper positions, results and closed trades."""
+    from src.crypto_desk import render as r
+
+    d = _scan(_desk())
+    _show(ctx, {"book": d["book"], "paper": d["paper"]}, r.header_text(d), r.book_table(d))
+
+
+@crypto_group.command("wallet")
+@click.pass_context
+def wallet_cmd(ctx: click.Context) -> None:
+    """Live Hyperliquid account, read only: liquidation distance, stop coverage, funding."""
+    from src.crypto_desk import render as r
+
+    d = _scan(_desk())
+    _show(ctx, d["wallet"], r.wallet_table(d))
+
+
+@crypto_group.command("board")
+@click.pass_context
+def board_cmd(ctx: click.Context) -> None:
+    """Walk-forward results for each playbook and the forward-sample counts."""
+    from src.crypto_desk import render as r
+
+    d = _scan(_desk())
+    _show(ctx, {"scoreboard": d["scoreboard"], "shadow": d["shadow"]}, r.board_table(d))
+
+
+def _finish_ticket(ctx: click.Context, desk: Any, ticket: Any, do_open: bool, reason: Optional[str]) -> None:
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.paper_book import PaperBookError
+    from src.crypto_desk.payload import ticket_payload
+
+    payload = ticket_payload(ticket)
+    if do_open:
+        try:
+            payload["position_id"] = desk.open_paper(ticket.ticket_id, override_reason=reason)
+        except (DeskError, PaperBookError) as exc:
+            if not _use_json(ctx):
+                _console(ctx).print(r.ticket_panel(payload))
+            _fail(str(exc))
+    _show(ctx, payload, r.ticket_panel(payload))
+    if do_open and not _use_json(ctx):
+        click.echo(f"✓ Opened on paper as #{payload['position_id']}.")
+
+
+@crypto_group.command("stage")
+@click.argument("coin")
+@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze", "carry"]), default="momentum", show_default=True)
+@click.option("--side", type=click.Choice(["long", "short"]), default=None)
+@click.option("--risk", type=float, default=None, help="Risk per trade in percent of equity.")
+@click.option("--leverage", type=float, default=None)
+@click.option("--taker", is_flag=True, help="Cross the spread instead of resting.")
+@click.option("--open", "do_open", is_flag=True, help="Open the ticket in the paper book.")
+@click.option("--reason", default=None, help="Required with --open when a gate is tripped; stored with the trade.")
+@click.pass_context
+def stage_cmd(
+    ctx: click.Context, coin: str, playbook: str, side: Optional[str], risk: Optional[float], leverage: Optional[float],
+    taker: bool, do_open: bool, reason: Optional[str],
+) -> None:
+    """Build an order ticket for a current signal, e.g. `opt crypto stage SOL --playbook squeeze`."""
+    from src.crypto_desk.live import DeskError
+
+    desk = _desk()
+    _scan(desk)
+    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze",
+           "carry": "funding_carry"}[playbook]
+    try:
+        ticket = desk.stage(pid, coin, side=side, risk_pct=risk, leverage=leverage, order_mode="taker" if taker else None)
+    except DeskError as exc:
+        _fail(str(exc))
+    _finish_ticket(ctx, desk, ticket, do_open, reason)
+
+
+@crypto_group.command("plan")
+@click.argument("coin")
+@click.argument("side", type=click.Choice(["long", "short"]))
+@click.option("--stop", "stop_px", type=float, required=True, help="Stop price.")
+@click.option("--target", "target_px", type=float, default=None)
+@click.option("--hold", "hold_hours", type=float, default=72.0, show_default=True, help="Clock exit in hours.")
+@click.option("--risk", type=float, default=None)
+@click.option("--leverage", type=float, default=None)
+@click.option("--taker", is_flag=True)
+@click.option("--open", "do_open", is_flag=True)
+@click.option("--reason", default=None)
+@click.pass_context
+def plan_cmd(
+    ctx: click.Context, coin: str, side: str, stop_px: float, target_px: Optional[float], hold_hours: float,
+    risk: Optional[float], leverage: Optional[float], taker: bool, do_open: bool, reason: Optional[str],
+) -> None:
+    """Size and gate your own idea, e.g. `opt crypto plan BTC long --stop 58000`."""
+    from src.crypto_desk.live import DeskError
+
+    desk = _desk()
+    _scan(desk)
+    try:
+        ticket = desk.stage_manual(
+            coin, side, stop_px=stop_px, target_px=target_px, hold_hours=hold_hours, risk_pct=risk, leverage=leverage,
+            order_mode="taker" if taker else None,
+        )
+    except DeskError as exc:
+        _fail(str(exc))
+    _finish_ticket(ctx, desk, ticket, do_open, reason)
+
+
+@crypto_group.command("close")
+@click.argument("position_id", type=int)
+@click.option("--tag", default=None, help="Why it ended.")
+@click.option("--note", default="")
+@click.pass_context
+def close_cmd(ctx: click.Context, position_id: int, tag: Optional[str], note: str) -> None:
+    """Close a paper position at the live book, or cancel it if it has not filled."""
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.paper_book import PaperBookError
+    from src.crypto_desk.payload import clean
+    from src.crypto_desk.render import susd
+
+    desk = _desk()
+    _scan(desk)
+    try:
+        out = desk.close_paper(position_id, tag=tag, note=note)
+    except (DeskError, PaperBookError) as exc:
+        _fail(str(exc))
+    if _use_json(ctx):
+        click.echo(json.dumps(clean(out), indent=2))
+    else:
+        click.echo(f"✓ #{position_id} {out['status']}. Result {susd(out['realized_pnl_usd'])}.")
+
+
+@crypto_group.command("tag")
+@click.argument("position_id", type=int)
+@click.argument("tag")
+@click.option("--note", default="")
+def tag_cmd(position_id: int, tag: str, note: str) -> None:
+    """Record why a closed paper trade ended."""
+    from src.crypto_desk import paper_book as pb
+
+    try:
+        pb.tag_position(position_id, tag, note)
+    except pb.PaperBookError as exc:
+        _fail(str(exc))
+    click.echo(f"✓ Tagged #{position_id} {tag}.")
+
+
+@crypto_group.command("export")
+@click.argument("path", type=click.Path(dir_okay=False))
+def export_cmd(path: str) -> None:
+    """Write closed paper trades to a tax-style CSV."""
+    from src.crypto_desk import paper_book as pb
+
+    click.echo(f"✓ Wrote {pb.export_tax_csv(path)} closed trades to {path}.")
+
+
+@crypto_group.command("profile")
+@click.option("--bankroll", "bankroll_usd", type=float, default=None)
+@click.option("--risk", "risk_per_trade_pct", type=float, default=None, help="Risk per trade, percent.")
+@click.option("--heat", "max_portfolio_heat_pct", type=float, default=None, help="Heat budget, percent.")
+@click.option("--daily-loss", "daily_loss_limit_pct", type=float, default=None)
+@click.option("--max-leverage", "max_leverage_cap", type=float, default=None)
+@click.option("--fee-tier", "hl_fee_tier", type=int, default=None)
+@click.option("--min-volume", "min_24h_volume_usd", type=float, default=None)
+@click.option("--min-oi", "min_oi_usd", type=float, default=None)
+@click.option("--wallet", "hl_wallet_address", default=None, help="Public Hyperliquid 0x address ('' clears it).")
+@click.option("--solana", "solana_wallet_address", default=None, help="Public Solana address ('' clears it).")
+@click.pass_context
+def profile_cmd(ctx: click.Context, **changes: Any) -> None:
+    """Show or change crypto risk settings. Public addresses only; private keys are refused."""
+    from src.crypto_desk.profile import load_crypto_profile, save_crypto_profile
+
+    prof = load_crypto_profile()
+    given = {k: v for k, v in changes.items() if v is not None}
+    for k, v in given.items():
+        setattr(prof, k, (v or None) if k.endswith("_address") else v)
+    if given:
+        try:
+            save_crypto_profile(prof)
+        except ValueError as exc:
+            _fail(str(exc))
+    click.echo(json.dumps(prof.to_dict(), indent=2))
+
+
+@crypto_group.command("validate")
+@click.option("--backfill/--no-backfill", default=True, show_default=True, help="Download missing history first (resumable).")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator and store the scoreboard.")
+@click.pass_context
+def validate_cmd(ctx: click.Context, backfill: bool, do_run: bool) -> None:
+    """Download study inputs and, with --run, compute the registered walk-forward results."""
+    from src.crypto_desk import study
+    from src.crypto_desk.hyperliquid import HyperliquidClient
+
+    client = HyperliquidClient(max_retries=4)
+    assets, _ = client.get_meta_and_asset_ctxs(include_delisted=True)
+    if backfill:
+        study.backfill(client, list(assets), now_ms=int(time.time() * 1000), progress=lambda m: click.echo(f"· {m}", err=True))
+    if not do_run:
+        click.echo("History is ready. Add --run to compute the registered results.")
+        return
+    reports = study.run_study(
+        list(assets),
+        hl_spot_coins=study.price_matched_spot_coins(assets, client.get_spot_meta_and_asset_ctxs()),
+        delisted={c for c, a in assets.items() if a.is_delisted},
+    )
+    rows = [
+        {"playbook": pid, "status": rep.status, "blocks": f"{rep.oos_passing_maker}/{rep.oos_windows}",
+         "sharpe": rep.net_sharpe_maker, "t": rep.net_tstat_maker, "maker_bps": rep.avg_net_bps_maker,
+         "taker_bps": rep.avg_net_bps_taker, "trades": rep.total_trades, "notes": rep.notes}
+        for pid, rep in reports.items()
+    ]
+    if _use_json(ctx):
+        click.echo(json.dumps(rows, indent=2))
+        return
+    for row in rows:
+        click.echo(f"{row['playbook']:22} {row['status']:12} {row['blocks']:>6} blocks  Sharpe {row['sharpe']:+.2f}  "
+                   f"t {row['t']:+.2f}  {row['maker_bps']:+.0f}/{row['taker_bps']:+.0f} bps  {row['trades']} trades")
+
+
+@crypto_group.command("tui")
+@click.option("--tab", type=click.Choice(["desk", "signals", "carry", "book", "lab"]), default="desk")
+def tui_cmd(tab: str) -> None:
+    """Open the dedicated crypto terminal app."""
+    try:
+        from src.crypto_desk.tui import run_crypto_tui
+    except ImportError as exc:
+        _fail(f"Textual is not installed ({exc}). Use `opt crypto scan` or `opt web`.")
+    run_crypto_tui(tab)
+
+
+__all__ = ["crypto_group"]

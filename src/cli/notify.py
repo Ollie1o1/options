@@ -40,6 +40,7 @@ from src.tui.state import DeskDataProvider
 @click.option("--pill", is_flag=True, help="Print compact 1-line status pill for macOS menu bar / prompt.")
 @click.option("--test-macos", "--test-desktop", "test_macos", is_flag=True, help="Send one clean test desktop notification (macOS / Windows Toast).")
 @click.option("--test-discord", is_flag=True, help="Send one test Bloomberg embed to DISCORD_WEBHOOK_URL.")
+@click.option("--crypto", is_flag=True, help="Scan the Option B crypto desk and alert only on liquidation risk, exits and LEAD signals.")
 @click.option("--dry-run", is_flag=True, help="Preview payloads without sending or advancing dedupe state.")
 @click.option("--refresh", is_flag=True, help="Refresh local radar before checking.")
 @click.pass_context
@@ -57,6 +58,7 @@ def notify_cmd(
     pill: bool,
     test_macos: bool,
     test_discord: bool,
+    crypto: bool,
     dry_run: bool,
     refresh: bool,
 ) -> None:
@@ -92,6 +94,10 @@ def notify_cmd(
         click.echo("✓ Test embed sent to Discord." if ok else "✗ Discord webhook post failed.")
         if not ok:
             raise SystemExit(1)
+        return
+
+    if crypto:
+        _notify_crypto(dry_run=dry_run, use_json=use_json)
         return
 
     if send_options:
@@ -282,4 +288,46 @@ def notify_cmd(
         click.echo(f"Notify ({result['mode']}): discord={'sent' if d_ok else 'skipped'} · macos={'sent' if m_ok else 'quiet'}")
 
     if not dry_run and "discord_sent" in result and not result.get("discord_sent"):
+        raise SystemExit(1)
+
+
+def _notify_crypto(*, dry_run: bool, use_json: bool) -> None:
+    """Scan once, then send only new action-required crypto alerts (Discord embed plus one toast)."""
+    import time
+
+    from src.crypto_desk import alerts
+    from src.crypto_desk.live import CryptoDesk, DeskError
+
+    try:
+        snap = CryptoDesk().refresh()
+    except DeskError as exc:
+        click.echo(f"✗ {exc}", err=True)
+        raise SystemExit(1)
+    state = alerts.load_state()
+    now = time.time()
+    events = alerts.detect_crypto_events(snap)
+    new = alerts.filter_new(events, state, now=now)
+    out: Dict[str, Any] = {
+        "mode": "crypto", "dry_run": dry_run, "events_total": len(events), "events_new": [e.title for e in new],
+        "status": snap.status,
+    }
+    if new:
+        embed = alerts.build_crypto_embed(new)
+        toast = alerts.summarize_toast(new)
+        out["discord_embed"], out["toast"] = embed, toast
+        if not dry_run:
+            out["discord_sent"] = send_discord_embed(embed)
+            if toast is not None:
+                sub, body, sound = toast
+                ok, backend = send_desktop_notification("Crypto Desk", body, subtitle=sub, group="crypto-desk", sound=sound)
+                out["toast_sent"], out["toast_backend"] = ok, backend
+            # Nothing is marked sent unless somebody could actually have seen it
+            if out.get("discord_sent") or out.get("toast_sent"):
+                alerts.mark_sent(new, state, now=now)
+                alerts.save_state(state)
+    if use_json or dry_run:
+        click.echo(json.dumps(out, indent=2, default=str))
+    else:
+        click.echo(f"Notify (crypto): {len(new)} new of {len(events)} alerts")
+    if new and not dry_run and not (out.get("discord_sent") or out.get("toast_sent")):
         raise SystemExit(1)
