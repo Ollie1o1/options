@@ -49,6 +49,12 @@ from src.utils import bs_call
 DEFAULT_MAX_SPREAD: float = 0.05
 EXACT_EXPIRY_DIVERGENCE_THRESHOLD_PTS: float = 6.0
 BARRIER_DIVERGENCE_THRESHOLD_PTS: float = 10.0
+MIN_DERIBIT_SLICE_DTE_DAYS: float = 0.5
+MIN_ACTIONABLE_DTE_DAYS: float = 0.25
+MIN_EXTRAPOLATED_SHORT_RATIO: float = 0.5
+MAX_RND_CROSSCHECK_DIFF_PTS: float = 3.0
+CALENDAR_ARB_MAX_ABS_K: float = 0.35
+CALENDAR_ARB_N_SIGMA: float = 3.0
 DAYS_PER_YEAR: float = 365.0
 MS_PER_YEAR: float = DAYS_PER_YEAR * 86_400_000.0
 MS_PER_HOUR: float = 3_600_000.0
@@ -556,6 +562,121 @@ class DeribitSurface:
             "interpolation_mode": mode,
         }
 
+    def local_calendar_arb_at(
+        self,
+        T_years: float,
+        strikes: Sequence[float],
+        *,
+        tol: float = 1e-10,
+    ) -> bool:
+        """Check whether the specific bracketing slices for `(T_years, strikes)` violate monotonicity.
+
+        Evaluates `w_lo(k) > w_hi(k) + tol` strictly on the slice pair(s) governing this
+        contract and in a tight neighborhood around each contract strike's log-moneyness `k`,
+        preventing far-wing or unrelated-expiry crossings from tainting clean contracts.
+        """
+        if len(self.slices) < 2 or not strikes:
+            return False
+        t = max(1e-7, float(T_years))
+        fwd, mode, s_lo, s_hi, _ = self._bracket_slices(t)
+        if fwd <= 0.0:
+            return False
+
+        pairs: List[Tuple[DeribitExpirySlice, DeribitExpirySlice]] = []
+        if mode == "INTERPOLATED" and s_hi is not None:
+            pairs.append((s_lo, s_hi))
+        elif mode == "EXACT_EXPIRY":
+            try:
+                idx = self.slices.index(s_lo)
+            except ValueError:
+                idx = -1
+            if idx > 0:
+                pairs.append((self.slices[idx - 1], self.slices[idx]))
+            if 0 <= idx < len(self.slices) - 1:
+                pairs.append((self.slices[idx], self.slices[idx + 1]))
+        elif mode == "EXTRAPOLATED_SHORT":
+            pairs.append((self.slices[0], self.slices[1]))
+        elif mode == "EXTRAPOLATED_LONG":
+            pairs.append((self.slices[-2], self.slices[-1]))
+
+        for a, b in pairs:
+            sig_rt_lo = max(1e-3, a.atm_iv * math.sqrt(max(a.T_years, 1e-6)))
+            half_win = min(0.05, 0.5 * sig_rt_lo)
+            for strike in strikes:
+                if strike <= 0.0:
+                    continue
+                k_target = math.log(float(strike) / fwd)
+                k_eval = np.linspace(k_target - half_win, k_target + half_win, 5)
+                w_a = a.total_variance_array(k_eval)
+                w_b = b.total_variance_array(k_eval)
+                if float(np.max(w_a - w_b)) > tol:
+                    return True
+        return False
+
+
+def _evaluate_surface_calendar_arbitrage(
+    slices: Sequence[DeribitExpirySlice],
+    *,
+    tol: float = 1e-12,
+    max_abs_k: float = CALENDAR_ARB_MAX_ABS_K,
+    n_sigma: float = CALENDAR_ARB_N_SIGMA,
+) -> Dict[str, Any]:
+    """Evaluate calendar arbitrage per adjacent slice pair on a realistic moneyness grid.
+
+    For each adjacent pair `(s_lo, s_hi)` (including `lognormal_fallback` slices so
+    surface diagnostics stay consistent with `local_calendar_arb_at`), bounds
+    log-moneyness `k` by `+-min(max_abs_k, max(0.05, n_sigma * atm_iv_lo * sqrt(T_lo)))`
+    instead of an unrealistic global `[-1.0, +1.0]` grid (which represents 25+ sigma
+    wings on 2-day Deribit expiries).
+    """
+    valid_slices = [s for s in slices if s.T_years > 0.0]
+    valid_slices.sort(key=lambda s: s.T_years)
+    if len(valid_slices) < 2:
+        return {"arbitrage_free": True, "n_violations": 0, "worst_drop": 0.0, "violations": []}
+
+    violations: List[Dict[str, Any]] = []
+    worst_drop = 0.0
+    for s_lo, s_hi in zip(valid_slices, valid_slices[1:]):
+        sig_rt_lo = max(1e-3, s_lo.atm_iv * math.sqrt(max(s_lo.T_years, 1e-6)))
+        k_bound = min(float(max_abs_k), max(0.05, float(n_sigma) * sig_rt_lo))
+        pair_grid = np.linspace(-k_bound, k_bound, 41)
+        if s_lo.svi_params is not None and s_hi.svi_params is not None:
+            rep = calendar_arbitrage([s_lo.svi_params, s_hi.svi_params], k_grid=pair_grid, tol=tol)
+            if not bool(rep.get("arbitrage_free", True)):
+                worst_drop = max(worst_drop, float(rep.get("worst_drop", 0.0)))
+                for v in rep.get("violations") or []:
+                    if isinstance(v, dict):
+                        v_copy = dict(v)
+                        v_copy["k_bound"] = k_bound
+                        violations.append(v_copy)
+        else:
+            w_lo = s_lo.total_variance_array(pair_grid)
+            w_hi = s_hi.total_variance_array(pair_grid)
+            drops = w_lo - w_hi
+            max_drop = float(np.max(drops)) if len(drops) > 0 else 0.0
+            if max_drop > tol:
+                worst_idx = int(np.argmax(drops))
+                worst_drop = max(worst_drop, max_drop)
+                violations.append(
+                    {
+                        "T_lo": s_lo.T_years,
+                        "T_hi": s_hi.T_years,
+                        "k": float(pair_grid[worst_idx]),
+                        "w_lo": float(w_lo[worst_idx]),
+                        "w_hi": float(w_hi[worst_idx]),
+                        "drop": max_drop,
+                        "k_bound": k_bound,
+                        "fallback_involved": True,
+                    }
+                )
+
+    return {
+        "arbitrage_free": len(violations) == 0,
+        "n_violations": len(violations),
+        "worst_drop": worst_drop,
+        "violations": violations,
+    }
+
 
 def _normalize_chain_iv_decimal(
     iv_series: pd.Series,
@@ -626,6 +747,7 @@ def build_deribit_surface(
     now_ms: Optional[int] = None,
     spot_px: Optional[float] = None,
     iv_is_percent: Optional[bool] = None,
+    min_slice_dte_days: float = MIN_DERIBIT_SLICE_DTE_DAYS,
 ) -> DeribitSurface:
     """Build a Black-76 OTM-only SVI surface from a Deribit options chain DataFrame."""
     ccy = str(currency or "BTC").strip().upper()
@@ -749,8 +871,14 @@ def build_deribit_surface(
         )
 
     slices.sort(key=lambda s: s.T_years)
-    svi_only = [s.svi_params for s in slices if s.svi_params is not None]
-    cal_report = calendar_arbitrage(svi_only)
+    # Exclude ultra-short expiring slices (< 0.5d) with stale/distorted IV when longer slices exist
+    if float(min_slice_dte_days) > 0.0:
+        longer_slices = [
+            s for s in slices if (s.T_years * DAYS_PER_YEAR) >= float(min_slice_dte_days)
+        ]
+        if longer_slices:
+            slices = longer_slices
+    cal_report = _evaluate_surface_calendar_arbitrage(slices)
     return DeribitSurface(
         currency=ccy,
         asof_ms=asof,
@@ -1391,6 +1519,9 @@ def scan_pred_vs_deribit(
     max_spread: float = DEFAULT_MAX_SPREAD,
     exact_threshold_pts: float = EXACT_EXPIRY_DIVERGENCE_THRESHOLD_PTS,
     barrier_threshold_pts: float = BARRIER_DIVERGENCE_THRESHOLD_PTS,
+    min_actionable_dte_days: float = MIN_ACTIONABLE_DTE_DAYS,
+    min_extrapolated_short_ratio: float = MIN_EXTRAPOLATED_SHORT_RATIO,
+    max_rnd_crosscheck_diff_pts: float = MAX_RND_CROSSCHECK_DIFF_PTS,
 ) -> DivergenceScanReport:
     """Compare tight prediction-market probabilities against Deribit Black-76 RND."""
     asof = int(now_ms if now_ms is not None else time.time() * 1000.0)
@@ -1402,7 +1533,7 @@ def scan_pred_vs_deribit(
     skipped_expired = 0
     signals: List[DivergenceSignal] = []
 
-    # Cache rnd_from_smile cross-check per (currency, 1-hour expiry bucket) to stay fast
+    # Cache rnd_from_smile cross-check per (currency, 1-minute expiry bucket) to stay fast
     crosscheck_cache: Dict[Tuple[str, int], Dict[str, Any]] = {}
 
     for c in contracts:
@@ -1461,13 +1592,25 @@ def scan_pred_vs_deribit(
             skipped_unclassified += 1
             continue
 
-        # Build / retrieve cached +-5 sigma RND cross-check for this expiry bucket
-        exp_bucket = int(round(c.expiration_ms / MS_PER_HOUR))
+        # Build / retrieve cached +-5 sigma RND cross-check for this exact minute-bucket expiry,
+        # rebuilding if a later contract's strike lies outside the cached density grid bounds.
+        exp_bucket = int(round(c.expiration_ms / 60_000.0))
         cache_key = (und, exp_bucket)
         xc = crosscheck_cache.get(cache_key)
-        if xc is None:
-            xc = surface.build_rnd_crosscheck(t_years, target_strikes=target_strikes)
+        needs_rebuild = xc is None
+        if xc is not None:
+            xc_fwd = float(xc.get("forward_px") or 0.0)
+            xc_lo_px = float(xc.get("lo") or 0.0) * xc_fwd
+            xc_hi_px = float(xc.get("hi") or 0.0) * xc_fwd
+            if any(st <= xc_lo_px * 1.02 or st >= xc_hi_px * 0.98 for st in target_strikes):
+                needs_rebuild = True
+        if needs_rebuild:
+            prev_strikes = list(xc.get("_covered_strikes", [])) if xc is not None else []
+            combined_strikes = prev_strikes + list(target_strikes)
+            xc = surface.build_rnd_crosscheck(t_years, target_strikes=combined_strikes)
+            xc["_covered_strikes"] = combined_strikes
             crosscheck_cache[cache_key] = xc
+        assert xc is not None
         density: Density = xc["density"]
 
         rnd_xc_prob: Optional[float] = None
@@ -1504,30 +1647,52 @@ def scan_pred_vs_deribit(
         div_pts = (p_pred - p_rnd) * 100.0
         abs_div_pts = abs(div_pts)
         threshold = barrier_threshold_pts if is_barrier else exact_threshold_pts
-        actionable = abs_div_pts >= threshold
 
-        if not actionable:
+        interp_mode = str(info.get("interpolation_mode") or "EXACT_EXPIRY")
+        neg_mass = float(xc["negative_mass_frac"])
+        xc_diff_pts = (
+            abs(p_rnd - rnd_xc_prob) * 100.0 if rnd_xc_prob is not None else None
+        )
+        local_cal_arb = surface.local_calendar_arb_at(t_years, target_strikes)
+
+        # Hard suppression gates against ultra-short / deep-extrapolation / model-disagreement false positives
+        too_short_dte = dte_days < float(min_actionable_dte_days)
+        shortest_slice_t = surface.slices[0].T_years
+        deep_short_extrap = (
+            interp_mode == "EXTRAPOLATED_SHORT"
+            and t_years < float(min_extrapolated_short_ratio) * shortest_slice_t
+        )
+        model_disagreement = (
+            xc_diff_pts is not None and xc_diff_pts > float(max_rnd_crosscheck_diff_pts)
+        )
+        suppressed = too_short_dte or deep_short_extrap or model_disagreement
+        actionable = (abs_div_pts >= threshold) and (not suppressed)
+
+        if abs_div_pts < threshold:
             dir_sig = "ALIGNED"
+        elif suppressed:
+            dir_sig = "SUPPRESSED"
         elif div_pts > 0.0:
             dir_sig = "PRED_RICH_VS_DERIBIT"
         else:
             dir_sig = "PRED_CHEAP_VS_DERIBIT"
 
-        interp_mode = str(info.get("interpolation_mode") or "EXACT_EXPIRY")
-        neg_mass = float(xc["negative_mass_frac"])
         tags: List[str] = []
         if is_barrier:
             tags.append("BARRIER_APPROX")
         if interp_mode in ("EXTRAPOLATED_SHORT", "EXTRAPOLATED_LONG"):
             tags.append(interp_mode)
+        if too_short_dte:
+            tags.append("ULTRA_SHORT_DTE")
+        if deep_short_extrap:
+            tags.append("DEEP_SHORT_EXTRAP")
+        if model_disagreement:
+            tags.append("MODEL_DISAGREEMENT")
         if bool(xc["butterfly_arb_detected"]):
             tags.append("BUTTERFLY_ARB_WARN")
-        if surface.calendar_arb_detected:
+        if local_cal_arb:
             tags.append("CALENDAR_ARB_WARN")
 
-        xc_diff_pts = (
-            abs(p_rnd - rnd_xc_prob) * 100.0 if rnd_xc_prob is not None else None
-        )
         note = BARRIER_Q_VS_P_NOTE if is_barrier else RISK_NEUTRAL_Q_VS_P_NOTE
 
         signals.append(
@@ -1560,7 +1725,7 @@ def scan_pred_vs_deribit(
                 rnd_crosscheck_prob=rnd_xc_prob,
                 rnd_crosscheck_diff_pts=xc_diff_pts,
                 negative_mass_frac=neg_mass,
-                calendar_arb_detected=surface.calendar_arb_detected,
+                calendar_arb_detected=local_cal_arb,
                 tags=tuple(tags),
                 risk_neutral_note=note,
             )
@@ -1811,6 +1976,8 @@ def assess_macro_catalyst_throttle(
 __all__ = [
     "BARRIER_DIVERGENCE_THRESHOLD_PTS",
     "BARRIER_Q_VS_P_NOTE",
+    "CALENDAR_ARB_MAX_ABS_K",
+    "CALENDAR_ARB_N_SIGMA",
     "DEFAULT_MAX_SPREAD",
     "DeribitExpirySlice",
     "DeribitSurface",
@@ -1819,6 +1986,10 @@ __all__ = [
     "EXACT_EXPIRY_DIVERGENCE_THRESHOLD_PTS",
     "KALSHI_CRYPTO_SERIES",
     "KALSHI_MACRO_SERIES",
+    "MAX_RND_CROSSCHECK_DIFF_PTS",
+    "MIN_ACTIONABLE_DTE_DAYS",
+    "MIN_DERIBIT_SLICE_DTE_DAYS",
+    "MIN_EXTRAPOLATED_SHORT_RATIO",
     "MacroCatalystAlert",
     "MacroCatalystAssessment",
     "POLYMARKET_CLOB_BASE",

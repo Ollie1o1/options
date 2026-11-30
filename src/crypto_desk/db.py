@@ -586,7 +586,7 @@ def latest_oi_snapshot_ms(
 # ── Walk-Forward Validation Scoreboard ────────────────────────────────────
 
 VALID_VALIDATION_STATUSES: frozenset[str] = frozenset(
-    {"VALIDATED", "LEAD", "SPECULATIVE", "FAILED"}
+    {"VALIDATED", "LEAD", "SPECULATIVE", "DEAD", "FAILED"}
 )
 
 

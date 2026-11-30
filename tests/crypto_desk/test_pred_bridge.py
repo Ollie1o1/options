@@ -761,3 +761,310 @@ def test_macro_catalyst_throttle_postures_and_wide_quote_immunity() -> None:
     assert degraded.posture == "DEPLOY"
     assert degraded.binary_catalyst_risk is False
     assert degraded.data_status == "DEGRADED"
+
+
+# ── 7. Live-Audit Hardening Regressions (Phase 2 -> Phase 3) ──────────────
+
+def test_exclude_ultra_short_deribit_slice_when_longer_slices_exist() -> None:
+    now_ms = 1_760_000_000_000
+    F = 100_000.0
+    strikes = np.linspace(80_000.0, 120_000.0, 17)
+
+    # Stale 0.2d expiring slice with collapsed 27.1% IV alongside healthy 1.2d (50%) & 7d (55%) slices
+    df_stale = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=0.2, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.271
+    )
+    df_1d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=1.2, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.50
+    )
+    df_7d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=7.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.55
+    )
+
+    surf = build_deribit_surface(
+        pd.concat([df_stale, df_1d, df_7d], ignore_index=True),
+        currency="BTC",
+        now_ms=now_ms,
+        spot_px=F,
+    )
+    # 0.2d slice MUST be excluded because longer (>= 0.5d) slices exist!
+    assert len(surf.slices) == 2
+    assert surf.slices[0].T_years * 365.0 == pytest.approx(1.2, abs=0.05)
+    assert surf.slices[0].atm_iv == pytest.approx(0.50, abs=0.01)
+
+    # Fallback: if ONLY a 0.2d slice exists in the chain, keep it rather than returning empty
+    surf_only_short = build_deribit_surface(df_stale, currency="BTC", now_ms=now_ms, spot_px=F)
+    assert len(surf_only_short.slices) == 1
+    assert surf_only_short.slices[0].T_years * 365.0 == pytest.approx(0.2, abs=0.02)
+
+
+def test_actionable_suppressed_for_ultra_short_dte_deep_short_extrap_and_model_disagreement() -> None:
+    now_ms = 1_760_000_000_000
+    F = 100_000.0
+    strikes = np.linspace(60_000.0, 150_000.0, 23)
+    df_10d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=10.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.55
+    )
+    df_30d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=30.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.60
+    )
+    surf = build_deribit_surface(
+        pd.concat([df_10d, df_30d], ignore_index=True),
+        currency="BTC",
+        now_ms=now_ms,
+        spot_px=F,
+    )
+
+    def _mk(mid_id: str, dte_d: float, p_mid: float, strike: float = 100_000.0) -> PredMarketContract:
+        e_ms = int(now_ms + round(dte_d * 86_400_000.0))
+        return PredMarketContract(
+            venue="kalshi",
+            market_id=mid_id,
+            series_or_tag="KXBTCD",
+            category="crypto",
+            title=f"BTC above ${strike:,.0f}",
+            underlying="BTC",
+            yes_bid=max(0.01, p_mid - 0.01),
+            yes_ask=min(0.99, p_mid + 0.01),
+            spread=0.02,
+            mid=p_mid,
+            prev_mid=None,
+            shift_24h=None,
+            shift_source="none",
+            volume_24h=500.0,
+            open_interest=1000.0,
+            expiration_iso=dt.datetime.fromtimestamp(e_ms / 1000.0, tz=dt.timezone.utc).isoformat(),
+            expiration_ms=e_ms,
+            rule_type="EXPIRY_ABOVE",
+            strike_low=strike,
+            strike_high=None,
+        )
+
+    # 1. 15-minute hourly Kalshi contract (dte = 0.01d < 0.25d) with huge 25 pt gap -> MUST NOT be actionable
+    c_15m = _mk("BTC_15M", 15.0 / 1440.0, 0.85, strike=100_000.0)
+    # 2. 3-day contract on 10d shortest slice: dte >= 0.25d, BUT EXTRAPOLATED_SHORT with T = 0.3 * shortest_slice_T (< 0.5x) -> suppressed!
+    p_3d, _ = surf.prob_above_exact(3.0 / 365.0, 100_000.0)
+    c_deep_extrap = _mk("BTC_3D_DEEP_EXTRAP", 3.0, p_3d + 0.15, strike=100_000.0)
+    # 3. 7-day contract on 10d shortest slice: EXTRAPOLATED_SHORT with T = 0.7 * shortest_slice_T (>= 0.5x) -> allowed to be actionable!
+    p_7d, _ = surf.prob_above_exact(7.0 / 365.0, 100_000.0)
+    c_mild_extrap = _mk("BTC_7D_MILD_EXTRAP", 7.0, p_7d + 0.12, strike=100_000.0)
+    # 4. 20-day interpolated contract with +12 pt gap -> genuinely actionable
+    p_20d, _ = surf.prob_above_exact(20.0 / 365.0, 100_000.0)
+    c_clean = _mk("BTC_20D_CLEAN", 20.0, p_20d + 0.12, strike=100_000.0)
+
+    rep = scan_pred_vs_deribit([c_15m, c_deep_extrap, c_mild_extrap, c_clean], {"BTC": surf}, now_ms=now_ms)
+    by_id = {s.market_id: s for s in rep.signals}
+
+    assert by_id["BTC_15M"].actionable is False
+    assert "ULTRA_SHORT_DTE" in by_id["BTC_15M"].tags
+    assert by_id["BTC_15M"].direction_signal == "SUPPRESSED"
+
+    assert by_id["BTC_3D_DEEP_EXTRAP"].actionable is False
+    assert "EXTRAPOLATED_SHORT" in by_id["BTC_3D_DEEP_EXTRAP"].tags
+    assert "DEEP_SHORT_EXTRAP" in by_id["BTC_3D_DEEP_EXTRAP"].tags
+    assert by_id["BTC_3D_DEEP_EXTRAP"].direction_signal == "SUPPRESSED"
+
+    assert by_id["BTC_7D_MILD_EXTRAP"].actionable is True
+    assert "EXTRAPOLATED_SHORT" in by_id["BTC_7D_MILD_EXTRAP"].tags
+    assert "DEEP_SHORT_EXTRAP" not in by_id["BTC_7D_MILD_EXTRAP"].tags
+
+    assert by_id["BTC_20D_CLEAN"].actionable is True
+
+    # 5. Explicitly verify MODEL_DISAGREEMENT suppression when rnd_crosscheck_diff_pts > 3.0
+    from unittest import mock
+
+    fake_density = mock.MagicMock()
+    fake_density.prob_above.return_value = max(0.0, p_20d - 0.08)  # 8 pt model disagreement > 3.0 pts
+    orig_build = surf.build_rnd_crosscheck
+
+    def _patched_xc(t_y: float, *, target_strikes: Any = ()) -> Dict[str, Any]:
+        res = orig_build(t_y, target_strikes=target_strikes)
+        res["density"] = fake_density
+        return res
+
+    with mock.patch.object(type(surf), "build_rnd_crosscheck", side_effect=_patched_xc):
+        rep_disagree = scan_pred_vs_deribit([c_clean], {"BTC": surf}, now_ms=now_ms)
+    sig_d = rep_disagree.signals[0]
+    assert sig_d.rnd_crosscheck_diff_pts is not None and sig_d.rnd_crosscheck_diff_pts > 3.0
+    assert "MODEL_DISAGREEMENT" in sig_d.tags
+    assert sig_d.actionable is False
+    assert sig_d.direction_signal == "SUPPRESSED"
+
+
+def test_calendar_arb_realistic_moneyness_grid_and_contract_local_flagging() -> None:
+    now_ms = 1_760_000_000_000
+    F = 100_000.0
+
+    # Part A: 2d vs 5d slices that are completely monotonic across realistic +-3 sigma (+-11%)
+    # but cross only in absurd 25-sigma wings (k = +-1.0) where 2d has slightly steeper wing slope
+    strikes_short = np.linspace(88_000.0, 112_000.0, 19)
+    # 2d: w(0) = 0.00077 + 0.006*0.10 = 0.00137 (atm_iv=50%); at |k|=0.111 -> 0.00167; at |k|=1.0 -> 0.00680
+    # 5d: w(0) = 0.00360 + 0.001*0.10 = 0.00370 (atm_iv=52%); at |k|=0.111 -> 0.00375; at |k|=1.0 -> 0.00460
+    df_2d = _make_deribit_chain_slice(
+        now_ms=now_ms,
+        dte_days=2.0,
+        forward_px=F,
+        strikes=strikes_short,
+        iv_fn=lambda k, t: float(_svi_iv(np.array([k]), t, 0.00077, 0.006, 0.0, 0.0, 0.10)[0]),
+    )
+    df_5d = _make_deribit_chain_slice(
+        now_ms=now_ms,
+        dte_days=5.0,
+        forward_px=F,
+        strikes=strikes_short,
+        iv_fn=lambda k, t: float(_svi_iv(np.array([k]), t, 0.00360, 0.001, 0.0, 0.0, 0.10)[0]),
+    )
+    surf_wings = build_deribit_surface(
+        pd.concat([df_2d, df_5d], ignore_index=True), currency="BTC", now_ms=now_ms, spot_px=F
+    )
+    # Confirm naive global [-1.0, +1.0] check WOULD falsely flag these slices, while our realistic grid does NOT
+    from src.iv_surface import calendar_arbitrage as raw_cal_arb
+
+    raw_rep = raw_cal_arb([s.svi_params for s in surf_wings.slices if s.svi_params is not None])
+    assert raw_rep["arbitrage_free"] is False
+    # Realistic +-3*sigma grid on 2d expiry (~+-0.11) MUST NOT fire false calendar arbitrage!
+    assert surf_wings.calendar_arb_detected is False
+    assert surf_wings.calendar_arb_report["n_violations"] == 0
+
+    # Part B: Contract-local CALENDAR_ARB_WARN!
+    # Clean (7d, 30d) slices + genuine calendar inversion ONLY on (60d, 90d) slices
+    strikes_full = np.linspace(65_000.0, 145_000.0, 21)
+    df_7d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=7.0, forward_px=F, strikes=strikes_full, iv_fn=lambda k, t: 0.45
+    )
+    df_30d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=30.0, forward_px=F, strikes=strikes_full, iv_fn=lambda k, t: 0.50
+    )
+    df_60d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=60.0, forward_px=F, strikes=strikes_full, iv_fn=lambda k, t: 1.15
+    )
+    df_90d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=90.0, forward_px=F, strikes=strikes_full, iv_fn=lambda k, t: 0.35
+    )
+    surf_mixed = build_deribit_surface(
+        pd.concat([df_7d, df_30d, df_60d, df_90d], ignore_index=True),
+        currency="BTC",
+        now_ms=now_ms,
+        spot_px=F,
+    )
+    assert surf_mixed.calendar_arb_detected is True  # Surface has a real (60d, 90d) violation
+
+    def _mk_c(mid_id: str, dte_d: float) -> PredMarketContract:
+        e_ms = int(now_ms + round(dte_d * 86_400_000.0))
+        return PredMarketContract(
+            venue="kalshi",
+            market_id=mid_id,
+            series_or_tag="KXBTCD",
+            category="crypto",
+            title="BTC above $100,000",
+            underlying="BTC",
+            yes_bid=0.49,
+            yes_ask=0.51,
+            spread=0.02,
+            mid=0.50,
+            prev_mid=None,
+            shift_24h=None,
+            shift_source="none",
+            volume_24h=500.0,
+            open_interest=1000.0,
+            expiration_iso=dt.datetime.fromtimestamp(e_ms / 1000.0, tz=dt.timezone.utc).isoformat(),
+            expiration_ms=e_ms,
+            rule_type="EXPIRY_ABOVE",
+            strike_low=100_000.0,
+            strike_high=None,
+        )
+
+    rep_local = scan_pred_vs_deribit(
+        [_mk_c("CLEAN_15D", 15.0), _mk_c("VIOLATED_75D", 75.0)],
+        {"BTC": surf_mixed},
+        now_ms=now_ms,
+    )
+    by_id = {s.market_id: s for s in rep_local.signals}
+    # 15d contract brackets clean (7d, 30d) slices -> NO CALENDAR_ARB_WARN!
+    assert by_id["CLEAN_15D"].calendar_arb_detected is False
+    assert "CALENDAR_ARB_WARN" not in by_id["CLEAN_15D"].tags
+    # 75d contract brackets inverted (60d, 90d) slices -> MUST carry CALENDAR_ARB_WARN!
+    assert by_id["VIOLATED_75D"].calendar_arb_detected is True
+    assert "CALENDAR_ARB_WARN" in by_id["VIOLATED_75D"].tags
+
+
+def test_pred_bridge_minute_cache_prevents_expiry_collision_and_checks_fallback_cal_arb() -> None:
+    hr_ms = 3_600_000
+    now_ms = (1_760_000_000_000 // hr_ms) * hr_ms
+    F = 100_000.0
+    strikes = np.linspace(80_000.0, 120_000.0, 21)
+
+    df_1d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=1.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.55
+    )
+    df_3d = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=3.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.55
+    )
+    surf = build_deribit_surface(
+        pd.concat([df_1d, df_3d], ignore_index=True), currency="BTC", now_ms=now_ms, spot_px=F
+    )
+
+    def _mk_m(mid_id: str, offset_min: int, strike: float) -> PredMarketContract:
+        ems = now_ms + offset_min * 60_000
+        return PredMarketContract(
+            venue="kalshi",
+            market_id=mid_id,
+            series_or_tag="KXBTCD",
+            category="crypto",
+            title=f"BTC above ${strike:,.0f}",
+            underlying="BTC",
+            yes_bid=0.49,
+            yes_ask=0.51,
+            spread=0.02,
+            mid=0.50,
+            prev_mid=None,
+            shift_24h=None,
+            shift_source="none",
+            volume_24h=200.0,
+            open_interest=500.0,
+            expiration_iso=dt.datetime.fromtimestamp(ems / 1000.0, tz=dt.timezone.utc).isoformat(),
+            expiration_ms=ems,
+            rule_type="EXPIRY_ABOVE",
+            strike_low=strike,
+            strike_high=None,
+        )
+
+    # Contracts expiring 50 minutes apart (previously collided in the 1-hour cache bucket!),
+    # plus a far-OTM strike sharing the exact same minute bucket as ATM contract A.
+    rep = scan_pred_vs_deribit(
+        [
+            _mk_m("A_8h25m_ATM", 8 * 60 + 25, 100_000.0),
+            _mk_m("B_7h35m_OTM", 7 * 60 + 35, 101_000.0),
+            _mk_m("C_8h25m_FAR", 8 * 60 + 25, 320_000.0),
+        ],
+        {"BTC": surf},
+        now_ms=now_ms,
+    )
+    by_id = {s.market_id: s for s in rep.signals}
+    assert by_id["A_8h25m_ATM"].rnd_crosscheck_diff_pts is not None
+    assert by_id["A_8h25m_ATM"].rnd_crosscheck_diff_pts < 0.5
+    assert by_id["B_7h35m_OTM"].rnd_crosscheck_diff_pts is not None
+    assert by_id["B_7h35m_OTM"].rnd_crosscheck_diff_pts < 0.5
+    assert by_id["C_8h25m_FAR"].rnd_crosscheck_diff_pts is not None
+    assert by_id["C_8h25m_FAR"].rnd_crosscheck_diff_pts < 0.5
+
+    # Fallback slice (only 3 OTM strikes -> lognormal_fallback, svi_params=None) inverted against
+    # longer SVI slice MUST still be flagged consistently in surface diagnostics AND local check!
+    thin_strikes = np.array([95_000.0, 100_000.0, 105_000.0])
+    df_fallback_hi = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=10.0, forward_px=F, strikes=thin_strikes, iv_fn=lambda k, t: 1.30
+    )
+    df_clean_lo = _make_deribit_chain_slice(
+        now_ms=now_ms, dte_days=14.0, forward_px=F, strikes=strikes, iv_fn=lambda k, t: 0.40
+    )
+    surf_fb = build_deribit_surface(
+        pd.concat([df_fallback_hi, df_clean_lo], ignore_index=True),
+        currency="BTC",
+        now_ms=now_ms,
+        spot_px=F,
+    )
+    assert surf_fb.slices[0].source == "lognormal_fallback"
+    assert surf_fb.calendar_arb_detected is True
+    assert surf_fb.local_calendar_arb_at(10.0 / 365.0, [100_000.0]) is True
+
+
