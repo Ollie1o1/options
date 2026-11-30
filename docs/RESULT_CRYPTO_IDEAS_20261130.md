@@ -25,6 +25,14 @@ including delisted ones.
 - Single trades reached −80% (`trend_majors`) and −193% (`fade_funding`, a short with no stop) of entry notional. With
   leverage those are liquidations. 12% of `blowoff_short` trades have no funding print, mostly same-day stops.
 
+## Limitation found in review (2026-11-30, after the run; nothing was re-run)
+
+66% of the discovery funding prints are stamped 1 to 47 ms after the hour. The estimator compares exact times, so it counts
+such a print at the entry instant as paid or received by the new position, and leaves out the matching one at the exit.
+It also shifts the `fade_funding` lookback by one print. The error is at most one print at each end of a trade. It favours
+`fade_funding`, which enters when funding is most in its favour, so its failure stands. For the other rules a print is
+small beside the averages above and the two ends largely cancel. A new registered question must round the stamps first.
+
 ## Effect on the desk
 
 None of these rules is added to the desk. High-risk directions stay labelled unproven. Discovery is spent for these four

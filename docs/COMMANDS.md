@@ -220,11 +220,13 @@ The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto`
 | `opt crypto tui` / `opt desk --crypto` | Dedicated five-tab crypto terminal app |
 | `opt crypto stage COIN --playbook squeeze [--risk 1 --leverage 2 --taker] [--open --reason "..."]` | Order ticket for a current signal: post-only ladder, stop, clock exit, liquidation, every gate |
 | `opt crypto plan BTC long --stop 58000 [--target 66000 --hold 72]` | Size and gate your own idea |
+| `opt crypto high-risk [COIN --side long --open]` | Volatile longs and shorts as fixed $100 paper bets, at most three open, closed after 72 hours. Directions are unproven |
 | `opt crypto carry` / `book` / `wallet` / `board` | Carry and perp-vs-option · paper results · live account (read only) · walk-forward scoreboard |
 | `opt crypto close 3 --tag good_process` / `tag 3 thesis_wrong` / `export trades.csv` | Close at the live book, tag why, export a tax-style CSV |
 | `opt crypto profile --bankroll 10000 --risk 2 --wallet 0x...` | Settings and public wallet address (private keys are refused) |
 | `opt crypto record` | Quiet scan for the scheduler (`scripts/install_crypto_task.ps1`) |
 | `opt crypto validate [--run]` | Download study history; `--run` computes the registered walk-forward results |
+| `opt crypto validate-ideas [--no-download] [--run]` | Download the 2020 to 2024-05 Binance archive. The one registered `--run` is done (all four rules failed); do not repeat it |
 
 ## 10. Legacy Screener (`run.py`) & Standalone Utilities
 

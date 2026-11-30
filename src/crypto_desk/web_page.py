@@ -156,9 +156,9 @@ async function api(path, body) {
 }
 
 /* ── Liquidation rail: one price axis, drawn to scale ─────────────────── */
-function rail(r, wide) {
+function rail(r, wide, full=820) {
   if (!r || !ok(r.entry) || r.entry<=0) return '';
-  const W = !wide ? 240 : innerWidth<760 ? Math.max(290, innerWidth-40) : 820, H = wide ? 62 : 20, y = wide ? 34 : 10, long = r.side !== 'short';
+  const W = !wide ? 240 : innerWidth<760 ? Math.max(290, innerWidth-40) : full, H = wide ? 62 : 20, y = wide ? 34 : 10, long = r.side !== 'short';
   const stopD = ok(r.stop) ? Math.abs(r.entry-r.stop) : r.entry*0.05;
   const cap = long ? r.entry-5*stopD : r.entry+5*stopD;
   const far = ok(r.liq) && (long ? r.liq<cap : r.liq>cap);
@@ -180,9 +180,10 @@ function rail(r, wide) {
     const lab = (v,t,top,c) => { const x = X(v), a = x<60?'start':x>W-60?'end':'middle'; return `<text x="${x.toFixed(1)}" y="${top?y-13:y+24}" text-anchor="${a}" style="fill:${c||'var(--muted)'}">${t}</text>`; };
     if (liq!==null) g += lab(liq, (far?(long?'◂ ':''):'')+'liq '+px(r.liq)+(far&&!long?' ▸':''), true, 'var(--crimson)');
     if (ok(r.stop)) g += lab(r.stop, 'stop '+px(r.stop), false, 'var(--ink)');
-    g += lab(r.entry, 'entry '+px(r.entry), true, 'var(--amber)');
+    const crowd = liq!==null && !ok(r.stop) && Math.abs(X(liq)-X(r.entry))<200 && !(ok(r.target) && Math.abs(X(r.target)-X(r.entry))<200);
+    g += lab(r.entry, 'entry '+px(r.entry), !crowd, 'var(--amber)');
     if (ok(r.target)) g += lab(r.target, 'target '+px(r.target), false, 'var(--good)');
-    if (ok(r.mark) && Math.abs(X(r.mark)-X(r.entry))>70) g += lab(r.mark, 'now '+px(r.mark), false, 'var(--strong)');
+    if (ok(r.mark) && Math.abs(X(r.mark)-X(r.entry))>(crowd?150:70)) g += lab(r.mark, 'now '+px(r.mark), false, 'var(--strong)');
   }
   const d = ok(r.liq) ? `liquidation ${px(r.liq)}, ${pct(Math.abs(r.entry-r.liq)/r.entry)} from entry` : 'cannot be liquidated at entry';
   const label = `${r.side}: entry ${px(r.entry)}, stop ${ok(r.stop)?px(r.stop):'none'}, ${d}`;
@@ -256,7 +257,7 @@ function head(d) {
 }
 const meter = (label, val, max, text) => { const f = ok(val)&&ok(max)&&max>0 ? val/max : 0; return `<div class="meter"><div class="cap"><span>${label}</span><b>${text}</b></div><div class="track"><div class="fill ${f>=1?'over':''}" style="width:${Math.min(100,Math.max(0,f*100)).toFixed(1)}%"></div></div></div>`; };
 
-function positionBlock(p, live) {
+function positionBlock(p, live, full) {
   const t = live ? '' : `<button class="btn" data-close="${p.id}">${p.status==='working'?'Cancel order':'Close'}</button>`;
   const pnl = live ? p.unrealized_pnl_usd : p.net_pnl_usd;
   const flags = live ? p.flags.map(f=>`<span class="${['NO_STOP','PARTIAL_STOP','STOPS_UNKNOWN'].includes(f)?'warn':'liq'}">${words(f).toLowerCase()}</span>`).join(' ') : p.needs_rebalance ? '<span class="liq">add perp margin or cut both legs</span>' : '';
@@ -264,7 +265,7 @@ function positionBlock(p, live) {
   return `<div class="pos"><div class="top"><span class="name">${coinBtn(p.coin)} ${esc(p.side)}</span><span class="muted">${live?'live account':esc(p.playbook)}</span><span>${size}</span>
     ${p.status==='working'?'':`<span class="${sgn(pnl)}">${susd(pnl,2)}${ok(p.r_now)?` (${num(p.r_now)}R)`:''}</span>`}
     ${!live&&p.status==='open'?`<span class="muted">funding ${susd(p.funding_usd,2)}</span>`:''}${live&&ok(p.hourly_carry_usd)?`<span class="muted">funding ${susd(p.hourly_carry_usd*24,2)}/day</span>`:''}
-    ${p.mark_stale?'<span class="warn">no live price</span>':''}${flags}${t}</div>${rail(p.rail,true)}</div>`;
+    ${p.mark_stale?'<span class="warn">no live price</span>':''}${flags}${t}</div>${rail(p.rail,true,full)}</div>`;
 }
 function signalCard(s) {
   return `<div class="pos"><div class="top"><span class="name">${coinBtn(s.coin)} ${esc(s.side)} ${num(s.leverage,2)}x</span><span class="muted">${esc(s.playbook)}</span>${tier(s.tier)}
@@ -305,7 +306,7 @@ function renderDesk(s) {
   <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
     <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
     <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
-    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false)).join('') || '<p class="muted">None open.</p>'}
+    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
     ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c12"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
     ${s.coins.map(c=>`<tr class="row"><td>${coinBtn(c.coin)}</td><td class="n">${px(c.px)}</td><td class="n ${sgn(c.ret)}">${spct(c.ret)}</td><td class="n">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn" data-coin="${esc(c.coin)}">Plan a trade</button></td></tr>`).join('')}
