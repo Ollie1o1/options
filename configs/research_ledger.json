@@ -163,6 +163,19 @@
      "interval": {"mean": 0.12, "low": -0.06, "high": 0.30, "unit": "% per trade"}},
     {"id": "sector-relative-forward", "question": "Does sector-relative strength improve breakout forecasts?",
      "prereg": "SECTOR_RELATIVE_FORWARD_STUDY.md", "results": [],
-     "status": "LOCKED", "read_date": "2027-06-01", "finding": "Collection starts 2026-11-30; needs 26 weekly observations."}
+     "status": "LOCKED", "read_date": "2027-06-01", "finding": "Collection starts 2026-11-30; needs 26 weekly observations."},
+    {"id": "crypto-playbooks",
+     "question": "Do the four crypto perp playbooks earn after costs over 680 out-of-sample days?",
+     "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
+     "results": [],
+     "status": "LOCKED",
+     "finding": "Registered; the estimator has not been run."},
+    {"id": "crypto-playbooks-forward",
+     "question": "Do crypto playbook signals earn in the forward shadow book?",
+     "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Counts only until the read date and 30 closed trades over 12 entry weeks per playbook."}
   ]
 }
