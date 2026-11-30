@@ -1,0 +1,847 @@
+"""Live desk engine shared by the web cockpit, TUI, CLI and alerts.
+
+One `refresh()` reads the market, runs the playbooks, advances the paper books and returns an
+immutable snapshot. Every feed reports its own health; a feed that fails keeps its last value only
+until it is too old to trust, and is then treated as unavailable.
+"""
+from __future__ import annotations
+
+import dataclasses
+import math
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+import pandas as pd
+
+from src.crypto_desk import feeds as feeds_mod
+from src.crypto_desk import paper_book as pb
+from src.crypto_desk import pred_bridge as bridge
+from src.crypto_desk.db import (
+    DEFAULT_MARKET_DB_PATH,
+    latest_validation_scoreboard,
+    load_funding_history,
+    load_oi_snapshots,
+    load_perp_candles,
+)
+from src.crypto_desk.hyperliquid import (
+    HyperliquidClient,
+    L2BookSnapshot,
+    PerpAssetContext,
+    PredictedFundingQuote,
+    SpotAssetContext,
+    match_spot_for_perp,
+    sync_oi_snapshots_from_ctxs,
+)
+from src.crypto_desk.paper_book import DEFAULT_PAPER_DB_PATH
+from src.crypto_desk.pricing import FeeSchedule, HOURS_PER_YEAR, max_safe_leverage, realized_vol_annualized
+from src.crypto_desk.profile import CryptoProfile, DEFAULT_CRYPTO_PROFILE_PATH, load_crypto_profile
+from src.crypto_desk.scanners import (
+    CarryOpportunity,
+    DEFAULT_MIN_CARRY_FUNDING_APR,
+    DeskScanBundle,
+    LeverageShout,
+    PLAYBOOK_FUNDING_CARRY,
+    PLAYBOOK_NEG_FUNDING_SQUEEZE,
+    PLAYBOOK_OI_WASHOUT,
+    PLAYBOOK_XSECT_MOMENTUM,
+    _build_leverage_shout,
+    compute_atr,
+    load_validation_tiers,
+    run_all_playbooks,
+    select_scanner_universe,
+)
+from src.crypto_desk.staging import (
+    BookState,
+    CarryTicket,
+    LeverageTicket,
+    build_carry_ticket,
+    build_leverage_ticket,
+)
+from src.crypto_desk.sync import DAY_MS, sync_candles, sync_funding
+from src.crypto_desk.vehicle import CryptoVehicleComparison, compare_perp_vs_option, select_deribit_option_for_view
+from src.crypto_desk.wallet import WalletSnapshot, read_wallet
+
+PLAYBOOK_LABELS: Dict[str, str] = {
+    PLAYBOOK_XSECT_MOMENTUM: "Momentum",
+    PLAYBOOK_FUNDING_CARRY: "Funding carry",
+    PLAYBOOK_OI_WASHOUT: "Washout reversal",
+    PLAYBOOK_NEG_FUNDING_SQUEEZE: "Short squeeze",
+    "manual": "Manual idea",
+}
+PLAYBOOK_ORDER: Tuple[str, ...] = (
+    PLAYBOOK_XSECT_MOMENTUM, PLAYBOOK_FUNDING_CARRY, PLAYBOOK_OI_WASHOUT, PLAYBOOK_NEG_FUNDING_SQUEEZE,
+)
+MIN_REFRESH_SEC: float = 20.0
+MACRO_MAX_AGE_SEC: float = 3600.0
+UNIVERSE_LIMIT: int = 60
+DAILY_LOOKBACK_DAYS: int = 260
+Ticket = Union[LeverageTicket, CarryTicket]
+
+
+class DeskError(RuntimeError):
+    """A desk request that cannot be served; the message is safe to show to the user."""
+
+
+@dataclass
+class DeskFeeds:
+    """Injectable data sources (production defaults call the real public APIs)."""
+
+    client: HyperliquidClient
+    macro: Callable[[], List[bridge.PredMarketContract]]
+    crypto_contracts: Callable[[], List[bridge.PredMarketContract]]
+    deribit_chain: Callable[[str], pd.DataFrame]
+    oi_history: Callable[[str], Dict[str, Any]]
+    kraken: Callable[[], Dict[str, Dict[str, Any]]]
+    context: Callable[[], Dict[str, Any]]
+
+    @classmethod
+    def production(cls, db_path: str = DEFAULT_MARKET_DB_PATH) -> "DeskFeeds":
+        def macro() -> List[bridge.PredMarketContract]:
+            kalshi = bridge.fetch_kalshi_markets(list(bridge.KALSHI_MACRO_SERIES), category="macro")
+            return [*kalshi, *bridge.fetch_polymarket_markets(category="macro")]
+
+        def crypto() -> List[bridge.PredMarketContract]:
+            kalshi = bridge.fetch_kalshi_markets(list(bridge.KALSHI_CRYPTO_SERIES), category="crypto")
+            return [*kalshi, *bridge.fetch_polymarket_markets(category="crypto")]
+
+        def context() -> Dict[str, Any]:
+            return {
+                "dvol_btc": feeds_mod.get_deribit_dvol("BTC", db_path=db_path),
+                "dvol_eth": feeds_mod.get_deribit_dvol("ETH", db_path=db_path),
+                "fear_greed": feeds_mod.get_fear_and_greed(db_path=db_path),
+                "stablecoins": feeds_mod.get_stablecoin_liquidity(),
+            }
+
+        return cls(
+            client=HyperliquidClient(),
+            macro=macro,
+            crypto_contracts=crypto,
+            deribit_chain=feeds_mod.get_deribit_chain_snapshot,
+            oi_history=lambda coin: feeds_mod.get_historical_oi(coin, days=7, db_path=db_path),
+            kraken=lambda: feeds_mod.get_kraken_futures_tickers(db_path=db_path),
+            context=context,
+        )
+
+
+@dataclass(frozen=True)
+class PipeStatus:
+    name: str
+    status: str               # ok / stale / error / off
+    detail: str
+    age_sec: Optional[float]
+
+
+@dataclass(frozen=True)
+class DeskSnapshot:
+    asof_ms: int
+    status: str               # LIVE / DEGRADED
+    profile: CryptoProfile
+    assets: Dict[str, PerpAssetContext]
+    spots: Tuple[SpotAssetContext, ...]
+    universe: Tuple[str, ...]
+    bundle: DeskScanBundle
+    macro: bridge.MacroCatalystAssessment
+    divergence: Optional[bridge.DivergenceScanReport]
+    vehicles: Tuple[CryptoVehicleComparison, ...]
+    context: Dict[str, Any]
+    wallet: WalletSnapshot
+    book_state: BookState
+    paper_rows: Tuple[Dict[str, Any], ...]
+    paper_summary: Dict[str, Any]
+    paper_events: Tuple[Dict[str, Any], ...]
+    shadow: Dict[str, Any]
+    scoreboard: Tuple[Dict[str, Any], ...]
+    pipes: Tuple[PipeStatus, ...]
+    events_note: str = ""
+
+
+# ── Small pure helpers ────────────────────────────────────────────────────
+
+def overlay_mark(df: pd.DataFrame, mark_px: float, now_ms: int, bar_ms: int = DAY_MS) -> pd.DataFrame:
+    """Bring the bar still forming up to the live mark so a cached candle cannot lag the price.
+
+    A gap of more than one bar is left as it is: the missing bars are not invented.
+    """
+    if df.empty or mark_px <= 0.0:
+        return df
+    out = df.copy()
+    cur_open = int(now_ms) - int(now_ms) % bar_ms
+    last_open = int(out["open_time_ms"].iloc[-1])
+    if last_open == cur_open:
+        i = out.index[-1]
+        out.loc[i, "close"] = mark_px
+        out.loc[i, "high"] = max(float(out.loc[i, "high"]), mark_px)
+        out.loc[i, "low"] = min(float(out.loc[i, "low"]), mark_px)
+    elif last_open == cur_open - bar_ms:
+        row = {c: math.nan for c in out.columns}
+        row.update(open_time_ms=cur_open, open=mark_px, high=mark_px, low=mark_px, close=mark_px, volume=0.0)
+        out.loc[pd.Timestamp(cur_open, unit="ms", tz="UTC")] = pd.Series(row)
+        out["open_time_ms"] = out["open_time_ms"].astype("int64")
+    return out
+
+
+def leverage_curve(asset: PerpAssetContext, *, buffer: float, notional_usd: float = 10_000.0) -> List[Dict[str, float]]:
+    """Highest leverage that keeps liquidation `buffer` stops away, for a range of stop distances."""
+    out: List[Dict[str, float]] = []
+    for pct in (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20):
+        row: Dict[str, float] = {"stop_pct": float(pct)}
+        for side in ("long", "short"):
+            row[side] = max(0.0, max_safe_leverage(
+                pct / 100.0, side, liq_buffer=buffer, notional_usd=notional_usd, margin_table=asset.margin_table,
+                max_leverage=asset.max_leverage,
+            ))
+        out.append(row)
+    return out
+
+
+class _Cached:
+    """Last good value of a slow feed, with a refresh interval and a maximum usable age."""
+
+    def __init__(self, name: str, ttl_sec: float, max_age_sec: float) -> None:
+        self.name, self.ttl_sec, self.max_age_sec = name, ttl_sec, max_age_sec
+        self.value: Any = None
+        self.fetched_at: Optional[float] = None
+        self.error: str = ""
+
+    def get(self, fetch: Callable[[], Any], now: float, *, force: bool = False) -> Any:
+        fresh = self.fetched_at is not None and now - self.fetched_at < self.ttl_sec
+        if force or not fresh:
+            try:
+                got = fetch()
+                if got is None or (isinstance(got, (list, dict)) and not got):
+                    raise ValueError("feed returned no data")
+                self.value, self.fetched_at, self.error = got, now, ""
+            except Exception as exc:
+                self.error = f"{type(exc).__name__}: {exc}"[:160]
+        if self.fetched_at is None or now - self.fetched_at > self.max_age_sec:
+            self.value = None
+        return self.value
+
+    def status(self, now: float) -> PipeStatus:
+        age = None if self.fetched_at is None else now - self.fetched_at
+        if self.value is None:
+            return PipeStatus(self.name, "error", self.error or "no data", age)
+        if self.error:
+            return PipeStatus(self.name, "stale", self.error, age)
+        return PipeStatus(self.name, "ok", "", age)
+
+
+# ── Engine ────────────────────────────────────────────────────────────────
+
+class CryptoDesk:
+    def __init__(
+        self,
+        feeds: Optional[DeskFeeds] = None,
+        *,
+        market_db: str = DEFAULT_MARKET_DB_PATH,
+        paper_db: str = DEFAULT_PAPER_DB_PATH,
+        profile_path: str = DEFAULT_CRYPTO_PROFILE_PATH,
+        clock: Callable[[], float] = time.time,
+        record_shadow: bool = True,
+    ) -> None:
+        self.feeds = feeds if feeds is not None else DeskFeeds.production(market_db)
+        self.market_db, self.paper_db, self.profile_path = market_db, paper_db, profile_path
+        self.clock = clock
+        self.record_shadow = record_shadow
+        self._lock = threading.RLock()
+        self._last: Optional[DeskSnapshot] = None
+        self._tickets: Dict[str, Ticket] = {}
+        self._last_oi_record = 0.0
+        self._caches: Dict[str, _Cached] = {
+            "macro": _Cached("macro odds", 600.0, MACRO_MAX_AGE_SEC),
+            "bridge": _Cached("prediction bridge", 600.0, 3600.0),
+            "context": _Cached("vol and sentiment", 900.0, 6 * 3600.0),
+            "kraken": _Cached("Kraken funding", 300.0, 1800.0),
+        }
+        self._chain: Dict[str, _Cached] = {
+            c: _Cached(f"Deribit {c}", 600.0, 1800.0) for c in ("BTC", "ETH")
+        }
+        self._oi: Dict[str, _Cached] = {}
+
+    @property
+    def last(self) -> Optional[DeskSnapshot]:
+        return self._last
+
+    def profile(self) -> CryptoProfile:
+        return load_crypto_profile(self.profile_path)
+
+    # ── Market history ────────────────────────────────────────────────────
+
+    def _candles(self, coin: str, interval: str, lookback_days: float, refresh_sec: int, now_ms: int) -> pd.DataFrame:
+        sync_candles(
+            self.feeds.client, coin, interval, lookback_days=lookback_days, now_ms=now_ms, refresh_sec=refresh_sec,
+            db_path=self.market_db,
+        )
+        return load_perp_candles(
+            coin, interval, start_ms=int(now_ms - lookback_days * DAY_MS), db_path=self.market_db
+        )
+
+    def _funding(self, coin: str, days: float, now_ms: int) -> pd.DataFrame:
+        # Stop a minute short of now so a print that is about to appear is not marked as fetched
+        end = now_ms - 60_000
+        start = int(now_ms - days * DAY_MS)
+        sync_funding(self.feeds.client, coin, start, end, db_path=self.market_db)
+        return load_funding_history(coin, start_ms=start, end_ms=now_ms, db_path=self.market_db)
+
+    def _oi_for(self, coin: str, now: float) -> Optional[Dict[str, Any]]:
+        cache = self._oi.setdefault(coin, _Cached(f"OI {coin}", 3600.0, 12 * 3600.0))
+
+        def fetch() -> Optional[Dict[str, Any]]:
+            got = self.feeds.oi_history(coin)
+            df = got.get("df")
+            return got if isinstance(df, pd.DataFrame) and not df.empty else None
+
+        value = cache.get(fetch, now)
+        return value if isinstance(value, dict) else None
+
+    def _book(self, coin: str) -> Optional[L2BookSnapshot]:
+        try:
+            book = self.feeds.client.get_l2_book(coin)
+            # Top-20 levels of a tight book span only a few bps; widen the view before calling it thin
+            if book.bids and book.asks and book.mid_px:
+                span = (book.bids[0][0] - book.bids[-1][0]) / book.mid_px * 10_000.0
+                if len(book.bids) >= 20 and span < 15.0:
+                    wide = self.feeds.client.get_l2_book(coin, n_sig_figs=4)
+                    if wide.bids and wide.asks:
+                        return _merge_books(book, wide)
+            return book
+        except Exception:
+            return None
+
+    # ── Refresh ───────────────────────────────────────────────────────────
+
+    def refresh(self, *, force: bool = False) -> DeskSnapshot:
+        """Return a current snapshot, reusing the last one if it is only seconds old."""
+        with self._lock:
+            now = self.clock()
+            if not force and self._last is not None and now - self._last.asof_ms / 1000.0 < MIN_REFRESH_SEC:
+                return self._last
+            self._last = self._build(now)
+            return self._last
+
+    def _build(self, now: float) -> DeskSnapshot:
+        now_ms = int(now * 1000)
+        profile = self.profile()
+        client = self.feeds.client
+        pipes: List[PipeStatus] = []
+        try:
+            assets, _ = client.get_meta_and_asset_ctxs()
+        except Exception as exc:
+            raise DeskError(f"Hyperliquid market data is unavailable: {exc}") from exc
+        if not assets:
+            raise DeskError("Hyperliquid returned no markets.")
+        pipes.append(PipeStatus("Hyperliquid perps", "ok", f"{len(assets)} markets", 0.0))
+        if now - self._last_oi_record >= 900.0:
+            sync_oi_snapshots_from_ctxs(assets.values(), ts_ms=now_ms, db_path=self.market_db)
+            self._last_oi_record = now
+
+        spots: List[SpotAssetContext] = []
+        try:
+            spots = client.get_spot_meta_and_asset_ctxs()
+            pipes.append(PipeStatus("Hyperliquid spot", "ok", f"{len(spots)} pairs", 0.0))
+        except Exception as exc:
+            pipes.append(PipeStatus("Hyperliquid spot", "error", str(exc)[:160], None))
+        predicted: Dict[str, Dict[str, PredictedFundingQuote]] = {}
+        try:
+            predicted = client.get_predicted_fundings()
+            pipes.append(PipeStatus("predicted funding", "ok", f"{len(predicted)} coins", 0.0))
+        except Exception as exc:
+            pipes.append(PipeStatus("predicted funding", "error", str(exc)[:160], None))
+
+        universe = select_scanner_universe(
+            assets, min_day_vlm_usd=profile.min_24h_volume_usd, min_oi_usd=profile.min_oi_usd, limit=UNIVERSE_LIMIT
+        )
+        coins = [a.coin for a in universe]
+        daily: Dict[str, pd.DataFrame] = {}
+        intraday: Dict[str, pd.DataFrame] = {}
+        failed: List[str] = []
+        for coin in dict.fromkeys([*coins, "BTC", "ETH"]):
+            if coin not in assets:
+                continue
+            try:
+                df = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+                daily[coin] = overlay_mark(df, assets[coin].mark_px, now_ms)
+            except Exception:
+                failed.append(coin)
+        for a in universe:
+            if a.funding_hourly <= 0.0:          # the washout playbook requires reset funding
+                try:
+                    intraday[a.coin] = self._candles(a.coin, "4h", 30, 900, now_ms)
+                except Exception:
+                    failed.append(f"{a.coin} 4h")
+        pipes.append(
+            PipeStatus("candles", "stale" if failed else "ok",
+                       f"missing {', '.join(failed[:6])}" if failed else f"{len(daily)} coins", 0.0)
+        )
+
+        funding_hist: Dict[str, pd.DataFrame] = {}
+        for a in universe:
+            pred = (predicted.get(a.coin) or {}).get("HlPerp")
+            peak = max(a.funding_apr_simple, pred.apr_simple if pred is not None else -math.inf)
+            if peak >= DEFAULT_MIN_CARRY_FUNDING_APR:
+                try:
+                    funding_hist[a.coin] = self._funding(a.coin, 8.0, now_ms)
+                except Exception:
+                    failed.append(f"{a.coin} funding")
+
+        oi: Dict[str, Dict[str, Any]] = {}
+        for coin in coins:
+            got = self._oi_for(coin, now)
+            if got is not None:
+                oi[coin] = got
+        pipes.append(PipeStatus("open interest", "ok" if oi else "error", f"{len(oi)}/{len(coins)} coins", 0.0))
+
+        macro_contracts = self._caches["macro"].get(self.feeds.macro, now) or []
+        macro = bridge.assess_macro_catalyst_throttle(macro_contracts, now_ms=now_ms)
+        kraken = self._caches["kraken"].get(self.feeds.kraken, now) or {}
+        context = self._caches["context"].get(self.feeds.context, now) or {}
+        tiers = load_validation_tiers(db_path=self.market_db)
+
+        def scan(
+            books: Optional[Mapping[str, L2BookSnapshot]], spot_books: Optional[Mapping[str, L2BookSnapshot]]
+        ) -> DeskScanBundle:
+            return run_all_playbooks(
+                assets=assets, spot_contexts=spots, candles_by_coin=daily, intraday_candles_by_coin=intraday,
+                predicted_fundings=predicted, funding_history_by_coin=funding_hist, oi_history_by_coin=oi,
+                kraken_tickers=kraken, l2_books=books, spot_l2_books=spot_books, macro_assessment=macro,
+                profile=profile, validation_tiers=tiers, asof_ms=now_ms, universe_limit=UNIVERSE_LIMIT,
+            )
+
+        first = scan(None, None)
+        books: Dict[str, L2BookSnapshot] = {}
+        spot_books: Dict[str, L2BookSnapshot] = {}
+        wanted = dict.fromkeys(s.coin for group in (
+            first.xsect_momentum, first.oi_washout, first.neg_funding_squeeze, first.funding_carry) for s in group)
+        for coin in wanted:
+            got_book = self._book(coin)
+            if got_book is not None:
+                books[coin] = got_book
+        for o in first.funding_carry:
+            sp = match_spot_for_perp(o.coin, spots, perp_px=assets[o.coin].mark_px)
+            if sp is not None:
+                got_book = self._book(sp.pair_name)
+                if got_book is not None:
+                    spot_books[sp.pair_name] = got_book
+        bundle = scan(books, spot_books) if books else first
+
+        divergence, vehicles = self._bridge_and_vehicles(assets, daily, context, macro, profile, now, now_ms)
+
+        events = self._advance_paper(now_ms, pipes)
+        marks = {c: a.mark_px for c, a in assets.items()}
+        spot_marks = self._spot_marks(assets, spots)
+        rows = tuple(pb.mark_positions(marks, spot_marks=spot_marks, db_path=self.paper_db))
+        state = pb.book_state(profile, marks=marks, now_ms=now_ms, spot_marks=spot_marks, db_path=self.paper_db)
+        if self.record_shadow:
+            self._log_shadow(bundle, assets, spots, books, profile, now_ms)
+        try:
+            wallet = read_wallet(profile, client, assets=assets, now_ms=now_ms)
+        except Exception as exc:
+            wallet = WalletSnapshot(status="ERROR", note=str(exc)[:160], asof_ms=now_ms)
+        pipes.append(PipeStatus(
+            "wallet", {"LIVE": "ok", "NOT_CONFIGURED": "off"}.get(wallet.status, "error"), wallet.note, 0.0
+        ))
+        pipes.extend(c.status(now) for c in (*self._caches.values(), *self._chain.values()))
+        degraded = any(p.status == "error" for p in pipes)
+        return DeskSnapshot(
+            asof_ms=now_ms,
+            status="DEGRADED" if degraded else "LIVE",
+            profile=profile,
+            assets=assets,
+            spots=tuple(spots),
+            universe=tuple(coins),
+            bundle=bundle,
+            macro=macro,
+            divergence=divergence,
+            vehicles=vehicles,
+            context=context,
+            wallet=wallet,
+            book_state=state,
+            paper_rows=rows,
+            paper_summary=pb.summarize(profile, db_path=self.paper_db),
+            paper_events=tuple(events),
+            shadow=pb.shadow_progress(db_path=self.paper_db),
+            scoreboard=tuple(latest_validation_scoreboard(db_path=self.market_db)),
+            pipes=tuple(pipes),
+        )
+
+    def _bridge_and_vehicles(
+        self,
+        assets: Mapping[str, PerpAssetContext],
+        daily: Mapping[str, pd.DataFrame],
+        context: Mapping[str, Any],
+        macro: bridge.MacroCatalystAssessment,
+        profile: CryptoProfile,
+        now: float,
+        now_ms: int,
+    ) -> Tuple[Optional[bridge.DivergenceScanReport], Tuple[CryptoVehicleComparison, ...]]:
+        surfaces: Dict[str, bridge.DeribitSurface] = {}
+        vehicles: List[CryptoVehicleComparison] = []
+        for ccy, cache in self._chain.items():
+            def fetch(currency: str = ccy) -> Optional[pd.DataFrame]:
+                df = self.feeds.deribit_chain(currency)
+                return None if df is None or df.empty else df
+
+            chain = cache.get(fetch, now)
+            asset = assets.get(ccy)
+            if chain is None or asset is None:
+                continue
+            try:
+                surfaces[ccy] = bridge.build_deribit_surface(chain, currency=ccy, now_ms=now_ms, spot_px=asset.oracle_px)
+            except Exception as exc:
+                cache.error = f"surface: {exc}"[:160]
+            closes = daily[ccy]["close"].astype(float).tolist() if ccy in daily and not daily[ccy].empty else []
+            rv = realized_vol_annualized(closes, window=20)
+            dvol = (context.get(f"dvol_{ccy.lower()}") or {}).get("current_dvol")
+            for direction in ("long", "short"):
+                try:
+                    opt = select_deribit_option_for_view(chain, direction)
+                    if opt is None:
+                        continue
+                    vehicles.append(compare_perp_vs_option(
+                        coin=ccy, option_type=opt["option_type"], spot_px=asset.mark_px, strike_px=opt["strike_px"],
+                        dte_days=opt["dte_days"], option_iv=opt["option_iv"], hourly_funding_rate=asset.funding_hourly,
+                        rv_annual=rv, dvol_annual=dvol, forward_px=opt["forward_px"],
+                        option_premium_usd=opt["option_premium_usd"], option_delta=opt["option_delta"],
+                        risk_budget_usd=profile.bankroll_usd * profile.risk_per_trade_pct / 100.0, hold_hours=120.0,
+                        margin_table=asset.margin_table, asset_max_leverage=asset.max_leverage,
+                        fee_schedule=FeeSchedule.for_profile(profile), order_mode=profile.default_order_mode,
+                        liq_buffer=profile.liq_safety_buffer, binary_catalyst_risk=macro.binary_catalyst_risk,
+                    ))
+                except Exception as exc:
+                    cache.error = f"vehicle: {exc}"[:160]
+
+        def build() -> Optional[bridge.DivergenceScanReport]:
+            if not surfaces:
+                return None
+            contracts = self.feeds.crypto_contracts()
+            return bridge.scan_pred_vs_deribit(contracts, surfaces, now_ms=now_ms) if contracts else None
+
+        report = self._caches["bridge"].get(build, now)
+        return report, tuple(vehicles)
+
+    # ── Paper books ───────────────────────────────────────────────────────
+
+    def _advance_paper(self, now_ms: int, pipes: List[PipeStatus]) -> List[Dict[str, Any]]:
+        live = pb.live_coins(db_path=self.paper_db)
+        candles: Dict[str, pd.DataFrame] = {}
+        funding: Dict[str, pd.DataFrame] = {}
+        missing: List[str] = []
+        for coin, since_ms in live.items():
+            try:
+                days = max(0.25, (now_ms - since_ms) / DAY_MS + 0.1)
+                interval = "15m" if days < 45 else "1h"
+                start = int(now_ms - days * DAY_MS)
+                rows = self.feeds.client.get_candle_snapshot(coin, interval, start, now_ms)
+                candles[coin] = pd.DataFrame(rows)[["open_time_ms", "open", "high", "low", "close"]]
+                funding[coin] = self._funding(coin, max(2.0, days), now_ms)
+            except Exception:
+                missing.append(coin)
+        detail = f"no marks for {', '.join(missing)}" if missing else f"{len(live)} live positions"
+        pipes.append(PipeStatus("paper book", "stale" if missing else "ok", detail, 0.0))
+        return pb.process_book(candles, funding, now_ms=now_ms, db_path=self.paper_db)
+
+    @staticmethod
+    def _spot_marks(
+        assets: Mapping[str, PerpAssetContext], spots: Sequence[SpotAssetContext]
+    ) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for coin, a in assets.items():
+            sp = match_spot_for_perp(coin, spots, perp_px=a.mark_px)
+            if sp is not None:
+                out[coin] = float(sp.mid_px if sp.mid_px else sp.mark_px)
+        return out
+
+    def _log_shadow(
+        self,
+        bundle: DeskScanBundle,
+        assets: Mapping[str, PerpAssetContext],
+        spots: Sequence[SpotAssetContext],
+        books: Mapping[str, L2BookSnapshot],
+        profile: CryptoProfile,
+        now_ms: int,
+    ) -> None:
+        """Log every signal in the forward sample with an empty book, so nothing depends on discretion."""
+        empty = BookState(equity_usd=profile.bankroll_usd)
+        fees = FeeSchedule.for_profile(profile)
+        for s in (*bundle.xsect_momentum, *bundle.oi_washout, *bundle.neg_funding_squeeze):
+            t = build_leverage_ticket(
+                s, assets[s.coin], profile, book_state=empty, now_ms=now_ms, l2_book=books.get(s.coin), fee_schedule=fees
+            )
+            pb.open_shadow(t, now_ms=now_ms, fee_schedule=fees, db_path=self.paper_db)
+        for o in bundle.funding_carry:
+            if o.auto_exit_triggered:
+                continue
+            a = assets[o.coin]
+            c = build_carry_ticket(
+                o, a, match_spot_for_perp(o.coin, spots, perp_px=a.mark_px), profile, book_state=empty, now_ms=now_ms,
+                fee_schedule=fees,
+            )
+            pb.open_shadow(c, now_ms=now_ms, fee_schedule=fees, db_path=self.paper_db)
+
+    # ── Tickets ───────────────────────────────────────────────────────────
+
+    def _fresh_asset(self, coin: str) -> PerpAssetContext:
+        try:
+            assets, _ = self.feeds.client.get_meta_and_asset_ctxs()
+        except Exception as exc:
+            raise DeskError(f"No live price for {coin}: {exc}") from exc
+        if coin not in assets:
+            raise DeskError(f"{coin} is not an active Hyperliquid perp.")
+        return assets[coin]
+
+    def _book_state(self, profile: CryptoProfile, now_ms: int) -> BookState:
+        snap = self._last
+        marks = {c: a.mark_px for c, a in snap.assets.items()} if snap is not None else {}
+        spot_marks = self._spot_marks(snap.assets, snap.spots) if snap is not None else {}
+        return pb.book_state(profile, marks=marks, now_ms=now_ms, spot_marks=spot_marks, db_path=self.paper_db)
+
+    def _remember(self, ticket: Ticket) -> Ticket:
+        self._tickets[ticket.ticket_id] = ticket
+        while len(self._tickets) > 200:
+            self._tickets.pop(next(iter(self._tickets)))
+        return ticket
+
+    def find_shout(self, playbook_id: str, coin: str, side: Optional[str] = None) -> LeverageShout:
+        snap = self._last
+        if snap is None:
+            raise DeskError("Scan the market first.")
+        groups = {
+            PLAYBOOK_XSECT_MOMENTUM: snap.bundle.xsect_momentum,
+            PLAYBOOK_OI_WASHOUT: snap.bundle.oi_washout,
+            PLAYBOOK_NEG_FUNDING_SQUEEZE: snap.bundle.neg_funding_squeeze,
+        }
+        for s in groups.get(playbook_id, ()):
+            if s.coin == coin and (side is None or s.side == side):
+                return s
+        raise DeskError(f"No current {PLAYBOOK_LABELS.get(playbook_id, playbook_id)} signal for {coin}.")
+
+    def stage(
+        self,
+        playbook_id: str,
+        coin: str,
+        *,
+        side: Optional[str] = None,
+        risk_pct: Optional[float] = None,
+        leverage: Optional[float] = None,
+        order_mode: Optional[str] = None,
+    ) -> Ticket:
+        """Build a ticket for a current signal at live prices."""
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        with self._lock:
+            if playbook_id == PLAYBOOK_FUNDING_CARRY:
+                snap = self._last
+                opp: Optional[CarryOpportunity] = next(
+                    (o for o in snap.bundle.funding_carry if o.coin == coin), None
+                ) if snap is not None else None
+                if snap is None or opp is None:
+                    raise DeskError(f"No current funding-carry signal for {coin}.")
+                asset = self._fresh_asset(coin)
+                spot = match_spot_for_perp(coin, snap.spots, perp_px=asset.mark_px)
+                return self._remember(build_carry_ticket(
+                    opp, asset, spot, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms
+                ))
+            shout = self.find_shout(playbook_id, coin, side)
+            return self._remember(build_leverage_ticket(
+                shout, self._fresh_asset(coin), profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms,
+                l2_book=self._book(coin), risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
+            ))
+
+    def stage_manual(
+        self,
+        coin: str,
+        side: str,
+        *,
+        stop_px: float,
+        target_px: Optional[float] = None,
+        hold_hours: float = 72.0,
+        risk_pct: Optional[float] = None,
+        leverage: Optional[float] = None,
+        order_mode: Optional[str] = None,
+    ) -> LeverageTicket:
+        """Size and gate the user's own idea. It carries no tested edge, so its expected value is never positive."""
+        if side not in ("long", "short"):
+            raise DeskError("Side must be long or short.")
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        asset = self._fresh_asset(coin)
+        book = self._book(coin)
+        entry = float(book.mid_px if book is not None and book.mid_px else asset.mark_px)
+        sign = 1.0 if side == "long" else -1.0
+        if not (math.isfinite(stop_px) and stop_px > 0.0) or sign * (entry - stop_px) <= 0.0:
+            raise DeskError(f"A {side} stop must be {'below' if side == 'long' else 'above'} the price ({entry:g}).")
+        if target_px is not None and sign * (target_px - entry) <= 0.0:
+            raise DeskError(f"A {side} target must be {'above' if side == 'long' else 'below'} the price ({entry:g}).")
+        target = target_px if target_px is not None else entry + sign * 2.0 * abs(entry - stop_px)
+        if target <= 0.0:
+            raise DeskError("The target price is not positive; enter a closer target.")
+        rv: Optional[float] = None
+        atr = abs(entry - stop_px)
+        try:
+            daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+            rv = realized_vol_annualized(daily["close"].astype(float).tolist(), window=20)
+            atr = compute_atr(daily, 14) or atr
+        except Exception:
+            pass
+        macro = self._last.macro if self._last is not None else bridge.assess_macro_catalyst_throttle([], now_ms=now_ms)
+        shout = _build_leverage_shout(
+            playbook_id="manual", playbook_name="Manual idea", asset=asset, side=side, horizon_hours=float(hold_hours),
+            asof_ms=now_ms, signal_score=0.0,
+            btc_regime=self._last.bundle.btc_regime if self._last is not None else "unknown",
+            entry_px=entry, stop_px=float(stop_px), target_px=float(target), atr_value=float(atr),
+            atr_stop_mult=abs(entry - stop_px) / atr if atr > 0 else 0.0, rv_20_annual=rv, assumed_win_rate=0.35,
+            max_prior_expected_move_frac=0.0, profile=profile, fee_schedule=FeeSchedule.for_profile(profile),
+            macro_assessment=macro, l2_book=book, rationale="Your own idea: sized and gated, with no tested edge.",
+        )
+        ticket = build_leverage_ticket(
+            shout, asset, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms, l2_book=book,
+            risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
+        )
+        ticket = dataclasses.replace(
+            ticket, target_px=float(target_px) if target_px is not None else None,
+            gates=tuple(dict.fromkeys([*ticket.gates, "NEGATIVE_NET_EV"])), stageable=False,
+        )
+        self._remember(ticket)
+        return ticket
+
+    def open_paper(self, ticket_id: str, *, override_reason: Optional[str] = None) -> int:
+        ticket = self._tickets.get(ticket_id)
+        if ticket is None:
+            raise DeskError("That ticket is no longer available; stage it again.")
+        pid = pb.open_ticket(
+            ticket, now_ms=int(self.clock() * 1000), override_reason=override_reason,
+            fee_schedule=FeeSchedule.for_profile(self.profile()), db_path=self.paper_db,
+        )
+        self._invalidate()
+        return pid
+
+    def close_paper(self, position_id: int, *, tag: Optional[str] = None, note: str = "") -> Dict[str, Any]:
+        """Close at what the live book would pay for this size; refuse rather than guess a price."""
+        rows = {int(r["id"]): r for r in pb.list_positions(status=("working", "open"), db_path=self.paper_db)}
+        pos = rows.get(int(position_id))
+        if pos is None:
+            raise DeskError(f"Paper position #{position_id} is not open.")
+        now_ms = int(self.clock() * 1000)
+        if pos["status"] == "working":
+            out = pb.close_position(position_id, px=1.0, now_ms=now_ms, tag=tag, note=note, db_path=self.paper_db)
+            self._invalidate()
+            return out
+        coin, qty = str(pos["coin"]), float(pos["qty"])
+        book = self._book(coin)
+        if book is None or book.mid_px is None:
+            raise DeskError(f"No live order book for {coin}; try again.")
+        px = _exit_vwap(book, "sell" if pos["side"] == "long" else "buy", qty)
+        if px is None:
+            raise DeskError(f"The visible {coin} book cannot fill {qty:g}; close part of it by hand.")
+        spot_px: Optional[float] = None
+        if pos["kind"] == "carry":
+            snap = self._last
+            sp = match_spot_for_perp(coin, snap.spots, perp_px=px) if snap is not None else None
+            sbook = self._book(sp.pair_name) if sp is not None else None
+            spot_px = _exit_vwap(sbook, "sell", float(pos["spot_qty"])) if sbook is not None else None
+            if spot_px is None:
+                raise DeskError(f"No live spot book for {coin}; both legs must close together.")
+        out = pb.close_position(
+            position_id, px=px, spot_px=spot_px, now_ms=now_ms, tag=tag, note=note, db_path=self.paper_db
+        )
+        self._invalidate()
+        return out
+
+    def tag_paper(self, position_id: int, tag: str, note: str = "") -> None:
+        pb.tag_position(position_id, tag, note, db_path=self.paper_db)
+        self._invalidate()
+
+    def _invalidate(self) -> None:
+        """Recompute the paper view of the last snapshot without re-reading the market."""
+        snap = self._last
+        if snap is None:
+            return
+        marks = {c: a.mark_px for c, a in snap.assets.items()}
+        spot_marks = self._spot_marks(snap.assets, snap.spots)
+        now_ms = int(self.clock() * 1000)
+        self._last = dataclasses.replace(
+            snap,
+            paper_rows=tuple(pb.mark_positions(marks, spot_marks=spot_marks, db_path=self.paper_db)),
+            book_state=pb.book_state(snap.profile, marks=marks, now_ms=now_ms, spot_marks=spot_marks, db_path=self.paper_db),
+            paper_summary=pb.summarize(snap.profile, db_path=self.paper_db),
+        )
+
+    # ── Coin detail ───────────────────────────────────────────────────────
+
+    def coin_detail(self, coin: str) -> Dict[str, Any]:
+        """Everything the cockpit shows for one coin: price, funding, book depth and safe leverage."""
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        asset = self._fresh_asset(coin)
+        daily = overlay_mark(self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms), asset.mark_px, now_ms)
+        funding = self._funding(coin, 8.0, now_ms)
+        book = self._book(coin)
+        closes = daily["close"].astype(float).tolist()
+        rv = realized_vol_annualized(closes, window=20)
+        atr = compute_atr(daily, 14)
+        oi_df = load_oi_snapshots(coin, venue="hyperliquid", start_ms=now_ms - 7 * DAY_MS, db_path=self.market_db)
+        f7 = funding["funding_rate"].astype(float) if not funding.empty else pd.Series(dtype=float)
+        return {
+            "coin": coin,
+            "asof_ms": now_ms,
+            "mark_px": asset.mark_px,
+            "oracle_px": asset.oracle_px,
+            "return_24h": asset.return_24h,
+            "funding_apr": asset.funding_apr_simple,
+            "funding_7d_avg_apr": float(f7.mean() * HOURS_PER_YEAR) if len(f7) >= 24 else None,
+            "funding_7d": [
+                {"t": int(t), "apr": float(r) * HOURS_PER_YEAR} for t, r in zip(funding["time_ms"], f7)
+            ] if not funding.empty else [],
+            "open_interest_usd": asset.open_interest_usd,
+            "day_volume_usd": asset.day_ntl_vlm,
+            "max_leverage": asset.max_leverage,
+            "rv20": rv,
+            "atr14": atr,
+            "atr_pct": atr / asset.mark_px if atr and asset.mark_px > 0 else None,
+            "candles": [
+                {"t": int(t), "o": float(o), "h": float(h), "l": float(low), "c": float(c)}
+                for t, o, h, low, c in zip(
+                    daily["open_time_ms"], daily["open"], daily["high"], daily["low"], daily["close"])
+            ][-180:],
+            "oi_points": [{"t": int(t), "oi": float(v)} for t, v in zip(oi_df["ts_ms"], oi_df["oi_base"])][-400:]
+            if not oi_df.empty else [],
+            "leverage_curve": leverage_curve(asset, buffer=profile.liq_safety_buffer),
+            "slippage": [
+                {"notional": k, **{f: v[f] for f in ("entry_slippage_bps", "exit_slippage_bps", "fully_filled")}}
+                for k, v in book.assess_liquidity("long", 10_000.0).notional_ladder.items()
+            ] if book is not None else [],
+            "spread_bps": ((book.best_ask - book.best_bid) / book.mid_px * 10_000.0)
+            if book is not None and book.best_ask and book.best_bid and book.mid_px else None,
+        }
+
+
+def _merge_books(fine: L2BookSnapshot, wide: L2BookSnapshot) -> L2BookSnapshot:
+    """Fine levels near the touch plus aggregated levels strictly beyond them."""
+    last_bid, last_ask = fine.bids[-1][0], fine.asks[-1][0]
+    # Skip the first aggregated level past the fine view: it overlaps levels already counted
+    bids = [lv for lv in wide.bids if lv[0] < last_bid][1:]
+    asks = [lv for lv in wide.asks if lv[0] > last_ask][1:]
+    return L2BookSnapshot(
+        coin=fine.coin, time_ms=fine.time_ms, bids=tuple([*fine.bids, *bids]), asks=tuple([*fine.asks, *asks])
+    )
+
+
+def _exit_vwap(book: L2BookSnapshot, order_side: str, qty: float) -> Optional[float]:
+    """Average price for `qty`, or None when the visible book cannot fill it."""
+    levels = book.bids if order_side == "sell" else book.asks
+    left, cost = float(qty), 0.0
+    for px, sz in levels:
+        take = min(left, sz)
+        cost += take * px
+        left -= take
+        if left <= 1e-12:
+            return cost / float(qty)
+    return None
+
+
+__all__ = [
+    "CryptoDesk", "DeskError", "DeskFeeds", "DeskSnapshot", "PLAYBOOK_LABELS", "PLAYBOOK_ORDER", "PipeStatus",
+    "leverage_curve", "overlay_mark",
+]
