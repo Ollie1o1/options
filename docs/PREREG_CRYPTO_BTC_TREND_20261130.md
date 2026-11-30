@@ -52,3 +52,9 @@ needs about 600 independent calls), so the read is descriptive and can only lowe
 
 **Estimator:** `src/crypto_desk/btc_trend_study.py` (`opt crypto validate-call`).
 **Result:** `docs/RESULT_CRYPTO_BTC_TREND_20261130.md`.
+
+## Pre-run data note (2026-11-30, committed before the estimator ran)
+
+Dates, volumes and bar consistency only. 2,341 of 2,344 days have trading; 2015-01-06 to 2015-01-08 are missing (exchange
+outage). As registered they give no position while any needed window contains them, about 15 weeks, counted as zero. No
+bar is inconsistent or has an isolated spike. Nothing was changed.
