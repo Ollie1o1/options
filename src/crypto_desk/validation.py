@@ -2093,6 +2093,7 @@ def persist_validation_report(
         "uses_proxy_only_oi": report.uses_proxy_only_oi,
         "caveats": list(report.caveats),
         "weekend_vs_weekday": report.weekend_vs_weekday,
+        "window_returns": [[w.test_start_ms, w.maker_net_return_pct] for w in report.windows],
     }
     return record_validation_result(
         report.strategy_id,

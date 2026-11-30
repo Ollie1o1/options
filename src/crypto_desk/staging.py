@@ -207,6 +207,11 @@ def round_size(qty: float, sz_decimals: int) -> float:
 
 # ── Directional tickets ───────────────────────────────────────────────────
 
+def signed_usd(x: float, decimals: int = 2) -> str:
+    """`+$4.06` / `-$2.79`."""
+    return f"{'-' if x < 0 else '+'}${abs(x):,.{decimals}f}"
+
+
 def _fmt_px(px: float) -> str:
     if px >= 1000:
         return f"${px:,.2f}"
@@ -449,9 +454,9 @@ def build_leverage_ticket(
          f"{liquidity.exit_depth_multiple:.1f}x exit depth, {x_bps:.0f} bps exit slippage" if liquidity else "no book"),
         ("Portfolio heat within budget", "PORTFOLIO_HEAT" not in dedup,
          f"${book_state.open_risk_usd + risk_usd:,.0f} of ${heat_limit:,.0f}"),
-        ("Daily loss limit not hit", "DAILY_LOSS_LIMIT" not in dedup, f"today ${book_state.daily_pnl_usd:+,.0f}"),
+        ("Daily loss limit not hit", "DAILY_LOSS_LIMIT" not in dedup, f"today {signed_usd(book_state.daily_pnl_usd)}"),
         ("Positive expected value after costs", "NEGATIVE_NET_EV" not in dedup,
-         f"maker ${ev.maker_net_ev_usd:+,.2f} / taker ${ev.taker_net_ev_usd:+,.2f}"),
+         f"resting {signed_usd(ev.maker_net_ev_usd)} / crossing {signed_usd(ev.taker_net_ev_usd)}"),
         ("Strategy not ruled out by its walk-forward test", "STRATEGY_DEAD" not in dedup, shout.validation_status),
         ("No macro block", "MACRO_HEDGED_ONLY" not in dedup, shout.macro_posture),
         ("Signal is fresh and price has not run", not ({"STALE_SIGNAL", "PRICE_MOVED"} & set(dedup)),
@@ -617,4 +622,5 @@ __all__ = [
     "build_leverage_ticket",
     "round_perp_px",
     "round_size",
+    "signed_usd",
 ]

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.crypto_desk.live import PLAYBOOK_LABELS, DeskSnapshot
+from src.crypto_desk.staging import signed_usd
 from src.notifications import COLOR_BAD, COLOR_INFO, COLOR_WARN, AlertEvent
 from src.paths import repo_path
 
@@ -56,7 +57,7 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
         day = dt.datetime.fromtimestamp(snap.asof_ms / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
         out.append(AlertEvent(
             f"daily_loss:{day}", "CRITICAL", "DAILY_LOSS", "Daily loss limit reached",
-            f"Today ${snap.book_state.daily_pnl_usd:+,.0f} against a ${limit:,.0f} limit. New tickets are blocked.",
+            f"Today {signed_usd(snap.book_state.daily_pnl_usd)} against a {signed_usd(limit, 0)} limit. New tickets are blocked.",
             "opt crypto book",
         ))
     for e in snap.paper_events:
@@ -66,7 +67,7 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
         out.append(AlertEvent(
             f"paper_exit:{e['id']}", "WARN", "PAPER_EXIT",
             f"Paper {e['coin']} {e['side']} {_EXIT_WORDS.get(str(e['exit_reason']), str(e['exit_reason']))}",
-            f"Result ${float(e['realized_pnl_usd']):+,.2f}{r}. Tag it while you remember why.", "opt crypto book",
+            f"Result {signed_usd(float(e['realized_pnl_usd']))}{r}. Tag it while you remember why.", "opt crypto book",
         ))
     carry_now = {o.coin: o for o in snap.bundle.funding_carry}
     for row in snap.paper_rows:
@@ -97,7 +98,7 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
                 f"signal:{s.playbook_id}:{s.coin}:{s.side}", "INFO", "SIGNAL",
                 f"{PLAYBOOK_LABELS.get(s.playbook_id, s.playbook_id)}: {s.coin} {s.side} {s.suggested_leverage:.1f}x",
                 f"Entry {_px(s.entry_px)}, stop {_px(s.stop_px)} ({s.stop_dist_frac * 100:.1f}%), liq {_px(s.liq_px)}, "
-                f"net EV ${s.net_ev.maker_net_ev_usd:+,.2f}. {s.validation_status}.",
+                f"net EV {signed_usd(s.net_ev.maker_net_ev_usd)}. {s.validation_status}.",
                 "opt crypto scan",
             ))
     for o in snap.bundle.funding_carry:

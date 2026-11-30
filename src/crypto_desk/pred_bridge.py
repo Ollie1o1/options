@@ -53,6 +53,7 @@ MIN_DERIBIT_SLICE_DTE_DAYS: float = 0.5
 MIN_ACTIONABLE_DTE_DAYS: float = 0.25
 MIN_EXTRAPOLATED_SHORT_RATIO: float = 0.5
 MAX_RND_CROSSCHECK_DIFF_PTS: float = 3.0
+MAX_EXTRAPOLATED_LONG_RATIO: float = 1.25  # furthest usable expiry / longest listed Deribit expiry
 CALENDAR_ARB_MAX_ABS_K: float = 0.35
 CALENDAR_ARB_N_SIGMA: float = 3.0
 DAYS_PER_YEAR: float = 365.0
@@ -1665,7 +1666,8 @@ def scan_pred_vs_deribit(
         model_disagreement = (
             xc_diff_pts is not None and xc_diff_pts > float(max_rnd_crosscheck_diff_pts)
         )
-        suppressed = too_short_dte or deep_short_extrap or model_disagreement
+        deep_long_extrap = t_years > MAX_EXTRAPOLATED_LONG_RATIO * surface.slices[-1].T_years
+        suppressed = too_short_dte or deep_short_extrap or deep_long_extrap or model_disagreement
         actionable = (abs_div_pts >= threshold) and (not suppressed)
 
         if abs_div_pts < threshold:
@@ -1686,6 +1688,8 @@ def scan_pred_vs_deribit(
             tags.append("ULTRA_SHORT_DTE")
         if deep_short_extrap:
             tags.append("DEEP_SHORT_EXTRAP")
+        if deep_long_extrap:
+            tags.append("DEEP_LONG_EXTRAP")
         if model_disagreement:
             tags.append("MODEL_DISAGREEMENT")
         if bool(xc["butterfly_arb_detected"]):

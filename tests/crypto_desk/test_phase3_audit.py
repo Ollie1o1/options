@@ -321,3 +321,28 @@ def test_report_exposes_daily_tstat_and_clustered_price_edge_se() -> None:
     means = np.array([np.mean(v) for v in by_entry.values()])
     assert len(means) > 5
     assert rep.se_gross_price_bps == pytest.approx(means.std(ddof=1) / math.sqrt(len(means)), rel=1e-9)
+
+
+# ── B2: a contract far past the last Deribit expiry cannot be actionable ──
+
+@pytest.mark.parametrize("ratio,expect_tag", [(1.1, False), (1.4, True)])
+def test_deep_long_extrapolation_is_suppressed(ratio: float, expect_tag: bool) -> None:
+    from src.crypto_desk import pred_bridge as bridge
+
+    strikes = [40_000.0, 50_000.0, 55_000.0, 60_000.0, 65_000.0, 70_000.0, 80_000.0, 100_000.0]
+    day = 86_400_000
+    chain = pd.DataFrame([
+        {"strike": k, "type": side, "underlying_price": 60_000.0, "mark_iv": 0.5,
+         "expiration_timestamp_ms": ASOF + dte * day, "dte": float(dte)}
+        for dte in (30, 100) for k in strikes for side in ("call", "put")
+    ])
+    surface = bridge.build_deribit_surface(chain, currency="BTC", now_ms=ASOF, spot_px=60_000.0, iv_is_percent=False)
+    contract = bridge.PredMarketContract(
+        venue="polymarket", market_id="x", series_or_tag="btc", category="crypto", title="Bitcoin hits $100k",
+        underlying="BTC", yes_bid=0.89, yes_ask=0.91, spread=0.02, mid=0.90, prev_mid=None, shift_24h=None,
+        shift_source="none", volume_24h=None, open_interest=None, expiration_iso=None,
+        expiration_ms=int(ASOF + 100 * ratio * day), rule_type="ONE_TOUCH_UPPER", strike_low=100_000.0, strike_high=None,
+    )
+    sig = bridge.scan_pred_vs_deribit([contract], {"BTC": surface}, now_ms=ASOF).signals[0]
+    assert ("DEEP_LONG_EXTRAP" in sig.tags) is expect_tag
+    assert sig.actionable is (not expect_tag)

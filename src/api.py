@@ -20,8 +20,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 os.chdir(PROJECT_ROOT)
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from fastapi import Body, FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 # ── Internal imports (after chdir so relative paths resolve) ───────────────
 from .paths import load_project_env
@@ -613,3 +613,29 @@ async def desk_reports_hub():
     if rp.is_file():
         return HTMLResponse(content=rp.read_text(encoding="utf-8", errors="replace"))
     return HTMLResponse(content="<h3>No reports/index.html generated yet.</h3>", status_code=404)
+
+
+# ── Option B crypto desk (`/crypto`, ring-fenced) ──────────────────────────
+
+@app.api_route("/crypto", methods=["GET", "POST"])
+@app.api_route("/crypto/{rest:path}", methods=["GET", "POST"])
+async def crypto_desk_route(request: Request, rest: str = ""):
+    """Delegate every crypto request to the shared handler used by the stdlib server."""
+    import asyncio
+
+    from .crypto_desk.web import get_app
+
+    body = await request.body()
+    loop = asyncio.get_event_loop()
+    reply = await loop.run_in_executor(
+        _executor,
+        lambda: get_app().handle(request.method, request.url.path, headers=dict(request.headers), body=body),
+    )
+    if reply is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return Response(
+        content=reply.body,
+        status_code=reply.status,
+        media_type=reply.content_type,
+        headers={"Cache-Control": "no-store", **reply.headers},
+    )

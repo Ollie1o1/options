@@ -841,9 +841,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
-        def _send(self, code: int, body: bytes, content_type: str) -> None:
+        def _send(
+            self, code: int, body: bytes, content_type: str, extra: Optional[Dict[str, str]] = None
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -855,7 +859,23 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             data = json.loads(raw.decode("utf-8"))
             return data if isinstance(data, dict) else {}
 
+        def _crypto(self, method: str) -> bool:
+            """Serve the ring-fenced Option B desk; False when the path belongs to the TFSA desk."""
+            from src.crypto_desk import web as crypto_web
+
+            if not crypto_web.is_crypto_path(self.path):
+                return False
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(n, 100_000)) if n > 0 else b""
+            reply = crypto_web.get_app().handle(method, self.path, headers=dict(self.headers.items()), body=body)
+            if reply is None:
+                return False
+            self._send(reply.status, reply.body, reply.content_type, reply.headers)
+            return True
+
         def do_GET(self) -> None:
+            if self._crypto("GET"):
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             qs = urllib.parse.parse_qs(parsed.query)
@@ -966,6 +986,8 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             self._send(404, b'{"error":"not found"}', "application/json")
 
         def do_POST(self) -> None:
+            if self._crypto("POST"):
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             try:
@@ -1138,6 +1160,7 @@ svg { width: 100%; height: auto; display: block; }
 <body>
 <div class="topbar">
   <span class="brand">◆ OPTIONS DESK</span>
+  <span style="display:inline-flex;gap:4px"><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a></span>
   <span id="tb-spy" class="pill">SPY —</span>
   <span id="tb-vix" class="pill">VIX —</span>
   <span id="tb-regime" class="pill">—</span>
@@ -1719,6 +1742,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === ':' || e.key === '/') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
   else if (e.key === 't' || e.key === 'T') cycleTheme();
   else if (e.key === 'r') loadAll(true);
+  else if (e.key === 'B') location.href = '/crypto';
 });
 
 function esc(s) {

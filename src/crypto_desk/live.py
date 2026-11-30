@@ -695,12 +695,15 @@ class CryptoDesk:
             max_prior_expected_move_frac=0.0, profile=profile, fee_schedule=FeeSchedule.for_profile(profile),
             macro_assessment=macro, l2_book=book, rationale="Your own idea: sized and gated, with no tested edge.",
         )
+        shout = dataclasses.replace(shout, metrics={
+            **shout.metrics, "exit_plan": {"take_profit": target_px is not None, "time_exit_hours": float(hold_hours)},
+        })
         ticket = build_leverage_ticket(
             shout, asset, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms, l2_book=book,
             risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
         )
         ticket = dataclasses.replace(
-            ticket, target_px=float(target_px) if target_px is not None else None,
+            ticket,
             gates=tuple(dict.fromkeys([*ticket.gates, "NEGATIVE_NET_EV"])), stageable=False,
         )
         self._remember(ticket)
