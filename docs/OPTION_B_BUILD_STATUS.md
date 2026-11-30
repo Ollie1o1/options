@@ -1,6 +1,6 @@
 # Option B — Crypto & Leverage Desk: build status
 
-**Last updated:** 2026-11-30 10:45 EST
+**Last updated:** 2026-11-30 10:55 EST
 **Branch:** `feat/option-b-crypto-desk` (not merged, not pushed)
 **User guide:** `docs/CRYPTO_DESK.md` · **Result:** `docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`
 
@@ -12,18 +12,18 @@
 - Pre-run data audit: strict Bybit OI download, PURR imposter excluded, PUMP/JELLY/LAYER symbols (registration note).
 - "What is clear to trade" view: longs, shorts and no trade, ranked by tier then EV per dollar risked
   (`src/crypto_desk/ideas.py`; CLI, TUI and web Desk tab). Checked live in headless Edge.
-- Tests: 297 pass in `tests/crypto_desk`. Full suite in two worktrees before the view was added: `main` 316 failures, branch
+- Tests: 343 pass in `tests/crypto_desk` (297 before the high-risk section). Full suite in two worktrees before the view was added: `main` 316 failures, branch
   318. The two extra were the TUI settle timeout under load (fixed) and `test_bull_put_watch`, which also fails on `main`
   after the first run of a day because it writes `C:\dev\null`. Both lists are otherwise identical. mypy: the same 5
   Windows-only errors on both.
 
 ## Remaining
 
-1. Design for the two requests of 2026-11-30: (a) backtest new long/short ideas on unspent data, (b) a high-risk section.
-   Neither is started; the design was put to the user.
-   - Fresh data found: the Binance public archive (data.binance.vision) has 923 USDT perps with daily and intraday candles
-     and funding from 2020 (delisted coins included, e.g. LUNA) and open interest from 2020-09. Use dates before
-     2024-06-13 only, preregister first, and hold out a final slice.
+1. Done 2026-11-30: the four new rules were registered, run once and FAILED (`docs/RESULT_CRYPTO_IDEAS_20261130.md`;
+   `opt crypto validate-ideas`; holdout unread). The high-risk section is built (`src/crypto_desk/high_risk.py`,
+   `opt crypto high-risk`, TUI and web Desk tab): $100 stake, 3 open, paper only, own book, directions unproven.
+   Not yet done: full repo suite on the final commit, a final review of the high-risk and idea-study code, the guide
+   (`docs/CRYPTO_DESK.md`, `docs/COMMANDS.md`) entries for both, and a web check after the panel moved below Conditions.
 2. Ask the user about merging, pushing for CI (Python 3.11 / Linux has not run), and installing
    `scripts/install_crypto_task.ps1`.
 3. Known minors (paper only): the carry ticket does not apply the gross exposure cap, and can leave the spot leg on a

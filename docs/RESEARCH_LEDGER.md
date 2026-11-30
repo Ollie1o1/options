@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 2 lead · 7 locked · 5 inconclusive · 9 null · 19 closed · 3 recorded** across 47 questions.
+**2 validated · 2 lead · 6 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 47 questions.
 
 ## Status meanings
 
@@ -22,7 +22,6 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | VALIDATED | Volatility-managed sector rotation for the core sleeve | Passed; the dashboard labels it the validated core allocation (VM_OUTLOOK_TOP3). | — | [PREREG_VOL_MANAGED_OUTLOOK_20261124](PREREG_VOL_MANAGED_OUTLOOK_20261124.md) | [RESULT_VOL_MANAGED_OUTLOOK_20261124](RESULT_VOL_MANAGED_OUTLOOK_20261124.md) |
 | LEAD | Do uptrend pullbacks in shares earn after costs? | Positive absolute holdout return; no excess over SPY on the same days. | — | [PREREG_EQUITY_PULLBACKS_20261124](PREREG_EQUITY_PULLBACKS_20261124.md) | [RESULT_EQUITY_PULLBACKS_20261124](RESULT_EQUITY_PULLBACKS_20261124.md) |
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
-| LOCKED | Do four simple long/short rules earn after costs on Binance perps from 2020 to 2024-05? | Registered; the estimator has not been run. | — | [PREREG_CRYPTO_IDEAS_20261130](PREREG_CRYPTO_IDEAS_20261130.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
 | LOCKED | Do real O1 orders fill at k ≤ 0.35 of the half-spread? | Forward real-fill tracker; `opt lab` shows progress. | — | [PREREG_O1_FILL_K_20261125](PREREG_O1_FILL_K_20261125.md) | — |
@@ -44,6 +43,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | NULL | Does the sleeve's rebalance clock or overnight selloff timing matter? | All rebalance clocks were equivalent; intraday and gap selloffs were not separated from each other. | — | [PREREG_REBALANCE_TIMING_AND_OVERNIGHT_20261127](PREREG_REBALANCE_TIMING_AND_OVERNIGHT_20261127.md) | [RESULT_REBALANCE_TIMING_AND_OVERNIGHT_20261127](RESULT_REBALANCE_TIMING_AND_OVERNIGHT_20261127.md) |
 | NULL | Generic bull-put selector vs liquidity-first baseline, Dolt history | Interim, 10 of 17 symbols: no difference; 89% identical picks. | +0.03 [-0.17, +0.22] % return on risk (MDE ±0.28) | [PREREG_SELECTOR_BASELINE_DOLT_HISTORY_20261126](PREREG_SELECTOR_BASELINE_DOLT_HISTORY_20261126.md) | [RESULT_SELECTOR_BASELINE_DOLT_HISTORY_INTERIM_20261126](RESULT_SELECTOR_BASELINE_DOLT_HISTORY_INTERIM_20261126.md) · [AUDIT_DOLT_SPOT_RESULT_20261127](AUDIT_DOLT_SPOT_RESULT_20261127.md) |
 | CLOSED | Biotech run-ups and insider buying as share signals | Both hypotheses failed. | — | [PREREG_BIOTECH_RUNUP_AND_INSIDER_20261124](PREREG_BIOTECH_RUNUP_AND_INSIDER_20261124.md) | [RESULT_BIOTECH_RUNUP_20261124](RESULT_BIOTECH_RUNUP_20261124.md) |
+| CLOSED | Do four simple long/short rules earn after costs on Binance perps from 2020 to 2024-05? | All four failed discovery (best weekly t +1.96 against 2.24). The holdout was not read. | — | [PREREG_CRYPTO_IDEAS_20261130](PREREG_CRYPTO_IDEAS_20261130.md) | [RESULT_CRYPTO_IDEAS_20261130](RESULT_CRYPTO_IDEAS_20261130.md) |
 | CLOSED | Do the four crypto perp playbooks earn after costs over 680 out-of-sample days? | Momentum, washout and squeeze DEAD (negative before costs). Funding carry SPECULATIVE: +20 bps if every order fills passively, -30 bps crossed. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | [RESULT_CRYPTO_PLAYBOOKS_20261129](RESULT_CRYPTO_PLAYBOOKS_20261129.md) |
 | CLOSED | Which DTE bucket earns after delta adjustment and fills? | 0DTE, weekly and 8–30 DTE short premium lost after delta adjustment despite 68–85% win rates. | — | [PREREG_DTE_CURVE_AND_0DTE_OPRA_20261127](PREREG_DTE_CURVE_AND_0DTE_OPRA_20261127.md) | [RESULT_DTE_CURVE_AND_0DTE_OPRA_20261127](RESULT_DTE_CURVE_AND_0DTE_OPRA_20261127.md) |
 | CLOSED | Earnings volatility trades and gate-passed bear calls | Earnings: 0 of 3 pass. Bear calls: one arm failed, so not a pass. | — | [PREREG_EARNINGS_AND_BEAR_CALL_20261109](PREREG_EARNINGS_AND_BEAR_CALL_20261109.md) | [RESULT_EARNINGS_AND_BEAR_CALL_20261109](RESULT_EARNINGS_AND_BEAR_CALL_20261109.md) |
@@ -74,6 +74,7 @@ A historical sample answers one registered question. Reusing it for the next ide
 - **data/equity_ohlcv.db pullback holdout, signals from 2023-01-24** — read by equity-pullbacks, pullback-intraday-vs-gap, probability-calibration, pullback-peers. Spent for pullback variants.
 - **SPY 60-120 DTE OPRA bull puts 2024-2026 (O1)** — read by options-dte-o1, multi-etf-o1-calendars, opra-10yr-non-spy, dte-curve-0dte. Spent. O1 continues only through the forward fill experiment.
 - **Hyperliquid perp candles and funding, 2024-06-13..2026-11-29, with Bybit OI 2024-12..2026-11** — read by crypto-playbooks. Spent for the four playbooks and variants of them. A new crypto question needs data from before 2024-06-13 or a forward sample.
+- **Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)** — read by crypto-ideas. Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread.
 
 ## Before registering a new study
 
