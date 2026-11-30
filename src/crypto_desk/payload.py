@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from src.crypto_desk.alerts import detect_crypto_events
 from src.crypto_desk.hyperliquid import match_spot_for_perp
+from src.crypto_desk.high_risk import section
 from src.crypto_desk.ideas import decide
 from src.crypto_desk.live import PLAYBOOK_LABELS, PLAYBOOK_ORDER, DeskSnapshot
 from src.crypto_desk.profile import CryptoProfile
@@ -239,7 +240,7 @@ def _vehicle_row(v: Any) -> Dict[str, Any]:
 
 def _paper_row(r: Mapping[str, Any]) -> Dict[str, Any]:
     out = {k: v for k, v in r.items() if k not in ("ticket_json", "maker_fee", "taker_fee", "cost_half_frac")}
-    out["playbook"] = PLAYBOOK_LABELS.get(str(r["playbook_id"]), str(r["playbook_id"]))
+    out["playbook"] = "High risk" if r["playbook_id"] == "high_risk" else PLAYBOOK_LABELS.get(str(r["playbook_id"]), str(r["playbook_id"]))
     if r.get("kind") == "perp":
         entry = float(r["entry_px"]) if float(r["entry_px"]) > 0 else float(r.get("mark_px") or 0.0)
         out["rail"] = _rail(
@@ -299,6 +300,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
         },
         "signals": signals,
         "ideas": decide(signals, order_mode=p.default_order_mode),
+        "high_risk": section(snap.high_risk, [_paper_row(r) for r in snap.high_risk_rows], snap.high_risk_summary),
         "carry": [carry_row(o) for o in b.funding_carry],
         "vehicles": [_vehicle_row(v) for v in snap.vehicles],
         "divergence": _divergence(snap),

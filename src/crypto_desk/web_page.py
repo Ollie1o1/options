@@ -274,6 +274,10 @@ function renderDesk(s) {
   const b = s.book, m = s.market, cx = m.context||{};
   const pos = [...s.wallet.positions.map(p=>positionBlock(p,true)), ...s.paper.open.map(p=>positionBlock(p,false))].join('');
   const v = s.ideas, idea = x => signalCard(x).replace('</div>', `<span class="muted">${esc(x.evidence)}, ${susd(x.ev_per_risk,2)} per $1 risked</span></div>`);
+  const hr = s.high_risk, hrList = rows => rows.map(b => `<div class="pos"><div class="top"><span class="name">${coinBtn(b.coin)} ${esc(b.side)} ${num(b.leverage,0)}x</span>
+    <span class="good">win ${usd(b.win_usd)}</span><span class="liq">lose ${usd(b.loss_usd)}</span><span class="muted">${pct(b.p_liq_72h,0)} liquidated in 72h, ${pct(b.p_target_72h,0)} reach target</span>
+    <span class="muted">costs ${usd(b.cost_usd,2)}</span><button class="btn" data-hr="${esc(b.coin)}|${esc(b.side)}" ${hr.open.length>=hr.max_open?'disabled':''}>Open bet</button></div>
+    <p class="muted">${esc(b.why)}</p></div>`).join('') || '<p class="muted">None right now.</p>';
   const ideas = (rows, none) => rows.length ? rows.map(idea).join('') : `<p class="muted">${none}</p>`;
   const blocked = v.no_trade.map(x => `<div class="pos"><div class="top"><span class="name">${coinBtn(x.coin)} ${esc(x.side)}</span>${tier(x.tier)}<span class="muted">${esc(x.evidence)}</span></div><p class="muted">${esc(x.why)}</p></div>`).join('');
   const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
@@ -288,6 +292,11 @@ function renderDesk(s) {
   <div class="c8"><h2>What is clear to trade</h2><p><b>${esc(v.headline)}</b></p><div class="cardset">
     <div><h3>Longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Shorts</h3>${ideas(v.shorts, 'None clear.')}</div>
     <div><h3>No trade</h3>${blocked || '<p class="muted">Nothing blocked.</p>'}</div></div></div>
+  <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
+    <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
+    <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
+    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false)).join('') || '<p class="muted">None open.</p>'}
+    ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c4"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>
@@ -430,10 +439,11 @@ document.addEventListener('click', async e => {
   if (ds.tab) show(ds.tab);
   else if (ds.coin) coinPanel(ds.coin);
   else if (ds.stage) { const [p,c,sd] = ds.stage.split('|'); S.coin=null; S.ticket={playbook_id:p, coin:c, side:sd||undefined}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
+  else if (ds.hr) { const [c,sd] = ds.hr.split('|'); if (!confirm(`Open a ${sd} paper bet on ${c}? It can lose its whole ${usd(S.data.snapshot.high_risk.stake_usd)} stake.`)) return; t.disabled = true; try { await api('high-risk/open', {coin:c, side:sd}); load(true); } catch (err) { t.disabled=false; alert(err.message); } }
   else if ('x' in ds) { S.coin=null; $('dlg').close(); }
   else if (ds.open) { t.disabled = true; try { await api('paper/open', {ticket_id:ds.open, reason:($('tk-reason')||{}).value}); $('dlg').close(); show('book'); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
   else if (ds.close) {
-    const row = S.data.snapshot.paper.open.find(p=>p.id===+ds.close);
+    const row = [...S.data.snapshot.paper.open, ...S.data.snapshot.high_risk.open].find(p=>p.id===+ds.close); if (!row) return;
     if (row && row.status==='working') { try { await api('paper/close', {id:+ds.close}); load(true); } catch (err) { alert(err.message); } return; }
     openDlg(dlgHead(`Close ${esc(row.coin)} ${esc(row.side)}`)+`<p>Closes at what the live order book pays for this size, with taker fees.</p><label class="f">Why<select id="cl-tag"><option value="">Choose…</option>${S.data.close_tags.map(x=>`<option value="${esc(x)}">${words(x)}</option>`).join('')}</select></label><label class="f">Note<input id="cl-note" maxlength="200"/></label><button class="btn go" data-doclose="${row.id}">Close on paper</button><p class="err" id="tk-err" role="alert"></p>`);
   }

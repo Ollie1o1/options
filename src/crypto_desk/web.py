@@ -211,6 +211,8 @@ class CryptoWebApp:
         if path == "/crypto/api/paper/open":
             pid = self.desk.open_paper(str(d.get("ticket_id") or ""), override_reason=str(d.get("reason") or "") or None)
             return _json({"position_id": pid})
+        if path == "/crypto/api/high-risk/open":
+            return _json({"position_id": self.desk.open_high_risk(str(d.get("coin") or ""), str(d.get("side") or ""))})
         if path == "/crypto/api/paper/close":
             return _json(self.desk.close_paper(int(d["id"]), tag=d.get("tag") or None, note=str(d.get("note") or "")))
         if path == "/crypto/api/paper/tag":

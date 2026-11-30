@@ -138,7 +138,7 @@ class CryptoDeskApp(App[None]):
         with TabbedContent(initial=self.initial_tab):
             with TabPane("1 Desk", id="desk"):
                 with VerticalScroll():
-                    for name in ("desk-alerts", "desk-book", "desk-signals", "desk-pipes"):
+                    for name in ("desk-alerts", "desk-book", "desk-signals", "desk-risk", "desk-pipes"):
                         yield Static("", id=name, classes="block")
             with TabPane("2 Signals", id="signals"):
                 with VerticalScroll():
@@ -199,7 +199,7 @@ class CryptoDeskApp(App[None]):
         self.data = d = snapshot_payload(snap, closed)
         views: Dict[str, RenderableType] = {
             "ribbon": r.header_text(d), "desk-alerts": r.alerts_text(d), "desk-book": r.book_table(d),
-            "desk-signals": r.ideas_table(d), "desk-pipes": r.pipes_text(d),
+            "desk-signals": r.ideas_table(d), "desk-risk": r.high_risk_table(d), "desk-pipes": r.pipes_text(d),
             "carry-table": r.carry_table(d), "carry-vehicles": r.vehicles_table(d), "carry-odds": r.odds_table(d),
             "book-paper": r.book_table(d), "book-wallet": r.wallet_table(d), "lab-board": r.board_table(d),
         }

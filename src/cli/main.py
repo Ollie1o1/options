@@ -236,6 +236,7 @@ def commands_cmd(ctx: click.Context) -> None:
                 ("opt crypto carry | book | wallet | board", "Carry & perp-vs-option, paper results, live account, walk-forward"),
                 ("opt crypto close 3 --tag good_process", "Close at the live book, with a post-mortem tag"),
                 ("opt crypto profile --bankroll 10000", "Bankroll, risk, heat, leverage cap & public wallet address"),
+                ("opt crypto high-risk [COIN --side long --open]", "Fixed $100 paper bets on volatile longs and shorts, with liquidation odds"),
                 ("opt notify --crypto [--dry-run]", "Liquidation, stop, exit and LEAD-signal alerts"),
             ],
         ),

@@ -222,6 +222,35 @@ def ideas_table(s: Mapping[str, Any], limit: int = 5) -> RenderableType:
     return Group(*parts)
 
 
+def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
+    """Small fixed stakes: what each bet can win, what it can lose, and how likely it is to be liquidated."""
+    h = s["high_risk"]
+    parts: List[RenderableType] = [
+        Text(f"HIGH RISK  {usd(h['stake_usd'])} per bet, {len(h['open'])} of {h['max_open']} open, paper only", style=f"bold {CRIMSON}"),
+        Text(h["note"], style=WARN),
+    ]
+    for title, rows in (("High-risk longs", h["longs"]), ("High-risk shorts", h["shorts"])):
+        if not rows:
+            parts.append(Text.assemble((f"{title}  ", f"bold {AMBER}"), ("none right now", MUTED)))
+            continue
+        t = _table(title, [("Coin", "l"), ("Lev", "r"), ("Win", "r"), ("Lose", "r"), ("Liq chance 72h", "r"), ("Target chance 72h", "r"),
+                           ("Cost", "r"), ("Why", "w")], 110)
+        for b in rows:
+            t.add_row(Text(b["coin"], style="bold"), f"{num(b['leverage'], 0)}x", Text(susd(b["win_usd"], 0), style=GOOD),
+                      Text(susd(-b["loss_usd"], 0), style=CRIMSON), pct(b["p_liq_72h"], 0), pct(b["p_target_72h"], 0),
+                      usd(b["cost_usd"], 2), b["why"])
+        parts.append(t)
+    if h["open"]:
+        t = _table("Open high-risk bets", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Now", "r"), ("Liq away", "r")], 60)
+        for x in h["open"]:
+            t.add_row(str(x["id"]), x["coin"], x["side"], susd(x["net_pnl_usd"]), pct(x["liq_dist_frac"], 1))
+        parts.append(t)
+    c = h["summary"]
+    if c.get("closed_trades"):
+        parts.append(Text(f"{c['closed_trades']} closed, {susd(c['realized_pnl_usd'])} on {usd(c['staked_usd'])} staked.", style=MUTED))
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)
@@ -409,5 +438,5 @@ def ticket_panel(t: Mapping[str, Any]) -> RenderableType:
 
 __all__ = [
     "AdaptiveTable", "alerts_text", "board_table", "book_table", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
-    "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
+    "high_risk_table", "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
 ]

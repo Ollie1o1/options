@@ -73,7 +73,7 @@ def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
 
     pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze"}.get(playbook or "")
     d = _scan(_desk())
-    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.ideas_table(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
+    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.ideas_table(d), r.high_risk_table(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
 
 
 @crypto_group.command("record")
@@ -113,6 +113,31 @@ def book_cmd(ctx: click.Context) -> None:
 
     d = _scan(_desk())
     _show(ctx, {"book": d["book"], "paper": d["paper"]}, r.header_text(d), r.book_table(d))
+
+
+@crypto_group.command("high-risk")
+@click.argument("coin", required=False)
+@click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
+@click.option("--open", "do_open", is_flag=True, help="Open the listed bet on paper.")
+@click.pass_context
+def high_risk_cmd(ctx: click.Context, coin: Optional[str], side: Optional[str], do_open: bool) -> None:
+    """Volatile longs and shorts as fixed $100 paper bets: win, loss and liquidation chance."""
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.paper_book import PaperBookError
+
+    desk = _desk()
+    d = _scan(desk)
+    if do_open:
+        if not coin or not side:
+            _fail("Name a coin and --side to open a bet.")
+        try:
+            pid = desk.open_high_risk(str(coin), str(side))
+        except (DeskError, PaperBookError) as exc:
+            _fail(str(exc))
+        click.echo(f"✓ Opened {coin} {side} on paper as #{pid}. It closes itself after 72 hours.")
+        return
+    _show(ctx, d["high_risk"], r.high_risk_table(d))
 
 
 @crypto_group.command("wallet")

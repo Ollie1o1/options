@@ -59,6 +59,7 @@ from src.crypto_desk.staging import (
     build_carry_ticket,
     build_leverage_ticket,
 )
+from src.crypto_desk.high_risk import HighRiskBet, build_bet, find_bets
 from src.crypto_desk.sync import DAY_MS, sync_candles, sync_funding
 from src.crypto_desk.vehicle import CryptoVehicleComparison, compare_perp_vs_option, select_deribit_option_for_view
 from src.crypto_desk.wallet import WalletSnapshot, read_wallet
@@ -158,6 +159,10 @@ class DeskSnapshot:
     scoreboard: Tuple[Dict[str, Any], ...]
     pipes: Tuple[PipeStatus, ...]
     events_note: str = ""
+    high_risk: Dict[str, List[HighRiskBet]] = field(default_factory=dict)
+    high_risk_rows: Tuple[Dict[str, Any], ...] = ()
+    high_risk_summary: Dict[str, Any] = field(default_factory=dict)
+    high_risk_daily: Dict[str, pd.DataFrame] = field(default_factory=dict)
 
 
 # ── Small pure helpers ────────────────────────────────────────────────────
@@ -468,6 +473,13 @@ class CryptoDesk:
             paper_events=tuple(events),
             shadow=pb.shadow_progress(db_path=self.paper_db),
             scoreboard=tuple(latest_validation_scoreboard(db_path=self.market_db)),
+            high_risk=find_bets(
+                assets, {c: daily[c] for c in coins if c in daily}, now_ms=now_ms, fees=FeeSchedule.for_profile(profile),
+                max_leverage=profile.max_leverage_cap,
+            ),
+            high_risk_rows=tuple(pb.mark_positions(marks, book=pb.BOOK_HIGH_RISK, db_path=self.paper_db)),
+            high_risk_summary=pb.high_risk_summary(db_path=self.paper_db),
+            high_risk_daily={c: daily[c] for c in coins if c in daily},
             pipes=tuple(pipes),
         )
 
@@ -531,6 +543,9 @@ class CryptoDesk:
     def _advance_paper(self, now_ms: int, pipes: List[PipeStatus]) -> List[Dict[str, Any]]:
         due_shadow = now_ms / 1000.0 - self._last_shadow_advance >= SHADOW_ADVANCE_SEC
         live = pb.live_coins(book=None if due_shadow else pb.BOOK_DESK, db_path=self.paper_db)
+        if not due_shadow:
+            for c, t in pb.live_coins(book=pb.BOOK_HIGH_RISK, db_path=self.paper_db).items():
+                live[c] = min(t, live.get(c, t))
         if due_shadow:
             self._last_shadow_advance = now_ms / 1000.0
         candles: Dict[str, pd.DataFrame] = {}
@@ -730,9 +745,37 @@ class CryptoDesk:
         self._invalidate()
         return pid
 
+    def open_high_risk(self, coin: str, side: str) -> int:
+        """Re-price a listed bet at what the live book charges for its size, then open it on paper."""
+        snap = self._last
+        listed = [] if snap is None else [*snap.high_risk.get("longs", []), *snap.high_risk.get("shorts", [])]
+        found = next((b for b in listed if b.coin == coin and b.side == side), None)
+        if found is None or snap is None:
+            raise DeskError(f"{coin} {side} is not listed in the high-risk section; scan again.")
+        asset = self._fresh_asset(coin)
+        book = self._book(coin)
+        if book is None or book.mid_px is None:
+            raise DeskError(f"No live order book for {coin}; try again.")
+        px = _exit_vwap(book, "buy" if side == "long" else "sell", found.notional_usd / float(book.mid_px))
+        if px is None:
+            raise DeskError(f"The visible {coin} book cannot fill this bet.")
+        now_ms = int(self.clock() * 1000)
+        bet = build_bet(
+            asset, snap.high_risk_daily[coin], side, now_ms=now_ms, entry_px=px,
+            fees=FeeSchedule.for_profile(snap.profile), max_leverage=min(found.leverage, snap.profile.max_leverage_cap),
+        )
+        if bet is None:
+            raise DeskError(f"{coin} no longer fits the high-risk limits; scan again.")
+        pid = pb.open_high_risk(bet, now_ms=now_ms, db_path=self.paper_db)
+        self._invalidate()
+        return pid
+
     def close_paper(self, position_id: int, *, tag: Optional[str] = None, note: str = "") -> Dict[str, Any]:
         """Close at what the live book would pay for this size; refuse rather than guess a price."""
-        rows = {int(r["id"]): r for r in pb.list_positions(status=("working", "open"), db_path=self.paper_db)}
+        rows = {
+            int(r["id"]): r for b in (pb.BOOK_DESK, pb.BOOK_HIGH_RISK)
+            for r in pb.list_positions(status=("working", "open"), book=b, db_path=self.paper_db)
+        }
         pos = rows.get(int(position_id))
         if pos is None:
             raise DeskError(f"Paper position #{position_id} is not open.")
@@ -779,6 +822,8 @@ class CryptoDesk:
             paper_rows=tuple(pb.mark_positions(marks, spot_marks=spot_marks, db_path=self.paper_db)),
             book_state=pb.book_state(snap.profile, marks=marks, now_ms=now_ms, spot_marks=spot_marks, db_path=self.paper_db),
             paper_summary=pb.summarize(snap.profile, db_path=self.paper_db),
+            high_risk_rows=tuple(pb.mark_positions(marks, book=pb.BOOK_HIGH_RISK, db_path=self.paper_db)),
+            high_risk_summary=pb.high_risk_summary(db_path=self.paper_db),
         )
 
     # ── Coin detail ───────────────────────────────────────────────────────

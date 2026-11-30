@@ -1,9 +1,10 @@
 """Ring-fenced paper book for Option B (`data/crypto_paper.db`).
 
-Two books share one engine:
+Three books share one engine:
   - `desk`: trades the user stages. Counted in equity, heat and the daily loss limit.
   - `shadow`: every signal the scanners emit, logged without discretion. It is the forward sample the
     playbooks are judged on, so only its counts are ever exposed until the registered read date.
+  - `high_risk`: fixed small stakes opened by the user, kept out of desk equity, heat and results.
 
 Fills are deliberately pessimistic: a resting order fills only when price trades through it, a stop
 beats a target inside one bar, gaps fill at the worse open, and a bar that fills an entry can stop it
@@ -22,6 +23,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from src.crypto_desk.high_risk import HOLD_HOURS, MAX_OPEN, HighRiskBet
 from src.crypto_desk.pricing import FeeSchedule
 from src.crypto_desk.profile import CryptoProfile
 from src.crypto_desk.staging import (
@@ -36,6 +38,7 @@ from src.paths import repo_path
 DEFAULT_PAPER_DB_PATH = "data/crypto_paper.db"
 BOOK_DESK = "desk"
 BOOK_SHADOW = "shadow"
+BOOK_HIGH_RISK = "high_risk"
 CLOSE_TAGS: Tuple[str, ...] = (
     "good_process", "thesis_wrong", "stopped_by_wick", "late_entry", "oversized", "funding_bleed",
     "exited_early", "other",
@@ -139,6 +142,9 @@ def _connect(db_path: str, *, write: bool = False) -> Iterator[sqlite3.Connectio
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript(_SCHEMA)
+        if "max_loss_usd" not in {str(r["name"]) for r in conn.execute("PRAGMA table_info(positions)")}:
+            with contextlib.suppress(sqlite3.OperationalError):  # another process added it first
+                conn.execute("ALTER TABLE positions ADD COLUMN max_loss_usd REAL")
         if write:
             conn.execute("BEGIN IMMEDIATE")
         try:
@@ -261,6 +267,31 @@ def open_shadow(
             conn, ticket, book=BOOK_SHADOW, now_ms=now_ms, override_reason=None,
             fees=fee_schedule if fee_schedule is not None else FeeSchedule(),
         )
+
+
+def open_high_risk(bet: HighRiskBet, *, now_ms: int, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
+    """Open a fixed-stake bet at its quoted price. At most three at once and one per coin."""
+    if now_ms - bet.created_ms > SIGNAL_TTL_MS:
+        raise PaperBookError("This bet has expired; scan again for current prices.")
+    with _connect(db_path, write=True) as conn:
+        rows = conn.execute(
+            "SELECT coin FROM positions WHERE book=? AND status IN ('working','open')", (BOOK_HIGH_RISK,)
+        ).fetchall()
+        if len(rows) >= MAX_OPEN:
+            raise PaperBookError("All three high-risk bets are already open; close one first.")
+        if bet.coin in {str(r["coin"]) for r in rows}:
+            raise PaperBookError(f"{bet.coin} already has an open high-risk bet.")
+        qty = bet.notional_usd / bet.entry_px
+        return _insert(conn, "positions", dict(
+            ticket_id=bet.bet_id, book=BOOK_HIGH_RISK, kind="perp", playbook_id="high_risk", coin=bet.coin, side=bet.side,
+            status="open", created_ms=int(now_ms), opened_ms=int(now_ms), time_exit_ms=int(now_ms + HOLD_HOURS * 3_600_000),
+            order_mode="taker", leverage=bet.leverage, planned_qty=qty, qty=qty, entry_px=bet.entry_px,
+            entry_fee_usd=bet.entry_fee_usd, margin_usd=bet.margin_usd, target_px=bet.target_px, liq_px=bet.liq_px,
+            planned_risk_usd=bet.stake_usd, maker_fee=bet.taker_fee, taker_fee=bet.taker_fee,
+            exit_slippage_bps=bet.slippage_bps, checked_through_ms=int(now_ms), last_mark_px=bet.entry_px,
+            last_mark_ms=int(now_ms), validation_status="unproven", max_loss_usd=bet.stake_usd,
+            ticket_json=json.dumps(asdict(bet), default=str),
+        ))
 
 
 # ── Row access ────────────────────────────────────────────────────────────
@@ -393,6 +424,8 @@ def _close(
     if gross_override is not None:
         gross, fee = gross_override, 0.0
     net = gross + float(pos["funding_usd"]) - float(pos["entry_fee_usd"]) - fee
+    if pos.get("max_loss_usd") is not None:
+        net = max(net, -float(pos["max_loss_usd"]))  # isolated margin: funding cannot take more than the stake
     filled_share = qty / float(pos["planned_qty"]) if float(pos["planned_qty"]) > 0 else 0.0
     risk = float(pos["planned_risk_usd"]) * filled_share
     pos.update(
@@ -530,7 +563,7 @@ def process_book(
             if not bars.empty:
                 pos["last_mark_ms"] = int(now_ms)
             _save(conn, pos)
-            if pos["book"] == BOOK_DESK and pos["status"] != before:
+            if pos["book"] in (BOOK_DESK, BOOK_HIGH_RISK) and pos["status"] != before:
                 events.append({k: pos[k] for k in (
                     "id", "coin", "side", "kind", "status", "exit_reason", "realized_pnl_usd", "r_multiple", "entry_px",
                     "exit_px",
@@ -554,7 +587,7 @@ def close_position(
         raise PaperBookError(f"Unknown close tag {tag!r}.")
     with _connect(db_path, write=True) as conn:
         pos = _load(conn, position_id)
-        if pos["book"] != BOOK_DESK:
+        if pos["book"] not in (BOOK_DESK, BOOK_HIGH_RISK):
             raise PaperBookError("Shadow positions are closed only by their registered rules.")
         if pos["status"] == "working":
             conn.execute("UPDATE orders SET status='expired' WHERE position_id=? AND status='working'", (pos["id"],))
@@ -590,11 +623,12 @@ def mark_positions(
     marks: Mapping[str, float],
     *,
     spot_marks: Optional[Mapping[str, float]] = None,
+    book: str = BOOK_DESK,
     db_path: str = DEFAULT_PAPER_DB_PATH,
 ) -> List[Dict[str, Any]]:
-    """Working and open desk positions with live PnL. A missing mark is flagged, never hidden."""
+    """Working and open positions of one book with live PnL. A missing mark is flagged, never hidden."""
     out: List[Dict[str, Any]] = []
-    for pos in list_positions(status=("working", "open"), db_path=db_path):
+    for pos in list_positions(status=("working", "open"), book=book, db_path=db_path):
         live = marks.get(str(pos["coin"]))
         px = float(live) if live else float(pos["last_mark_px"] or pos["entry_px"])
         stale = not live
@@ -718,6 +752,12 @@ def summarize(profile: CryptoProfile, *, db_path: str = DEFAULT_PAPER_DB_PATH) -
     }
 
 
+def high_risk_summary(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, Any]:
+    """Results of the high-risk book on its own; never mixed with the desk's."""
+    closed = list_positions(status=("closed",), book=BOOK_HIGH_RISK, db_path=db_path)
+    return {**_r_stats(closed), "staked_usd": sum(float(p["max_loss_usd"] or 0.0) for p in closed)}
+
+
 def shadow_progress(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, Any]:
     """Counts only. Outcomes of the forward sample stay unread until the registered read date."""
     rows = list_positions(book=BOOK_SHADOW, db_path=db_path)
@@ -772,7 +812,7 @@ def export_tax_csv(path: str, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
 
 
 __all__ = [
-    "BOOK_DESK", "BOOK_SHADOW", "CLOSE_TAGS", "DEFAULT_PAPER_DB_PATH", "PaperBookError", "book_state",
-    "close_position", "export_tax_csv", "list_positions", "live_coins", "mark_positions", "open_shadow",
-    "open_ticket", "process_book", "shadow_progress", "summarize", "tag_position",
+    "BOOK_DESK", "BOOK_HIGH_RISK", "BOOK_SHADOW", "CLOSE_TAGS", "DEFAULT_PAPER_DB_PATH", "PaperBookError", "book_state",
+    "close_position", "export_tax_csv", "high_risk_summary", "list_positions", "live_coins", "mark_positions", "open_shadow",
+    "open_high_risk", "open_ticket", "process_book", "shadow_progress", "summarize", "tag_position",
 ]
