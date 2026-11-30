@@ -1,6 +1,6 @@
 # Option B — Crypto & Leverage Desk: build status
 
-**Last updated:** 2026-11-30 10:55 EST
+**Last updated:** 2026-11-30 (review and guides)
 **Branch:** `feat/option-b-crypto-desk` (not merged, not pushed)
 **User guide:** `docs/CRYPTO_DESK.md` · **Result:** `docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`
 
@@ -12,22 +12,27 @@
 - Pre-run data audit: strict Bybit OI download, PURR imposter excluded, PUMP/JELLY/LAYER symbols (registration note).
 - "What is clear to trade" view: longs, shorts and no trade, ranked by tier then EV per dollar risked
   (`src/crypto_desk/ideas.py`; CLI, TUI and web Desk tab). Checked live in headless Edge.
-- Tests: 343 pass in `tests/crypto_desk` (297 before the high-risk section). Full suite in two worktrees before the view was added: `main` 316 failures, branch
-  318. The two extra were the TUI settle timeout under load (fixed) and `test_bull_put_watch`, which also fails on `main`
-  after the first run of a day because it writes `C:\dev\null`. Both lists are otherwise identical. mypy: the same 5
-  Windows-only errors on both.
+- Tests: 351 pass in `tests/crypto_desk`. Full suite on Windows, 2026-11-30: branch `0dc5ac8` 371 failed, `main` 371 failed,
+  none in the crypto tests. Three tests differ each way. The three that failed only on the branch pass on a rerun. One of
+  them, the theme test, fails on `main` too when a saved `settings.json` theme is present, because `test_strategies_menu`
+  leaves it set. After `0dc5ac8` only the web page and docs changed; the crypto tests were rerun and pass. mypy: the same
+  five Windows-only errors, none in the crypto files. CI (Linux, 3.11 and 3.12) has not run.
 
 ## Remaining
 
 1. Done 2026-11-30: the four new rules were registered, run once and FAILED (`docs/RESULT_CRYPTO_IDEAS_20261130.md`;
    `opt crypto validate-ideas`; holdout unread). The high-risk section is built (`src/crypto_desk/high_risk.py`,
    `opt crypto high-risk`, TUI and web Desk tab): $100 stake, 3 open, paper only, own book, directions unproven.
-   Not yet done: full repo suite on the final commit, a final review of the high-risk and idea-study code, the guide
-   (`docs/CRYPTO_DESK.md`, `docs/COMMANDS.md`) entries for both, and a web check after the panel moved below Conditions.
-2. Ask the user about merging, pushing for CI (Python 3.11 / Linux has not run), and installing
+   Review done 2026-11-30: seven high-risk defects fixed (`0dc5ac8`), the rail and guides finished (`e7875e8`), and the
+   open and close flow checked in headless Edge on copies of the databases. The idea study has a recorded funding-stamp
+   limitation (see its result).
+2. Token-unlock short: feasibility checked, not registered (`docs/FEASIBILITY_TOKEN_UNLOCKS_20261130.md`). The user wants
+   a paper desk for now. Next candidate: funding carry on Hyperliquid stock perps, feasibility first.
+3. Ask the user about merging, pushing for CI (Python 3.11 / Linux has not run), and installing
    `scripts/install_crypto_task.ps1`.
-3. Known minors (paper only): the carry ticket does not apply the gross exposure cap, and can leave the spot leg on a
-   non-lot size.
+4. Known minors (paper only): the carry ticket does not apply the gross exposure cap, and can leave the spot leg on a
+   non-lot size. A market-order desk ticket is not checked against the 15-minute bar it opens in (high-risk
+   bets are); changing it would also touch the engine the registered shadow book uses.
 
 ## Rules that still hold
 
