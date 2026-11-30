@@ -324,6 +324,35 @@ def validate_cmd(ctx: click.Context, backfill: bool, do_run: bool) -> None:
                    f"t {row['t']:+.2f}  {row['maker_bps']:+.0f}/{row['taker_bps']:+.0f} bps  {row['trades']} trades")
 
 
+@crypto_group.command("validate-ideas")
+@click.option("--download/--no-download", default=True, show_default=True, help="Fetch missing archive files first (resumable).")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator once and write its report.")
+def validate_ideas_cmd(download: bool, do_run: bool) -> None:
+    """Download the 2020 to 2024-05 archive and, with --run, read the four registered long/short rules."""
+    from pathlib import Path
+
+    from src.crypto_desk import archive, idea_study
+    from src.paths import repo_path
+
+    if download:
+        say = lambda m: click.echo(f"· {m}", err=True)  # noqa: E731
+        stored, failed = archive.download(archive.build_jobs(progress=say), progress=say)
+        click.echo(f"{stored} files stored, {failed} failed.")
+        if failed:
+            _fail("Some files failed; run the same command again.")
+    if not do_run:
+        click.echo("Add --run to compute the registered results.")
+        return
+    results = idea_study.run_all(idea_study.load_coins())
+    out = Path(repo_path(f"reports/crypto_ideas_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    for rule, v in results.items():
+        d = v["discovery"]
+        click.echo(f"{rule:18} {v['verdict']:12} t {d['t']:+.2f}  Sharpe {d['sharpe']:+.2f}  "
+                   f"{d['avg_net_bps'] or 0:+.0f} bps  {d['trades']} trades  drawdown {d['drawdown'] * 100:.0f}%")
+    click.echo(f"Report: {out}")
+
+
 @crypto_group.command("tui")
 @click.option("--tab", type=click.Choice(["desk", "signals", "carry", "book", "lab"]), default="desk")
 def tui_cmd(tab: str) -> None:
