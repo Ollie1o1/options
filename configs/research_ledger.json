@@ -19,7 +19,10 @@
      "status": "Spent for pullback variants."},
     {"grid": "SPY 60-120 DTE OPRA bull puts 2024-2026 (O1)",
      "read_by": ["options-dte-o1", "multi-etf-o1-calendars", "opra-10yr-non-spy", "dte-curve-0dte"],
-     "status": "Spent. O1 continues only through the forward fill experiment."}
+     "status": "Spent. O1 continues only through the forward fill experiment."},
+    {"grid": "Hyperliquid perp candles and funding, 2024-06-13..2026-11-29, with Bybit OI 2024-12..2026-11",
+     "read_by": ["crypto-playbooks"],
+     "status": "Spent for the four playbooks and variants of them. A new crypto question needs data from before 2024-06-13 or a forward sample."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -167,9 +170,9 @@
     {"id": "crypto-playbooks",
      "question": "Do the four crypto perp playbooks earn after costs over 680 out-of-sample days?",
      "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
-     "results": [],
-     "status": "LOCKED",
-     "finding": "Registered; the estimator has not been run."},
+     "results": ["RESULT_CRYPTO_PLAYBOOKS_20261129.md"],
+     "status": "CLOSED",
+     "finding": "Momentum, washout and squeeze DEAD (negative before costs). Funding carry SPECULATIVE: +20 bps if every order fills passively, -30 bps crossed."},
     {"id": "crypto-playbooks-forward",
      "question": "Do crypto playbook signals earn in the forward shadow book?",
      "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
