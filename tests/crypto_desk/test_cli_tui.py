@@ -297,3 +297,16 @@ def test_tui_status_line_is_not_covered_by_the_footer(env: Dict[str, Any]) -> No
             assert status.height == 1 and not status.overlaps(footer)
 
     _pilot(go())
+
+
+def test_record_logs_the_forward_sample_without_showing_any_result(run: Any) -> None:
+    res = run("crypto", "record")
+    assert res.exit_code == 0 and "logged in total" in res.output
+    assert not any(w in res.output.lower() for w in ("pnl", "win", "return"))
+
+
+def test_recorder_task_script_uses_the_supported_interpreter_and_can_be_removed() -> None:
+    from src.paths import repo_path
+
+    text = Path(repo_path("scripts/install_crypto_task.ps1")).read_text(encoding="utf-8")
+    assert ".venv\\Scripts\\pythonw.exe" in text and "-Uninstall" in text and "crypto record" in text

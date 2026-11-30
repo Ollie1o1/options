@@ -76,6 +76,24 @@ def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
     _show(ctx, d, r.header_text(d), r.alerts_text(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
 
 
+@crypto_group.command("record")
+@click.pass_context
+def record_cmd(ctx: click.Context) -> None:
+    """One quiet scan for the scheduler: log signals in the forward sample and advance paper positions."""
+    from src.crypto_desk.live import DeskError
+
+    try:
+        snap = _desk().refresh()
+    except DeskError as exc:
+        _fail(str(exc))
+    out = {"status": snap.status, "signals": len(snap.bundle.xsect_momentum) + len(snap.bundle.oi_washout)
+           + len(snap.bundle.neg_funding_squeeze), "carry": len(snap.bundle.funding_carry), "logged": snap.shadow["total"]}
+    if _use_json(ctx):
+        click.echo(json.dumps(out))
+    else:
+        click.echo(f"Recorded: {out['signals']} signals, {out['carry']} carry, {out['logged']} logged in total ({out['status']}).")
+
+
 @crypto_group.command("carry")
 @click.pass_context
 def carry_cmd(ctx: click.Context) -> None:
