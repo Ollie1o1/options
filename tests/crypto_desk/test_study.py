@@ -145,3 +145,22 @@ def test_backfill_records_a_coin_bybit_never_listed_as_having_no_oi(db: str, mon
     monkeypatch.setattr(feeds, "_default_get", lambda *_a: {"retCode": 10001, "retMsg": "params error: symbol invalid"})
     _backfill_btc(db)
     assert _oi_done(db) == {"rows": 0}
+
+
+@pytest.mark.parametrize("coin, symbol", [("PUMP", "PUMPFUNUSDT"), ("JELLY", "JELLYJELLYUSDT"), ("LAYER", "SOLAYERUSDT")])
+def test_bybit_oi_is_read_under_the_exchange_own_symbol(coin: str, symbol: str) -> None:
+    asked: List[Any] = []
+
+    def getter(_url: str, params: Any, *_a: Any) -> Any:
+        asked.append(params["symbol"])
+        return _oi_page(study.STUDY_END_MS - DAY_MS)
+
+    feeds.fetch_bybit_oi_history(coin, end_ms=study.STUDY_END_MS, db_path=None, get_transport=getter)
+    assert asked == [symbol]
+
+
+def test_same_ticker_imposter_on_bybit_is_never_used_as_open_interest() -> None:
+    def getter(*_a: Any) -> Any:
+        return _oi_page(study.STUDY_END_MS - DAY_MS)
+
+    assert feeds.fetch_bybit_oi_history("PURR", end_ms=study.STUDY_END_MS, db_path=None, get_transport=getter).empty

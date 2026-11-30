@@ -68,3 +68,18 @@ entry-week-clustered mean net return is positive with one-sided t ≥ 1.645.
 
 **Estimator:** `src/crypto_desk/study.py` (`opt crypto validate`).
 **Result:** `docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`.
+
+## Pre-run data note (2026-11-30, committed before the estimator ran)
+
+The rules, sample, costs and thresholds above are unchanged. A coverage audit that read timestamps, volumes and price
+levels, and computed no playbook return, found input errors, which were corrected first:
+
+- A failed Bybit page could be recorded as a finished open-interest download. It now raises. No coin had been affected.
+- Bybit's `PURRUSDT` is a different asset with the same ticker, so PURR has no open interest and is excluded from the two
+  OI playbooks. PUMP, JELLY and LAYER are read under Bybit's own symbols. Daily closes of every other coin with open
+  interest match Hyperliquid's (MEGA and XPL diverge only around their launch).
+- 13 eligible coins have no Bybit history (AI16Z, FET, FTM, IP, LAUNCHCOIN, MKR, OM, OMNI, PROMPT, TON, TST, VINE, YZY),
+  as registered; most are contracts Bybit has closed, so the two OI playbooks keep some survivorship.
+- Hyperliquid serves zero-volume candles from before a coin was listed. They supply indicator history only: a coin cannot
+  be eligible until its real 14-day volume clears the floor.
+- `validation.py` gained one stored field (`window_returns`) after the registration commit. It is reporting only.

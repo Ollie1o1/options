@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence
 
 import pandas as pd
 import requests
@@ -57,7 +57,12 @@ _BYBIT_SYMBOL_OVERRIDES: Dict[str, str] = {
     "kLUNC": "1000LUNCUSDT",
     "kDOGS": "DOGSUSDT",
     "kNEIRO": "NEIROETHUSDT",
+    "PUMP": "PUMPFUNUSDT",
+    "JELLY": "JELLYJELLYUSDT",
+    "LAYER": "SOLAYERUSDT",
 }
+# Bybit lists a different asset under the same ticker (prices differ by two orders of magnitude)
+_BYBIT_IMPOSTERS: FrozenSet[str] = frozenset({"PURR"})
 
 _COINALYZE_SYMBOL_OVERRIDES: Dict[str, str] = {
     "kPEPE": "1000PEPEUSDT_PERP.A",
@@ -497,6 +502,8 @@ def fetch_bybit_oi_history(
     A symbol Bybit does not list (retCode 10001) is an empty history, not a failure.
     """
     c = canonical_coin_key(coin)
+    if c in _BYBIT_IMPOSTERS:
+        return pd.DataFrame(columns=["ts_ms", "oi_base", "oi_usd"])
     bybit_sym = _to_bybit_linear_symbol(c)
     bybit_iv = _BYBIT_INTERVAL_MAP.get(str(interval).lower(), "4h")
     end_t = int(end_ms if end_ms is not None else time.time() * 1000)
