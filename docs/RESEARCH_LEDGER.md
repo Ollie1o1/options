@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 2 lead · 6 locked · 5 inconclusive · 9 null · 19 closed · 3 recorded** across 46 questions.
+**2 validated · 2 lead · 7 locked · 5 inconclusive · 9 null · 19 closed · 3 recorded** across 47 questions.
 
 ## Status meanings
 
@@ -22,6 +22,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | VALIDATED | Volatility-managed sector rotation for the core sleeve | Passed; the dashboard labels it the validated core allocation (VM_OUTLOOK_TOP3). | — | [PREREG_VOL_MANAGED_OUTLOOK_20261124](PREREG_VOL_MANAGED_OUTLOOK_20261124.md) | [RESULT_VOL_MANAGED_OUTLOOK_20261124](RESULT_VOL_MANAGED_OUTLOOK_20261124.md) |
 | LEAD | Do uptrend pullbacks in shares earn after costs? | Positive absolute holdout return; no excess over SPY on the same days. | — | [PREREG_EQUITY_PULLBACKS_20261124](PREREG_EQUITY_PULLBACKS_20261124.md) | [RESULT_EQUITY_PULLBACKS_20261124](RESULT_EQUITY_PULLBACKS_20261124.md) |
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
+| LOCKED | Do four simple long/short rules earn after costs on Binance perps from 2020 to 2024-05? | Registered; the estimator has not been run. | — | [PREREG_CRYPTO_IDEAS_20261130](PREREG_CRYPTO_IDEAS_20261130.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
 | LOCKED | Do real O1 orders fill at k ≤ 0.35 of the half-spread? | Forward real-fill tracker; `opt lab` shows progress. | — | [PREREG_O1_FILL_K_20261125](PREREG_O1_FILL_K_20261125.md) | — |
