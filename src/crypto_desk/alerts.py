@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.crypto_desk.live import PLAYBOOK_LABELS, DeskSnapshot
+from src.crypto_desk.paper_book import BOOK_HIGH_RISK
 from src.crypto_desk.staging import signed_usd
 from src.notifications import COLOR_BAD, COLOR_INFO, COLOR_WARN, AlertEvent
 from src.paths import repo_path
@@ -64,10 +65,12 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
         if e["status"] != "closed":
             continue
         r = f" ({float(e['r_multiple']):+.1f}R)" if e.get("r_multiple") is not None else ""
+        bet = e.get("book") == BOOK_HIGH_RISK
         out.append(AlertEvent(
             f"paper_exit:{e['id']}", "WARN", "PAPER_EXIT",
-            f"Paper {e['coin']} {e['side']} {_EXIT_WORDS.get(str(e['exit_reason']), str(e['exit_reason']))}",
-            f"Result {signed_usd(float(e['realized_pnl_usd']))}{r}. Tag it while you remember why.", "opt crypto book",
+            f"{'High-risk paper' if bet else 'Paper'} {e['coin']} {e['side']} {_EXIT_WORDS.get(str(e['exit_reason']), str(e['exit_reason']))}",
+            f"Result {signed_usd(float(e['realized_pnl_usd']))}{r}. Tag it while you remember why.",
+            "opt crypto high-risk" if bet else "opt crypto book",
         ))
     carry_now = {o.coin: o for o in snap.bundle.funding_carry}
     for row in snap.paper_rows:

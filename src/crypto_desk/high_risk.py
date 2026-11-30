@@ -158,7 +158,7 @@ def build_bet(
         return HighRiskBet(
             bet_id=f"H-{uuid.uuid4().hex[:10]}", coin=asset.coin, side=side, created_ms=int(now_ms), entry_px=px, leverage=lev,
             stake_usd=STAKE_USD, margin_usd=margin, notional_usd=notional, entry_fee_usd=entry_fee, liq_px=float(liq.liq_px),
-            liq_dist_frac=dist, target_px=target_px, win_usd=notional * target_dist - entry_fee - notional * fee,
+            liq_dist_frac=dist, target_px=target_px, win_usd=notional * target_dist - entry_fee - notional * (target_px / px) * fee,
             loss_usd=STAKE_USD, cost_usd=cost, ev_no_edge_usd=-cost, p_liq_72h=p_liq,
             p_target_72h=_target_chance(df, side, dist, target_dist), rv20=float(rv), ret_7d=ret7,
             funding_apr=float(asset.funding_apr_simple), taker_fee=fee, slippage_bps=slip, evidence="unproven",

@@ -56,6 +56,7 @@ from src.crypto_desk.staging import (
     BookState,
     CarryTicket,
     LeverageTicket,
+    SIGNAL_TTL_MS,
     build_carry_ticket,
     build_leverage_ticket,
 )
@@ -752,6 +753,8 @@ class CryptoDesk:
         found = next((b for b in listed if b.coin == coin and b.side == side), None)
         if found is None or snap is None:
             raise DeskError(f"{coin} {side} is not listed in the high-risk section; scan again.")
+        if int(self.clock() * 1000) - snap.asof_ms > SIGNAL_TTL_MS:
+            raise DeskError("This scan is too old to open a bet from; scan again.")
         asset = self._fresh_asset(coin)
         book = self._book(coin)
         if book is None or book.mid_px is None:

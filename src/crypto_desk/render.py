@@ -241,9 +241,10 @@ def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
                       usd(b["cost_usd"], 2), b["why"])
         parts.append(t)
     if h["open"]:
-        t = _table("Open high-risk bets", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Now", "r"), ("Liq away", "r")], 60)
+        t = _table("Open high-risk bets", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Now", "r"), ("Liq away", "r"), ("", "w")], 60)
         for x in h["open"]:
-            t.add_row(str(x["id"]), x["coin"], x["side"], susd(x["net_pnl_usd"]), pct(x["liq_dist_frac"], 1))
+            t.add_row(str(x["id"]), x["coin"], x["side"], susd(x["net_pnl_usd"]), pct(x["liq_dist_frac"], 1),
+                      Text("no live price" if x["mark_stale"] else "", style=WARN))
         parts.append(t)
     c = h["summary"]
     if c.get("closed_trades"):

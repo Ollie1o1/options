@@ -39,6 +39,7 @@ DEFAULT_PAPER_DB_PATH = "data/crypto_paper.db"
 BOOK_DESK = "desk"
 BOOK_SHADOW = "shadow"
 BOOK_HIGH_RISK = "high_risk"
+OPENING_BAR_MS = 900_000
 CLOSE_TAGS: Tuple[str, ...] = (
     "good_process", "thesis_wrong", "stopped_by_wick", "late_entry", "oversized", "funding_bleed",
     "exited_early", "other",
@@ -282,13 +283,15 @@ def open_high_risk(bet: HighRiskBet, *, now_ms: int, db_path: str = DEFAULT_PAPE
         if bet.coin in {str(r["coin"]) for r in rows}:
             raise PaperBookError(f"{bet.coin} already has an open high-risk bet.")
         qty = bet.notional_usd / bet.entry_px
+        # The forming bar is checked too: it may liquidate the bet (even on a move before the entry) but never pay it
+        bar_ms = int(now_ms) - int(now_ms) % OPENING_BAR_MS
         return _insert(conn, "positions", dict(
             ticket_id=bet.bet_id, book=BOOK_HIGH_RISK, kind="perp", playbook_id="high_risk", coin=bet.coin, side=bet.side,
             status="open", created_ms=int(now_ms), opened_ms=int(now_ms), time_exit_ms=int(now_ms + HOLD_HOURS * 3_600_000),
             order_mode="taker", leverage=bet.leverage, planned_qty=qty, qty=qty, entry_px=bet.entry_px,
             entry_fee_usd=bet.entry_fee_usd, margin_usd=bet.margin_usd, target_px=bet.target_px, liq_px=bet.liq_px,
             planned_risk_usd=bet.stake_usd, maker_fee=bet.taker_fee, taker_fee=bet.taker_fee,
-            exit_slippage_bps=bet.slippage_bps, checked_through_ms=int(now_ms), last_mark_px=bet.entry_px,
+            exit_slippage_bps=bet.slippage_bps, checked_through_ms=bar_ms, last_fill_bar_ms=bar_ms, last_mark_px=bet.entry_px,
             last_mark_ms=int(now_ms), validation_status="unproven", max_loss_usd=bet.stake_usd,
             ticket_json=json.dumps(asdict(bet), default=str),
         ))
@@ -521,10 +524,10 @@ def process_book(
     now_ms: int,
     db_path: str = DEFAULT_PAPER_DB_PATH,
 ) -> List[Dict[str, Any]]:
-    """Advance every live position in both books through new candles and funding prints.
+    """Advance every live position in every book through new candles and funding prints.
 
     Idempotent: a completed bar is applied once; a bar still forming is re-checked next time.
-    Returns the desk-book events (fills and exits) that happened in this pass.
+    Returns the desk and high-risk events (fills and exits) that happened in this pass.
     """
     events: List[Dict[str, Any]] = []
     with _connect(db_path, write=True) as conn:
@@ -566,7 +569,7 @@ def process_book(
             if pos["book"] in (BOOK_DESK, BOOK_HIGH_RISK) and pos["status"] != before:
                 events.append({k: pos[k] for k in (
                     "id", "coin", "side", "kind", "status", "exit_reason", "realized_pnl_usd", "r_multiple", "entry_px",
-                    "exit_px",
+                    "exit_px", "book",
                 )})
     return events
 
@@ -611,7 +614,9 @@ def tag_position(position_id: int, tag: str, note: str, *, db_path: str = DEFAUL
         raise PaperBookError(f"Unknown close tag {tag!r}; use one of {', '.join(CLOSE_TAGS)}.")
     with _connect(db_path, write=True) as conn:
         pos = _load(conn, position_id)
-        if pos["status"] != "closed" or pos["book"] != BOOK_DESK:
+        if pos["book"] not in (BOOK_DESK, BOOK_HIGH_RISK):
+            raise PaperBookError("Shadow positions are not tagged.")
+        if pos["status"] != "closed":
             raise PaperBookError(f"Position #{position_id} is still {pos['status']}; tag it after it closes.")
         pos["close_tag"], pos["close_note"] = tag, note or None
         _save(conn, pos)
@@ -642,6 +647,8 @@ def mark_positions(
         elif pos["status"] == "open":
             price_pnl = _sign(str(pos["side"])) * qty * (px - entry)
         net = price_pnl + float(pos["funding_usd"]) - float(pos["entry_fee_usd"])
+        if pos.get("max_loss_usd") is not None:
+            net = max(net, -float(pos["max_loss_usd"]))
         risk = float(pos["planned_risk_usd"])
         liq = pos["liq_px"]
         pos.update(

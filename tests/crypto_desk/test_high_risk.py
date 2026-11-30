@@ -248,3 +248,103 @@ def test_the_terminal_shows_the_stake_the_warning_and_both_sides(env: Dict[str, 
         text = con.export_text()
         assert "$100 per bet" in text and "Unproven" in text
         assert all(b["coin"] in text for side in ("longs", "shorts") for b in d["high_risk"][side])
+
+
+# ── Review fixes, 2026-11-30 ──────────────────────────────────────────────
+
+BAR = 900_000
+
+
+def test_the_promised_win_is_what_the_target_pays_to_the_cent(db: str) -> None:
+    for i, side in enumerate(("long", "short")):
+        b = hr.build_bet(_make_perp(f"C{i}", 10.0, max_leverage=20), _candles(0.05), side, now_ms=NOW)
+        assert b is not None
+        pid = pb.open_high_risk(b, now_ms=NOW, db_path=db)
+        far = b.target_px * (1.02 if side == "long" else 0.98)
+        bars = _bars([(10.0, 10.0, 10.0, 10.0), (10.0, max(10.0, far), min(10.0, far), b.target_px)])
+        pb.process_book({f"C{i}": bars}, {}, now_ms=NOW + 3_600_000, db_path=db)
+        row = next(r for r in pb.list_positions(book=pb.BOOK_HIGH_RISK, db_path=db) if r["id"] == pid)
+        assert row["exit_reason"] == "take_profit"
+        assert row["realized_pnl_usd"] == pytest.approx(b.win_usd, abs=0.01)
+
+
+def _opening_bar(high: float, low: float) -> pd.DataFrame:
+    start = NOW - NOW % BAR
+    assert start < NOW
+    return pd.DataFrame([
+        {"open_time_ms": start, "open": 10.0, "high": high, "low": low, "close": 10.0},
+        {"open_time_ms": start + BAR, "open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0},
+    ])
+
+
+def test_the_bar_a_bet_opens_in_can_liquidate_it(db: str) -> None:
+    pid = _open(db, 1)
+    pb.process_book({"C1": _opening_bar(10.0, _bet().liq_px * 0.99)}, {}, now_ms=NOW + 2 * BAR, db_path=db)
+    row = next(r for r in pb.list_positions(book=pb.BOOK_HIGH_RISK, db_path=db) if r["id"] == pid)
+    assert row["exit_reason"] == "liquidation" and row["realized_pnl_usd"] == pytest.approx(-hr.STAKE_USD)
+
+
+def test_the_bar_a_bet_opens_in_can_never_pay_the_target(db: str) -> None:
+    _open(db, 1)
+    pb.process_book({"C1": _opening_bar(_bet().target_px * 1.1, 10.0)}, {}, now_ms=NOW + 2 * BAR, db_path=db)
+    assert [r["status"] for r in pb.list_positions(book=pb.BOOK_HIGH_RISK, db_path=db)] == ["open"]
+
+
+def test_an_open_bet_never_shows_a_loss_above_its_stake(db: str) -> None:
+    _open(db, 1)
+    row = pb.mark_positions({"C1": 0.01}, book=pb.BOOK_HIGH_RISK, db_path=db)[0]
+    assert row["net_pnl_usd"] == pytest.approx(-hr.STAKE_USD) and row["r_now"] == pytest.approx(-1.0)
+
+
+def test_a_closed_bet_can_be_tagged_but_a_shadow_position_cannot(db: str) -> None:
+    pid = _open(db, 1)
+    with pytest.raises(pb.PaperBookError, match="still open"):
+        pb.tag_position(pid, "thesis_wrong", "", db_path=db)
+    pb.close_position(pid, px=10.0, now_ms=NOW + 1000, db_path=db)
+    pb.tag_position(pid, "thesis_wrong", "n", db_path=db)
+    assert pb.list_positions(book=pb.BOOK_HIGH_RISK, db_path=db)[0]["close_tag"] == "thesis_wrong"
+    with pb._connect(db, write=True) as conn:
+        conn.execute("UPDATE positions SET book=? WHERE id=?", (pb.BOOK_SHADOW, pid))
+    with pytest.raises(pb.PaperBookError, match="Shadow"):
+        pb.tag_position(pid, "other", "", db_path=db)
+
+
+def test_a_bet_from_an_old_scan_cannot_be_opened(env: Dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(hr, "MIN_RV", 0.0)
+    monkeypatch.setattr(hr, "MAX_P_LIQ", 1.0)
+    desk = env["desk"]
+    desk.refresh()
+    found = [*desk.last.high_risk["longs"], *desk.last.high_risk["shorts"]][0]
+    env["clock"]["t"] += 31 * 60
+    with pytest.raises(DeskError, match="old"):
+        desk.open_high_risk(found.coin, found.side)
+
+
+def test_an_exit_alert_points_to_the_high_risk_view(env: Dict[str, Any], db: str) -> None:  # noqa: F811
+    import dataclasses
+
+    from src.crypto_desk.alerts import detect_crypto_events
+
+    _open(db, 1)
+    bars = _bars([(10.0, 10.0, 10.0, 10.0), (10.0, 10.0, _bet().liq_px * 0.9, 9.0)])
+    events = pb.process_book({"C1": bars}, {}, now_ms=NOW + 3_600_000, db_path=db)
+    env["desk"].record_shadow = False
+    got = detect_crypto_events(dataclasses.replace(env["desk"].refresh(), paper_events=tuple(events)))
+    assert [(e.category, e.cli_cmd) for e in got] == [("PAPER_EXIT", "opt crypto high-risk")]
+    assert "high-risk" in got[0].title.lower()
+
+
+def test_an_open_bet_without_a_live_price_says_so_in_the_terminal(db: str) -> None:
+    import io
+
+    from rich.console import Console
+
+    from src.crypto_desk.payload import _paper_row
+    from src.crypto_desk.render import high_risk_table
+
+    _open(db, 1)
+    for marks, expected in (({}, True), ({"C1": 10.0}, False)):
+        rows = [_paper_row(r) for r in pb.mark_positions(marks, book=pb.BOOK_HIGH_RISK, db_path=db)]
+        con = Console(width=160, record=True, file=io.StringIO())
+        con.print(high_risk_table({"high_risk": hr.section({}, rows, pb.high_risk_summary(db_path=db))}))
+        assert ("no live price" in con.export_text()) is expected
