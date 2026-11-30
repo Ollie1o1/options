@@ -199,7 +199,7 @@ class CryptoDeskApp(App[None]):
         self.data = d = snapshot_payload(snap, closed)
         views: Dict[str, RenderableType] = {
             "ribbon": r.header_text(d), "desk-alerts": r.alerts_text(d), "desk-book": r.book_table(d),
-            "desk-signals": r.signals_table({**d, "signals": d["signals"][:5]}), "desk-pipes": r.pipes_text(d),
+            "desk-signals": r.ideas_table(d), "desk-pipes": r.pipes_text(d),
             "carry-table": r.carry_table(d), "carry-vehicles": r.vehicles_table(d), "carry-odds": r.odds_table(d),
             "book-paper": r.book_table(d), "book-wallet": r.wallet_table(d), "lab-board": r.board_table(d),
         }

@@ -236,7 +236,6 @@ document.addEventListener('mousemove', e => { const n = e.target.closest && e.ta
 /* ── Page sections ────────────────────────────────────────────────────── */
 const gates = list => (list||[]).map(g => `<span class="gate ${g.hard?'hard':''}">${esc(g.text)}</span>`).join('');
 const coinBtn = c => `<button class="link" data-coin="${esc(c)}">${esc(c)}</button>`;
-const RANK = {VALIDATED:3, LEAD:2, SPECULATIVE:1, DEAD:0};
 const EV = {oos_scoreboard:'from its walk-forward test', conservative_prior:'an untested prior'};
 
 function head(d) {
@@ -274,7 +273,9 @@ function signalCard(s) {
 function renderDesk(s) {
   const b = s.book, m = s.market, cx = m.context||{};
   const pos = [...s.wallet.positions.map(p=>positionBlock(p,true)), ...s.paper.open.map(p=>positionBlock(p,false))].join('');
-  const best = [...s.signals].sort((x,y) => (y.actionable-x.actionable) || (RANK[y.tier]-RANK[x.tier]) || (y.maker_ev_usd-x.maker_ev_usd)).slice(0,3);
+  const v = s.ideas, idea = x => signalCard(x).replace('</div>', `<span class="muted">${esc(x.evidence)}, ${susd(x.ev_per_risk,2)} per $1 risked</span></div>`);
+  const ideas = (rows, none) => rows.length ? rows.map(idea).join('') : `<p class="muted">${none}</p>`;
+  const blocked = v.no_trade.map(x => `<div class="pos"><div class="top"><span class="name">${coinBtn(x.coin)} ${esc(x.side)}</span>${tier(x.tier)}<span class="muted">${esc(x.evidence)}</span></div><p class="muted">${esc(x.why)}</p></div>`).join('');
   const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
   const dv = cx.dvol_btc, fg = cx.fear_greed, st = cx.stablecoins;
   $('tab-desk').innerHTML = `<div class="grid">
@@ -284,7 +285,9 @@ function renderDesk(s) {
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
     ${pos || `<p class="muted">No open positions. Stage one of the signals below, or open any coin and plan your own trade.</p>`}</div>
   <div class="c4"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
-  <div class="c8"><h2>Strongest signals</h2>${best.map(signalCard).join('') || '<p class="muted">No playbook has a signal in this scan. That is a normal result.</p>'}</div>
+  <div class="c8"><h2>What is clear to trade</h2><p><b>${esc(v.headline)}</b></p><div class="cardset">
+    <div><h3>Longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Shorts</h3>${ideas(v.shorts, 'None clear.')}</div>
+    <div><h3>No trade</h3>${blocked || '<p class="muted">Nothing blocked.</p>'}</div></div></div>
   <div class="c4"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from src.crypto_desk.alerts import detect_crypto_events
 from src.crypto_desk.hyperliquid import match_spot_for_perp
+from src.crypto_desk.ideas import decide
 from src.crypto_desk.live import PLAYBOOK_LABELS, PLAYBOOK_ORDER, DeskSnapshot
 from src.crypto_desk.profile import CryptoProfile
 from src.crypto_desk.scanners import CarryOpportunity, LeverageShout
@@ -266,6 +267,9 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
     ctx = {k: ({a: c for a, c in v.items() if a not in ("history", "raw")} if isinstance(v, Mapping) else v)
            for k, v in snap.context.items()}
     signals = [shout_row(s) for s in (*b.xsect_momentum, *b.oi_washout, *b.neg_funding_squeeze)]
+    tested = {str(r["strategy_id"]) for r in snap.scoreboard}
+    for row in signals:
+        row["tested"] = row["playbook_id"] in tested
     movers = sorted(
         (a for a in (snap.assets[c] for c in snap.universe)), key=lambda a: a.day_ntl_vlm, reverse=True
     )
@@ -294,6 +298,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
             "max_gross_leverage": MAX_GROSS_LEVERAGE,
         },
         "signals": signals,
+        "ideas": decide(signals, order_mode=p.default_order_mode),
         "carry": [carry_row(o) for o in b.funding_carry],
         "vehicles": [_vehicle_row(v) for v in snap.vehicles],
         "divergence": _divergence(snap),

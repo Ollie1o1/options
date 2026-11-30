@@ -73,7 +73,7 @@ def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
 
     pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze"}.get(playbook or "")
     d = _scan(_desk())
-    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
+    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.ideas_table(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
 
 
 @crypto_group.command("record")

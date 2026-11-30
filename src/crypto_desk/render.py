@@ -196,6 +196,32 @@ def signals_table(s: Mapping[str, Any], playbook_id: Optional[str] = None) -> Re
     return t
 
 
+def ideas_table(s: Mapping[str, Any], limit: int = 5) -> RenderableType:
+    """The plain answer first: longs, shorts and no trade, each with its evidence label."""
+    view = s["ideas"]
+    parts: List[RenderableType] = [Text(view["headline"], style=f"bold {GOOD if view['longs'] or view['shorts'] else WARN}")]
+    note = "ranked by test tier, then expected value per $1 risked"
+    for title, rows in (("LONGS", view["longs"]), ("SHORTS", view["shorts"])):
+        if not rows:
+            parts.append(Text.assemble((f"{title}  ", f"bold {AMBER}"), ("none clear", MUTED)))
+            continue
+        t = _table(f"{title}  {note}", [("Coin", "l"), ("Playbook", "l"), ("Evidence", "l"), ("Entry", "r"), ("Stop", "r"),
+                                        ("Lev", "r"), ("Risk", "r"), ("EV per $1", "r")], 100)
+        for x in rows[:limit]:
+            t.add_row(Text(x["coin"], style="bold"), x["playbook"], x["evidence"], px(x.get("entry_px")),
+                      pct(x.get("stop_dist_frac")), f"{num(x.get('leverage'))}x", usd(x["risk_usd"]),
+                      susd(x["ev_per_risk"]))
+        parts.append(t)
+    if view["no_trade"]:
+        t = _table("NO TRADE", [("Coin", "l"), ("Side", "l"), ("Evidence", "l"), ("Why", "w")], 70)
+        for x in view["no_trade"]:
+            t.add_row(Text(x["coin"], style="bold"), x["side"], x["evidence"], x["why"])
+        parts.append(t)
+    else:
+        parts.append(Text.assemble(("NO TRADE  ", f"bold {AMBER}"), ("nothing blocked", MUTED)))
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)
@@ -383,5 +409,5 @@ def ticket_panel(t: Mapping[str, Any]) -> RenderableType:
 
 __all__ = [
     "AdaptiveTable", "alerts_text", "board_table", "book_table", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
-    "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
+    "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
 ]
