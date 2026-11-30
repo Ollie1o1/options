@@ -475,6 +475,10 @@ def get_fear_and_greed(
 
 # ── 5. Historical OI: Native HL -> Optional Coinalyze -> Zero-Key Bybit Proxy
 
+class OIDownloadError(RuntimeError):
+    """An open-interest download stopped before the last page."""
+
+
 def fetch_bybit_oi_history(
     coin: str,
     *,
@@ -485,8 +489,13 @@ def fetch_bybit_oi_history(
     db_path: Optional[str] = DEFAULT_MARKET_DB_PATH,
     get_transport: Optional[GetTransport] = None,
     timeout: float = 15.0,
+    strict: bool = False,
 ) -> pd.DataFrame:
-    """Zero-key Bybit v5 linear perp historical Open Interest proxy (cursor-paginated)."""
+    """Zero-key Bybit v5 linear perp historical Open Interest proxy (cursor-paginated).
+
+    A failed page ends the download quietly, or raises `OIDownloadError` (storing nothing) when `strict`.
+    A symbol Bybit does not list (retCode 10001) is an empty history, not a failure.
+    """
     c = canonical_coin_key(coin)
     bybit_sym = _to_bybit_linear_symbol(c)
     bybit_iv = _BYBIT_INTERVAL_MAP.get(str(interval).lower(), "4h")
@@ -509,9 +518,14 @@ def fetch_bybit_oi_history(
             params["cursor"] = cursor
         try:
             raw = getter(_BYBIT_OI_URL, params, None, timeout)
-        except Exception:
+        except Exception as exc:
+            if strict:
+                raise OIDownloadError(f"Bybit open interest for {bybit_sym}: {exc}") from exc
             break
         if not isinstance(raw, dict) or raw.get("retCode") != 0:
+            if strict and not (isinstance(raw, dict) and raw.get("retCode") == 10001):
+                detail = raw.get("retMsg") if isinstance(raw, dict) else "unreadable reply"
+                raise OIDownloadError(f"Bybit open interest for {bybit_sym}: {detail}")
             break
         raw_result = raw.get("result")
         result: Dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}

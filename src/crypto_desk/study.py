@@ -93,7 +93,7 @@ def backfill(
         sync_candles(client, c, "4h", lookback_days=min(lookback, 830), now_ms=now_ms, refresh_sec=6 * 3600, db_path=db_path)
         if not cache_get("study_oi", c, ttl_override=10**9, now_ts=now_ms // 1000, db_path=db_path):
             days = int((STUDY_END_MS - OOS_START_MS) / DAY_MS) + 5
-            got = fetch_bybit_oi_history(c, interval="4h", days=days, end_ms=STUDY_END_MS, max_pages=40, db_path=db_path)
+            got = fetch_bybit_oi_history(c, interval="4h", days=days, end_ms=STUDY_END_MS, max_pages=40, strict=True, db_path=db_path)
             cache_put("study_oi", c, {"rows": len(got)}, ttl_sec=10**9, now_ts=now_ms // 1000, db_path=db_path)
         for a, b in spans[c]:
             sync_funding(client, c, a, b, db_path=db_path)

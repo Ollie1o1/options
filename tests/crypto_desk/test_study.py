@@ -8,8 +8,8 @@ from typing import Any, Dict, List
 import numpy as np
 import pytest
 
-from src.crypto_desk import study
-from src.crypto_desk.db import init_db, latest_validation_scoreboard, upsert_perp_candles
+from src.crypto_desk import feeds, study
+from src.crypto_desk.db import cache_get, init_db, latest_validation_scoreboard, upsert_perp_candles
 from src.crypto_desk.scanners import PLAYBOOK_FUNDING_CARRY, PLAYBOOK_XSECT_MOMENTUM
 from src.crypto_desk.sync import DAY_MS
 from src.paths import repo_path
@@ -93,3 +93,55 @@ def test_registration_and_ledger_entries_exist_for_the_study_and_the_forward_sam
     fwd = by_id["crypto-playbooks-forward"]
     assert fwd["status"] == "LOCKED" and fwd["read_date"] == "2027-06-01"
     assert Path(repo_path("docs/PREREG_CRYPTO_PLAYBOOKS_20261129.md")).is_file()
+
+
+class _NoHistory:
+    """Hyperliquid stand-in: candles and funding are already seeded, so nothing is served."""
+
+    def get_candle_snapshot(self, coin: str, interval: str, start_ms: int, end_ms: int) -> List[Dict[str, Any]]:
+        return []
+
+    def get_funding_history(self, coin: str, start_ms: int, end_ms: int, *, max_pages: int = 20) -> List[Dict[str, Any]]:
+        return []
+
+
+def _oi_page(ts_ms: int, cursor: str = "") -> Dict[str, Any]:
+    return {"retCode": 0, "result": {"list": [{"timestamp": str(ts_ms), "openInterest": "5"}], "nextPageCursor": cursor}}
+
+
+def _backfill_btc(db: str) -> None:
+    study.backfill(_NoHistory(), ["BTC"], now_ms=study.STUDY_END_MS + DAY_MS, db_path=db)  # type: ignore[arg-type]
+
+
+def _oi_done(db: str) -> Any:
+    return cache_get("study_oi", "BTC", ttl_override=10**9, now_ts=study.STUDY_END_MS // 1000, db_path=db)
+
+
+@pytest.mark.parametrize("second_page", [ConnectionError("reset"), {"retCode": 10006, "retMsg": "Too many visits!"}])
+def test_backfill_never_records_a_failed_oi_download_as_finished(
+    db: str, monkeypatch: pytest.MonkeyPatch, second_page: Any
+) -> None:
+    _seed(db, "BTC", 5e8)
+    pages: List[Any] = [_oi_page(study.STUDY_END_MS - DAY_MS, "next"), second_page]
+
+    def flaky(*_a: Any) -> Any:
+        page = pages.pop(0)
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    monkeypatch.setattr(feeds, "_default_get", flaky)
+    with pytest.raises(feeds.OIDownloadError):
+        _backfill_btc(db)
+    assert _oi_done(db) is None
+
+    pages[:] = [_oi_page(study.STUDY_END_MS - DAY_MS, "next"), _oi_page(study.STUDY_END_MS - 2 * DAY_MS)]
+    _backfill_btc(db)
+    assert _oi_done(db) == {"rows": 2}
+
+
+def test_backfill_records_a_coin_bybit_never_listed_as_having_no_oi(db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed(db, "BTC", 5e8)
+    monkeypatch.setattr(feeds, "_default_get", lambda *_a: {"retCode": 10001, "retMsg": "params error: symbol invalid"})
+    _backfill_btc(db)
+    assert _oi_done(db) == {"rows": 0}
