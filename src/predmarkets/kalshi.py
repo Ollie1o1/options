@@ -23,6 +23,7 @@ probability must say how much slop it will tolerate.
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -45,6 +46,18 @@ MACRO_SERIES = (
     "KXRECSSNBER",      # recession call
 )
 
+# Active crypto price & barrier series (Option B crypto desk RND bridge).
+CRYPTO_SERIES = (
+    "KXBTC",
+    "KXBTCD",
+    "KXBTCMAXY",
+    "KXBTCMINY",
+    "KXETH",
+    "KXETHD",
+    "KXSOL",
+    "KXSOLD",
+)
+
 
 @dataclass(frozen=True)
 class Quote:
@@ -56,6 +69,14 @@ class Quote:
     last: Optional[float]
     open_interest: Optional[float]
     close_time: Optional[str]
+    floor_strike: Optional[float] = None
+    cap_strike: Optional[float] = None
+    strike_type: Optional[str] = None
+    prev_yes_bid: Optional[float] = None
+    prev_yes_ask: Optional[float] = None
+    volume_24h: Optional[float] = None
+    expected_expiration_time: Optional[str] = None
+    rules_primary: Optional[str] = None
 
     @property
     def spread(self) -> Optional[float]:
@@ -76,9 +97,28 @@ class Quote:
         if self.yes_bid <= 0.0:
             return None
         spread = self.yes_ask - self.yes_bid
-        if spread < 0 or spread > max_spread:
+        if spread < 0 or spread > max_spread + 1e-12:
             return None
         return (self.yes_bid + self.yes_ask) / 2.0
+
+    def prev_mid(self, max_spread: float = 0.05) -> Optional[float]:
+        """Prior-day midpoint under the same strict two-sided spread guard as `mid()`."""
+        if self.prev_yes_bid is None or self.prev_yes_ask is None:
+            return None
+        if self.prev_yes_bid <= 0.0:
+            return None
+        spread = self.prev_yes_ask - self.prev_yes_bid
+        if spread < 0 or spread > max_spread + 1e-12:
+            return None
+        return (self.prev_yes_bid + self.prev_yes_ask) / 2.0
+
+    def shift_24h(self, max_spread: float = 0.05) -> Optional[float]:
+        """24h midpoint shift (`mid - prev_mid`), requiring BOTH books to pass `<= max_spread`."""
+        cur = self.mid(max_spread=max_spread)
+        prev = self.prev_mid(max_spread=max_spread)
+        if cur is None or prev is None:
+            return None
+        return cur - prev
 
 
 def _get_json(url: str) -> Dict[str, Any]:
@@ -90,12 +130,21 @@ def _get_json(url: str) -> Dict[str, Any]:
 
 def _num(value: Any) -> Optional[float]:
     """float() or None. Never 0.0 as a stand-in for missing."""
-    if value is None:
+    if value is None or value == "":
         return None
     try:
-        return float(value)
+        f = float(value)
+        return f if math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
+
+
+def _first_present(mapping: Dict[str, Any], *keys: str) -> Any:
+    """Return the first non-None value among `keys` without treating 0.0 as missing."""
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return None
 
 
 def parse_markets(payload: Dict[str, Any], series: str) -> List[Quote]:
@@ -105,6 +154,8 @@ def parse_markets(payload: Dict[str, Any], series: str) -> List[Quote]:
         ticker = m.get("ticker")
         if not ticker:
             continue
+        strike_type_raw = m.get("strike_type")
+        strike_type = str(strike_type_raw).strip().lower() if strike_type_raw else None
         out.append(Quote(
             series=series,
             ticker=str(ticker),
@@ -114,6 +165,14 @@ def parse_markets(payload: Dict[str, Any], series: str) -> List[Quote]:
             last=_num(m.get("last_price_dollars")),
             open_interest=_num(m.get("open_interest_fp")),
             close_time=m.get("close_time"),
+            floor_strike=_num(m.get("floor_strike")),
+            cap_strike=_num(m.get("cap_strike")),
+            strike_type=strike_type,
+            prev_yes_bid=_num(_first_present(m, "previous_yes_bid_dollars", "prev_yes_bid_dollars")),
+            prev_yes_ask=_num(_first_present(m, "previous_yes_ask_dollars", "prev_yes_ask_dollars")),
+            volume_24h=_num(_first_present(m, "volume_24h_fp", "volume_24h")),
+            expected_expiration_time=m.get("expected_expiration_time"),
+            rules_primary=m.get("rules_primary"),
         ))
     return out
 

@@ -9,6 +9,7 @@ from src.paths import load_project_env
 from .alpha import alpha_group
 from .book import book_cmd, close_cmd, log_cmd
 from .check import check_cmd
+from .crypto import crypto_group
 from .discover import card_cmd, discover_cmd
 from .express import express_cmd
 from .guide import guide_cmd, refresh_cmd
@@ -46,8 +47,17 @@ def cli(ctx: click.Context, as_json: bool, no_color: bool) -> None:
 @cli.command("desk")
 @click.option("--tab", type=click.Choice(["today", "radar", "workbench", "book", "lab", "discover", "options"]), default="today")
 @click.option("--offline", is_flag=True, help="Start in cache-only offline mode.")
-def desk_cmd(tab: str, offline: bool) -> None:
+@click.option("--crypto", is_flag=True, help="Open the separate Option B crypto terminal instead.")
+def desk_cmd(tab: str, offline: bool, crypto: bool) -> None:
     """Launch the interactive 7-tab Textual Daily Trading Cockpit."""
+    if crypto:
+        try:
+            from src.crypto_desk.tui import run_crypto_tui
+        except ImportError as exc:
+            click.echo(f"Textual TUI unavailable ({exc}). Use `opt crypto scan` or `opt web`.", err=True)
+            raise SystemExit(1)
+        run_crypto_tui()
+        return
     try:
         from src.tui.app import run_desk
 
@@ -216,6 +226,20 @@ def commands_cmd(ctx: click.Context) -> None:
                 ("opt lab cleanup [--confirm]", "Preview (or reclaim) disk space from CLOSED studies"),
             ],
         ),
+        (
+            "Option B Crypto Desk (separate account, paper + read-only wallet)",
+            [
+                ("opt crypto  /  opt crypto scan", "Signals with liquidation rails, carry, alerts & paper book"),
+                ("opt crypto tui  /  opt desk --crypto", "Dedicated 5-tab crypto terminal (web: http://127.0.0.1:8000/crypto)"),
+                ("opt crypto stage SOL --playbook squeeze", "Post-only ladder ticket with every gate (--open logs it on paper)"),
+                ("opt crypto plan BTC long --stop 58000", "Size and gate your own idea against the 3x liquidation buffer"),
+                ("opt crypto carry | book | wallet | board", "Carry & perp-vs-option, paper results, live account, walk-forward"),
+                ("opt crypto close 3 --tag good_process", "Close at the live book, with a post-mortem tag"),
+                ("opt crypto profile --bankroll 10000", "Bankroll, risk, heat, leverage cap & public wallet address"),
+                ("opt crypto high-risk [COIN --side long --open]", "Fixed $100 paper bets on volatile longs and shorts, with liquidation odds"),
+                ("opt notify --crypto [--dry-run]", "Liquidation, stop, exit and LEAD-signal alerts"),
+            ],
+        ),
     ]
 
     for title, rows in sections:
@@ -258,6 +282,7 @@ cli.add_command(profile_cmd)
 cli.add_command(alpha_group)
 cli.add_command(lab_group)
 cli.add_command(notify_cmd)
+cli.add_command(crypto_group)
 
 
 if __name__ == "__main__":

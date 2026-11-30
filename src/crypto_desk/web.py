@@ -1,0 +1,266 @@
+"""`/crypto` web cockpit: request handling shared by the stdlib server and the FastAPI app.
+
+The desk engine is created on first use and refreshed on a background thread, so a page load never
+waits for the market. Every request must come from this machine's own page: the Host header must be
+local, and writes need a custom header that another website cannot send without a CORS preflight.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+import urllib.parse
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from src.crypto_desk import paper_book as pb
+from src.crypto_desk.live import CryptoDesk, DeskError
+from src.crypto_desk.payload import clean, profile_payload, snapshot_payload, ticket_payload
+from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
+
+logger = logging.getLogger("crypto_web")
+
+AUTO_REFRESH_SEC: float = 60.0
+WRITE_HEADER = "x-crypto-desk"
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+_PROFILE_FIELDS = frozenset(CryptoProfile().to_dict()) - {"updated_at"}
+
+
+_PAGE_HEADERS: Dict[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+        "img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+@dataclass
+class Reply:
+    status: int
+    body: bytes
+    content_type: str = "application/json"
+    headers: Dict[str, str] = field(default_factory=dict)
+
+
+def _json(data: Any, status: int = 200) -> Reply:
+    return Reply(status, json.dumps(clean(data), allow_nan=False).encode("utf-8"))
+
+
+def _error(message: str, status: int) -> Reply:
+    return _json({"error": message}, status)
+
+
+def _opt_float(body: Mapping[str, Any], key: str) -> Optional[float]:
+    raw = body.get(key)
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be a number.") from exc
+
+
+class CryptoWebApp:
+    """Owns one desk engine and its background refresh."""
+
+    def __init__(
+        self,
+        desk: Optional[CryptoDesk] = None,
+        *,
+        run_async: Optional[Callable[[Callable[[], None]], None]] = None,
+        allowed_hosts: frozenset[str] = _LOCAL_HOSTS,
+    ) -> None:
+        self.desk = desk if desk is not None else CryptoDesk()
+        self._run_async = run_async or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._flag = threading.Lock()
+        self._refreshing = False
+        self._started_at: Optional[float] = None
+        self._error: str = ""
+        self._allowed_hosts = allowed_hosts
+
+    # ── Refresh ───────────────────────────────────────────────────────────
+
+    def start_refresh(self, *, force: bool = False) -> bool:
+        """Start a background refresh unless one is already running."""
+        with self._flag:
+            if self._refreshing:
+                return False
+            self._refreshing = True
+            self._started_at = time.time()
+
+        def work() -> None:
+            try:
+                self.desk.refresh(force=force)
+                self._error = ""
+            except DeskError as exc:
+                self._error = str(exc)
+            except Exception:
+                logger.exception("crypto refresh failed")
+                self._error = "The scan failed unexpectedly; see the server log."
+            finally:
+                with self._flag:
+                    self._refreshing = False
+
+        self._run_async(work)
+        return True
+
+    def overview(self) -> Dict[str, Any]:
+        snap = self.desk.last
+        age = self.desk.clock() - snap.asof_ms / 1000.0 if snap is not None else None
+        if snap is None or (age is not None and age > AUTO_REFRESH_SEC):
+            self.start_refresh()
+            snap = self.desk.last
+        closed: List[Dict[str, Any]] = (
+            pb.list_positions(status=("closed",), db_path=self.desk.paper_db)[:100] if snap is not None else []
+        )
+        return {
+            "refreshing": self._refreshing,
+            "refresh_started_ms": int(self._started_at * 1000) if self._started_at and self._refreshing else None,
+            "error": self._error,
+            "close_tags": list(pb.CLOSE_TAGS),
+            "snapshot": snapshot_payload(snap, closed) if snap is not None else None,
+        }
+
+    # ── Routing ───────────────────────────────────────────────────────────
+
+    def handle(
+        self,
+        method: str,
+        raw_path: str,
+        *,
+        headers: Mapping[str, str],
+        body: bytes = b"",
+    ) -> Optional[Reply]:
+        """Reply to a `/crypto...` request, or None when the path belongs to another app."""
+        parsed = urllib.parse.urlparse(raw_path)
+        path = parsed.path.rstrip("/")
+        if path != "/crypto" and not path.startswith("/crypto/"):
+            return None
+        hdrs = {k.lower(): v for k, v in headers.items()}
+        host = hdrs.get("host", "").strip()
+        name = host if host.startswith("[") and host.endswith("]") else host.rsplit(":", 1)[0] if ":" in host else host
+        if name not in self._allowed_hosts:
+            return _error("The crypto desk only answers on this machine.", 403)
+        try:
+            if method == "GET":
+                return self._get(path)
+            if method == "POST":
+                if hdrs.get(WRITE_HEADER) != "1":
+                    return _error("Missing desk header.", 403)
+                if len(body) > 64_000:
+                    return _error("Request too large.", 413)
+                data = json.loads(body.decode("utf-8") or "{}")
+                if not isinstance(data, dict):
+                    return _error("Expected a JSON object.", 400)
+                return self._post(path, data)
+            return _error("Method not allowed.", 405)
+        except (DeskError, pb.PaperBookError, ValueError) as exc:
+            return _error(str(exc), 400)
+        except Exception:
+            logger.exception("crypto request failed: %s %s", method, path)
+            return _error("Something failed on the desk server; see its log.", 500)
+
+    def _get(self, path: str) -> Reply:
+        if path == "/crypto":
+            from src.crypto_desk.web_page import CRYPTO_HTML
+
+            return Reply(200, CRYPTO_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
+        if path == "/crypto/api/overview":
+            return _json(self.overview())
+        if path.startswith("/crypto/api/coin/"):
+            return _json(self.desk.coin_detail(urllib.parse.unquote(path.rsplit("/", 1)[1])))
+        if path == "/crypto/api/profile":
+            return _json(profile_payload(self.desk.profile()))
+        if path == "/crypto/api/paper/export":
+            fd, tmp = tempfile.mkstemp(suffix=".csv")
+            os.close(fd)
+            try:
+                pb.export_tax_csv(tmp, db_path=self.desk.paper_db)
+                with open(tmp, "rb") as fh:
+                    data = fh.read()
+            finally:
+                os.unlink(tmp)
+            return Reply(200, data, "text/csv; charset=utf-8",
+                         {"Content-Disposition": 'attachment; filename="crypto_paper_trades.csv"'})
+        return _error("Not found.", 404)
+
+    def _post(self, path: str, d: Dict[str, Any]) -> Reply:
+        if path == "/crypto/api/refresh":
+            return _json({"started": self.start_refresh(force=True)})
+        if path == "/crypto/api/stage":
+            ticket = self.desk.stage(
+                str(d.get("playbook_id") or ""), str(d.get("coin") or ""), side=d.get("side") or None,
+                risk_pct=_opt_float(d, "risk_pct"), leverage=_opt_float(d, "leverage"), order_mode=d.get("order_mode") or None,
+            )
+            return _json(ticket_payload(ticket))
+        if path == "/crypto/api/stage-manual":
+            stop = _opt_float(d, "stop_px")
+            if stop is None:
+                raise ValueError("Enter a stop price.")
+            manual = self.desk.stage_manual(
+                str(d.get("coin") or ""), str(d.get("side") or ""), stop_px=stop, target_px=_opt_float(d, "target_px"),
+                hold_hours=_opt_float(d, "hold_hours") or 72.0, risk_pct=_opt_float(d, "risk_pct"),
+                leverage=_opt_float(d, "leverage"), order_mode=d.get("order_mode") or None,
+            )
+            return _json(ticket_payload(manual))
+        if path == "/crypto/api/paper/open":
+            pid = self.desk.open_paper(str(d.get("ticket_id") or ""), override_reason=str(d.get("reason") or "") or None)
+            return _json({"position_id": pid})
+        if path == "/crypto/api/high-risk/open":
+            return _json({"position_id": self.desk.open_high_risk(str(d.get("coin") or ""), str(d.get("side") or ""))})
+        if path == "/crypto/api/paper/close":
+            return _json(self.desk.close_paper(int(d["id"]), tag=d.get("tag") or None, note=str(d.get("note") or "")))
+        if path == "/crypto/api/paper/tag":
+            self.desk.tag_paper(int(d["id"]), str(d.get("tag") or ""), str(d.get("note") or ""))
+            return _json({"ok": True})
+        if path == "/crypto/api/profile":
+            return _json(self._save_profile(d))
+        return _error("Not found.", 404)
+
+    def _save_profile(self, d: Dict[str, Any]) -> Dict[str, Any]:
+        assert_no_secret_fields(d)
+        unknown = sorted(set(d) - _PROFILE_FIELDS)
+        if unknown:
+            raise ValueError(f"Unknown setting: {', '.join(unknown)}.")
+        current = self.desk.profile()
+        for key, val in d.items():
+            if key in ("hl_wallet_address", "solana_wallet_address", "phantom_evm_address"):
+                setattr(current, key, str(val).strip() or None if val is not None else None)
+            elif key in ("default_order_mode", "preferred_dex_venue"):
+                setattr(current, key, str(val))
+            else:
+                num = _opt_float(d, key)
+                if num is None:
+                    raise ValueError(f"{key} must be a number.")
+                setattr(current, key, int(num) if key == "hl_fee_tier" else num)
+        save_crypto_profile(current, self.desk.profile_path)
+        return profile_payload(self.desk.profile())
+
+
+_APP: Optional[CryptoWebApp] = None
+_APP_LOCK = threading.Lock()
+
+
+def get_app() -> CryptoWebApp:
+    """Process-wide cockpit, created on the first `/crypto` request."""
+    global _APP
+    with _APP_LOCK:
+        if _APP is None:
+            from src.paths import load_project_env
+
+            load_project_env()
+            _APP = CryptoWebApp()
+        return _APP
+
+
+def is_crypto_path(raw_path: str) -> bool:
+    path = urllib.parse.urlparse(raw_path).path
+    return path == "/crypto" or path.startswith("/crypto/")
+
+
+__all__ = ["AUTO_REFRESH_SEC", "CryptoWebApp", "Reply", "WRITE_HEADER", "get_app", "is_crypto_path"]

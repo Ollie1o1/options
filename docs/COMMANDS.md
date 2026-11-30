@@ -105,6 +105,7 @@ All Phase 3 lenses are free public feeds labelled `WATCHLIST` or `CONTEXT` (neve
 | `opt notify --morning --brief` | Print the five-line historical studies and market snapshots brief |
 | `opt notify --morning --dry-run` | Preview the Discord embed JSON locally without sending |
 | `opt notify --check` | Signal-only alert check: pushes ONLY on Open Pick Exits, Clean TFSA Setups, Monthly Rebalance Due, or `STALE` Data Pipes (deduped daily; coalesced into one single-slot macOS banner) |
+| `opt notify --crypto [--dry-run]` | Scan the Option B crypto desk and alert only on liquidation distance, missing stops, paper exits, carry unwinds, the daily loss limit, macro blocks, and actionable `LEAD` signals (cooldown per alert) |
 | `opt notify --pill` | Print ultra-compact status pill (`◆ XLE/XLV/XLP VIX 27`) for menu bar / shell prompts |
 | `opt notify --test-macos` | Send a single test macOS notification banner |
 | `opt notify --test-discord` | Send a test embed to your `DISCORD_WEBHOOK_URL` |
@@ -205,6 +206,27 @@ Run `opt web` (or `opt web --port 8080 --no-open`) to open `http://127.0.0.1:800
 - **`r`**: Refresh local data
 
 ---
+
+### Option B Crypto Cockpit (`/crypto`)
+
+The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto` (**[B] CRYPTO** in the top bar, or Shift+B; `a` returns). Guide: [CRYPTO_DESK.md](CRYPTO_DESK.md).
+
+- **`1` – `5`**: Desk, Signals, Carry and options, Book, Lab · **`s`**: scan · **`t`**: theme · click any coin to chart it and plan a trade
+- Deep links: `/crypto#tab=signals`, `/crypto#coin=SOL`
+
+| Command | What it does |
+|---|---|
+| `opt crypto` / `opt crypto scan [--playbook momentum\|washout\|squeeze]` | Alerts, signals with liquidation rails, carry, paper book and feed health |
+| `opt crypto tui` / `opt desk --crypto` | Dedicated five-tab crypto terminal app |
+| `opt crypto stage COIN --playbook squeeze [--risk 1 --leverage 2 --taker] [--open --reason "..."]` | Order ticket for a current signal: post-only ladder, stop, clock exit, liquidation, every gate |
+| `opt crypto plan BTC long --stop 58000 [--target 66000 --hold 72]` | Size and gate your own idea |
+| `opt crypto high-risk [COIN --side long --open]` | Volatile longs and shorts as fixed $100 paper bets, at most three open, closed after 72 hours. Directions are unproven |
+| `opt crypto carry` / `book` / `wallet` / `board` | Carry and perp-vs-option · paper results · live account (read only) · walk-forward scoreboard |
+| `opt crypto close 3 --tag good_process` / `tag 3 thesis_wrong` / `export trades.csv` | Close at the live book, tag why, export a tax-style CSV |
+| `opt crypto profile --bankroll 10000 --risk 2 --wallet 0x...` | Settings and public wallet address (private keys are refused) |
+| `opt crypto record` | Quiet scan for the scheduler (`scripts/install_crypto_task.ps1`) |
+| `opt crypto validate [--run]` | Download study history; `--run` computes the registered walk-forward results |
+| `opt crypto validate-ideas [--no-download] [--run]` | Download the 2020 to 2024-05 Binance archive. The one registered `--run` is done (all four rules failed); do not repeat it |
 
 ## 10. Legacy Screener (`run.py`) & Standalone Utilities
 

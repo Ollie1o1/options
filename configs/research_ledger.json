@@ -19,7 +19,13 @@
      "status": "Spent for pullback variants."},
     {"grid": "SPY 60-120 DTE OPRA bull puts 2024-2026 (O1)",
      "read_by": ["options-dte-o1", "multi-etf-o1-calendars", "opra-10yr-non-spy", "dte-curve-0dte"],
-     "status": "Spent. O1 continues only through the forward fill experiment."}
+     "status": "Spent. O1 continues only through the forward fill experiment."},
+    {"grid": "Hyperliquid perp candles and funding, 2024-06-13..2026-11-29, with Bybit OI 2024-12..2026-11",
+     "read_by": ["crypto-playbooks"],
+     "status": "Spent for the four playbooks and variants of them. A new crypto question needs data from before 2024-06-13 or a forward sample."},
+    {"grid": "Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)",
+     "read_by": ["crypto-ideas"],
+     "status": "Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -163,6 +169,25 @@
      "interval": {"mean": 0.12, "low": -0.06, "high": 0.30, "unit": "% per trade"}},
     {"id": "sector-relative-forward", "question": "Does sector-relative strength improve breakout forecasts?",
      "prereg": "SECTOR_RELATIVE_FORWARD_STUDY.md", "results": [],
-     "status": "LOCKED", "read_date": "2027-06-01", "finding": "Collection starts 2026-11-30; needs 26 weekly observations."}
+     "status": "LOCKED", "read_date": "2027-06-01", "finding": "Collection starts 2026-11-30; needs 26 weekly observations."},
+    {"id": "crypto-playbooks",
+     "question": "Do the four crypto perp playbooks earn after costs over 680 out-of-sample days?",
+     "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
+     "results": ["RESULT_CRYPTO_PLAYBOOKS_20261129.md"],
+     "status": "CLOSED",
+     "finding": "Momentum, washout and squeeze DEAD (negative before costs). Funding carry SPECULATIVE: +20 bps if every order fills passively, -30 bps crossed."},
+    {"id": "crypto-ideas",
+     "question": "Do four simple long/short rules earn after costs on Binance perps from 2020 to 2024-05?",
+     "prereg": "PREREG_CRYPTO_IDEAS_20261130.md",
+     "results": ["RESULT_CRYPTO_IDEAS_20261130.md"],
+     "status": "CLOSED",
+     "finding": "All four failed discovery (best weekly t +1.96 against 2.24). The holdout was not read."},
+    {"id": "crypto-playbooks-forward",
+     "question": "Do crypto playbook signals earn in the forward shadow book?",
+     "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Counts only until the read date and 30 closed trades over 12 entry weeks per playbook."}
   ]
 }

@@ -131,10 +131,15 @@ def _lognormal_pdf(K: np.ndarray, S: float, sigma: float, T: float,
 
 
 def rnd_from_smile(strikes, ivs, T: float, S: float, r: float,
-                   confidence_out: Optional[dict] = None) -> Density:
+                   confidence_out: Optional[dict] = None,
+                   lo: float = _LO, hi: float = _HI,
+                   grid_n: int = _GRID_N) -> Density:
     """Build the RND from a smile. Falls back to an ATM-lognormal (flagged)
     when the SVI fit fails on a thin/short slice. Never raises on bad slices."""
-    K = np.linspace(_LO * S, _HI * S, _GRID_N)
+    if not (np.isfinite(lo) and np.isfinite(hi) and lo > 0.0 and hi > lo):
+        raise ValueError(f"Invalid RND grid bounds: lo={lo!r}, hi={hi!r} (require 0 < lo < hi)")
+    n_pts = max(10, int(grid_n))
+    K = np.linspace(lo * S, hi * S, n_pts)
     params = fit_svi_slice(strikes, ivs, T, S)
     if params is not None:
         k = np.log(K / S)

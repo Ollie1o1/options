@@ -1,0 +1,443 @@
+"""Rich renderables for the crypto CLI and TUI, built from the JSON payload the web cockpit uses."""
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.padding import Padding
+from rich.table import Table
+from rich.text import Text
+
+AMBER, CRIMSON, GOOD, WARN, MUTED = "#ffb03b", "#ff5a5f", "#6ccf98", "#e0b04f", "#b08f7b"
+TIER_STYLE: Dict[str, str] = {"VALIDATED": f"bold {GOOD}", "LEAD": GOOD, "SPECULATIVE": WARN, "DEAD": f"strike {MUTED}"}
+NA = "n/a"
+
+
+def _ok(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+
+
+def usd(x: Any, d: int = 0) -> str:
+    return f"{'-' if x < 0 else ''}${abs(x):,.{d}f}" if _ok(x) else NA
+
+
+def susd(x: Any, d: int = 2) -> str:
+    return f"{'+' if x >= 0 else '-'}${abs(x):,.{d}f}" if _ok(x) else NA
+
+
+def px(x: Any) -> str:
+    if not _ok(x):
+        return NA
+    return f"${x:,.2f}" if x >= 1000 else f"${x:,.5g}"
+
+
+def pct(x: Any, d: int = 1) -> str:
+    return f"{x * 100:.{d}f}%" if _ok(x) else NA
+
+
+def spct(x: Any, d: int = 1) -> str:
+    return f"{x * 100:+.{d}f}%" if _ok(x) else NA
+
+
+def num(x: Any, d: int = 2) -> str:
+    return f"{x:.{d}f}" if _ok(x) else NA
+
+
+def hours(h: Any) -> str:
+    if not _ok(h):
+        return NA
+    return f"{h / 24:.1f}d" if h >= 72 else f"{h:.0f}h"
+
+
+def signed_style(x: Any) -> str:
+    return MUTED if not _ok(x) else GOOD if x > 0 else WARN if x < 0 else ""
+
+
+def tier_text(tier: Optional[str]) -> Text:
+    return Text((tier or "untested").lower(), style=TIER_STYLE.get(tier or "", MUTED))
+
+
+def rail_text(rail: Optional[Mapping[str, Any]], width: int = 28) -> Text:
+    """The liquidation rail in one line: crimson past liquidation, amber between stop and entry, dot at the mark."""
+    out = Text()
+    if not rail or not _ok(rail.get("entry")) or float(rail["entry"]) <= 0:
+        return out
+    entry = float(rail["entry"])
+    stop = float(rail["stop"]) if _ok(rail.get("stop")) else None
+    long = rail.get("side") != "short"
+    dist = abs(entry - stop) if stop is not None else entry * 0.05
+    cap = entry - 5 * dist if long else entry + 5 * dist
+    raw_liq = float(rail["liq"]) if _ok(rail.get("liq")) else None
+    liq = None if raw_liq is None else (max(raw_liq, cap) if long else min(raw_liq, cap))
+    pts = [entry, liq if liq is not None else cap] + [
+        float(rail[k]) for k in ("stop", "target", "mark") if _ok(rail.get(k))
+    ]
+    lo, hi = min(pts), max(pts)
+    pad = (hi - lo) * 0.05 or entry * 0.01
+    lo, hi = lo - pad, hi + pad
+
+    def col(v: float) -> int:
+        return max(0, min(width - 1, int((v - lo) / (hi - lo) * width)))
+
+    cells: List[List[str]] = [["─", MUTED] for _ in range(width)]
+    if liq is not None:
+        rng = range(0, col(liq) + 1) if long else range(col(liq), width)
+        for i in rng:
+            cells[i] = ["█", CRIMSON]
+    if stop is not None:
+        a, b = sorted((col(stop), col(entry)))
+        for i in range(a, b + 1):
+            cells[i] = ["━", AMBER]
+        cells[col(stop)] = ["┃", "bold white"]
+    if _ok(rail.get("target")):
+        cells[col(float(rail["target"]))] = ["┃", GOOD]
+    cells[col(entry)] = ["┃", AMBER]
+    if _ok(rail.get("mark")):
+        cells[col(float(rail["mark"]))] = ["●", "bold white"]
+    for ch, style in cells:
+        out.append(ch, style=style)
+    return out
+
+
+_BARE = frozenset({"", "Coin", "Position", "Trade", "Contract", "Playbook", "View", "Rail", "#", "Side"})
+
+
+class AdaptiveTable:
+    """A table when the terminal is wide enough for every column, otherwise one labelled block per row.
+
+    A truncated column hides a number, so nothing is ever cut to fit.
+    """
+
+    def __init__(self, title: str, columns: Sequence[Tuple[str, str]], min_width: int) -> None:
+        self.title, self.columns, self.min_width = title, list(columns), min_width
+        self.rows: List[List[Union[str, Text]]] = []
+
+    def add_row(self, *cells: Union[str, Text]) -> None:
+        self.rows.append(list(cells))
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        if options.max_width >= self.min_width:
+            t = Table(
+                title=self.title, title_justify="left", title_style=f"bold {AMBER}", box=None, pad_edge=False,
+                header_style=MUTED,
+            )
+            for name, justify in self.columns:
+                t.add_column(name, justify="right" if justify == "r" else "left", no_wrap=justify != "w")
+            for row in self.rows:
+                t.add_row(*row)
+            yield t
+            return
+        yield Text(self.title, style=f"bold {AMBER}")
+        for row in self.rows:
+            block = Text()
+            for (name, _), cell in zip(self.columns, row):
+                value = cell if isinstance(cell, Text) else Text(cell)
+                if not value.plain.strip():
+                    continue
+                if block.plain:
+                    block.append("  ")
+                if name not in _BARE:
+                    block.append(f"{name.lower()} ", style=MUTED)
+                block.append_text(value)
+            yield block
+
+
+def _table(title: str, columns: Sequence[Tuple[str, str]], min_width: int = 118) -> AdaptiveTable:
+    return AdaptiveTable(title, columns, min_width)
+
+
+def gates_text(gates: Sequence[Mapping[str, Any]]) -> Text:
+    if not gates:
+        return Text("clear", style=GOOD)
+    out = Text()
+    for i, g in enumerate(gates):
+        out.append(("; " if i else "") + str(g["text"]), style=CRIMSON if g["hard"] else MUTED)
+    return out
+
+
+# ── Sections ──────────────────────────────────────────────────────────────
+
+def header_text(s: Mapping[str, Any]) -> Text:
+    m, b, macro = s["market"], s["book"], s["macro"]
+    t = Text()
+    btc = m.get("btc")
+    if btc:
+        t.append(f"BTC {px(btc['px'])} ", style="bold")
+        t.append(f"{spct(btc['ret'])} ", style=signed_style(btc["ret"]))
+    t.append(f"{m['regime']} regime   ", style=MUTED)
+    style = {"DEPLOY": GOOD, "HALF_SIZE": WARN}.get(macro["posture"], CRIMSON)
+    t.append("macro ", style=MUTED)
+    t.append(macro["posture"].replace("_", " ").lower(), style=f"bold {style}")
+    t.append("   open risk ", style=MUTED)
+    t.append(f"{usd(b['open_risk_usd'])} of {usd(b['heat_limit_usd'])}", style="bold")
+    t.append("   today ", style=MUTED)
+    t.append(susd(b["daily_pnl_usd"]), style=signed_style(b["daily_pnl_usd"]))
+    if s["status"] != "LIVE":
+        bad = [p["name"] for p in s["pipes"] if p["status"] == "error"]
+        t.append(f"   without: {', '.join(bad)}", style=CRIMSON)
+    return t
+
+
+def signals_table(s: Mapping[str, Any], playbook_id: Optional[str] = None) -> RenderableType:
+    rows = [r for r in s["signals"] if playbook_id in (None, r["playbook_id"])]
+    if not rows:
+        return Text("No playbook has a signal in this scan. That is a normal result.", style=MUTED)
+    t = _table("Signals", [("Coin", "l"), ("Playbook", "l"), ("Tier", "l"), ("Rail", "l"), ("Entry", "r"), ("Stop", "r"),
+                           ("Lev", "r"), ("Liq", "r"), ("Risk", "r"), ("EV rest/cross", "r"), ("Funding", "r"), ("Blocked by", "w")], 168)
+    for r in rows:
+        ev = Text(f"{susd(r['maker_ev_usd'])}/{susd(r['taker_ev_usd'])}", style=signed_style(r["maker_ev_usd"]))
+        t.add_row(
+            Text(f"{r['coin']} {r['side']}", style="bold"), r["playbook"], tier_text(r["tier"]), rail_text(r["rail"], 22),
+            px(r["entry_px"]), f"{pct(r['stop_dist_frac'])}", f"{num(r['leverage'])}x",
+            Text(f"{px(r['liq_px'])} {pct(r['liq_dist_frac'], 0)}", style=CRIMSON), usd(r["risk_usd"]), ev,
+            spct(r["funding_apr"], 0), gates_text(r["gates"]),
+        )
+    return t
+
+
+def ideas_table(s: Mapping[str, Any], limit: int = 5) -> RenderableType:
+    """The plain answer first: longs, shorts and no trade, each with its evidence label."""
+    view = s["ideas"]
+    parts: List[RenderableType] = [Text(view["headline"], style=f"bold {GOOD if view['longs'] or view['shorts'] else WARN}")]
+    note = "ranked by test tier, then expected value per $1 risked"
+    for title, rows in (("LONGS", view["longs"]), ("SHORTS", view["shorts"])):
+        if not rows:
+            parts.append(Text.assemble((f"{title}  ", f"bold {AMBER}"), ("none clear", MUTED)))
+            continue
+        t = _table(f"{title}  {note}", [("Coin", "l"), ("Playbook", "l"), ("Evidence", "l"), ("Entry", "r"), ("Stop", "r"),
+                                        ("Lev", "r"), ("Risk", "r"), ("EV per $1", "r")], 100)
+        for x in rows[:limit]:
+            t.add_row(Text(x["coin"], style="bold"), x["playbook"], x["evidence"], px(x.get("entry_px")),
+                      pct(x.get("stop_dist_frac")), f"{num(x.get('leverage'))}x", usd(x["risk_usd"]),
+                      susd(x["ev_per_risk"]))
+        parts.append(t)
+    if view["no_trade"]:
+        t = _table("NO TRADE", [("Coin", "l"), ("Side", "l"), ("Evidence", "l"), ("Why", "w")], 70)
+        for x in view["no_trade"]:
+            t.add_row(Text(x["coin"], style="bold"), x["side"], x["evidence"], x["why"])
+        parts.append(t)
+    else:
+        parts.append(Text.assemble(("NO TRADE  ", f"bold {AMBER}"), ("nothing blocked", MUTED)))
+    return Group(*parts)
+
+
+def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
+    """Small fixed stakes: what each bet can win, what it can lose, and how likely it is to be liquidated."""
+    h = s["high_risk"]
+    parts: List[RenderableType] = [
+        Text(f"HIGH RISK  {usd(h['stake_usd'])} per bet, {len(h['open'])} of {h['max_open']} open, paper only", style=f"bold {CRIMSON}"),
+        Text(h["note"], style=WARN),
+    ]
+    for title, rows in (("High-risk longs", h["longs"]), ("High-risk shorts", h["shorts"])):
+        if not rows:
+            parts.append(Text.assemble((f"{title}  ", f"bold {AMBER}"), ("none right now", MUTED)))
+            continue
+        t = _table(title, [("Coin", "l"), ("Lev", "r"), ("Win", "r"), ("Lose", "r"), ("Liq chance 72h", "r"), ("Target chance 72h", "r"),
+                           ("Cost", "r"), ("Why", "w")], 110)
+        for b in rows:
+            t.add_row(Text(b["coin"], style="bold"), f"{num(b['leverage'], 0)}x", Text(susd(b["win_usd"], 0), style=GOOD),
+                      Text(susd(-b["loss_usd"], 0), style=CRIMSON), pct(b["p_liq_72h"], 0), pct(b["p_target_72h"], 0),
+                      usd(b["cost_usd"], 2), b["why"])
+        parts.append(t)
+    if h["open"]:
+        t = _table("Open high-risk bets", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Now", "r"), ("Liq away", "r"), ("", "w")], 60)
+        for x in h["open"]:
+            t.add_row(str(x["id"]), x["coin"], x["side"], susd(x["net_pnl_usd"]), pct(x["liq_dist_frac"], 1),
+                      Text("no live price" if x["mark_stale"] else "", style=WARN))
+        parts.append(t)
+    c = h["summary"]
+    if c.get("closed_trades"):
+        parts.append(Text(f"{c['closed_trades']} closed, {susd(c['realized_pnl_usd'])} on {usd(c['staked_usd'])} staked.", style=MUTED))
+    return Group(*parts)
+
+
+def carry_table(s: Mapping[str, Any]) -> RenderableType:
+    if not s["carry"]:
+        return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)
+    t = _table("Funding carry", [("Coin", "l"), ("Hedge", "l"), ("Now", "r"), ("Predicted", "r"), ("7d avg", "r"),
+                                 ("Net on capital", "r"), ("Breakeven", "r"), ("Cost", "r"), ("Blocked by", "w")], 132)
+    for o in s["carry"]:
+        t.add_row(
+            Text(o["coin"], style="bold"), o["spot_pair"] if o["native_spot"] else "DEX swap", spct(o["current_apr"], 0),
+            spct(o["predicted_apr"], 0), spct(o["avg_7d_apr"], 0),
+            Text(spct(o["net_capital_apr"]), style=signed_style(o["net_capital_apr"])), hours(o["breakeven_hours"]),
+            f"{num(o['cost_bps'], 0)} bps", gates_text(o["gates"]),
+        )
+    return t
+
+
+def vehicles_table(s: Mapping[str, Any]) -> RenderableType:
+    if not s["vehicles"]:
+        return Text("Deribit data is unavailable.", style=MUTED)
+    t = _table("Perp or option, same dollars at risk for five days", [
+        ("View", "l"), ("Verdict", "l"), ("Option", "l"), ("IV / RV", "r"), ("Option breakeven", "r"),
+        ("Perp breakeven", "r"), ("Perp", "r"), ("Safe lev", "r")], 132)
+    for v in s["vehicles"]:
+        t.add_row(
+            f"{v['coin']} {v['direction']}", v["verdict"].replace("_", " ").lower(), f"{px(v['strike'])} {num(v['dte'], 0)}d",
+            f"{pct(v['iv'], 0)} / {pct(v['rv'], 0)}", spct(v["option_be_frac"]), spct(v["perp_be_frac"], 2),
+            f"{usd(v['perp_notional_usd'])} at {num(v['perp_leverage'], 1)}x",
+            f"{num(v['safe_leverage'], 1)}x" if _ok(v["safe_leverage"]) else "none",
+        )
+    return t
+
+
+def odds_table(s: Mapping[str, Any], limit: int = 10) -> RenderableType:
+    d = s.get("divergence")
+    if not d:
+        return Text("Prediction-market comparison is unavailable.", style=MUTED)
+    t = _table(
+        f"Prediction markets against Deribit: {d['compared']} compared, {d['actionable']} outside their threshold, "
+        f"average gap {num(d['mean_abs_pts'], 1)} points",
+        [("Contract", "w"), ("Expires", "r"), ("Market", "r"), ("Deribit", "r"), ("Gap", "r"), ("Needed", "r")], 78,
+    )
+    for r in d["top"][:limit]:
+        t.add_row(
+            r["title"], hours(r["dte_days"] * 24), pct(r["pred"]), pct(r["deribit"]),
+            Text(f"{r['gap_pts']:+.1f}", style=GOOD if r["actionable"] else ""), num(r["threshold_pts"], 0),
+        )
+    return t
+
+
+def book_table(s: Mapping[str, Any]) -> RenderableType:
+    rows = s["paper"]["open"]
+    u = s["paper"]["summary"]
+    parts: List[RenderableType] = []
+    if rows:
+        t = _table("Paper positions", [("#", "r"), ("Position", "l"), ("Playbook", "l"), ("Rail", "l"), ("Size", "r"),
+                                       ("Mark", "r"), ("Result", "r"), ("R", "r"), ("Funding", "r"), ("", "w")], 132)
+        for r in rows:
+            note = "resting, not filled" if r["status"] == "working" else "no live price" if r["mark_stale"] else ""
+            if r.get("needs_rebalance"):
+                note = "add perp margin"
+            t.add_row(
+                str(r["id"]), Text(f"{r['coin']} {r['side']}", style="bold"), r["playbook"], rail_text(r.get("rail"), 22),
+                f"{usd(r['notional_usd'])} {num(r['leverage'], 1)}x", px(r["mark_px"]),
+                Text(susd(r["net_pnl_usd"]), style=signed_style(r["net_pnl_usd"])), num(r["r_now"]),
+                susd(r["funding_usd"]), Text(note, style=WARN),
+            )
+        parts.append(t)
+    else:
+        parts.append(Text("No open paper positions.", style=MUTED))
+    parts.append(Padding(Text(
+        f"Equity {usd(s['book']['equity_usd'], 2)}   closed {u['closed_trades']}   realized {susd(u['realized_pnl_usd'])}   "
+        f"win rate {pct(u['win_rate'], 0)}   average {num(u['avg_r']) + 'R' if _ok(u['avg_r']) else NA}   resting orders filled {pct(u['fill_rate'], 0)}   "
+        f"fees {usd(u['fees_usd'], 2)}   funding {susd(u['funding_usd'])}", style=MUTED), (1, 0, 0, 0)))
+    closed = s["paper"]["closed"][:12]
+    if closed:
+        t2 = _table("Closed trades", [("#", "r"), ("Trade", "l"), ("How it ended", "l"), ("Entry", "r"), ("Exit", "r"),
+                                      ("Result", "r"), ("R", "r"), ("Why", "l")], 100)
+        for r in closed:
+            t2.add_row(
+                str(r["id"]), f"{r['coin']} {r['side']}",
+                Text(str(r["exit_reason"]).replace("_", " "), style=CRIMSON if r["exit_reason"] == "liquidation" else ""),
+                px(r["entry_px"]), px(r["exit_px"]),
+                Text(susd(r["realized_pnl_usd"]), style=signed_style(r["realized_pnl_usd"])), num(r["r_multiple"]),
+                str(r["close_tag"] or "").replace("_", " "),
+            )
+        parts.append(Padding(t2, (1, 0, 0, 0)))
+    return Group(*parts)
+
+
+def wallet_table(s: Mapping[str, Any]) -> RenderableType:
+    w = s["wallet"]
+    if w["status"] != "LIVE":
+        return Text(w["note"], style=CRIMSON if w["status"] == "ERROR" else MUTED)
+    head = Text(
+        f"Account {usd(w['account_value_usd'], 2)}   leverage {num(w['account_leverage'])}x   "
+        f"cross margin {pct(w['cross_margin_ratio'], 0)} of liquidation   risk to stops {usd(w['open_risk_usd'], 2)}   "
+        f"without a stop {usd(w['unprotected_notional_usd'], 2)}"
+    )
+    if not w["positions"]:
+        return Group(head, Text("No open positions.", style=MUTED))
+    t = _table("Live positions (read only)", [("Position", "l"), ("Rail", "l"), ("Size", "r"), ("Result", "r"),
+                                              ("Liquidation", "r"), ("Stop", "r"), ("Funding/day", "r"), ("", "w")], 132)
+    for p in w["positions"]:
+        t.add_row(
+            Text(f"{p['coin']} {p['side']}", style="bold"), rail_text(p["rail"], 22),
+            f"{usd(p['value_usd'])} {num(p['leverage'], 1)}x",
+            Text(susd(p["unrealized_pnl_usd"]), style=signed_style(p["unrealized_pnl_usd"])),
+            Text(f"{px(p['liq_px'])} {pct(p['liq_dist_frac'], 0)}", style=CRIMSON), px(p["stop_px"]),
+            susd(p["hourly_carry_usd"] * 24) if _ok(p["hourly_carry_usd"]) else NA,
+            Text(", ".join(f.replace("_", " ").lower() for f in p["flags"]), style=WARN),
+        )
+    return Group(head, t)
+
+
+def _spark(values: Sequence[float]) -> Text:
+    out = Text()
+    peak = max((abs(v) for v in values), default=0.0)
+    for v in values:
+        level = 0 if peak <= 0 else min(7, int(abs(v) / peak * 7.999))
+        out.append("▁▂▃▄▅▆▇█"[level], style=AMBER if v >= 0 else "#3987e5")
+    return out
+
+
+def board_table(s: Mapping[str, Any]) -> RenderableType:
+    t = _table("Walk-forward results (amber blocks positive, blue negative)", [
+        ("Playbook", "l"), ("Tier", "l"), ("Blocks", "r"), ("Sharpe", "r"), ("t", "r"), ("Rest bps", "r"), ("Cross bps", "r"),
+        ("2x cost", "r"), ("Max DD", "r"), ("Trades", "r"), ("20-day blocks", "l")], 140)
+    for r in s["scoreboard"]:
+        if not r["tested"]:
+            t.add_row(r["label"], tier_text(None), *[""] * 9)
+            continue
+        t.add_row(
+            r["label"], tier_text(r["status"]), f"{r['passing']}/{r['windows']}", num(r["sharpe"]), num(r["tstat"]),
+            num(r["maker_bps"], 0), num(r["taker_bps"], 0), num(r["stress2x_bps"], 0), f"{num(r['max_drawdown_pct'], 0)}%",
+            str(r["trades"]), _spark([float(b[1]) for b in r["blocks"]]),
+        )
+    sh = s["shadow"]
+    foot = Text(
+        f"Forward sample: {sh['total']} signals logged, {sh['open']} open, {sh['closed']} closed, {sh['unfilled']} never filled. "
+        f"Results stay unread until {sh['read_date']}.", style=MUTED)
+    return Group(t, Padding(foot, (1, 0, 0, 0)))
+
+
+def alerts_text(s: Mapping[str, Any]) -> RenderableType:
+    if not s["alerts"]:
+        return Text("Nothing needs you right now.", style=MUTED)
+    out = Text()
+    for a in s["alerts"]:
+        out.append(f"{a['title']}\n", style={"CRITICAL": f"bold {CRIMSON}", "WARN": f"bold {WARN}"}.get(a["severity"], GOOD))
+        out.append(f"  {a['body']}\n")
+    return out
+
+
+def pipes_text(s: Mapping[str, Any]) -> Text:
+    mark = {"ok": ("●", GOOD), "stale": ("▲", WARN), "error": ("■", CRIMSON), "off": ("○", MUTED)}
+    out = Text()
+    for p in s["pipes"]:
+        sym, style = mark.get(p["status"], ("?", MUTED))
+        out.append(f"{sym} ", style=style)
+        out.append(f"{p['name']}   ")
+    return out
+
+
+def ticket_panel(t: Mapping[str, Any]) -> RenderableType:
+    parts: List[RenderableType] = [Text(t["summary_text"], style="bold")]
+    if t["kind"] == "perp":
+        parts.append(rail_text(t["rail"], 64))
+        ladder = _table("Orders", [("Side", "l"), ("Size", "r"), ("Price", "r"), ("Value", "r")], 40)
+        for r in t["rungs"]:
+            ladder.add_row("buy" if t["side"] == "long" else "sell", f"{r['qty']:g}", px(r["px"]), usd(r["notional_usd"]))
+        parts.append(ladder)
+        for c in t["checklist"]:
+            line = Text("✓ " if c["ok"] else "✗ ", style=GOOD if c["ok"] else CRIMSON)
+            line.append(f"{c['label']}  ", style="")
+            line.append(c["detail"], style=MUTED)
+            parts.append(line)
+    else:
+        parts.extend(Text(x) for x in t["exit_rules"])
+    parts.extend(Text(w, style=WARN) for w in t["warnings"])
+    if t["gates"]:
+        line = Text("Blocked by: ", style=MUTED)
+        line.append_text(gates_text(t["gates"]))
+        parts.append(line)
+    return Group(*parts)
+
+
+__all__ = [
+    "AdaptiveTable", "alerts_text", "board_table", "book_table", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
+    "high_risk_table", "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
+]

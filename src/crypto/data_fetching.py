@@ -87,9 +87,12 @@ def get_options_chain(currency: str = "BTC") -> pd.DataFrame:
     cached = _cache.get("deribit_chain", cache_key)
     if cached is not None:
         df = pd.DataFrame(cached)
-        if not df.empty and "expiration" in df.columns:
-            df["expiration"] = pd.to_datetime(df["expiration"]).dt.date
-        return df
+        if df.empty or (
+            "underlying_index" in df.columns and "expiration_timestamp_ms" in df.columns
+        ):
+            if not df.empty and "expiration" in df.columns:
+                df["expiration"] = pd.to_datetime(df["expiration"]).dt.date
+            return df
 
     data = _http_get(
         f"{_DERIBIT_BASE}/get_book_summary_by_currency",
@@ -104,8 +107,9 @@ def get_options_chain(currency: str = "BTC") -> pd.DataFrame:
         # BTC-2MAY26-67000-C  →  base/expiry/strike/option-type
         try:
             _, exp_str, strike_str, kind = name.split("-")
+            # Deribit options expire at 08:00 UTC on the expiration date.
             exp_date = _dt.datetime.strptime(exp_str, "%d%b%y").replace(
-                tzinfo=_dt.timezone.utc
+                hour=8, tzinfo=_dt.timezone.utc
             )
             strike = float(strike_str)
             opt_type = "call" if kind.upper() == "C" else "put"
@@ -122,9 +126,14 @@ def get_options_chain(currency: str = "BTC") -> pd.DataFrame:
         ask_usd = float(ask_p) * float(underlying)
         mark_usd = float(mark_p) * float(underlying)
         mid_usd = (bid_usd + ask_usd) / 2 if (bid_usd > 0 and ask_usd > 0) else mark_usd
-        exp_ms = item.get("creation_timestamp", now_ms)
-        # The chain summary doesn't include expiration_timestamp directly, derive it:
-        exp_ts_ms = int(exp_date.timestamp() * 1000)
+        raw_exp_ts = item.get("expiration_timestamp")
+        if raw_exp_ts is not None:
+            try:
+                exp_ts_ms = int(raw_exp_ts)
+            except (TypeError, ValueError):
+                exp_ts_ms = int(exp_date.timestamp() * 1000)
+        else:
+            exp_ts_ms = int(exp_date.timestamp() * 1000)
         dte_days = max(0.0, (exp_ts_ms - now_ms) / (1000 * 86400))
         rows.append({
             "instrument_name": name,
@@ -142,6 +151,8 @@ def get_options_chain(currency: str = "BTC") -> pd.DataFrame:
             "mid_price": mid_usd,
             "volume": float(item.get("volume") or 0.0),
             "open_interest": float(item.get("open_interest") or 0.0),
+            "underlying_index": str(item.get("underlying_index") or ""),
+            "expiration_timestamp_ms": exp_ts_ms,
         })
     df = pd.DataFrame(rows)
     if df.empty:
