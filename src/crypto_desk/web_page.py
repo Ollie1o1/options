@@ -44,6 +44,7 @@ main { max-width:1560px; margin:0 auto; padding:18px; }
 .tab { display:none; } .tab.on { display:block; }
 .grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:26px 28px; }
 .c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
+@media (max-width:760px){ header{position:static} }
 @media (max-width:1020px){ .c8,.c7,.c6,.c5,.c4{grid-column:span 12} main{padding:14px} }
 h2 { font-size:15px; margin:0 0 10px; color:var(--strong); font-weight:700; }
 h3 { font-size:13px; margin:16px 0 6px; color:var(--strong); }
@@ -157,7 +158,7 @@ async function api(path, body) {
 /* ── Liquidation rail: one price axis, drawn to scale ─────────────────── */
 function rail(r, wide) {
   if (!r || !ok(r.entry) || r.entry<=0) return '';
-  const W = wide ? 820 : 240, H = wide ? 62 : 20, y = wide ? 34 : 10, long = r.side !== 'short';
+  const W = !wide ? 240 : innerWidth<760 ? Math.max(290, innerWidth-40) : 820, H = wide ? 62 : 20, y = wide ? 34 : 10, long = r.side !== 'short';
   const stopD = ok(r.stop) ? Math.abs(r.entry-r.stop) : r.entry*0.05;
   const cap = long ? r.entry-5*stopD : r.entry+5*stopD;
   const far = ok(r.liq) && (long ? r.liq<cap : r.liq>cap);
