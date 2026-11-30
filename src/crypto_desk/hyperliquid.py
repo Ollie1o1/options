@@ -976,6 +976,8 @@ class HyperliquidClient:
 
         raw_ms = raw.get("marginSummary")
         ms: Dict[str, Any] = raw_ms if isinstance(raw_ms, dict) else {}
+        raw_cross = raw.get("crossMarginSummary")
+        cross_ms: Dict[str, Any] = raw_cross if isinstance(raw_cross, dict) else {}
         positions: List[Dict[str, Any]] = []
         for wrap in raw.get("assetPositions") or []:
             pos = wrap.get("position") if isinstance(wrap, dict) else None
@@ -1014,10 +1016,34 @@ class HyperliquidClient:
                 "total_raw_usd": _safe_float(ms.get("totalRawUsd")),
                 "total_margin_used_usd": _safe_float(ms.get("totalMarginUsed")),
             },
+            "cross_account_value_usd": _safe_float(cross_ms.get("accountValue")),
+            "cross_maintenance_margin_usd": _safe_float(raw.get("crossMaintenanceMarginUsed")),
             "withdrawable_usd": _safe_float(raw.get("withdrawable")),
             "positions": positions,
             "time_ms": int(_safe_float(raw.get("time"), default=0.0)),
         }
+
+    def get_open_orders(self, user: str) -> List[Dict[str, Any]]:
+        """Read-only open orders including stop/take-profit triggers for public `0x` address."""
+        addr = validate_evm_address(user)
+        raw = self._post_info({"type": "frontendOpenOrders", "user": addr})
+        if not isinstance(raw, list):
+            raise ValueError("Unexpected frontendOpenOrders payload")
+        return [
+            {
+                "coin": str(o.get("coin") or ""),
+                "side": str(o.get("side") or ""),          # "B" buy / "A" sell
+                "size": _safe_float(o.get("sz")),
+                "limit_px": _safe_float(o.get("limitPx")),
+                "is_trigger": bool(o.get("isTrigger", False)),
+                "trigger_px": _safe_float(o.get("triggerPx")),
+                "reduce_only": bool(o.get("reduceOnly", False)),
+                "is_position_tpsl": bool(o.get("isPositionTpsl", False)),
+                "order_type": str(o.get("orderType") or ""),
+            }
+            for o in raw
+            if isinstance(o, dict)
+        ]
 
     def get_spot_clearinghouse_state(self, user: str) -> List[Dict[str, Any]]:
         """Read-only Hyperliquid spot token balances for public `0x` address."""
