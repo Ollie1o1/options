@@ -75,6 +75,9 @@ PLAYBOOK_ORDER: Tuple[str, ...] = (
 )
 MIN_REFRESH_SEC: float = 20.0
 MACRO_MAX_AGE_SEC: float = 3600.0
+SHADOW_ADVANCE_SEC: float = 1800.0       # shadow positions are marked less often to save request budget
+OI_RECORD_SEC: float = 1800.0
+OI_RECORD_MIN_USD: float = 1_000_000.0
 UNIVERSE_LIMIT: int = 60
 DAILY_LOOKBACK_DAYS: int = 260
 Ticket = Union[LeverageTicket, CarryTicket]
@@ -249,6 +252,7 @@ class CryptoDesk:
         self._last: Optional[DeskSnapshot] = None
         self._tickets: Dict[str, Ticket] = {}
         self._last_oi_record = 0.0
+        self._last_shadow_advance = 0.0
         self._caches: Dict[str, _Cached] = {
             "macro": _Cached("macro odds", 600.0, MACRO_MAX_AGE_SEC),
             "bridge": _Cached("prediction bridge", 600.0, 3600.0),
@@ -279,8 +283,8 @@ class CryptoDesk:
         )
 
     def _funding(self, coin: str, days: float, now_ms: int) -> pd.DataFrame:
-        # Stop a minute short of now so a print that is about to appear is not marked as fetched
-        end = now_ms - 60_000
+        # Funding prints hourly: ask only up to the last print that has certainly been published
+        end = (now_ms - 120_000) // 3_600_000 * 3_600_000 + 60_000
         start = int(now_ms - days * DAY_MS)
         sync_funding(self.feeds.client, coin, start, end, db_path=self.market_db)
         return load_funding_history(coin, start_ms=start, end_ms=now_ms, db_path=self.market_db)
@@ -333,8 +337,9 @@ class CryptoDesk:
         if not assets:
             raise DeskError("Hyperliquid returned no markets.")
         pipes.append(PipeStatus("Hyperliquid perps", "ok", f"{len(assets)} markets", 0.0))
-        if now - self._last_oi_record >= 900.0:
-            sync_oi_snapshots_from_ctxs(assets.values(), ts_ms=now_ms, db_path=self.market_db)
+        if now - self._last_oi_record >= OI_RECORD_SEC:
+            liquid = [a for a in assets.values() if a.open_interest_usd >= OI_RECORD_MIN_USD]
+            sync_oi_snapshots_from_ctxs(liquid, ts_ms=now_ms, db_path=self.market_db)
             self._last_oi_record = now
 
         spots: List[SpotAssetContext] = []
@@ -524,7 +529,10 @@ class CryptoDesk:
     # ── Paper books ───────────────────────────────────────────────────────
 
     def _advance_paper(self, now_ms: int, pipes: List[PipeStatus]) -> List[Dict[str, Any]]:
-        live = pb.live_coins(db_path=self.paper_db)
+        due_shadow = now_ms / 1000.0 - self._last_shadow_advance >= SHADOW_ADVANCE_SEC
+        live = pb.live_coins(book=None if due_shadow else pb.BOOK_DESK, db_path=self.paper_db)
+        if due_shadow:
+            self._last_shadow_advance = now_ms / 1000.0
         candles: Dict[str, pd.DataFrame] = {}
         funding: Dict[str, pd.DataFrame] = {}
         missing: List[str] = []
@@ -627,27 +635,29 @@ class CryptoDesk:
         leverage: Optional[float] = None,
         order_mode: Optional[str] = None,
     ) -> Ticket:
-        """Build a ticket for a current signal at live prices."""
+        """Build a ticket for a current signal at live prices.
+
+        Reads only the immutable last snapshot, so it never waits for a scan in progress.
+        """
         now_ms = int(self.clock() * 1000)
         profile = self.profile()
-        with self._lock:
-            if playbook_id == PLAYBOOK_FUNDING_CARRY:
-                snap = self._last
-                opp: Optional[CarryOpportunity] = next(
-                    (o for o in snap.bundle.funding_carry if o.coin == coin), None
-                ) if snap is not None else None
-                if snap is None or opp is None:
-                    raise DeskError(f"No current funding-carry signal for {coin}.")
-                asset = self._fresh_asset(coin)
-                spot = match_spot_for_perp(coin, snap.spots, perp_px=asset.mark_px)
-                return self._remember(build_carry_ticket(
-                    opp, asset, spot, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms
-                ))
-            shout = self.find_shout(playbook_id, coin, side)
-            return self._remember(build_leverage_ticket(
-                shout, self._fresh_asset(coin), profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms,
-                l2_book=self._book(coin), risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
+        if playbook_id == PLAYBOOK_FUNDING_CARRY:
+            snap = self._last
+            opp: Optional[CarryOpportunity] = next(
+                (o for o in snap.bundle.funding_carry if o.coin == coin), None
+            ) if snap is not None else None
+            if snap is None or opp is None:
+                raise DeskError(f"No current funding-carry signal for {coin}.")
+            asset = self._fresh_asset(coin)
+            spot = match_spot_for_perp(coin, snap.spots, perp_px=asset.mark_px)
+            return self._remember(build_carry_ticket(
+                opp, asset, spot, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms
             ))
+        shout = self.find_shout(playbook_id, coin, side)
+        return self._remember(build_leverage_ticket(
+            shout, self._fresh_asset(coin), profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms,
+            l2_book=self._book(coin), risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
+        ))
 
     def stage_manual(
         self,

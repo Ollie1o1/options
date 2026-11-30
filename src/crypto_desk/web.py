@@ -29,6 +29,16 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 _PROFILE_FIELDS = frozenset(CryptoProfile().to_dict()) - {"updated_at"}
 
 
+_PAGE_HEADERS: Dict[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+        "img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
 @dataclass
 class Reply:
     status: int
@@ -159,7 +169,7 @@ class CryptoWebApp:
         if path == "/crypto":
             from src.crypto_desk.web_page import CRYPTO_HTML
 
-            return Reply(200, CRYPTO_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            return Reply(200, CRYPTO_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
         if path == "/crypto/api/overview":
             return _json(self.overview())
         if path.startswith("/crypto/api/coin/"):

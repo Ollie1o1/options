@@ -105,11 +105,14 @@ class CryptoDeskApp(App[None]):
     CSS = """
     Screen { background: #130907; color: #ecd5bd; }
     #ribbon { dock: top; height: 1; background: #271510; padding: 0 1; }
-    #status { dock: bottom; height: 1; background: #271510; color: #b08f7b; padding: 0 1; }
+    #status { height: 1; background: #271510; color: #b08f7b; padding: 0 1; }
     TabbedContent { height: 1fr; }
     Tabs { background: #1c0f0c; }
     Tab { color: #b08f7b; }
     Tab.-active { color: #fff1e0; text-style: bold; }
+    Tabs:focus Tab.-active { background: #4a271d; color: #fff1e0; }
+    Input { background: #130907; border: tall #4a271d; }
+    Input:focus { border: tall #ffb03b; }
     Underline > .underline--bar { color: #ffb03b; background: #4a271d; }
     VerticalScroll { padding: 1 2; }
     .block { margin-bottom: 1; height: auto; }

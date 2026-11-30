@@ -329,3 +329,69 @@ def test_carry_signal_stages_a_two_leg_ticket(env: Dict[str, Any]) -> None:
     assert [o.coin for o in snap.bundle.funding_carry] == ["BBB"]
     t: Any = desk.stage("funding_carry", "BBB")
     assert t.side == "carry" and t.spot_px == pytest.approx(px * 0.999)
+
+
+# ── Request budget ────────────────────────────────────────────────────────
+
+def test_shadow_positions_do_not_cost_requests_on_every_refresh(env: Dict[str, Any]) -> None:
+    desk: CryptoDesk = env["desk"]
+    assert desk.refresh().shadow["open"] > 0
+    env["clock"]["t"] += 60
+    desk.refresh(force=True)
+    before = dict(env["client"].calls)
+    env["clock"]["t"] += 60
+    desk.refresh(force=True)
+    after = env["client"].calls
+    assert after["candles"] == before["candles"] and after.get("funding", 0) == before.get("funding", 0)
+    env["clock"]["t"] += 1900
+    desk.refresh(force=True)
+    assert env["client"].calls["candles"] > before["candles"]
+
+
+def test_desk_positions_are_advanced_on_every_refresh(env: Dict[str, Any]) -> None:
+    desk: CryptoDesk = env["desk"]
+    desk.record_shadow = False
+    t = _stage(env, order_mode="taker")
+    desk.open_paper(t.ticket_id, override_reason="test")
+    for _ in range(2):
+        before = env["client"].calls["candles"]
+        env["clock"]["t"] += 60
+        desk.refresh(force=True)
+        assert env["client"].calls["candles"] == before + 1
+
+
+def test_funding_is_requested_at_most_once_per_hour_per_coin(env: Dict[str, Any]) -> None:
+    desk: CryptoDesk = env["desk"]
+    base = NOW_MS - NOW_MS % 3_600_000 + 10 * 60_000
+    for minutes in (0, 5, 20, 45):
+        desk._funding("AAA", 2.0, base + minutes * 60_000)
+    assert env["client"].calls["funding"] == 1
+    df = desk._funding("AAA", 2.0, base + 48 * 60_000)
+    assert int(df["time_ms"].max()) == base - 10 * 60_000        # the print on the hour is included
+    desk._funding("AAA", 2.0, base + 60 * 60_000)
+    assert env["client"].calls["funding"] == 2
+
+
+def test_staging_does_not_wait_for_a_scan_in_progress(env: Dict[str, Any]) -> None:
+    import threading
+
+    desk: CryptoDesk = env["desk"]
+    desk.refresh()
+    gate = threading.Event()
+    done: List[Any] = []
+    with desk._lock:                       # a scan holds this for seconds
+        th = threading.Thread(target=lambda: (done.append(desk.stage("xsect_momentum", "AAA")), gate.set()))
+        th.start()
+        assert gate.wait(10.0)
+    th.join()
+    assert done and done[0].coin == "AAA"
+
+
+def test_oi_snapshots_skip_illiquid_coins(env: Dict[str, Any]) -> None:
+    from src.crypto_desk.db import load_oi_snapshots
+
+    client: FakeClient = env["client"]
+    client.assets["BBB"] = dataclasses.replace(client.assets["BBB"], open_interest_usd=50_000.0)
+    env["desk"].refresh()
+    assert len(load_oi_snapshots("AAA", db_path=env["desk"].market_db)) == 1
+    assert load_oi_snapshots("BBB", db_path=env["desk"].market_db).empty

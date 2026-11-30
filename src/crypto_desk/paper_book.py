@@ -129,7 +129,9 @@ class PaperBookError(ValueError):
 
 
 @contextlib.contextmanager
-def _connect(db_path: str) -> Iterator[sqlite3.Connection]:
+def _connect(db_path: str, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    """Open the book. `write=True` takes the write lock first, so a check and its insert cannot interleave
+    with another process (the web cockpit, TUI and CLI may all be running)."""
     resolved = repo_path(db_path)
     Path(resolved).parent.mkdir(parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(resolved, timeout=30.0)) as conn:
@@ -137,6 +139,8 @@ def _connect(db_path: str) -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript(_SCHEMA)
+        if write:
+            conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
             conn.commit()
@@ -225,7 +229,7 @@ def open_ticket(
         raise PaperBookError(f"{', '.join(ticket.gates)}: write a reason to paper trade against this gate.")
     if not ticket.gates:
         reason = None
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         if conn.execute("SELECT 1 FROM positions WHERE ticket_id=?", (ticket.ticket_id,)).fetchone():
             raise PaperBookError("This ticket was already opened.")
         return _insert_ticket(
@@ -246,7 +250,7 @@ def open_shadow(
         return None
     if isinstance(ticket, CarryTicket) and (ticket.spot_px is None or ticket.perp_qty <= 0.0):
         return None
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         live = conn.execute(
             "SELECT 1 FROM positions WHERE book=? AND playbook_id=? AND coin=? AND status IN ('working','open')",
             (BOOK_SHADOW, ticket.playbook_id, ticket.coin),
@@ -296,11 +300,12 @@ def list_positions(
     return [r for r in rows if status is None or r["status"] in status]
 
 
-def live_coins(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, int]:
-    """Coins with working or open positions in either book -> earliest bar time still to be checked."""
+def live_coins(*, book: Optional[str] = None, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, int]:
+    """Coins with working or open positions (in one book or both) -> earliest bar time still to be checked."""
     with _connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT coin, MIN(checked_through_ms) AS t FROM positions WHERE status IN ('working','open') GROUP BY coin"
+            "SELECT coin, MIN(checked_through_ms) AS t FROM positions WHERE status IN ('working','open') "
+            "AND (? IS NULL OR book=?) GROUP BY coin", (book, book),
         ).fetchall()
     return {str(r["coin"]): int(r["t"]) for r in rows}
 
@@ -489,14 +494,14 @@ def process_book(
     Returns the desk-book events (fills and exits) that happened in this pass.
     """
     events: List[Dict[str, Any]] = []
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         ids = [int(r["id"]) for r in conn.execute("SELECT id FROM positions WHERE status IN ('working','open') ORDER BY id")]
         for pid in ids:
             pos = _load(conn, pid)
             before = str(pos["status"])
             all_bars = candles_by_coin.get(str(pos["coin"]))
             if all_bars is None or all_bars.empty:
-                all_bars = pd.DataFrame(columns=["open_time_ms", "open", "high", "low", "close"])
+                continue  # without prices nothing may fill, expire or close
             all_bars = all_bars.sort_values("open_time_ms")
             times = all_bars["open_time_ms"].to_numpy()
             bar_len = int(times[1] - times[0]) if len(times) >= 2 else 900_000
@@ -547,7 +552,7 @@ def close_position(
     """Close an open desk position at the given price (taker fee). A working ticket is cancelled instead."""
     if tag is not None and tag not in CLOSE_TAGS:
         raise PaperBookError(f"Unknown close tag {tag!r}.")
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         pos = _load(conn, position_id)
         if pos["book"] != BOOK_DESK:
             raise PaperBookError("Shadow positions are closed only by their registered rules.")
@@ -571,7 +576,7 @@ def close_position(
 def tag_position(position_id: int, tag: str, note: str, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> None:
     if tag not in CLOSE_TAGS:
         raise PaperBookError(f"Unknown close tag {tag!r}; use one of {', '.join(CLOSE_TAGS)}.")
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         pos = _load(conn, position_id)
         if pos["status"] != "closed" or pos["book"] != BOOK_DESK:
             raise PaperBookError(f"Position #{position_id} is still {pos['status']}; tag it after it closes.")
@@ -637,7 +642,7 @@ def book_state(
     rows = mark_positions(marks, spot_marks=spot_marks, db_path=db_path)
     pnl = _total_pnl(rows, db_path)
     day = dt.datetime.fromtimestamp(now_ms / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
-    with _connect(db_path) as conn:
+    with _connect(db_path, write=True) as conn:
         today = conn.execute("SELECT open_pnl FROM equity_marks WHERE day_utc=?", (day,)).fetchone()
         if today is None:
             prev = conn.execute(

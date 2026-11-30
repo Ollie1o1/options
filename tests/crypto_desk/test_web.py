@@ -270,3 +270,8 @@ def test_stdlib_server_routes_crypto_and_keeps_the_tfsa_desk(app: CryptoWebApp, 
     assert fetch("/crypto/api/refresh", b"{}", {"Content-Type": "application/json"})[0] == 403
     ok = fetch("/crypto/api/refresh", b"{}", {"Content-Type": "application/json", "X-Crypto-Desk": "1"})
     assert ok[0] == 200
+
+
+def test_page_response_forbids_framing_and_foreign_content(app: CryptoWebApp) -> None:
+    csp = _get(app, "/crypto").headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp

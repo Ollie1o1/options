@@ -377,3 +377,56 @@ def test_every_connection_is_released_so_windows_can_delete_the_file(db: str) ->
         if os.path.exists(db + suffix):
             os.remove(db + suffix)
     assert not os.path.exists(db)
+
+
+def test_orders_do_not_expire_while_their_candles_are_unavailable(db: str) -> None:
+    """A failed candle download must not turn a possible fill into an UNFILLED cancellation."""
+    pb.open_ticket(_ticket(), now_ms=T0, db_path=db)
+    pb.process_book({}, {}, now_ms=T0 + 6 * HOUR, db_path=db)
+    assert _one(db)["status"] == "working"
+    _step(db, _bars((101, 101, 99.0, 100)), now=T0 + 6 * HOUR)
+    assert _one(db)["status"] == "open"
+
+
+def test_concurrent_processes_cannot_open_the_same_shadow_signal_twice(db: str) -> None:
+    import threading
+
+    results: List[Optional[int]] = []
+    barrier = threading.Barrier(6)
+
+    def go() -> None:
+        t = _ticket()
+        barrier.wait()
+        results.append(pb.open_shadow(t, now_ms=T0, db_path=db))
+
+    pb.list_positions(db_path=db)
+    threads = [threading.Thread(target=go) for _ in range(6)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert sum(r is not None for r in results) == 1
+    assert len(pb.list_positions(db_path=db, book="shadow")) == 1
+
+
+def test_concurrent_passes_apply_each_bar_once(db: str) -> None:
+    import threading
+
+    pb.open_ticket(_ticket(rungs=(LadderRung(100.0, 5.0, 500.0, 0.5), LadderRung(99.0, 5.0, 495.0, 0.5))), now_ms=T0, db_path=db)
+    bars = _bars((101, 101, 98.0, 99), (99, 100, 98.5, 99))
+    errors: List[BaseException] = []
+
+    def go() -> None:
+        try:
+            _step(db, bars, [(FIRST_BAR + 2 * BAR - 1, 0.0001)])
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=go) for _ in range(6)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert errors == []
+    p = _one(db)
+    assert p["qty"] == 10.0 and p["entry_px"] == pytest.approx(99.5)

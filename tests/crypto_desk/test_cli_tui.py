@@ -282,3 +282,18 @@ def test_redirected_windows_output_does_not_crash_on_rail_characters(monkeypatch
     crypto_cli._show(Ctx(), {}, rail)  # type: ignore[arg-type]
     crypto_cli.sys.stdout.flush()
     assert "\u2588" in raw.getvalue().decode("utf-8")
+
+
+def test_tui_status_line_is_not_covered_by_the_footer(env: Dict[str, Any]) -> None:  # noqa: F811
+    from textual.widgets import Footer
+
+    from src.crypto_desk.tui import CryptoDeskApp
+
+    async def go() -> None:
+        app = CryptoDeskApp(env["desk"], auto_scan=False)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause(0.2)
+            status, footer = app.query_one("#status").region, app.query_one(Footer).region
+            assert status.height == 1 and not status.overlaps(footer)
+
+    _pilot(go())
