@@ -362,6 +362,8 @@ def validate_ideas_cmd(download: bool, do_run: bool) -> None:
     if download:
         say = lambda m: click.echo(f"· {m}", err=True)  # noqa: E731
         stored, failed = archive.download(archive.build_jobs(progress=say), progress=say)
+        if not failed:
+            stored, failed = archive.download(archive.gap_jobs(), progress=say)
         click.echo(f"{stored} files stored, {failed} failed.")
         if failed:
             _fail("Some files failed; run the same command again.")

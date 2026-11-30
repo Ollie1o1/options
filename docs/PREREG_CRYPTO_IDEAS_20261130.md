@@ -62,3 +62,15 @@ section uses none of these results unless a rule passes; until then its directio
 
 **Estimator:** `src/crypto_desk/idea_study.py` (`opt crypto validate-ideas`).
 **Result:** `docs/RESULT_CRYPTO_IDEAS_20261130.md`.
+
+## Pre-run data note (2026-11-30, committed before the estimator ran)
+
+Rules, dates, costs and thresholds are unchanged. A coverage audit read dates, volumes and price levels only:
+
+- 295 symbols, 2020-01-01 to 2024-05-31, all with funding prints. 14,659 monthly files, none failed.
+- Monthly archives had holes of one to four days for about 50 symbols (from 2022-02-26 and 2022-04-01). 247 days were
+  filled from Binance's daily files. Longer gaps (BNX, ICP, TLM; 21 to 29 days) are left as "a missing day ends the
+  position".
+- 6,580 zero-volume bars are placeholders around listings and delistings. They count as days without trading.
+- 8 bars have a high more than twice the open and close, some of them likely bad prints. They are left as they are; they
+  can only trigger the stops of the two short rules, against the rule being tested.

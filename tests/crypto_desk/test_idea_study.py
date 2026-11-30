@@ -236,3 +236,15 @@ def test_random_walks_show_no_edge_before_costs(rule: str) -> None:
     gross = np.array([t.gross_bps for t in res.trades])
     assert len(gross) >= 20
     assert abs(gross.mean()) < 4.0 * gross.std() / np.sqrt(len(gross))
+
+
+def test_short_archive_holes_are_refetched_from_daily_files_and_long_ones_are_not(tmp_path: Path) -> None:
+    db = str(tmp_path / "a.db")
+    d0 = int(np.datetime64("2022-02-24").astype("datetime64[ms]").astype(np.int64))
+    with archive.open_db(db) as conn:
+        for sym, offsets in (("SHORT", (0, 1, 5)), ("LONG", (0, 1, 20))):
+            conn.executemany("INSERT INTO klines VALUES (?,?,1,1,1,1,1)", [(sym, d0 + k * DAY) for k in offsets])
+        conn.commit()
+    jobs = archive.gap_jobs(db_path=db)
+    assert [j[2].rsplit("/", 1)[1] for j in jobs] == [f"SHORT-1d-2022-02-{d}.zip" for d in (26, 27, 28)]
+    assert all(j[0] == "SHORT" and j[1] == "kline" and "/daily/klines/SHORT/1d/" in j[2] for j in jobs)

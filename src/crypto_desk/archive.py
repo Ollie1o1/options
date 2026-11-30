@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import datetime as dt
 import io
 import re
 import sqlite3
@@ -99,6 +100,26 @@ def parse_funding(blob: bytes) -> List[Tuple[int, float]]:
     return [(int(r[0]), float(r[2])) for r in _rows(blob)]
 
 
+MAX_GAP_DAYS = 5
+
+
+def gap_jobs(*, db_path: str = DB_PATH) -> List[Job]:
+    """Daily-file jobs for holes of up to five days inside a coin's history (longer ones are contract changes)."""
+    jobs: List[Job] = []
+    with open_db(db_path) as conn:
+        for (sym,) in conn.execute("SELECT DISTINCT symbol FROM klines ORDER BY symbol").fetchall():
+            days = [r[0] for r in conn.execute("SELECT day_ms FROM klines WHERE symbol=? ORDER BY day_ms", (sym,))]
+            for a, b in zip(days, days[1:]):
+                n = (b - a) // DAY_MS - 1
+                if not 0 < n <= MAX_GAP_DAYS:
+                    continue
+                for k in range(1, n + 1):
+                    date = dt.datetime.fromtimestamp((a + k * DAY_MS) / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
+                    if date[:7] <= CUTOFF_MONTH:
+                        jobs.append((sym, "kline", f"data/futures/um/daily/klines/{sym}/1d/{sym}-1d-{date}.zip"))
+    return jobs
+
+
 @contextlib.contextmanager
 def open_db(db_path: str = DB_PATH):  # type: ignore[no-untyped-def]
     path = Path(repo_path(db_path))
@@ -143,6 +164,6 @@ def download(
 
 
 __all__ = [
-    "CUTOFF_MONTH", "DAY_MS", "DB_PATH", "build_jobs", "download", "keep_keys", "keep_symbols", "list_keys", "open_db",
+    "CUTOFF_MONTH", "DAY_MS", "DB_PATH", "build_jobs", "download", "gap_jobs", "keep_keys", "keep_symbols", "list_keys", "open_db",
     "parse_funding", "parse_klines",
 ]

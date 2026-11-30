@@ -292,11 +292,6 @@ function renderDesk(s) {
   <div class="c8"><h2>What is clear to trade</h2><p><b>${esc(v.headline)}</b></p><div class="cardset">
     <div><h3>Longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Shorts</h3>${ideas(v.shorts, 'None clear.')}</div>
     <div><h3>No trade</h3>${blocked || '<p class="muted">Nothing blocked.</p>'}</div></div></div>
-  <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
-    <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
-    <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
-    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false)).join('') || '<p class="muted">None open.</p>'}
-    ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c4"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>
@@ -307,6 +302,11 @@ function renderDesk(s) {
     <dt>Weekend window</dt><dd>${m.weekend_window?'open':'closed'}</dd>
     <dt>Coins scanned</dt><dd>${m.universe_size}</dd></dl>
     <p class="muted" style="margin-top:10px">${s.macro.reasons.map(esc).join(' ')}</p></div>
+  <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
+    <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
+    <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
+    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false)).join('') || '<p class="muted">None open.</p>'}
+    ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c12"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
     ${s.coins.map(c=>`<tr class="row"><td>${coinBtn(c.coin)}</td><td class="n">${px(c.px)}</td><td class="n ${sgn(c.ret)}">${spct(c.ret)}</td><td class="n">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn" data-coin="${esc(c.coin)}">Plan a trade</button></td></tr>`).join('')}
     </tbody></table></div></div>
