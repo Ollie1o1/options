@@ -481,6 +481,33 @@ def validate_stock_carry_cmd(download: bool, do_run: bool) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-micro")
+@click.option("--download", is_flag=True, help="Fetch the registered data first. Finished files are kept, so it can resume.")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_micro_cmd(download: bool, do_run: bool) -> None:
+    """OI-compression squeeze and persistent carry on Hyperliquid 2023-08 to 2024-06: audit coverage, or --run to read it once."""
+    from pathlib import Path
+
+    from src.crypto_desk import micro_study as study
+    from src.paths import repo_path
+
+    result = "docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md"
+    if do_run and (Path(repo_path(result)).exists() or list(Path(repo_path("reports")).glob("crypto_micro_*.json"))):
+        _fail(f"The registered run has already been made. Its result is in {result}.")
+    if download:
+        study.download(lambda m: click.echo(f"· {m}", err=True))
+    coins, btc = study.load()
+    for line in study.audit(coins, btc):
+        click.echo(line)
+    if not do_run:
+        return
+    out = study.evaluate(coins, btc)
+    path = Path(repo_path(f"reports/crypto_micro_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("tui")
 @click.option("--tab", type=click.Choice(["desk", "signals", "carry", "book", "lab"]), default="desk")
 def tui_cmd(tab: str) -> None:
