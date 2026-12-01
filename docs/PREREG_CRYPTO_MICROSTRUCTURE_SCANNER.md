@@ -68,3 +68,13 @@ Neither it nor SPECULATIVE can be shown as ACTIONABLE. Live signals are also log
 
 **Estimator:** `src/crypto_desk/micro_study.py` (`opt crypto validate-micro`).
 **Result:** `docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md`.
+
+## Pre-run data note (2026-12-01, committed before the estimator ran)
+
+Coverage only. No funding level, price change, signal or return was computed, and no rule changed.
+
+- 73 coins were ever eligible, on 4,949 coin-days. Three of those days have fewer than 24 prints in the day before.
+- Bitcoin's bars start 2023-02-26, so its 200-day regime is unknown until about mid-September 2023. As in the live code, an
+  unknown regime suppresses nothing, so the squeeze is ungated for the first six weeks.
+- NFTI has no Bybit open interest (excluded from the squeeze) and 10 holes in its daily bars; a missing day ends a position.
+- YGG has 2 prints with a premium beyond 20%. They are left as they are.
