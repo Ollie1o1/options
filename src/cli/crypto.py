@@ -71,15 +71,23 @@ def crypto_group(ctx: click.Context) -> None:
 
 
 @crypto_group.command("scan")
-@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze"]), default=None, help="Show one playbook.")
+@click.option("--playbook", type=click.Choice(["compression", "momentum", "squeeze", "washout"]), default=None, help="Show one playbook.")
+@click.option("--all", "show_all", is_flag=True, help="Also show what was passed on, and every detailed table.")
 @click.pass_context
-def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
-    """Scan the market: alerts, signals with liquidation rails, carry, and the paper book."""
+def scan_cmd(ctx: click.Context, playbook: Optional[str] = None, show_all: bool = False) -> None:
+    """Scan the market: a ranked decision board, ACTIONABLE first, then WATCH. --all adds PASS and the full tables."""
     from src.crypto_desk import render as r
 
-    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze"}.get(playbook or "")
+    pid = _PLAYBOOKS.get(playbook or "")
     d = _scan(_desk())
-    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.ideas_table(d), r.high_risk_table(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
+    views = [r.header_text(d), r.alerts_text(d), r.decision_board(d, show_all=show_all)]
+    if show_all or pid:
+        views.append(r.signals_table(d, pid))
+    if show_all:
+        views += [r.high_risk_table(d), r.carry_table(d), r.book_table(d)]
+    elif d["paper"]["open"]:
+        views.append(r.book_table(d))
+    _show(ctx, d, *views, r.pipes_text(d))
 
 
 @crypto_group.command("record")

@@ -18,6 +18,7 @@ import pandas as pd
 from src.crypto_desk import feeds as feeds_mod
 from src.crypto_desk import paper_book as pb
 from src.crypto_desk import pred_bridge as bridge
+from src.crypto_desk.decision import btc_correlation
 from src.crypto_desk.db import (
     DEFAULT_MARKET_DB_PATH,
     load_funding_history,
@@ -194,6 +195,8 @@ class DeskSnapshot:
     high_risk_rows: Tuple[Dict[str, Any], ...] = ()
     high_risk_summary: Dict[str, Any] = field(default_factory=dict)
     high_risk_daily: Dict[str, pd.DataFrame] = field(default_factory=dict)
+    btc_correlation: Dict[str, Optional[float]] = field(default_factory=dict)
+    books: Dict[str, L2BookSnapshot] = field(default_factory=dict)
 
 
 # ── Small pure helpers ────────────────────────────────────────────────────
@@ -563,6 +566,10 @@ class CryptoDesk:
             high_risk_rows=tuple(pb.mark_positions(marks, book=pb.BOOK_HIGH_RISK, db_path=self.paper_db)),
             high_risk_summary=pb.high_risk_summary(db_path=self.paper_db),
             high_risk_daily={c: daily[c] for c in coins if c in daily},
+            btc_correlation={
+                c: btc_correlation(daily.get(c), daily.get("BTC"), asof_ms=now_ms) for c in {s.coin for s in bundle.directional}
+            },
+            books=books,
             pipes=tuple(pipes),
         )
 

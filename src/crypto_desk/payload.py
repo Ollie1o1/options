@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 from src.crypto_desk.alerts import detect_crypto_events
 from src.crypto_desk.hyperliquid import match_spot_for_perp
 from src.crypto_desk.coin_call import READ_DATE, CoinCall
+from src.crypto_desk.decision import board_payload, build_board
 from src.crypto_desk.high_risk import section
 from src.crypto_desk.ideas import decide
 from src.crypto_desk.live import PLAYBOOK_LABELS, PLAYBOOK_ORDER, DeskSnapshot
@@ -321,6 +322,11 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
             "max_gross_leverage": MAX_GROSS_LEVERAGE,
         },
         "signals": signals,
+        "decisions": board_payload(build_board(
+            b, snap.assets, scoreboard=snap.scoreboard, correlations=snap.btc_correlation, exposures=st.exposures,
+            books=snap.books,
+            gate_text=GATE_TEXT,
+        ), PLAYBOOK_LABELS),
         "ideas": decide(signals, order_mode=p.default_order_mode),
         "high_risk": section(snap.high_risk, [_paper_row(r) for r in snap.high_risk_rows], snap.high_risk_summary),
         "carry": [carry_row(o) for o in b.funding_carry],
