@@ -199,7 +199,7 @@ class CryptoDeskApp(App[None]):
         self.data = d = snapshot_payload(snap, closed)
         views: Dict[str, RenderableType] = {
             "ribbon": r.header_text(d), "desk-alerts": r.alerts_text(d), "desk-book": r.book_table(d),
-            "desk-signals": r.ideas_table(d), "desk-risk": r.high_risk_table(d), "desk-pipes": r.pipes_text(d),
+            "desk-signals": r.decision_board(d, show_all=True), "desk-risk": r.high_risk_table(d), "desk-pipes": r.pipes_text(d),
             "carry-table": r.carry_table(d), "carry-vehicles": r.vehicles_table(d), "carry-odds": r.odds_table(d),
             "book-paper": r.book_table(d), "book-wallet": r.wallet_table(d), "lab-board": r.board_table(d),
         }
@@ -216,10 +216,10 @@ class CryptoDeskApp(App[None]):
                 f"{s['leverage']:.2f}x", Text(r.pct(s["liq_dist_frac"], 0), style=r.CRIMSON), r.usd(s["risk_usd"]),
                 Text(r.susd(s["maker_ev_usd"]), style=r.signed_style(s["maker_ev_usd"])), r.gates_text(s["gates"]),
             )
-        for o in d["carry"]:
+        for o in (*d["carry"], *d["persistent_carry"]):
             self._rows.append((o["playbook_id"], o["coin"], None))
             table.add_row(
-                Text(f"{o['coin']} carry", style="bold"), "Funding carry", r.tier_text(o["tier"]), "", "",
+                Text(f"{o['coin']} carry", style="bold"), o["playbook"], r.tier_text(o["tier"]), "", "",
                 Text(r.pct(o["perp_liq_dist_frac"], 0), style=r.CRIMSON), "", r.spct(o["net_capital_apr"]), r.gates_text(o["gates"]),
             )
         if self._rows and cursor is not None:
@@ -234,7 +234,7 @@ class CryptoDeskApp(App[None]):
         if self.data is None or event.cursor_row >= len(self._rows):
             return
         pid, coin, side = self._rows[event.cursor_row]
-        pool = self.data["signals"] if side is not None else self.data["carry"]
+        pool = self.data["signals"] if side is not None else [*self.data["carry"], *self.data["persistent_carry"]]
         row = next((x for x in pool if x["coin"] == coin and x["playbook_id"] == pid), None)
         self.query_one("#sig-detail", Static).update(Text(row["rationale"] if row else "", style=r.MUTED))
 

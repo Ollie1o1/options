@@ -281,6 +281,11 @@ function renderDesk(s) {
     <p class="muted">${esc(b.why)}</p></div>`).join('') || '<p class="muted">None right now.</p>';
   const ideas = (rows, none) => rows.length ? rows.map(idea).join('') : `<p class="muted">${none}</p>`;
   const blocked = v.no_trade.map(x => `<div class="pos"><div class="top"><span class="name">${coinBtn(x.coin)} ${esc(x.side)}</span>${tier(x.tier)}<span class="muted">${esc(x.evidence)}</span></div><p class="muted">${esc(x.why)}</p></div>`).join('');
+  const dec = s.decisions, decCls = {ACTIONABLE:'good',WATCH:'warn',PASS:'muted'};
+  const decRow = x => `<div class="pos"><div class="top"><b class="${decCls[x.verdict]}">${esc(x.verdict)}</b><span class="name">${coinBtn(x.coin)} ${x.side==='carry'?'':esc(x.side)}</span><span class="muted">${esc(x.playbook)}, ${x.tested?esc(x.tier).toLowerCase():'untested'}</span>${x.regime_priority?'<span class="good">fits the Bitcoin regime</span>':''}</div>
+    <p>${esc(x.thesis)}</p><p><span class="muted">Edge</span> ${esc(x.edge)} <span class="muted">Out if</span> ${esc(x.invalidation)}</p>
+    ${x.flags.map(f=>`<p class="${f.level==='fail'?'liq':'warn'}">${f.level==='fail'?'✗':'!'} ${esc(f.text)}</p>`).join('')}</div>`;
+  const decOn = dec.rows.filter(x=>x.verdict!=='PASS'), decOff = dec.rows.filter(x=>x.verdict==='PASS');
   const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
   const dv = cx.dvol_btc, fg = cx.fear_greed, st = cx.stablecoins;
   $('tab-desk').innerHTML = `<div class="grid">
@@ -290,6 +295,8 @@ function renderDesk(s) {
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
     ${pos || `<p class="muted">No open positions. Stage one of the signals below, or open any coin and plan your own trade.</p>`}</div>
   <div class="c4"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
+  <div class="c12"><h2>Decision board</h2><p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>${decOn.map(decRow).join('')}
+    ${decOff.length?`<details id="dec-pass" ${$('dec-pass')&&$('dec-pass').open?'open':''}><summary>${decOff.length} passed on, with the reasons</summary>${decOff.map(decRow).join('')}</details>`:''}</div>
   <div class="c8"><h2>What is clear to trade</h2><p><b>${esc(v.headline)}</b></p><div class="cardset">
     <div><h3>Longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Shorts</h3>${ideas(v.shorts, 'None clear.')}</div>
     <div><h3>No trade</h3>${blocked || '<p class="muted">Nothing blocked.</p>'}</div></div></div>
@@ -316,7 +323,8 @@ function renderDesk(s) {
 }
 const PB = [['xsect_momentum','Momentum','Buys the strongest and sells the weakest coins for their volatility, for five days.'],
   ['oi_washout_reversal','Washout reversal','Buys after forced sellers are flushed out, open interest collapses and price closes back above the break.'],
-  ['neg_funding_squeeze','Short squeeze','Buys strong coins while crowded shorts pay to stay short.']];
+  ['neg_funding_squeeze','Short squeeze','Buys strong coins while crowded shorts pay to stay short.'],
+  ['oi_compression_squeeze','OI-compression squeeze','Fades the crowded side when leverage builds inside a tight range and the order book leans against it.']];
 function boardLine(r) {
   if (!r || !r.tested) return 'Not walk-forward tested yet. Expected values below use an untested prior.';
   return `Walk-forward: ${r.passing} of ${r.windows} blocks positive, Sharpe ${num(r.sharpe)}, t ${num(r.tstat)}, ${num(r.maker_bps,0)} bps per trade resting and ${num(r.taker_bps,0)} bps crossing the spread.`;

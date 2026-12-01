@@ -21,7 +21,7 @@ from src.crypto_desk.db import (
     upsert_funding_history,
     upsert_perp_candles,
 )
-from src.crypto_desk.hyperliquid import VALID_CANDLE_INTERVALS
+from src.crypto_desk.hyperliquid import VALID_CANDLE_INTERVALS, oldest_candle_ms
 
 DAY_MS = 86_400_000
 _FOREVER_SEC = 50 * 365 * 86_400
@@ -87,7 +87,7 @@ def sync_candles(
     c = canonical_coin_key(coin)
     bar = VALID_CANDLE_INTERVALS[interval]
     start = int(now - float(lookback_days) * DAY_MS)
-    start -= start % bar
+    start = max(start - start % bar, oldest_candle_ms(interval, now))
     meta_key = f"{c}|{interval}"
     raw_meta = cache_get("candle_sync", meta_key, ttl_override=_FOREVER_SEC, now_ts=now // 1000, db_path=db_path)
     meta: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}

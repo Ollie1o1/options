@@ -30,7 +30,23 @@ is less than three stop-distances away.
 3. Optional keys in `.env`: `COINALYZE_API_KEY` (liquidations, aggregated open interest), `HELIUS_API_KEY` (Solana
    balances), `COINGECKO_API_KEY`. Everything else is free and needs no key.
 
-## The four playbooks
+## Decision board
+
+`opt crypto` opens on one ranked list. Each candidate has a verdict, why now, its edge after fees, what ends it, and every
+pre-mortem flag (`✗` hard fail, `!` warning). `--all` adds what was passed on and the detailed tables.
+
+- **PASS** if any check fails: slippage over 5 bps for its own size (top five book levels), spread over 10 bps, under $10M traded in
+  24h, predicted funding below 80% of current (carry), a fade or a correlated trade against a strong Bitcoin trend, a failed test, a
+  macro block, or any account limit.
+- **WATCH** if there are only warnings. A check that cannot be made is a warning, never an all-clear.
+- **ACTIONABLE** needs no flags **and** a registered test at Lead or better. No playbook has that today, so an empty board is the
+  normal result. It is not a reason to loosen a limit.
+
+Bitcoin's regime (`src/crypto/regime.py`) is *trend expansion* when 30-day volatility is above its 60th percentile and the 14-day move is
+at least one standard deviation; *compressed* when volatility is below the 40th percentile and the move is smaller. Fades are
+suppressed in the first and carry and squeezes are ranked up in the second.
+
+## The six playbooks
 
 | Playbook | Idea | Exit |
 |---|---|---|
@@ -38,6 +54,8 @@ is less than three stop-distances away.
 | Funding carry | long spot, short the same amount of perp, collect funding | funding fades, or 21 days |
 | Washout reversal | buy after open interest collapses and a closed 4h bar reclaims the break | 2R target, wick stop, or 2 days |
 | Short squeeze | strong coins while crowded shorts pay to stay short | 2.2R target, 2 ATR stop, or 4 days |
+| OI-compression squeeze | against a crowd (funding 2 sd from its 30-day mean) building 10% more open interest inside a 1.5 ATR range, if the book leans against it | stop beyond the 24h extreme, 2R target, or 3 days |
+| Persistent carry | funding that is not fading and repays costs within 36 hours, at the leverage that keeps liquidation 20% away | funding fades, or 21 days |
 
 Each carries a tier from its registered walk-forward test. **Dead** playbooks are blocked. **Speculative** means the
 test could not separate the result from noise. **Lead** earns forward tracking. Nothing reaches **validated** from
@@ -45,12 +63,14 @@ history alone. Expected value uses the test's mean edge shrunk by its standard e
 larger than the edge.
 
 Results so far: momentum, washout and squeeze are **dead**, carry is **speculative** (`docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`).
+Persistent carry is **dead** and the OI-compression squeeze is **untested** (18 trades, too few to judge, and they lost):
+`docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md`.
 Four simpler long/short rules were then tested on unspent 2020 to 2023 Binance history and all **failed**
 (`docs/RESULT_CRYPTO_IDEAS_20261130.md`), so none of them is on the desk.
 
 ## What is clear to trade
 
-The Desk tab and `opt crypto` answer it in one place: longs, shorts and no trade, ranked by tier and then by expected
+The web Desk tab answers it in one place: longs, shorts and no trade, ranked by tier and then by expected
 value per dollar risked. Every blocked candidate shows its most decisive reason. "No trade" is a normal answer.
 
 ## Coin call: BTC, ETH or SOL

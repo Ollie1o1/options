@@ -16,6 +16,7 @@ import contextlib
 import csv
 import datetime as dt
 import json
+import math
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
@@ -25,7 +26,7 @@ import pandas as pd
 
 from src.crypto_desk.coin_call import CoinCall
 from src.crypto_desk.high_risk import HOLD_HOURS, MAX_OPEN, HighRiskBet
-from src.crypto_desk.pricing import FeeSchedule
+from src.crypto_desk.pricing import FeeSchedule, funding_payment_usd
 from src.crypto_desk.profile import CryptoProfile
 from src.crypto_desk.staging import (
     SIGNAL_TTL_MS,
@@ -41,6 +42,7 @@ BOOK_DESK = "desk"
 BOOK_SHADOW = "shadow"
 BOOK_HIGH_RISK = "high_risk"
 OPENING_BAR_MS = 900_000
+ORACLE_MATCH_MS = 900_000       # a recorded oracle price further than this from a funding print is not its price
 CLOSE_TAGS: Tuple[str, ...] = (
     "good_process", "thesis_wrong", "stopped_by_wick", "late_entry", "oversized", "funding_bleed",
     "exited_early", "other",
@@ -158,6 +160,10 @@ def _connect(db_path: str, *, write: bool = False) -> Iterator[sqlite3.Connectio
         if "max_loss_usd" not in {str(r["name"]) for r in conn.execute("PRAGMA table_info(positions)")}:
             with contextlib.suppress(sqlite3.OperationalError):  # another process added it first
                 conn.execute("ALTER TABLE positions ADD COLUMN max_loss_usd REAL")
+        if "oracle_px" not in {str(r["name"]) for r in conn.execute("PRAGMA table_info(funding_accruals)")}:
+            for column in ("oracle_px REAL", "px_source TEXT"):
+                with contextlib.suppress(sqlite3.OperationalError):
+                    conn.execute(f"ALTER TABLE funding_accruals ADD COLUMN {column}")
         if write:
             conn.execute("BEGIN IMMEDIATE")
         try:
@@ -380,29 +386,56 @@ def _fill(
     conn.execute("UPDATE orders SET status='filled', filled_ms=? WHERE id=?", (int(filled_ms), int(order["id"])))
 
 
+def funding_oracle_px(
+    time_ms: int,
+    *,
+    perp_px: float,
+    premium: Optional[float],
+    oracle: Optional[pd.DataFrame] = None,
+) -> Tuple[float, str]:
+    """Oracle price a funding print settles on, and where it came from.
+
+    In order: a recorded oracle price within 15 minutes of the print; the perp price divided by one plus the
+    print's own premium over oracle; the perp price itself, labelled `mark_proxy` so it can be found later.
+    """
+    if oracle is not None and not oracle.empty:
+        gap = (oracle["ts_ms"].astype("int64") - int(time_ms)).abs()
+        i = int(gap.to_numpy().argmin())
+        if int(gap.iloc[i]) <= ORACLE_MATCH_MS:
+            return float(oracle["oracle_px"].iloc[i]), "oracle"
+    if premium is not None and math.isfinite(float(premium)) and float(premium) > -1.0:
+        return float(perp_px) / (1.0 + float(premium)), "premium"
+    return float(perp_px), "mark_proxy"
+
+
 def _accrue(
     conn: sqlite3.Connection,
     pos: Dict[str, Any],
     funding: pd.DataFrame,
     bars: pd.DataFrame,
     through_ms: int,
+    oracle: Optional[pd.DataFrame] = None,
 ) -> None:
-    """Charge each hourly print once, on the notional at the open of the bar that contains it."""
+    """Charge each hourly print once: position size x oracle price x hourly rate."""
     if pos["opened_ms"] is None or funding.empty or float(pos["qty"]) <= 0.0:
         return
-    sign = _sign(str(pos["side"])) if pos["kind"] == "perp" else -1.0
+    side = str(pos["side"]) if pos["kind"] == "perp" else "carry"
     due = funding[(funding["time_ms"] > int(pos["opened_ms"])) & (funding["time_ms"] <= int(through_ms))]
     opens = bars["open_time_ms"].to_numpy(dtype="int64")
-    for t, rate in zip(due["time_ms"], due["funding_rate"]):
-        px = float(pos["entry_px"])
+    premiums = due["premium"].tolist() if "premium" in due.columns else [None] * len(due)
+    for t, rate, premium in zip(due["time_ms"], due["funding_rate"], premiums):
+        perp_px = float(pos["entry_px"])
         if len(opens):
             i = int(opens.searchsorted(int(t), side="right")) - 1
             if i >= 0:
-                px = float(bars["open"].iloc[i])
-        notional = float(pos["qty"]) * px
+                perp_px = float(bars["open"].iloc[i])
+        px, source = funding_oracle_px(int(t), perp_px=perp_px, premium=premium, oracle=oracle)
+        qty = float(pos["qty"])
+        usd = funding_payment_usd(side=side, position_size=qty, oracle_px=px, hourly_rate=float(rate))
         conn.execute(
-            "INSERT OR IGNORE INTO funding_accruals(position_id, time_ms, rate, notional_usd, usd) VALUES (?,?,?,?,?)",
-            (pos["id"], int(t), float(rate), notional, -sign * float(rate) * notional),
+            "INSERT OR IGNORE INTO funding_accruals(position_id, time_ms, rate, notional_usd, usd, oracle_px, px_source) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (pos["id"], int(t), float(rate), qty * px, usd, px, source),
         )
     row = conn.execute("SELECT COALESCE(SUM(usd), 0) AS s FROM funding_accruals WHERE position_id=?", (pos["id"],)).fetchone()
     pos["funding_usd"] = float(row["s"])
@@ -534,6 +567,7 @@ def process_book(
     funding_by_coin: Mapping[str, pd.DataFrame],
     *,
     now_ms: int,
+    oracle_by_coin: Optional[Mapping[str, pd.DataFrame]] = None,
     db_path: str = DEFAULT_PAPER_DB_PATH,
 ) -> List[Dict[str, Any]]:
     """Advance every live position in every book through new candles and funding prints.
@@ -562,7 +596,10 @@ def process_book(
             exit_info = pos.pop("_exit", None)
             funding = funding_by_coin.get(str(pos["coin"]))
             if funding is not None and not funding.empty:
-                _accrue(conn, pos, funding, all_bars, int(exit_info["closed_ms"]) if exit_info else int(now_ms))
+                _accrue(
+                    conn, pos, funding, all_bars, int(exit_info["closed_ms"]) if exit_info else int(now_ms),
+                    (oracle_by_coin or {}).get(str(pos["coin"])),
+                )
             if exit_info is not None:
                 gross: Optional[float] = exit_info.get("gross")
                 if exit_info["reason"] == "liquidation":
@@ -854,5 +891,5 @@ def export_tax_csv(path: str, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
 __all__ = [
     "BOOK_DESK", "BOOK_HIGH_RISK", "BOOK_SHADOW", "CLOSE_TAGS", "DEFAULT_PAPER_DB_PATH", "PaperBookError", "book_state",
     "call_log_count", "close_position", "export_tax_csv", "log_call", "logged_calls", "high_risk_summary", "list_positions", "live_coins", "mark_positions", "open_shadow",
-    "open_high_risk", "open_ticket", "process_book", "shadow_progress", "summarize", "tag_position",
+    "funding_oracle_px", "open_high_risk", "open_ticket", "process_book", "shadow_progress", "summarize", "tag_position",
 ]

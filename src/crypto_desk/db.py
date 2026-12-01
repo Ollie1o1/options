@@ -10,6 +10,8 @@ Tables:
   - `perp_candles`: Multi-horizon OHLCV bars (`4h`, `1d`, etc.) per (venue, coin, interval)
   - `funding_history`: Historical funding prints per (venue, coin, time_ms)
   - `oi_snapshots`: Native Hyperliquid OI snapshots + Bybit/Coinalyze historical OI
+  - `predicted_fundings`: Predicted funding per venue, normalized to an hourly rate
+  - `book_snapshots`: Top-of-book depth, imbalance and slippage for the desk's target size
   - `validation_scoreboard`: Walk-forward OOS validation runs per strategy
 """
 from __future__ import annotations
@@ -21,7 +23,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -114,6 +116,31 @@ CREATE TABLE IF NOT EXISTS oi_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_oi_snapshots_lookup
     ON oi_snapshots (venue, coin, ts_ms);
+
+CREATE TABLE IF NOT EXISTS predicted_fundings (
+    coin TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    rate_raw REAL NOT NULL,
+    interval_hours REAL NOT NULL,
+    rate_hourly REAL NOT NULL,
+    next_funding_ms INTEGER,
+    PRIMARY KEY (coin, venue, ts_ms)
+);
+
+CREATE TABLE IF NOT EXISTS book_snapshots (
+    coin TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    mid_px REAL,
+    spread_bps REAL,
+    bid_depth_usd REAL NOT NULL,
+    ask_depth_usd REAL NOT NULL,
+    imbalance REAL,
+    target_notional_usd REAL NOT NULL,
+    buy_slippage_bps REAL,
+    sell_slippage_bps REAL,
+    PRIMARY KEY (coin, ts_ms)
+);
 
 CREATE TABLE IF NOT EXISTS validation_scoreboard (
     strategy_id TEXT NOT NULL,
@@ -581,6 +608,81 @@ def latest_oi_snapshot_ms(
     if row is None or row["mx"] is None:
         return None
     return int(row["mx"])
+
+
+def load_oracle_marks(
+    coin: str,
+    *,
+    start_ms: Optional[int] = None,
+    end_ms: Optional[int] = None,
+    db_path: str = DEFAULT_MARKET_DB_PATH,
+) -> pd.DataFrame:
+    """Recorded Hyperliquid oracle prices (`ts_ms`, `oracle_px`), ascending."""
+    df = load_oi_snapshots(coin, venue="hyperliquid", start_ms=start_ms, end_ms=end_ms, db_path=db_path)
+    out = df[["ts_ms", "oracle_px"]].dropna()
+    return out[out["oracle_px"] > 0.0]
+
+
+# ── Predicted funding and book snapshots ──────────────────────────────────
+
+def insert_predicted_fundings(rows: Iterable[Mapping[str, Any]], *, db_path: str = DEFAULT_MARKET_DB_PATH) -> int:
+    tuples = [
+        (
+            canonical_coin_key(str(r["coin"])), str(r["venue"]), int(r["ts_ms"]), float(r["rate_raw"]),
+            float(r["interval_hours"]), float(r["rate_hourly"]),
+            int(r["next_funding_ms"]) if r.get("next_funding_ms") else None,
+        )
+        for r in rows
+    ]
+    if tuples:
+        with connect(db_path) as conn:
+            conn.executemany("INSERT OR REPLACE INTO predicted_fundings VALUES (?,?,?,?,?,?,?)", tuples)
+    return len(tuples)
+
+
+def load_predicted_fundings(
+    coin: str, *, start_ms: Optional[int] = None, db_path: str = DEFAULT_MARKET_DB_PATH
+) -> pd.DataFrame:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT venue, ts_ms, rate_raw, interval_hours, rate_hourly, next_funding_ms FROM predicted_fundings "
+            "WHERE coin=? AND ts_ms>=? ORDER BY ts_ms, venue", (canonical_coin_key(coin), int(start_ms or 0)),
+        ).fetchall()
+    cols = ["venue", "ts_ms", "rate_raw", "interval_hours", "rate_hourly", "next_funding_ms"]
+    return pd.DataFrame([dict(r) for r in rows], columns=cols)
+
+
+def insert_book_snapshots(rows: Iterable[Mapping[str, Any]], *, db_path: str = DEFAULT_MARKET_DB_PATH) -> int:
+    def opt(v: Any) -> Optional[float]:
+        return float(v) if v is not None else None
+
+    tuples = [
+        (
+            canonical_coin_key(str(r["coin"])), int(r["ts_ms"]), opt(r.get("mid_px")), opt(r.get("spread_bps")),
+            float(r["bid_depth_usd"]), float(r["ask_depth_usd"]), opt(r.get("imbalance")),
+            float(r["target_notional_usd"]), opt(r.get("buy_slippage_bps")), opt(r.get("sell_slippage_bps")),
+        )
+        for r in rows
+    ]
+    if tuples:
+        with connect(db_path) as conn:
+            conn.executemany("INSERT OR REPLACE INTO book_snapshots VALUES (?,?,?,?,?,?,?,?,?,?)", tuples)
+    return len(tuples)
+
+
+def load_book_snapshots(
+    coin: str, *, start_ms: Optional[int] = None, db_path: str = DEFAULT_MARKET_DB_PATH
+) -> pd.DataFrame:
+    cols = [
+        "ts_ms", "mid_px", "spread_bps", "bid_depth_usd", "ask_depth_usd", "imbalance", "target_notional_usd",
+        "buy_slippage_bps", "sell_slippage_bps",
+    ]
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT {', '.join(cols)} FROM book_snapshots WHERE coin=? AND ts_ms>=? ORDER BY ts_ms",
+            (canonical_coin_key(coin), int(start_ms or 0)),
+        ).fetchall()
+    return pd.DataFrame([dict(r) for r in rows], columns=cols)
 
 
 # ── Walk-Forward Validation Scoreboard ────────────────────────────────────

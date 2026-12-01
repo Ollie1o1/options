@@ -292,6 +292,29 @@ def normalize_funding_to_hourly(rate: float, interval_hours: float) -> float:
     return r / iv
 
 
+def funding_payment_usd(*, side: str, position_size: float, oracle_px: float, hourly_rate: float) -> float:
+    """Cash one hourly funding print pays the position (positive = received).
+
+    Hyperliquid settles `position_size * oracle_px * hourly_rate`: the notional is taken at the spot oracle
+    price, not at the mark. A positive rate moves cash from longs to shorts. A `carry` position is short the perp.
+    """
+    size = _check_non_negative_finite("position_size", position_size)
+    oracle = _check_positive_finite("oracle_px", oracle_px)
+    rate = float(hourly_rate)
+    if not math.isfinite(rate):
+        raise ValueError(f"hourly_rate must be finite (got {hourly_rate!r})")
+    sign = -1 if str(side).strip().lower() == "carry" else _normalize_side(side)[1]
+    return -float(sign) * size * oracle * rate
+
+
+def oracle_ratio(oracle_px: Optional[float], ref_px: Optional[float]) -> float:
+    """Oracle price over the price a notional was measured at; 1.0 when either is unknown."""
+    if oracle_px is None or ref_px is None:
+        return 1.0
+    o, r = float(oracle_px), float(ref_px)
+    return o / r if math.isfinite(o) and math.isfinite(r) and o > 0.0 and r > 0.0 else 1.0
+
+
 def compute_hl_hourly_funding(
     premium_index: float,
     *,
@@ -1252,6 +1275,8 @@ def compute_net_ev(
     exit_slippage_bps: float = 0.0,
     fee_schedule: Optional[FeeSchedule] = None,
     stop_exit_prob: float = 0.0,
+    entry_px: Optional[float] = None,
+    oracle_px: Optional[float] = None,
 ) -> NetEVBreakdown:
     """Compute exact Net EV for both Maker ALO and Taker Crossing execution paths.
 
@@ -1266,6 +1291,7 @@ def compute_net_ev(
       - Long with negative funding -> negative cost (increases Net EV, "paid to be long")
       - Short with positive funding -> negative cost (increases Net EV, carry tailwind)
       - Short with negative funding -> positive cost (reduces Net EV)
+      - Funding settles on the oracle price, so pass `entry_px` and `oracle_px` when both are known.
     """
     canon_side, s = _normalize_side(side)
     ntl = _check_positive_finite("notional_usd", notional_usd)
@@ -1282,7 +1308,7 @@ def compute_net_ev(
     fees = fee_schedule if fee_schedule is not None else FeeSchedule()
 
     expected_move_usd = ntl * exp_move
-    funding_cost_frac = float(s) * f_hr * hrs
+    funding_cost_frac = float(s) * f_hr * hrs * oracle_ratio(oracle_px, entry_px)
     funding_cost_usd = ntl * funding_cost_frac
 
     # Path 1: Maker ALO entry; the stopped share of exits crosses the book as a taker order,
@@ -1383,6 +1409,7 @@ def compute_carry_breakeven(
     fee_schedule: Optional[FeeSchedule] = None,
     max_breakeven_hours: float = 168.0,
     min_short_liq_dist_frac: float = 0.20,
+    oracle_px: Optional[float] = None,
 ) -> CarryBreakevenBreakdown:
     """Compute exact Breakeven Hold Hours for Long Spot + Short Perp funding carry.
 
@@ -1404,6 +1431,7 @@ def compute_carry_breakeven(
     f_hr = float(hourly_funding_rate)
     if not math.isfinite(f_hr):
         raise ValueError(f"hourly_funding_rate must be finite (got {hourly_funding_rate!r})")
+    f_hr *= oracle_ratio(oracle_px, perp_px)      # funding is paid on oracle notional, costs on perp notional
     plev = _check_positive_finite("perp_leverage", perp_leverage)
     spot_mult = _check_positive_finite("spot_unit_multiplier", spot_unit_multiplier)
     min_liq_dist = _check_non_negative_finite("min_short_liq_dist_frac", min_short_liq_dist_frac)

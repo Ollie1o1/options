@@ -222,6 +222,42 @@ def ideas_table(s: Mapping[str, Any], limit: int = 5) -> RenderableType:
     return Group(*parts)
 
 
+_VERDICT_STYLE: Dict[str, str] = {"ACTIONABLE": f"bold {GOOD}", "WATCH": f"bold {WARN}", "PASS": MUTED}
+
+
+def decision_board(s: Mapping[str, Any], *, show_all: bool = False) -> RenderableType:
+    """The default view: what is worth acting on, what is worth watching, and the exact reason for every downgrade."""
+    d = s["decisions"]
+    n = d["counts"]
+    parts: List[RenderableType] = [
+        Text.assemble(("DECISION BOARD  ", f"bold {AMBER}"), (d["headline"], f"bold {GOOD if n['ACTIONABLE'] else WARN}")),
+        Text(s["market"]["gate"]["text"], style=MUTED),
+    ]
+    for x in d["rows"]:
+        if x["verdict"] == "PASS" and not show_all:
+            continue
+        name = x["coin"] if x["side"] == "carry" else f"{x['coin']} {x['side']}"
+        evidence = x["tier"].lower() if x["tested"] else "untested"
+        head = Text.assemble(
+            (f"{x['verdict']:<10} ", _VERDICT_STYLE[x["verdict"]]), (f"{name}  ", "bold"), (f"{x['playbook']}, {evidence}", MUTED),
+        )
+        if x["regime_priority"]:
+            head.append("  fits the Bitcoin regime", style=GOOD)
+        body: List[Tuple[str, str, str]] = [
+            ("Why now", x["thesis"], ""), ("Edge", x["edge"], ""), ("Out if", x["invalidation"], ""),
+        ]
+        lines: List[RenderableType] = [head]
+        lines += [Padding(Text.assemble((f"{k:<8} ", MUTED), (v, st)), (0, 0, 0, 2)) for k, v, st in body]
+        for f in x["flags"]:
+            mark, style = ("✗", CRIMSON) if f["level"] == "fail" else ("!", WARN)
+            lines.append(Padding(Text.assemble((f"{mark} ", style), (f["text"], style)), (0, 0, 0, 2)))
+        parts.append(Padding(Group(*lines), (1, 0, 0, 0)))
+    hidden = 0 if show_all else n["PASS"]
+    if hidden:
+        parts.append(Padding(Text(f"{hidden} passed on. Add --all to see them and why.", style=MUTED), (1, 0, 0, 0)))
+    return Group(*parts)
+
+
 def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
     """Small fixed stakes: what each bet can win, what it can lose, and how likely it is to be liquidated."""
     h = s["high_risk"]
@@ -465,6 +501,6 @@ def ticket_panel(t: Mapping[str, Any]) -> RenderableType:
 
 
 __all__ = [
-    "AdaptiveTable", "alerts_text", "board_table", "book_table", "call_panel", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
+    "AdaptiveTable", "alerts_text", "board_table", "book_table", "call_panel", "carry_table", "decision_board", "gates_text", "header_text", "odds_table", "pipes_text",
     "high_risk_table", "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
 ]
