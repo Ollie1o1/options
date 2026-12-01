@@ -408,6 +408,8 @@ def build_leverage_ticket(
         exit_slippage_bps=x_bps,
         fee_schedule=fees,
         stop_exit_prob=1.0 - p_win,
+        entry_px=avg_entry,
+        oracle_px=asset.oracle_px,
     )
     if not (ev.positive_ev_maker if mode == "maker_alo" else ev.positive_ev_taker):
         gates.append("NEGATIVE_NET_EV")

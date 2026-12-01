@@ -908,6 +908,8 @@ def _build_leverage_shout(
         exit_slippage_bps=exit_slip_bps,
         fee_schedule=fee_schedule,
         stop_exit_prob=1.0 - p_win,
+        entry_px=entry_px,
+        oracle_px=asset.oracle_px,
     )
 
     val_status, val_note = _resolve_playbook_validation(
@@ -1571,6 +1573,7 @@ def scan_funding_carry(
             asset_max_leverage=asset.max_leverage,
             fee_schedule=fees,
             max_breakeven_hours=max_breakeven_hours,
+            oracle_px=asset.oracle_px,
         )
 
         # Annualized net yields (amortizing RT fees + slippage over expected_hold_days)

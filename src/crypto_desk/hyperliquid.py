@@ -23,11 +23,16 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import requests
 
-from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH, canonical_coin_key, insert_oi_snapshots
+from src.crypto_desk.db import (
+    DEFAULT_MARKET_DB_PATH,
+    canonical_coin_key,
+    insert_oi_snapshots,
+    insert_predicted_fundings,
+)
 from src.crypto_desk.pricing import (
     LiquidityAssessment,
     MarginTable,
@@ -610,10 +615,13 @@ def parse_predicted_fundings(payload: Any) -> Dict[str, Dict[str, PredictedFundi
             raw_rate = _opt_float(v_data.get("fundingRate"))
             if raw_rate is None:
                 continue
-            default_iv = 1.0 if venue_name == "HlPerp" else 8.0
-            iv_hours = _safe_float(v_data.get("fundingIntervalHours"), default=default_iv)
+            iv_hours = _safe_float(v_data.get("fundingIntervalHours"))
             if iv_hours <= 0.0:
-                iv_hours = default_iv
+                # Hyperliquid itself always settles hourly. A CEX rate without its interval cannot be
+                # normalized (1h, 4h and 8h are all in use), so it is unavailable rather than guessed.
+                if venue_name != "HlPerp":
+                    continue
+                iv_hours = 1.0
             hourly = normalize_funding_to_hourly(raw_rate, iv_hours)
             apr_s, apy_c = annualize_hourly_funding(hourly)
             venue_map[venue_name] = PredictedFundingQuote(
@@ -708,6 +716,36 @@ def sync_oi_snapshots_from_ctxs(
             }
         )
     return insert_oi_snapshots(rows, venue="hyperliquid", db_path=db_path)
+
+
+def sync_predicted_fundings(
+    quotes: Mapping[str, Mapping[str, PredictedFundingQuote]],
+    *,
+    ts_ms: Optional[int] = None,
+    db_path: str = DEFAULT_MARKET_DB_PATH,
+) -> int:
+    """Persist one `predictedFundings` reading, each venue already normalized to an hourly rate.
+
+    Hyperliquid does not archive its predictions, so a study of them needs this forward record.
+    """
+    stamp = int(ts_ms if ts_ms is not None else time.time() * 1000)
+    return insert_predicted_fundings(
+        (
+            {
+                "coin": q.coin, "venue": q.venue, "ts_ms": stamp, "rate_raw": q.funding_rate_raw,
+                "interval_hours": q.interval_hours, "rate_hourly": q.funding_rate_hourly,
+                "next_funding_ms": q.next_funding_time_ms or None,
+            }
+            for venues in quotes.values() for q in venues.values()
+        ),
+        db_path=db_path,
+    )
+
+
+def oldest_candle_ms(interval: str, now_ms: int) -> int:
+    """Earliest candle Hyperliquid still serves: it keeps only the latest 5,000 bars of each interval."""
+    bar = VALID_CANDLE_INTERVALS[interval]
+    return int(now_ms) - int(now_ms) % bar - (HL_CANDLE_PAGE_LIMIT - 1) * bar
 
 
 # ── Client Class ──────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from src.crypto_desk.hyperliquid import PerpAssetContext
-from src.crypto_desk.pricing import FeeSchedule, isolated_liquidation_price, realized_vol_annualized
+from src.crypto_desk.pricing import FeeSchedule, isolated_liquidation_price, oracle_ratio, realized_vol_annualized
 from src.crypto_desk.scanners import estimate_conservative_slippage_bps
 
 STAKE_USD = 100.0
@@ -151,7 +151,7 @@ def build_bet(
         target_px = px * (1.0 + target_dist) if long else px * (1.0 - target_dist)
         slip = max(float(x) for x in estimate_conservative_slippage_bps(asset, notional)[:2])
         hourly = float(asset.funding_hourly) * (1.0 if long else -1.0)
-        funding = max(0.0, hourly) * HOLD_HOURS * notional
+        funding = max(0.0, hourly) * HOLD_HOURS * notional * oracle_ratio(asset.oracle_px, px)
         entry_fee = notional * fee
         cost = entry_fee + notional * (1.0 + target_dist) * fee + notional * 2.0 * slip / 10_000.0 + funding
         ret7 = float(closes.iloc[-1] / closes.iloc[-8] - 1.0)

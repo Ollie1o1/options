@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.crypto_desk.feeds import fetch_helius_solana_balances
 from src.crypto_desk.hyperliquid import HyperliquidClient, PerpAssetContext
+from src.crypto_desk.pricing import funding_payment_usd
 from src.crypto_desk.profile import CryptoProfile
 
 LIQ_WATCH_FRAC: float = 0.15
@@ -139,7 +140,10 @@ def _build_position(
         if stop_px is not None and mark is not None
         else None
     )
-    carry = -sign * float(raw["position_value_usd"]) * asset.funding_hourly if asset is not None else None
+    carry = (
+        funding_payment_usd(side=side, position_size=size, oracle_px=asset.oracle_px, hourly_rate=asset.funding_hourly)
+        if asset is not None and asset.oracle_px > 0.0 else None
+    )
     return WalletPosition(
         coin=coin,
         side=side,

@@ -30,6 +30,7 @@ from src.crypto_desk.pricing import (
     MarginTable,
     isolated_liquidation_price,
     max_safe_leverage,
+    oracle_ratio,
 )
 
 IV_RV_RICH_THRESHOLD: float = 1.20
@@ -244,6 +245,7 @@ def compare_perp_vs_option(
     binary_catalyst_risk: bool = False,
     iv_rv_rich_threshold: float = IV_RV_RICH_THRESHOLD,
     iv_rv_cheap_threshold: float = IV_RV_CHEAP_THRESHOLD,
+    oracle_px: Optional[float] = None,
 ) -> CryptoVehicleComparison:
     """Risk-matched Hyperliquid Perp vs Deribit Option comparison at identical dollars-at-risk."""
     opt = _normalize_option_type(option_type)
@@ -429,7 +431,7 @@ def compare_perp_vs_option(
         if mode_norm == "maker_alo"
         else _check_non_negative_finite("perp_slippage_rt_bps", perp_slippage_rt_bps) / 10_000.0
     )
-    funding_cost_frac = float(side_sign) * f_hr * hrs
+    funding_cost_frac = float(side_sign) * f_hr * hrs * oracle_ratio(oracle_px, spot)
     funding_cost_usd = perp_notional * funding_cost_frac
     perp_fees_slip_usd = perp_notional * (perp_fee_rt_frac + perp_slip_rt_frac)
     perp_total_cost_usd = funding_cost_usd + perp_fees_slip_usd

@@ -23,6 +23,7 @@ from src.crypto_desk.db import (
     latest_validation_scoreboard,
     load_funding_history,
     load_oi_snapshots,
+    load_oracle_marks,
     load_perp_candles,
 )
 from src.crypto_desk.hyperliquid import (
@@ -532,6 +533,7 @@ class CryptoDesk:
                         margin_table=asset.margin_table, asset_max_leverage=asset.max_leverage,
                         fee_schedule=FeeSchedule.for_profile(profile), order_mode=profile.default_order_mode,
                         liq_buffer=profile.liq_safety_buffer, binary_catalyst_risk=macro.binary_catalyst_risk,
+                        oracle_px=asset.oracle_px,
                     ))
                 except Exception as exc:
                     cache.error = f"vehicle: {exc}"[:160]
@@ -557,6 +559,7 @@ class CryptoDesk:
             self._last_shadow_advance = now_ms / 1000.0
         candles: Dict[str, pd.DataFrame] = {}
         funding: Dict[str, pd.DataFrame] = {}
+        oracle: Dict[str, pd.DataFrame] = {}
         missing: List[str] = []
         for coin, since_ms in live.items():
             try:
@@ -566,11 +569,12 @@ class CryptoDesk:
                 rows = self.feeds.client.get_candle_snapshot(coin, interval, start, now_ms)
                 candles[coin] = pd.DataFrame(rows)[["open_time_ms", "open", "high", "low", "close"]]
                 funding[coin] = self._funding(coin, max(2.0, days), now_ms)
+                oracle[coin] = load_oracle_marks(coin, start_ms=start, end_ms=now_ms, db_path=self.market_db)
             except Exception:
                 missing.append(coin)
         detail = f"no marks for {', '.join(missing)}" if missing else f"{len(live)} live positions"
         pipes.append(PipeStatus("paper book", "stale" if missing else "ok", detail, 0.0))
-        return pb.process_book(candles, funding, now_ms=now_ms, db_path=self.paper_db)
+        return pb.process_book(candles, funding, now_ms=now_ms, oracle_by_coin=oracle, db_path=self.paper_db)
 
     @staticmethod
     def _spot_marks(
