@@ -56,7 +56,9 @@ HARD_GATES: frozenset[str] = frozenset(
     }
 )
 # Signal gates that describe the strategy or venue rather than this account's current size
-_POLICY_GATES: frozenset[str] = frozenset({"STRATEGY_DEAD", "MACRO_HEDGED_ONLY", "WIDE_IMPACT_SPREAD"})
+_POLICY_GATES: frozenset[str] = frozenset({
+    "STRATEGY_DEAD", "MACRO_HEDGED_ONLY", "WIDE_IMPACT_SPREAD", "SKEW_NOT_CONFIRMED", "SKEW_UNKNOWN", "BTC_TREND_EXPANSION",
+})
 
 
 @dataclass(frozen=True)
@@ -408,6 +410,8 @@ def build_leverage_ticket(
         exit_slippage_bps=x_bps,
         fee_schedule=fees,
         stop_exit_prob=1.0 - p_win,
+        entry_px=avg_entry,
+        oracle_px=asset.oracle_px,
     )
     if not (ev.positive_ev_maker if mode == "maker_alo" else ev.positive_ev_taker):
         gates.append("NEGATIVE_NET_EV")

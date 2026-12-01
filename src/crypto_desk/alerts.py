@@ -95,7 +95,7 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
             "macro:HEDGED_ONLY", "WARN", "MACRO", "Macro throttle: hedged only",
             "; ".join(snap.macro.reasons) or "Macro event risk.", "opt crypto scan",
         ))
-    for s in (*snap.bundle.oi_washout, *snap.bundle.neg_funding_squeeze, *snap.bundle.xsect_momentum):
+    for s in snap.bundle.directional:
         if s.actionable and s.validation_status in _PING_TIERS:
             out.append(AlertEvent(
                 f"signal:{s.playbook_id}:{s.coin}:{s.side}", "INFO", "SIGNAL",
@@ -104,10 +104,10 @@ def detect_crypto_events(snap: DeskSnapshot) -> List[AlertEvent]:
                 f"net EV {signed_usd(s.net_ev.maker_net_ev_usd)}. {s.validation_status}.",
                 "opt crypto scan",
             ))
-    for o in snap.bundle.funding_carry:
+    for o in snap.bundle.carry:
         if o.actionable and o.validation_status in _PING_TIERS:
             out.append(AlertEvent(
-                f"signal:{o.playbook_id}:{o.coin}", "INFO", "SIGNAL", f"Funding carry: {o.coin}",
+                f"signal:{o.playbook_id}:{o.coin}", "INFO", "SIGNAL", f"{PLAYBOOK_LABELS.get(o.playbook_id, o.playbook_id)}: {o.coin}",
                 f"Net {o.capital_adjusted_apr * 100:+.1f}% APR on capital, breakeven {o.breakeven_hours:.0f}h. "
                 f"{o.validation_status}.", "opt crypto scan",
             ))

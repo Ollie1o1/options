@@ -216,7 +216,8 @@ The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto`
 
 | Command | What it does |
 |---|---|
-| `opt crypto` / `opt crypto scan [--playbook momentum\|washout\|squeeze]` | Alerts, signals with liquidation rails, carry, paper book and feed health |
+| `opt crypto` / `opt crypto scan [--all] [--playbook compression\|momentum\|squeeze\|washout]` | Ranked decision board: ACTIONABLE, then WATCH. `--all` adds PASS with its reasons, signals, carry, high-risk and the paper book |
+| `opt crypto validate-micro [--download] [--run]` | Audit the 2023-08 to 2024-06 Hyperliquid history. The one registered `--run` is done and a second is refused |
 | `opt crypto tui` / `opt desk --crypto` | Dedicated five-tab crypto terminal app |
 | `opt crypto stage COIN --playbook squeeze [--risk 1 --leverage 2 --taker] [--open --reason "..."]` | Order ticket for a current signal: post-only ladder, stop, clock exit, liquidation, every gate |
 | `opt crypto plan BTC long --stop 58000 [--target 66000 --hold 72]` | Size and gate your own idea |

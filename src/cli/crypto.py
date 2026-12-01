@@ -11,6 +11,12 @@ import click
 from src.cli.render import make_console
 
 
+_PLAYBOOKS: Dict[str, str] = {
+    "momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze", "carry": "funding_carry",
+    "compression": "oi_compression_squeeze", "persistent-carry": "persistent_carry",
+}
+
+
 def _desk() -> Any:
     from src.crypto_desk.live import CryptoDesk
 
@@ -65,15 +71,23 @@ def crypto_group(ctx: click.Context) -> None:
 
 
 @crypto_group.command("scan")
-@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze"]), default=None, help="Show one playbook.")
+@click.option("--playbook", type=click.Choice(["compression", "momentum", "squeeze", "washout"]), default=None, help="Show one playbook.")
+@click.option("--all", "show_all", is_flag=True, help="Also show what was passed on, and every detailed table.")
 @click.pass_context
-def scan_cmd(ctx: click.Context, playbook: Optional[str] = None) -> None:
-    """Scan the market: alerts, signals with liquidation rails, carry, and the paper book."""
+def scan_cmd(ctx: click.Context, playbook: Optional[str] = None, show_all: bool = False) -> None:
+    """Scan the market: a ranked decision board, ACTIONABLE first, then WATCH. --all adds PASS and the full tables."""
     from src.crypto_desk import render as r
 
-    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze"}.get(playbook or "")
+    pid = _PLAYBOOKS.get(playbook or "")
     d = _scan(_desk())
-    _show(ctx, d, r.header_text(d), r.alerts_text(d), r.ideas_table(d), r.high_risk_table(d), r.signals_table(d, pid), r.carry_table(d), r.book_table(d), r.pipes_text(d))
+    views = [r.header_text(d), r.alerts_text(d), r.decision_board(d, show_all=show_all)]
+    if show_all or pid:
+        views.append(r.signals_table(d, pid))
+    if show_all:
+        views += [r.high_risk_table(d), r.carry_table(d), r.book_table(d)]
+    elif d["paper"]["open"]:
+        views.append(r.book_table(d))
+    _show(ctx, d, *views, r.pipes_text(d))
 
 
 @crypto_group.command("record")
@@ -86,8 +100,8 @@ def record_cmd(ctx: click.Context) -> None:
         snap = _desk().refresh()
     except DeskError as exc:
         _fail(str(exc))
-    out = {"status": snap.status, "signals": len(snap.bundle.xsect_momentum) + len(snap.bundle.oi_washout)
-           + len(snap.bundle.neg_funding_squeeze), "carry": len(snap.bundle.funding_carry), "logged": snap.shadow["total"]}
+    out = {"status": snap.status, "signals": len(snap.bundle.directional), "carry": len(snap.bundle.carry),
+           "logged": snap.shadow["total"]}
     if _use_json(ctx):
         click.echo(json.dumps(out))
     else:
@@ -218,7 +232,7 @@ def _finish_ticket(ctx: click.Context, desk: Any, ticket: Any, do_open: bool, re
 
 @crypto_group.command("stage")
 @click.argument("coin")
-@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze", "carry"]), default="momentum", show_default=True)
+@click.option("--playbook", type=click.Choice(sorted(_PLAYBOOKS)), default="momentum", show_default=True)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None)
 @click.option("--risk", type=float, default=None, help="Risk per trade in percent of equity.")
 @click.option("--leverage", type=float, default=None)
@@ -235,8 +249,7 @@ def stage_cmd(
 
     desk = _desk()
     _scan(desk)
-    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze",
-           "carry": "funding_carry"}[playbook]
+    pid = _PLAYBOOKS[playbook]
     try:
         ticket = desk.stage(pid, coin, side=side, risk_pct=risk, leverage=leverage, order_mode="taker" if taker else None)
     except DeskError as exc:
@@ -463,6 +476,33 @@ def validate_stock_carry_cmd(download: bool, do_run: bool) -> None:
         return
     out = study.evaluate(*data.load())
     path = Path(repo_path(f"reports/stock_perp_carry_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
+@crypto_group.command("validate-micro")
+@click.option("--download", is_flag=True, help="Fetch the registered data first. Finished files are kept, so it can resume.")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_micro_cmd(download: bool, do_run: bool) -> None:
+    """OI-compression squeeze and persistent carry on Hyperliquid 2023-08 to 2024-06: audit coverage, or --run to read it once."""
+    from pathlib import Path
+
+    from src.crypto_desk import micro_study as study
+    from src.paths import repo_path
+
+    result = "docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md"
+    if do_run and (Path(repo_path(result)).exists() or list(Path(repo_path("reports")).glob("crypto_micro_*.json"))):
+        _fail(f"The registered run has already been made. Its result is in {result}.")
+    if download:
+        study.download(lambda m: click.echo(f"· {m}", err=True))
+    coins, btc = study.load()
+    for line in study.audit(coins, btc):
+        click.echo(line)
+    if not do_run:
+        return
+    out = study.evaluate(coins, btc)
+    path = Path(repo_path(f"reports/crypto_micro_{time.strftime('%Y%m%dT%H%M%S')}.json"))
     path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     click.echo(json.dumps(out, indent=2))
     click.echo(f"Report: {path}")

@@ -31,6 +31,7 @@ Every directional signal (`LeverageShout`) and carry structure (`CarryOpportunit
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import math
 import time
@@ -45,6 +46,15 @@ from src.crypto_desk.db import (
     DEFAULT_MARKET_DB_PATH,
     canonical_coin_key,
     latest_validation_scoreboard,
+)
+from src.crypto_desk.features import (
+    CARRY_HURDLE_APR,
+    CARRY_MAX_BREAKEVEN_HOURS,
+    MicroFeatures,
+    RangeStats,
+    carry_is_persistent,
+    skew_confirms,
+    squeeze_side,
 )
 from src.crypto_desk.hyperliquid import (
     L2BookSnapshot,
@@ -67,6 +77,7 @@ from src.crypto_desk.pricing import (
     PositionSizingPlan,
     compute_carry_breakeven,
     compute_net_ev,
+    isolated_liquidation_price,
     realized_vol_annualized,
     size_perp_position,
 )
@@ -78,6 +89,8 @@ PLAYBOOK_XSECT_MOMENTUM: str = "xsect_momentum"
 PLAYBOOK_FUNDING_CARRY: str = "funding_carry"
 PLAYBOOK_OI_WASHOUT: str = "oi_washout_reversal"
 PLAYBOOK_NEG_FUNDING_SQUEEZE: str = "neg_funding_squeeze"
+PLAYBOOK_OI_COMPRESSION: str = "oi_compression_squeeze"
+PLAYBOOK_PERSISTENT_CARRY: str = "persistent_carry"
 
 DEFAULT_SCANNER_MIN_DAY_VLM_USD: float = 10_000_000.0
 DEFAULT_SCANNER_MIN_OI_USD: float = 5_000_000.0
@@ -91,6 +104,7 @@ HORIZON_HOURS: Dict[str, float] = {
     PLAYBOOK_XSECT_MOMENTUM: 120.0,
     PLAYBOOK_OI_WASHOUT: 48.0,
     PLAYBOOK_NEG_FUNDING_SQUEEZE: 96.0,
+    PLAYBOOK_OI_COMPRESSION: 72.0,
 }
 # Momentum is rebalanced on a clock and lets winners run; the two event playbooks take profit at target
 EXIT_PLANS: Dict[str, Dict[str, Any]] = {
@@ -100,8 +114,30 @@ EXIT_PLANS: Dict[str, Dict[str, Any]] = {
         "take_profit": True,
         "time_exit_hours": HORIZON_HOURS[PLAYBOOK_NEG_FUNDING_SQUEEZE],
     },
+    PLAYBOOK_OI_COMPRESSION: {"take_profit": True, "time_exit_hours": HORIZON_HOURS[PLAYBOOK_OI_COMPRESSION]},
 }
 FUNDING_TAILWIND_HALF_LIFE_HOURS: float = 24.0
+
+# OI-compression squeeze exits (docs/PREREG_CRYPTO_MICROSTRUCTURE_SCANNER.md)
+SQUEEZE_STOP_ATR_BUFFER: float = 0.25        # beyond the 24h extreme on the crowd's side
+SQUEEZE_MIN_STOP_ATR: float = 0.50
+SQUEEZE_REWARD_RISK: float = 2.0
+# Persistent carry posts as much leverage as keeps the short leg's liquidation at least this far away
+CARRY_MIN_LIQ_DIST: float = 0.20
+CARRY_LEVERAGE_STEPS: Tuple[float, ...] = (5.0, 4.0, 3.0, 2.0, 1.5, 1.0)
+CARRY_TRIGGER_GATES: frozenset[str] = frozenset(
+    {"FUNDING_DECAYING", "FUNDING_STABILITY_UNKNOWN", "SLOW_CARRY_BREAKEVEN", "RETURN_BELOW_HURDLE"}
+)
+
+# BTC regime gate
+REGIME_TREND_RVOL_PCT: float = 0.60
+REGIME_COMPRESSED_RVOL_PCT: float = 0.40
+REGIME_TREND_SIGMA: float = 1.0
+REGIME_TREND_DAYS: int = 14
+FADE_PLAYBOOKS: frozenset[str] = frozenset({PLAYBOOK_OI_COMPRESSION, PLAYBOOK_OI_WASHOUT})
+RANGE_PLAYBOOKS: frozenset[str] = frozenset(
+    {PLAYBOOK_OI_COMPRESSION, PLAYBOOK_NEG_FUNDING_SQUEEZE, PLAYBOOK_FUNDING_CARRY, PLAYBOOK_PERSISTENT_CARRY}
+)
 
 _VALID_TIERS: frozenset[str] = frozenset({"VALIDATED", "LEAD", "SPECULATIVE", "DEAD"})
 
@@ -121,16 +157,18 @@ def load_validation_tiers(
     *,
     db_path: Optional[str] = None,
     overrides: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    rows: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Load latest honest validation status per playbook from SQLite (never inflates tiers).
 
+    `rows` supplies scoreboard rows already read (see `evidence.desk_scoreboard`) instead of `db_path`.
     If `overrides` is passed, merges those entries on top of DB records (still normalizing
     status and preserving honest labels without ever inflating SPECULATIVE/LEAD to VALIDATED).
     """
     tiers: Dict[str, Dict[str, Any]] = {}
-    if db_path is not None:
+    if rows is not None or db_path is not None:
         try:
-            for row in latest_validation_scoreboard(db_path=db_path):
+            for row in rows if rows is not None else latest_validation_scoreboard(db_path=str(db_path)):
                 sid = str(row.get("strategy_id") or "").strip()
                 if not sid:
                     continue
@@ -373,6 +411,65 @@ def resolve_btc_regime(
     if reg is None:
         return "unknown", None
     return str(reg.label).lower(), reg
+
+
+@dataclass(frozen=True)
+class BtcRegimeGate:
+    """What Bitcoin's trend and volatility allow. Built on `src.crypto.regime` (volatility percentile, 200-day trend)."""
+
+    state: str                     # trend_expansion / compressed / neutral / unknown
+    direction: str                 # up / down / flat
+    label: str                     # bull / chop / bear / unknown
+    rvol_pct: Optional[float] = None
+    trend_sigma: Optional[float] = None      # 14-day return in units of its own 14-day standard deviation
+
+    @property
+    def text(self) -> str:
+        if self.state == "unknown" or self.rvol_pct is None or self.trend_sigma is None:
+            return "Bitcoin regime unknown"
+        name = {"trend_expansion": f"Bitcoin trending {self.direction}", "compressed": "Bitcoin compressed"}.get(
+            self.state, "Bitcoin neutral")
+        return f"{name} (volatility percentile {self.rvol_pct * 100:.0f}, 14-day move {self.trend_sigma:+.1f} sd)"
+
+
+def classify_btc_gate(regime: Optional[Regime], closes: Sequence[float]) -> BtcRegimeGate:
+    """Regime gate from `classify_btc` plus the size of the 14-day move against its own volatility."""
+    arr = np.asarray(closes, dtype=float)
+    ret = _horizon_return(arr, REGIME_TREND_DAYS)
+    if regime is None or ret is None or not regime.rvol_30d > 0.0:
+        return BtcRegimeGate("unknown", "flat", "unknown")
+    sigma = ret / (regime.rvol_30d * math.sqrt(REGIME_TREND_DAYS / DAYS_PER_YEAR))
+    direction = "up" if sigma >= REGIME_TREND_SIGMA else "down" if sigma <= -REGIME_TREND_SIGMA else "flat"
+    if regime.rvol_pct >= REGIME_TREND_RVOL_PCT and direction != "flat":
+        state = "trend_expansion"
+    elif regime.rvol_pct <= REGIME_COMPRESSED_RVOL_PCT and direction == "flat":
+        state = "compressed"
+    else:
+        state = "neutral"
+    return BtcRegimeGate(state, direction, str(regime.label).lower(), float(regime.rvol_pct), float(sigma))
+
+
+def assess_btc_gate(btc_candles: Optional[pd.DataFrame], *, asof_ms: int) -> BtcRegimeGate:
+    """Regime gate on completed daily bars only, so it cannot flicker with the bar still forming."""
+    daily = resample_candles_daily(drop_incomplete_bars(btc_candles, asof_ms), asof_ms=asof_ms)
+    if daily.empty:
+        return BtcRegimeGate("unknown", "flat", "unknown")
+    hist = pd.DataFrame({"Close": daily["close"].astype(float)}, index=daily.index)
+    return classify_btc_gate(classify_btc(hist), daily["close"].to_numpy(dtype=float))
+
+
+def regime_action(gate: BtcRegimeGate, playbook_id: str) -> str:
+    """`suppress`, `prioritize` or `neutral` for one playbook.
+
+    Fades are suppressed while Bitcoin is trending with expanding volatility. Carry and squeezes are prioritized
+    while it is compressed. This marks a signal; it never removes one, because the registered forward sample of the
+    four original playbooks logs every signal they emit.
+    """
+    if gate.state == "trend_expansion" and playbook_id in FADE_PLAYBOOKS:
+        return "suppress"
+    if gate.state == "compressed" and playbook_id in RANGE_PLAYBOOKS:
+        return "prioritize"
+    return "neutral"
 
 
 def compute_atr(df: pd.DataFrame, period: int = 14) -> Optional[float]:
@@ -744,6 +841,18 @@ class DeskScanBundle:
     funding_carry: Tuple[CarryOpportunity, ...]
     oi_washout: Tuple[LeverageShout, ...]
     neg_funding_squeeze: Tuple[LeverageShout, ...]
+    oi_compression: Tuple[LeverageShout, ...] = ()
+    persistent_carry: Tuple[CarryOpportunity, ...] = ()
+    btc_gate: BtcRegimeGate = BtcRegimeGate("unknown", "flat", "unknown")
+    features: Dict[str, MicroFeatures] = field(default_factory=dict)
+
+    @property
+    def directional(self) -> Tuple[LeverageShout, ...]:
+        return (*self.xsect_momentum, *self.oi_washout, *self.neg_funding_squeeze, *self.oi_compression)
+
+    @property
+    def carry(self) -> Tuple[CarryOpportunity, ...]:
+        return (*self.funding_carry, *self.persistent_carry)
 
 
 # ── Unified Directional Shout Builder (Pricing + Risk Guardrails) ─────────
@@ -908,6 +1017,8 @@ def _build_leverage_shout(
         exit_slippage_bps=exit_slip_bps,
         fee_schedule=fee_schedule,
         stop_exit_prob=1.0 - p_win,
+        entry_px=entry_px,
+        oracle_px=asset.oracle_px,
     )
 
     val_status, val_note = _resolve_playbook_validation(
@@ -1399,6 +1510,8 @@ def scan_funding_carry(
     expected_hold_days: float = DEFAULT_CARRY_EXPECTED_HOLD_DAYS,
     min_hl_spot_day_vlm_usd: float = 100_000.0,
     max_breakeven_hours: float = 168.0,
+    playbook_id: str = PLAYBOOK_FUNDING_CARRY,
+    max_perp_leverage: float = 2.0,
 ) -> List[CarryOpportunity]:
     """Playbook 2: Delta-Neutral Long Spot + Short 1x-2x HL Perp Funding Carry Harvester."""
     prof = (profile if profile is not None else CryptoProfile()).validate()
@@ -1409,7 +1522,7 @@ def scan_funding_carry(
         if validation_tiers is not None
         else (load_validation_tiers(db_path=db_path) if db_path is not None else {})
     )
-    plev = max(1.0, min(2.0, float(perp_leverage)))
+    plev = max(1.0, min(float(max_perp_leverage), float(perp_leverage)))
     ntl = float(notional_usd) if notional_usd is not None else min(
         prof.default_staged_notional_usd, prof.bankroll_usd / (1.0 + 1.0 / plev)
     )
@@ -1425,7 +1538,7 @@ def scan_funding_carry(
     if not universe:
         return []
 
-    val_status, val_note = _resolve_playbook_validation(PLAYBOOK_FUNDING_CARRY, tiers)
+    val_status, val_note = _resolve_playbook_validation(playbook_id, tiers)
     opportunities: List[CarryOpportunity] = []
 
     for asset in universe:
@@ -1571,6 +1684,7 @@ def scan_funding_carry(
             asset_max_leverage=asset.max_leverage,
             fee_schedule=fees,
             max_breakeven_hours=max_breakeven_hours,
+            oracle_px=asset.oracle_px,
         )
 
         # Annualized net yields (amortizing RT fees + slippage over expected_hold_days)
@@ -1629,7 +1743,7 @@ def scan_funding_carry(
 
         opportunities.append(
             CarryOpportunity(
-                playbook_id=PLAYBOOK_FUNDING_CARRY,
+                playbook_id=playbook_id,
                 coin=asset.coin,
                 asof_ms=now_ms,
                 spot_venue_tag=spot_venue_tag,
@@ -2131,7 +2245,183 @@ def scan_neg_funding_squeeze(
     return shouts
 
 
-# ── Unified 4-Playbook Orchestrator ───────────────────────────────────────
+# ── Playbook 5: OI-Compression Squeeze (fade the crowd before the range breaks) ─
+
+def squeeze_levels(side: str, entry_px: float, rng: RangeStats, atr: float) -> Tuple[float, float]:
+    """Registered `(stop, target)`: the stop sits beyond the 24h extreme on the crowd's side, the target at 2R."""
+    sign = 1.0 if side == "long" else -1.0
+    extreme = rng.low if side == "long" else rng.high
+    dist = max(SQUEEZE_MIN_STOP_ATR * atr, sign * (entry_px - extreme) + SQUEEZE_STOP_ATR_BUFFER * atr)
+    return entry_px - sign * dist, entry_px + sign * SQUEEZE_REWARD_RISK * dist
+
+
+def scan_oi_compression_squeeze(
+    assets: Mapping[str, PerpAssetContext],
+    features: Mapping[str, MicroFeatures],
+    candles_by_coin: Mapping[str, pd.DataFrame],
+    *,
+    btc_gate: BtcRegimeGate,
+    profile: Optional[CryptoProfile] = None,
+    fee_schedule: Optional[FeeSchedule] = None,
+    macro_assessment: Optional[MacroCatalystAssessment] = None,
+    l2_books: Optional[Mapping[str, L2BookSnapshot]] = None,
+    validation_tiers: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    asof_ms: Optional[int] = None,
+    min_day_vlm_usd: float = DEFAULT_SCANNER_MIN_DAY_VLM_USD,
+    min_oi_usd: float = DEFAULT_SCANNER_MIN_OI_USD,
+    universe_limit: int = DEFAULT_UNIVERSE_LIMIT,
+    requested_leverage: Optional[float] = None,
+) -> List[LeverageShout]:
+    """Leverage building against extreme funding inside a tight range: trade the side the crowd is not on.
+
+    Book skew and the Bitcoin regime become gates rather than filters, so a near miss is visible with its reason.
+    The price edge is taken as zero until a registered test measures one.
+    """
+    prof = (profile if profile is not None else CryptoProfile()).validate()
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
+    now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
+    out: List[LeverageShout] = []
+    for asset in select_scanner_universe(
+        assets, min_day_vlm_usd=min_day_vlm_usd, min_oi_usd=min_oi_usd, limit=universe_limit
+    ):
+        f = _lookup_coin_map(features, asset.coin)
+        if f is None or f.funding is None or f.range_24h is None:
+            continue
+        side = squeeze_side(
+            z=f.funding_z, funding_hourly=f.funding_hourly, oi_change_24h=f.oi_change_24h, range_atr=f.range_24h.ratio
+        )
+        if side is None:
+            continue
+        entry = float(asset.mark_px)
+        atr = f.range_24h.atr_frac * entry
+        stop, target = squeeze_levels(side, entry, f.range_24h, atr)
+        if stop <= 0.0 or target <= 0.0:
+            continue
+        gates: List[str] = []
+        imbalance = f.book.imbalance if f.book is not None else None
+        confirmed = skew_confirms(side, imbalance)
+        if confirmed is None:
+            gates.append("SKEW_UNKNOWN")
+        elif not confirmed:
+            gates.append("SKEW_NOT_CONFIRMED")
+        action = regime_action(btc_gate, PLAYBOOK_OI_COMPRESSION)
+        if action == "suppress":
+            gates.append("BTC_TREND_EXPANSION")
+        daily = resample_candles_daily(_lookup_coin_map(candles_by_coin, asset.coin), asof_ms=now_ms)
+        rv = realized_vol_annualized(daily["close"].to_numpy(dtype=float), window=20) if len(daily) >= 21 else None
+        crowd = "longs" if side == "short" else "shorts"
+        shout = _build_leverage_shout(
+            playbook_id=PLAYBOOK_OI_COMPRESSION,
+            playbook_name="OI-Compression Squeeze",
+            asset=asset, side=side, horizon_hours=HORIZON_HOURS[PLAYBOOK_OI_COMPRESSION], asof_ms=now_ms,
+            signal_score=abs(f.funding.z) * max(0.0, float(f.compression or 0.0)), btc_regime=btc_gate.label,
+            entry_px=entry, stop_px=stop, target_px=target, atr_value=atr,
+            atr_stop_mult=abs(entry - stop) / atr, rv_20_annual=rv, assumed_win_rate=0.35,
+            max_prior_expected_move_frac=0.0, profile=prof, fee_schedule=fees, macro_assessment=macro_assessment,
+            l2_book=_lookup_coin_map(l2_books, asset.coin), requested_leverage=requested_leverage,
+            validation_tiers=validation_tiers,
+            extra_tags=[t for t, on in (
+                ("OI_CROSS_VENUE_PROXY", f.oi_is_proxy), ("SKEW_CONFIRMED", confirmed is True),
+                ("REGIME_PRIORITY", action == "prioritize")) if on],
+            rationale=(
+                f"Crowded {crowd}: funding {f.funding.z:+.1f} sd from its 30-day mean, open interest "
+                f"{float(f.oi_change_24h or 0.0) * 100.0:+.0f}% in 24h inside a {f.range_24h.ratio:.1f} ATR range"
+            ),
+            metrics={
+                "funding_z_30d": f.funding.z, "oi_change_24h": f.oi_change_24h, "range_atr": f.range_24h.ratio,
+                "range_high": f.range_24h.high, "range_low": f.range_24h.low, "book_imbalance": imbalance,
+                "oi_source": f.oi_source, "oi_is_proxy": f.oi_is_proxy, "btc_gate": btc_gate.state,
+            },
+        )
+        all_gates = tuple(dict.fromkeys([*shout.gates, *gates]))
+        out.append(dataclasses.replace(shout, gates=all_gates, actionable=not all_gates))
+    out.sort(key=lambda s: (s.actionable, s.signal_score), reverse=True)
+    return out
+
+
+# ── Playbook 6: Persistent Carry ──────────────────────────────────────────
+
+def carry_leverage(asset: PerpAssetContext, notional_usd: float, *, cap: float, fees: FeeSchedule) -> float:
+    """Highest step of leverage the venue and the user allow that keeps the short leg's liquidation 20% away."""
+    for lev in CARRY_LEVERAGE_STEPS:
+        if lev > cap + 1e-9:
+            continue
+        liq = isolated_liquidation_price(
+            asset.mark_px, "short", lev, notional_usd=notional_usd, margin_table=asset.margin_table,
+            max_leverage=asset.max_leverage, taker_close_fee=fees.effective_perp_taker,
+        )
+        if lev <= liq.tier_max_leverage and not liq.immediately_liquidatable and liq.liq_dist_frac >= CARRY_MIN_LIQ_DIST:
+            return lev
+    return 1.0
+
+
+def scan_persistent_carry(
+    assets: Mapping[str, PerpAssetContext],
+    spot_contexts: Sequence[SpotAssetContext],
+    features: Mapping[str, MicroFeatures],
+    *,
+    predicted_fundings: Optional[Mapping[str, Mapping[str, PredictedFundingQuote]]] = None,
+    funding_history_by_coin: Optional[Mapping[str, pd.DataFrame]] = None,
+    kraken_tickers: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    l2_books: Optional[Mapping[str, L2BookSnapshot]] = None,
+    spot_l2_books: Optional[Mapping[str, L2BookSnapshot]] = None,
+    profile: Optional[CryptoProfile] = None,
+    fee_schedule: Optional[FeeSchedule] = None,
+    validation_tiers: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    asof_ms: Optional[int] = None,
+    min_day_vlm_usd: float = DEFAULT_SCANNER_MIN_DAY_VLM_USD,
+    min_oi_usd: float = DEFAULT_SCANNER_MIN_OI_USD,
+    universe_limit: int = DEFAULT_UNIVERSE_LIMIT,
+    hurdle_apr: float = CARRY_HURDLE_APR,
+) -> List[CarryOpportunity]:
+    """Delta-neutral carry whose funding is holding up, repays its costs inside 36 hours and clears the hurdle.
+
+    Priced by `scan_funding_carry`, with perp leverage chosen per coin from its own margin table. Return is on all
+    posted capital (spot leg plus perp margin), net of round-trip costs. A coin that misses one condition keeps the
+    gate that says which.
+    """
+    prof = (profile if profile is not None else CryptoProfile()).validate()
+    fees = fee_schedule if fee_schedule is not None else FeeSchedule.for_profile(prof)
+    now_ms = int(asof_ms if asof_ms is not None else time.time() * 1000.0)
+    out: List[CarryOpportunity] = []
+    for asset in select_scanner_universe(
+        assets, min_day_vlm_usd=min_day_vlm_usd, min_oi_usd=min_oi_usd, limit=universe_limit
+    ):
+        f = _lookup_coin_map(features, asset.coin)
+        if f is None:
+            continue
+        lev = carry_leverage(asset, prof.default_staged_notional_usd, cap=prof.max_leverage_cap, fees=fees)
+        notional = min(prof.default_staged_notional_usd, prof.bankroll_usd / (1.0 + 1.0 / lev))
+        rows = scan_funding_carry(
+            {asset.coin: asset}, spot_contexts, predicted_fundings=predicted_fundings,
+            funding_history_by_coin=funding_history_by_coin, kraken_tickers=kraken_tickers, l2_books=l2_books,
+            spot_l2_books=spot_l2_books, profile=prof, fee_schedule=fees, validation_tiers=validation_tiers or {},
+            asof_ms=now_ms, min_day_vlm_usd=0.0, min_oi_usd=0.0, tbill_hurdle_apr=hurdle_apr, perp_leverage=lev,
+            max_perp_leverage=max(CARRY_LEVERAGE_STEPS), notional_usd=notional, playbook_id=PLAYBOOK_PERSISTENT_CARRY,
+        )
+        for o in rows:
+            gates = list(o.gates)
+            ratios = [r for r in (f.predicted_ratio, f.funding_ratio) if r is not None]
+            if f.predicted_ratio is None or f.funding_ratio is None:
+                gates.append("FUNDING_STABILITY_UNKNOWN")
+            if ratios and not all(carry_is_persistent(r) for r in ratios):
+                gates.append("FUNDING_DECAYING")
+            if not o.breakeven_hours <= CARRY_MAX_BREAKEVEN_HOURS:
+                gates.append("SLOW_CARRY_BREAKEVEN")
+            if not o.capital_adjusted_apr > hurdle_apr:
+                gates.append("RETURN_BELOW_HURDLE")
+            all_gates = tuple(dict.fromkeys(gates))
+            out.append(dataclasses.replace(o, gates=all_gates, actionable=o.actionable and not all_gates))
+    out.sort(key=lambda o: (o.actionable, o.spot_venue_tag == "HL_NATIVE_SPOT", o.capital_adjusted_apr), reverse=True)
+    return out
+
+
+def carry_triggered(o: CarryOpportunity) -> bool:
+    """The registered persistent-carry rule fired: no condition of the rule itself is missed."""
+    return not (CARRY_TRIGGER_GATES & set(o.gates)) and not o.auto_exit_triggered
+
+
+# ── Unified Playbook Orchestrator ─────────────────────────────────────────
 
 def run_all_playbooks(
     *,
@@ -2157,8 +2447,11 @@ def run_all_playbooks(
     min_day_vlm_usd: Optional[float] = None,
     min_oi_usd: Optional[float] = None,
     universe_limit: int = DEFAULT_UNIVERSE_LIMIT,
+    features_by_coin: Optional[Mapping[str, MicroFeatures]] = None,
 ) -> DeskScanBundle:
-    """Run all four Option B playbooks consistently against one market snapshot.
+    """Run every Option B playbook consistently against one market snapshot.
+
+    The OI-compression squeeze and persistent carry need `features_by_coin` and are skipped without it.
 
     Liquidity floors default to the profile (`min_24h_volume_usd` / `min_oi_usd`).
     """
@@ -2247,6 +2540,43 @@ def run_all_playbooks(
         universe_limit=universe_limit,
     )
 
+    gate = assess_btc_gate(btc_raw, asof_ms=now_ms)
+    p5: List[LeverageShout] = []
+    p6: List[CarryOpportunity] = []
+    if features_by_coin is not None:
+        p5 = scan_oi_compression_squeeze(
+            assets,
+            features_by_coin,
+            candles_by_coin,
+            btc_gate=gate,
+            profile=profile,
+            fee_schedule=fee_schedule,
+            macro_assessment=macro_assessment,
+            l2_books=l2_books,
+            validation_tiers=tiers,
+            asof_ms=now_ms,
+            min_day_vlm_usd=min_day_vlm_usd,
+            min_oi_usd=min_oi_usd,
+            universe_limit=universe_limit,
+        )
+        p6 = scan_persistent_carry(
+            assets,
+            spot_contexts,
+            features_by_coin,
+            predicted_fundings=predicted_fundings,
+            funding_history_by_coin=funding_history_by_coin,
+            kraken_tickers=kraken_tickers,
+            l2_books=l2_books,
+            spot_l2_books=spot_l2_books,
+            profile=profile,
+            fee_schedule=fee_schedule,
+            validation_tiers=tiers,
+            asof_ms=now_ms,
+            min_day_vlm_usd=min_day_vlm_usd,
+            min_oi_usd=min_oi_usd,
+            universe_limit=universe_limit,
+        )
+
     return DeskScanBundle(
         asof_ms=now_ms,
         universe_size=len(universe),
@@ -2257,10 +2587,16 @@ def run_all_playbooks(
         funding_carry=tuple(p2),
         oi_washout=tuple(p3),
         neg_funding_squeeze=tuple(p4),
+        oi_compression=tuple(p5),
+        persistent_carry=tuple(p6),
+        btc_gate=gate,
+        features=dict(features_by_coin or {}),
     )
 
 
 __all__ = [
+    "BtcRegimeGate",
+    "CARRY_TRIGGER_GATES",
     "CarryOpportunity",
     "EXIT_PLANS",
     "HORIZON_HOURS",
@@ -2274,8 +2610,14 @@ __all__ = [
     "LeverageShout",
     "PLAYBOOK_FUNDING_CARRY",
     "PLAYBOOK_NEG_FUNDING_SQUEEZE",
+    "PLAYBOOK_OI_COMPRESSION",
     "PLAYBOOK_OI_WASHOUT",
+    "PLAYBOOK_PERSISTENT_CARRY",
     "PLAYBOOK_XSECT_MOMENTUM",
+    "assess_btc_gate",
+    "carry_leverage",
+    "carry_triggered",
+    "classify_btc_gate",
     "compute_atr",
     "compute_ema",
     "credited_funding_hours",
@@ -2284,12 +2626,16 @@ __all__ = [
     "estimate_conservative_slippage_bps",
     "is_weekend_momentum_window",
     "load_validation_tiers",
+    "regime_action",
     "resample_candles_daily",
     "resolve_btc_regime",
     "run_all_playbooks",
     "scan_funding_carry",
     "scan_neg_funding_squeeze",
+    "scan_oi_compression_squeeze",
     "scan_oi_washout",
+    "scan_persistent_carry",
     "scan_xsect_momentum",
     "select_scanner_universe",
+    "squeeze_levels",
 ]
