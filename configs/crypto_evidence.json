@@ -94,6 +94,31 @@
         "avg_stress2x_bps_maker": -47.0,
         "oos_days": 680
       }
+    },
+    {
+      "strategy_id": "persistent_carry",
+      "source": "docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md",
+      "status": "DEAD",
+      "run_ts": 1796161085,
+      "universe_size": 73,
+      "horizon": "1d",
+      "oos_windows": 45,
+      "oos_passing": 19,
+      "net_sharpe": -2.62,
+      "max_drawdown_pct": 17.5,
+      "win_rate": 0.718,
+      "avg_net_bps": -89.0,
+      "notes": "Funding was collected, then lost to 41 liquidations in 188 trades. Blocks are weeks.",
+      "details": {
+        "total_trades": 188,
+        "avg_gross_price_bps": -228.0,
+        "se_gross_price_bps": 48.9,
+        "avg_funding_bps": 144.0,
+        "net_tstat_maker": -2.44,
+        "avg_net_bps_taker": -150.0,
+        "avg_stress2x_bps_maker": -108.0,
+        "oos_days": 317
+      }
     }
   ]
 }

@@ -63,6 +63,8 @@ history alone. Expected value uses the test's mean edge shrunk by its standard e
 larger than the edge.
 
 Results so far: momentum, washout and squeeze are **dead**, carry is **speculative** (`docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`).
+Persistent carry is **dead** and the OI-compression squeeze is **untested** (18 trades, too few to judge, and they lost):
+`docs/RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md`.
 Four simpler long/short rules were then tested on unspent 2020 to 2023 Binance history and all **failed**
 (`docs/RESULT_CRYPTO_IDEAS_20261130.md`), so none of them is on the desk.
 

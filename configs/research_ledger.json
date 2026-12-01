@@ -31,7 +31,9 @@
     {"grid": "Bitfinex ETH/USD daily, 2016-06-19..2019-12-31", "read_by": ["crypto-eth-trend"],
      "status": "Spent for ETH trend rules."},
     {"grid": "Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)",
-     "read_by": ["stock-perp-carry"], "status": "Spent for stock-perp carry rules."}
+     "read_by": ["stock-perp-carry"], "status": "Spent for stock-perp carry rules."},
+    {"grid": "Hyperliquid perp candles and funding, 2023-08-01..2024-06-12, with Bybit OI (data/micro_study)",
+     "read_by": ["crypto-microstructure"], "status": "Spent for carry and funding-crowding rules."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -202,8 +204,8 @@
      "finding": "All four failed discovery (best weekly t +1.96 against 2.24). The holdout was not read."},
     {"id": "crypto-microstructure",
      "question": "Do the OI-compression squeeze and persistent carry earn after costs on Hyperliquid before 2024-06-13?",
-     "prereg": "PREREG_CRYPTO_MICROSTRUCTURE_SCANNER.md", "results": [], "status": "LOCKED",
-     "finding": "Registered 2026-12-01. The estimator has not been run."},
+     "prereg": "PREREG_CRYPTO_MICROSTRUCTURE_SCANNER.md", "results": ["RESULT_CRYPTO_MICROSTRUCTURE_SCANNER.md"], "status": "CLOSED",
+     "finding": "Persistent carry DEAD: -89 bps a trade (weekly t -2.44); 41 of 188 trades were liquidated, on a conservative daily-bar convention. Squeeze insufficient: 18 trades, -134 bps."},
     {"id": "crypto-playbooks-forward",
      "question": "Do crypto playbook signals earn in the forward shadow book?",
      "prereg": "PREREG_CRYPTO_PLAYBOOKS_20261129.md",
