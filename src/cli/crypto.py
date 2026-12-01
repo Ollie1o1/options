@@ -440,6 +440,32 @@ def validate_call_cmd(do_run: bool) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-stock-carry")
+@click.option("--download", is_flag=True, help="Fetch the registered data first. Finished files are kept, so it can resume.")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_stock_carry_cmd(download: bool, do_run: bool) -> None:
+    """Stock-perp carry test on 2026: audit coverage, or with --run read it once."""
+    from pathlib import Path
+
+    from src.crypto_desk import stock_carry_data as data
+    from src.crypto_desk import stock_carry_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("stock_perp_carry_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_STOCK_PERP_CARRY_20261130.md.")
+    if download:
+        data.download(lambda m: click.echo(f"· {m}", err=True))
+    for line in data.audit():
+        click.echo(line)
+    if not do_run:
+        return
+    out = study.evaluate(*data.load())
+    path = Path(repo_path(f"reports/stock_perp_carry_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("tui")
 @click.option("--tab", type=click.Choice(["desk", "signals", "carry", "book", "lab"]), default="desk")
 def tui_cmd(tab: str) -> None:
