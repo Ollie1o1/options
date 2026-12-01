@@ -1,4 +1,7 @@
-"""Registered estimator for `docs/PREREG_CRYPTO_BTC_TREND_20261130.md`: timing skill of the coin-call lean, BTC 2014-2019."""
+"""Registered estimator for the coin-call timing studies: BTC 2014-2019 and, with the same rule, ETH 2016-2019.
+
+See `docs/PREREG_CRYPTO_BTC_TREND_20261130.md` and `docs/PREREG_CRYPTO_ETH_TREND_20261130.md`.
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -48,8 +51,27 @@ def download(*, get: Get = _http) -> pd.DataFrame:
     return pd.DataFrame([{"open_time_ms": t, **rows[t]} for t in sorted(rows)])
 
 
-def decision_days() -> List[int]:
-    return list(range(FIRST, LAST + 1, 7 * DAY_MS))
+ETH_URL = "https://api-pub.bitfinex.com/v2/candles/trade:1D:tETHUSD/hist"
+ETH_START, ETH_FIRST = _ms(2016, 3, 9), _ms(2016, 6, 19)
+
+
+def download_eth(*, get: Get = _http) -> pd.DataFrame:
+    """Bitfinex ETH/USD daily candles for the registered dates only. Bars without volume are dropped."""
+    rows: Dict[int, Dict[str, float]] = {}
+    start = ETH_START
+    while start <= END:
+        got = get(ETH_URL, {"start": start, "end": END, "limit": 1000, "sort": 1})
+        if not got:
+            break
+        for t, o, c, h, lo, v in got:                      # Bitfinex orders them open, close, high, low
+            if ETH_START <= int(t) <= END and float(v) > 0.0:
+                rows[int(t)] = {"open": float(o), "high": float(h), "low": float(lo), "close": float(c), "volume": float(v)}
+        start = int(got[-1][0]) + DAY_MS
+    return pd.DataFrame([{"open_time_ms": t, **rows[t]} for t in sorted(rows)])
+
+
+def decision_days(first: int = FIRST) -> List[int]:
+    return list(range(first, LAST + 1, 7 * DAY_MS))
 
 
 @dataclass(frozen=True)
@@ -82,12 +104,12 @@ def trade(side: int, week: Sequence[Mapping[str, float]], *, next_open: float, s
     return Fill(w * side * (px / entry - 1.0), cost, w * LONG_FINANCING * days / 365.0 if side > 0 else 0.0, reason)
 
 
-def signals(df: pd.DataFrame) -> Tuple[List[int], List[Optional[float]]]:
+def signals(df: pd.DataFrame, first: int = FIRST) -> Tuple[List[int], List[Optional[float]]]:
     """Side and stop distance for every registered Sunday, from bars through that Sunday only."""
     by_day = df.set_index("open_time_ms")[["open", "high", "low", "close", "volume"]]
     sig: List[int] = []
     dist: List[Optional[float]] = []
-    for d in decision_days():
+    for d in decision_days(first):
         past = by_day.reindex(pd.Index(range(d - (SMA_DAYS - 1) * DAY_MS, d + 1, DAY_MS), name="open_time_ms"))
         atr = None if past["close"].isna().any() else compute_atr(past.reset_index(), 14)
         side = lean(past["close"].to_numpy(dtype=float)).side
@@ -96,11 +118,11 @@ def signals(df: pd.DataFrame) -> Tuple[List[int], List[Optional[float]]]:
     return sig, dist
 
 
-def _fills(df: pd.DataFrame, dist: Sequence[Optional[float]]) -> List[Dict[int, Optional[Fill]]]:
+def _fills(df: pd.DataFrame, dist: Sequence[Optional[float]], first: int = FIRST) -> List[Dict[int, Optional[Fill]]]:
     """What a long and a short opened after each Sunday would have earned; None where a bar is missing."""
     by_day = df.set_index("open_time_ms")[["open", "high", "low", "close"]]
     out: List[Dict[int, Optional[Fill]]] = []
-    for d, sd in zip(decision_days(), dist):
+    for d, sd in zip(decision_days(first), dist):
         bars = by_day.reindex(range(d + DAY_MS, d + (HOLD_DAYS + 2) * DAY_MS, DAY_MS))
         if sd is None or bool(bars.isna().to_numpy().any()):
             out.append({1: None, -1: None})
@@ -111,10 +133,10 @@ def _fills(df: pd.DataFrame, dist: Sequence[Optional[float]]) -> List[Dict[int, 
     return out
 
 
-def evaluate(df: pd.DataFrame) -> Dict[str, Any]:
-    sig, dist = signals(df)
-    fills = _fills(df, dist)
-    days, n = decision_days(), len(sig)
+def evaluate(df: pd.DataFrame, first: int = FIRST) -> Dict[str, Any]:
+    sig, dist = signals(df, first)
+    fills = _fills(df, dist, first)
+    days, n = decision_days(first), len(sig)
 
     def weekly(s: Sequence[int], mult: float = 1.0) -> np.ndarray:
         got = [fills[i][x] if x else None for i, x in enumerate(s)]
@@ -144,8 +166,8 @@ def evaluate(df: pd.DataFrame) -> Dict[str, Any]:
                       for k, v in sides.items()},
         "drawdown": float(np.max(np.maximum.accumulate(curve) - curve)),
         "weeks_missing": sum(f[1] is None for f in fills), "weeks_no_lean": sum(x == 0 for x in sig),
-        "by_year": {str(y): float(sum(v for v, yy in zip(w, years) if yy == y)) for y in range(2014, 2020)},
+        "by_year": {str(y): float(sum(v for v, yy in zip(w, years) if yy == y)) for y in range(years[0], 2020)},
     }
 
 
-__all__ = ["decision_days", "download", "evaluate", "signals", "trade", "weight"]
+__all__ = ["ETH_FIRST", "decision_days", "download", "download_eth", "evaluate", "signals", "trade", "weight"]

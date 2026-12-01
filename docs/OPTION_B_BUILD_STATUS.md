@@ -1,7 +1,8 @@
 # Option B — Crypto & Leverage Desk: build status
 
-**Last updated:** 2026-11-30 (coin call)
-**Branch:** `feat/option-b-crypto-desk` merged to `main` as PR #172 on 2026-11-30. The coin call is on `feat/crypto-coin-call`.
+**Last updated:** 2026-11-30 (stock-perp carry and ETH studies)
+**Branch:** `feat/option-b-crypto-desk` merged to `main` as PR #172 on 2026-11-30. The coin call is merged as PR #173.
+The two studies below are on `feat/crypto-carry-and-eth-studies` (not pushed).
 **User guide:** `docs/CRYPTO_DESK.md` · **Result:** `docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`
 
 ## Done
@@ -27,7 +28,9 @@
    open and close flow checked in headless Edge on copies of the databases. The idea study has a recorded funding-stamp
    limitation (see its result).
 2. Token-unlock short: feasibility checked, not registered (`docs/FEASIBILITY_TOKEN_UNLOCKS_20261130.md`). The user wants
-   a paper desk for now. Next candidate: funding carry on Hyperliquid stock perps, feasibility first.
+   a paper desk for now.
+   Stock-perp carry: registered, run once and FAILED (`docs/RESULT_STOCK_PERP_CARRY_20261130.md`; nothing built). ETH 2016 to
+   2019 coin-call test: passed narrowly (`docs/RESULT_CRYPTO_ETH_TREND_20261130.md`), ETH longs risk 1%, shorts stay at 0.5%.
    Coin call built 2026-11-30 (`src/crypto_desk/coin_call.py`, `opt crypto call`, web): registered Bitcoin 2014 to 2019 test
    passed (t 2.58, timing p 0.020), longs only (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). Forward log locked to 2028-01-03.
 3. Decided 2026-11-30: the user does not want the recorder task (`scripts/install_crypto_task.ps1`), because their PC cannot

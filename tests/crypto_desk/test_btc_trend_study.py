@@ -162,3 +162,30 @@ def test_download_never_asks_for_or_keeps_anything_after_2019() -> None:
     assert df["open_time_ms"].max() == _ms("2019-12-31") and df["open_time_ms"].min() == _ms("2013-08-01")
     assert all(int(p["start"]) + (int(p["limit"]) - 1) * 86_400 <= _ms("2019-12-31") // 1000 for p in seen)
     assert (df["volume"] > 0).all() and df["open_time_ms"].is_unique
+
+
+# ── The ETH sample ────────────────────────────────────────────────────────
+
+def test_eth_uses_the_same_rule_from_its_own_first_sunday() -> None:
+    days = st.decision_days(st.ETH_FIRST)
+    assert days[0] == _ms("2016-06-19") and days[-1] == _ms("2019-12-15") and len(days) == 183
+    df = _walk(5)
+    assert st.signals(df, st.ETH_FIRST)[0] == st.signals(df)[0][-183:]
+    out = st.evaluate(df, st.ETH_FIRST)
+    assert out["weeks"] == 183 and list(out["by_year"]) == ["2016", "2017", "2018", "2019"]
+
+
+def test_eth_download_reads_bitfinex_order_drops_empty_bars_and_stops_at_2019() -> None:
+    late = _ms("2020-01-01")
+    pages: List[Dict[str, Any]] = []
+
+    def get(url: str, params: Dict[str, Any]) -> Any:
+        pages.append(params)
+        if len(pages) == 1:
+            return [[_ms("2016-03-09"), 10, 11, 12, 9, 5], [_ms("2016-03-10"), 11, 11, 11, 11, 0]]
+        return [[_ms("2019-12-31"), 1, 2, 3, 0.5, 7], [late, 1, 1, 1, 1, 1]]
+
+    df = st.download_eth(get=get)
+    assert list(df["open_time_ms"]) == [_ms("2016-03-09"), _ms("2019-12-31")]
+    assert df.iloc[0][["open", "high", "low", "close"]].tolist() == [10.0, 12.0, 9.0, 11.0]
+    assert pages[1]["start"] == _ms("2016-03-11") and all(p["end"] == st.END for p in pages) and len(pages) == 2

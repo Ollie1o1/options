@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 3 lead · 7 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 49 questions.
+**2 validated · 4 lead · 7 locked · 5 inconclusive · 9 null · 21 closed · 3 recorded** across 51 questions.
 
 ## Status meanings
 
@@ -21,6 +21,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | VALIDATED | Are option spreads wider early in the session? | 09:45 ET spreads are much wider; 12:00 and 15:45 ET are the most liquid. | — | [PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127](PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127.md) | [RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127](RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127.md) |
 | VALIDATED | Volatility-managed sector rotation for the core sleeve | Passed; the dashboard labels it the validated core allocation (VM_OUTLOOK_TOP3). | — | [PREREG_VOL_MANAGED_OUTLOOK_20261124](PREREG_VOL_MANAGED_OUTLOOK_20261124.md) | [RESULT_VOL_MANAGED_OUTLOOK_20261124](RESULT_VOL_MANAGED_OUTLOOK_20261124.md) |
 | LEAD | Does the coin-call trend lean show timing skill on Bitcoin 2014 to 2019? | Passed its rule (t 2.58, timing p 0.020). Longs carried it; shorts lost slightly and are unsupported. Pre-2020 only; paper tracking. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | [RESULT_CRYPTO_BTC_TREND_20261130](RESULT_CRYPTO_BTC_TREND_20261130.md) |
+| LEAD | Does the coin-call lean show timing skill on ETH 2016 to 2019? | Passed its rule (t 1.82, timing p 0.030), about three quarters of it in 2017 and correlated with the Bitcoin read. Shorts near zero and kept small. Pre-2020 only. | — | [PREREG_CRYPTO_ETH_TREND_20261130](PREREG_CRYPTO_ETH_TREND_20261130.md) | [RESULT_CRYPTO_ETH_TREND_20261130](RESULT_CRYPTO_ETH_TREND_20261130.md) |
 | LEAD | Do uptrend pullbacks in shares earn after costs? | Positive absolute holdout return; no excess over SPY on the same days. | — | [PREREG_EQUITY_PULLBACKS_20261124](PREREG_EQUITY_PULLBACKS_20261124.md) | [RESULT_EQUITY_PULLBACKS_20261124](RESULT_EQUITY_PULLBACKS_20261124.md) |
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
 | LOCKED until 2028-01-03 | Do weekly BTC, ETH and SOL coin calls point the right way? | Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | — |
@@ -63,6 +64,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | CLOSED | Should pullbacks filter out overnight gap-downs? | Both hypotheses failed with the opposite sign; do not filter gap-downs. | — | [PREREG_PULLBACK_INTRADAY_VS_GAP_20261127](PREREG_PULLBACK_INTRADAY_VS_GAP_20261127.md) | [RESULT_PULLBACK_INTRADAY_VS_GAP_20261127](RESULT_PULLBACK_INTRADAY_VS_GAP_20261127.md) |
 | CLOSED | Does intraday or HAR volatility improve the sleeve over RV20? | Both claimants failed; the live sleeve keeps RV20. | — | [PREREG_SLEEVE_INTRADAY_VOL_20261127](PREREG_SLEEVE_INTRADAY_VOL_20261127.md) | [RESULT_SLEEVE_INTRADAY_VOL_20261127](RESULT_SLEEVE_INTRADAY_VOL_20261127.md) |
 | CLOSED | Short-squeeze path signals in shares | Failed across all arms. | — | [PREREG_SQUEEZE_PATH_EQUITY_20261124](PREREG_SQUEEZE_PATH_EQUITY_20261124.md) | [RESULT_SQUEEZE_PATH_EQUITY_20261124](RESULT_SQUEEZE_PATH_EQUITY_20261124.md) |
+| CLOSED | Does carry on Hyperliquid stock perps beat Treasury bills after costs? | Failed (t 0.36): +0.4% a year over bills. Funding was about 11% and the hedge tracked, but two liquidations in 46 weeks took most of it, and weeks since August were negative. | — | [PREREG_STOCK_PERP_CARRY_20261130](PREREG_STOCK_PERP_CARRY_20261130.md) | [RESULT_STOCK_PERP_CARRY_20261130](RESULT_STOCK_PERP_CARRY_20261130.md) |
 | CLOSED | Do three sleeve refinements beat the live rotation? | All three arms failed; the live sleeve is unchanged. | — | [PREREG_VM_OUTLOOK_V2_20261127](PREREG_VM_OUTLOOK_V2_20261127.md) | [RESULT_VM_OUTLOOK_V2_20261127](RESULT_VM_OUTLOOK_V2_20261127.md) |
 | RECORDED | Do gate-passed candidates beat refused ones within the same chain? | Per-strategy separation is in the result; an earlier long-put inversion was an artifact and is retracted. | — | [PREREG_GATE_SEPARATION_20260929](PREREG_GATE_SEPARATION_20260929.md) | [GATE_SEPARATION_RESULT_20260929](GATE_SEPARATION_RESULT_20260929.md) |
 | RECORDED | Does the candidate ranker order outcomes? | Specification and outcome definitions; see the linked documents. | — | [PREREG_RANKER_TEST](PREREG_RANKER_TEST.md) | [PREREG_RANKER_TEST_SPEC](PREREG_RANKER_TEST_SPEC.md) |
@@ -78,6 +80,8 @@ A historical sample answers one registered question. Reusing it for the next ide
 - **Hyperliquid perp candles and funding, 2024-06-13..2026-11-29, with Bybit OI 2024-12..2026-11** — read by crypto-playbooks. Spent for the four playbooks and variants of them. A new crypto question needs data from before 2024-06-13 or a forward sample.
 - **Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)** — read by crypto-ideas. Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread.
 - **Bitstamp BTC/USD daily, 2014-01-05..2019-12-31** — read by crypto-btc-trend. Spent for Bitcoin trend rules.
+- **Bitfinex ETH/USD daily, 2016-06-19..2019-12-31** — read by crypto-eth-trend. Spent for ETH trend rules.
+- **Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)** — read by stock-perp-carry. Spent for stock-perp carry rules.
 
 ## Before registering a new study
 

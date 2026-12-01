@@ -52,7 +52,8 @@ def _call(coin: str = "BTC", drift: float = -0.01, *, held: Optional[List[Tuple[
 
 @pytest.mark.parametrize("coin,drift,side,evidence,risk", [
     ("BTC", 0.01, "long", "supported", 1.0), ("BTC", -0.01, "short", "weak", 0.5),
-    ("SOL", 0.01, "long", "weak", 0.5), ("SOL", -0.01, "short", "weak", 0.5), ("ETH", 0.01, "long", "weak", 0.5),
+    ("SOL", 0.01, "long", "weak", 0.5), ("SOL", -0.01, "short", "weak", 0.5), ("ETH", 0.01, "long", "supported", 1.0),
+    ("ETH", -0.01, "short", "weak", 0.5),
 ])
 def test_only_the_side_that_passed_its_test_gets_the_larger_size(
     coin: str, drift: float, side: str, evidence: str, risk: float

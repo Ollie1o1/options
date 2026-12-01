@@ -60,10 +60,11 @@ own panels), or `opt crypto call BTC` (`opt crypto call` shows all three).
 
 - **Lean.** Long if the 28-day return is positive and the last daily close is above its 100-day average; short if both are
   negative; otherwise **no lean**, which is a normal answer. Only completed daily bars count.
-- **Size follows evidence.** A BTC long risks 1% of bankroll at the stop: the rule passed its registered test on Bitcoin
-  2014 to 2019, and the longs carried it. Shorts lost slightly in that test, so BTC shorts, and every ETH and SOL call, risk
-  0.5%. Nothing shows the edge survives today (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). You can lower the size, never raise
-  it. It is halved when you already hold the same side in another of the three.
+- **Size follows evidence.** A BTC or ETH long risks 1% of bankroll at the stop: the rule passed registered tests on Bitcoin
+  2014 to 2019 and ETH 2016 to 2019. The two moved together then, so ETH's pass is partly the same evidence. Shorts lost
+  slightly on Bitcoin and earned almost nothing on ETH, so they risk 0.5%, as does every SOL call. Nothing shows the edge
+  survives today (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`, `docs/RESULT_CRYPTO_ETH_TREND_20261130.md`). You can lower the
+  size, never raise it. It is halved when you already hold the same side in another of the three.
 - **Exit.** A stop 2 ATR away, or 7 days. The card also gives the daily close that ends the lean.
 - **Options odds.** What Deribit options charge for, not a forecast. They are usually near 50/50. "Unavailable" means the
   chain could not be read; they are never extended past the listed expiries.
