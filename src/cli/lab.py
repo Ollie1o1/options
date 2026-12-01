@@ -27,11 +27,16 @@ def lab_group() -> None:
 def lab_capture_health(ctx: click.Context, days: int) -> None:
     """Compare scheduled receipts, archive coverage and paper marks by exchange session."""
     from src.capture_health import capture_health
+    from src.doctor import REPAIR_COMMAND
+    from src.install_check import live_task_problems
 
     report = capture_health(days=days)
+    report["task_problems"] = live_task_problems()
     if (ctx.obj or {}).get("json"):
         click.echo(json.dumps(report, indent=2))
         return
+    for name, problem in report["task_problems"].items():
+        click.echo(f"{name} will not run: {problem}. Fix: {REPAIR_COMMAND}")
     if not report["sessions"]:
         click.echo("Exchange session calendar unavailable.")
         return

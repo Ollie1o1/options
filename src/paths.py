@@ -30,6 +30,7 @@ into a light module.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Optional, Union
 
@@ -66,6 +67,17 @@ def repo_path(path: Union[str, "os.PathLike[str]"]) -> str:
     if text in _SQLITE_KEYWORDS or text.startswith("file:"):
         return text
     return text if os.path.isabs(text) else str(PROJECT_ROOT / text)
+
+
+def utf8_output() -> None:
+    """Print as UTF-8 whatever the computer's code page: a Windows one cannot encode the desk's symbols and crashes.
+
+    A captured or replaced stream has no `reconfigure` and is left alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
 
 
 def load_project_env(

@@ -221,10 +221,14 @@ pip install -r requirements-lock.txt   # pinned, reproducible — recommended
 ```bat
 git clone https://github.com/Ollie1o1/options.git
 cd options
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements-lock.txt
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 ```
+
+It builds `.venv` from `requirements-lock.txt` and links the `opt` command. Then start with `Launch_Options_Desk.bat`.
+
+**Moved or renamed the folder, or removed the Python it was built on?** Environments, commands and scheduled tasks store
+full paths, so run the same line again from the new place. It keeps a working environment, renames a broken one, and
+re-registers the scheduled tasks that can no longer run. Add `-Check` to see the problems without changing anything.
 
 Install from **`requirements-lock.txt`** (frozen, exact versions) rather than the loose `requirements.txt`. yfinance and several other dependencies routinely break between minor/major versions, so the pinned lock file is the only reproducible install path; `requirements.txt` is a loose fallback for Python 3.10 or development only.
 
@@ -277,7 +281,8 @@ python -m src.doctor     # or run the same checks directly
 
 The doctor is read-only. It checks your Python version, dependency drift
 against `requirements-lock.txt`, network reachability, directory and database
-writability, `config.json` validity, and whether the scheduler is actually
+writability, `config.json` validity, whether the environment and the Windows
+tasks still belong to this folder, and whether the scheduler is actually
 running — and prints a one-line fix beside anything that is not healthy.
 
 ### Other entry points (power user / automation)

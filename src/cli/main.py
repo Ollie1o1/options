@@ -5,7 +5,7 @@ import sys
 
 import click
 
-from src.paths import load_project_env
+from src.paths import load_project_env, utf8_output
 from .alpha import alpha_group
 from .book import book_cmd, close_cmd, log_cmd
 from .check import check_cmd
@@ -20,6 +20,9 @@ from .profile import profile_cmd
 from .radar import radar_cmd
 from .rebalance import rebalance_cmd
 from .today import today_cmd
+
+
+utf8_output()
 
 
 @click.group(invoke_without_command=True)

@@ -204,6 +204,20 @@ _FALLBACK_VENV = os.path.expanduser("~/.venvs/options/bin/python")
 _STAMP_BAD = os.path.join(_project_root, "venv", ".provenance_probe_bad")
 _PYVENV_CFG = os.path.join(_project_root, "venv", "pyvenv.cfg")
 
+def _venv_problem(python_path: str):
+    """A venv whose base Python is gone, or None. A cached "ok" survives a moved folder, so this is never cached."""
+    sys.path.insert(0, _project_root)
+    try:
+        from pathlib import Path
+
+        from src.install_check import venv_problem
+        return venv_problem(Path(python_path))
+    except ImportError:
+        return None
+    finally:
+        sys.path.remove(_project_root)
+
+
 def _probe_imports(python_path: str) -> tuple[str, float]:
     """Probe how the given interpreter handles the screener's heaviest imports.
 
@@ -256,6 +270,8 @@ def _probe_stamp_fresh(path: str) -> bool:
 
 def _venv_status() -> str:
     """Return "ok"|"error"|"slow"|"timeout" for the project venv (cached both ways)."""
+    if _venv_problem(_venv_python):
+        return "error"
     if sys.platform not in ("darwin", "win32"):
         # Other non-Darwin platforms: skip the cache + slow check, just probe import success.
         _say_checking()
@@ -297,6 +313,8 @@ def _fallback_ok(python_path: str) -> bool:
     (~2s of blank screen) on every launch. Fresh while the stamp post-dates
     that venv's pyvenv.cfg and this launcher; an interpreter with no
     pyvenv.cfg is never cached."""
+    if _venv_problem(python_path):
+        return False
     cfg = os.path.join(os.path.dirname(os.path.dirname(python_path)), "pyvenv.cfg")
     import hashlib
     stamp = f"{_FALLBACK_STAMP}.{hashlib.sha1(python_path.encode()).hexdigest()[:8]}"
@@ -341,7 +359,11 @@ def _print_rebuild_instructions():
     # fall back to the loose requirements.txt on older interpreters.
     _lock = "requirements-lock.txt" if sys.version_info >= (3, 11) else "requirements.txt"
     if _win:
-        print("Fix (run from PowerShell or CMD — NOT a coding-CLI):")
+        print("Set up or repair everything at once:")
+        print(f"  cd \"{_project_root}\"")
+        print(r"  powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1")
+        print()
+        print("Or by hand (run from PowerShell or CMD — NOT a coding-CLI):")
         print(f"  cd \"{_project_root}\"")
         if os.path.isdir(os.path.join(_project_root, "venv")):
             print("  rmdir /s /q venv")
@@ -415,6 +437,9 @@ if _project_venv_status != "ok":
                 print("Recreating the venv is the fastest fix.")
         else:
             print("ERROR: project venv imports fail (broken install).")
+            _gone = _venv_problem(_venv_python)
+            if _gone:
+                print(f"       {_gone}.")
         _print_rebuild_instructions()
         sys.exit(1)
 
@@ -443,6 +468,7 @@ _target_module = "src.launcher" if not _argv else "src.options_screener"
 if os.path.abspath(_venv_python) != os.path.abspath(sys.executable):
     _env = os.environ.copy()
     _env.setdefault("PYTHONIOENCODING", "utf-8")
+    _env.setdefault("PYTHONUTF8", "1")        # read and write files as UTF-8 whatever the computer's code page
     sys.exit(subprocess.call(
         [_venv_python, "-u", "-m", _target_module] + _argv,
         cwd=_project_root,
