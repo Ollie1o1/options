@@ -47,8 +47,11 @@ def _prices(conn: sqlite3.Connection, symbol: str, through: str) -> pd.Series:
 
 def _feature(stock: pd.Series, sector: pd.Series, anchor: np.ndarray) -> pd.DataFrame:
     frame = observation_frame(stock, anchor, 5, feature="range").drop(columns="compression")
-    frame["level"] = stock.shift().rolling(20).max()
-    frame["sector_ahead"] = stock.pct_change(20, fill_method=None) > sector.pct_change(20, fill_method=None)
+    # Assigning a longer series to an empty frame makes pandas refill it with NaN rows, so a stock with no signal
+    # would come back as thousands of missing observations. Align to the frame's own rows first.
+    ahead = stock.pct_change(20, fill_method=None) > sector.pct_change(20, fill_method=None)
+    frame["level"] = stock.shift().rolling(20).max().reindex(frame.index)
+    frame["sector_ahead"] = ahead.reindex(frame.index)
     return frame.loc[sector.rolling(21).count().reindex(frame.index) == 21]
 
 

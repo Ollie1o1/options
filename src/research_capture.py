@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import json
 import sqlite3
+import traceback
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Optional
@@ -54,14 +55,18 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
             pass
     refresh = refresh_universe(str(price_path), missing, through=day) if missing else {"symbols": {}}
     failures = sum(row["status"] in {"failed", "stale"} for row in refresh.get("symbols", {}).values())
-    sector = sector_forward.record(day, protocol)
+    # The studies are independent: one that breaks is reported as failed and must not cost the others their session.
     result: dict[str, Any] = {"status": "partial" if failures else "recorded", "session": day,
-                              "price_failures": failures, "sector": sector,
-                              "price_cache": refresh_price_cache(now)}
+                              "price_failures": failures}
+    try:
+        result["sector"] = sector_forward.record(day, protocol)
+    except Exception as exc:
+        result.update(status="failed", sector={"status": "failed"}, detail=f"sector study: {describe(exc)}")
+    result["price_cache"] = refresh_price_cache(now)
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
-            result.update(status="partial", selector="waiting_for_archive")
+            result.update(status=_worse(result["status"], "partial"), selector="waiting_for_archive")
             return result
         earnings = {}
         for symbol in AGREED_SYMBOLS:
@@ -70,10 +75,23 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
                 earnings[symbol] = (dt.date.fromisoformat(event.day) - local.date()).days
         study = selector_run(sessions=[day], today=day, earnings=earnings)
         if any(capture["run_status"] == "partial" for capture in study.get("captures", ())):
-            result.update(status="partial", selector="capture_partial")
+            result.update(status=_worse(result["status"], "partial"), selector="capture_partial")
         else:
             result["selector"] = study["readout"]["paired"]["cross"]["resolved_pairs"]
     return result
+
+
+def _worse(current: str, other: str) -> str:
+    """The more serious of two statuses, so a later partial result cannot hide an earlier failure."""
+    order = ("recorded", "partial", "failed")
+    return max(current, other, key=order.index)
+
+
+def describe(exc: BaseException) -> str:
+    """The error and the line it came from: the receipt is often all that is left of a scheduled run."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else ""
+    return f"{type(exc).__name__}: {exc}{where}"
 
 
 def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:
@@ -119,7 +137,7 @@ def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, A
     try:
         result = run(now)
     except Exception as exc:
-        result = {"status": "failed", "session": session, "detail": str(exc)}
+        result = {"status": "failed", "session": session, "detail": describe(exc)}
     selector = result.get("selector")
     selector_state = f"{selector} resolved pairs" if isinstance(selector, int) else selector
     with closing(sqlite3.connect(db_path)) as conn, conn:
