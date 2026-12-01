@@ -418,23 +418,25 @@ def validate_ideas_cmd(download: bool, do_run: bool) -> None:
 
 
 @crypto_group.command("validate-call")
+@click.option("--coin", type=click.Choice(["BTC", "ETH"]), default="BTC")
 @click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
-def validate_call_cmd(do_run: bool) -> None:
-    """Coin-call timing test on Bitcoin 2014 to 2019: audit the dates, or with --run read it once."""
+def validate_call_cmd(coin: str, do_run: bool) -> None:
+    """Coin-call timing test on Bitcoin 2014 to 2019 or ETH 2016 to 2019: audit the dates, or with --run read it once."""
     from pathlib import Path
 
     from src.crypto_desk import btc_trend_study as study
     from src.paths import repo_path
 
-    if do_run and list(Path(repo_path("reports")).glob("crypto_btc_trend_*.json")):
-        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_BTC_TREND_20261130.md.")
-    df = study.download()
-    days = (study.END - study.WARM_UP) // study.DAY_MS + 1
+    stem = f"crypto_{coin.lower()}_trend"
+    if do_run and list(Path(repo_path("reports")).glob(f"{stem}_*.json")):
+        _fail(f"The registered run has already been made. Its result is in docs/RESULT_CRYPTO_{coin}_TREND_20261130.md.")
+    df = study.download() if coin == "BTC" else study.download_eth()
+    days = (study.END - (study.WARM_UP if coin == "BTC" else study.ETH_START)) // study.DAY_MS + 1
     click.echo(f"{len(df)} of {days} registered days have trading.")
     if not do_run:
         return
-    out = study.evaluate(df)
-    path = Path(repo_path(f"reports/crypto_btc_trend_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    out = study.evaluate(df, study.FIRST if coin == "BTC" else study.ETH_FIRST)
+    path = Path(repo_path(f"reports/{stem}_{time.strftime('%Y%m%dT%H%M%S')}.json"))
     path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     click.echo(json.dumps(out, indent=2))
     click.echo(f"Report: {path}")

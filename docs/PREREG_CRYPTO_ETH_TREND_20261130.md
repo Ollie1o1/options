@@ -27,3 +27,10 @@ again and must not be counted as a second discovery. It can only speak to the si
 
 **Estimator:** `src/crypto_desk/btc_trend_study.py` with the ETH sample (`opt crypto validate-call --coin ETH`).
 **Result:** `docs/RESULT_CRYPTO_ETH_TREND_20261130.md`.
+
+## Pre-run data note (2026-11-30, committed before the estimator ran)
+
+Dates, volumes and bar consistency only. 1,386 of 1,393 days have trading; 2016-08-03 to 2016-08-09 are missing (exchange
+shutdown). As registered they give no position while any needed window contains them: 16 weeks cannot be measured and count
+as zero. No bar is inconsistent or has an isolated spike. The estimator gained a start date; on synthetic histories its
+Bitcoin output is identical to the registered version. Nothing else was changed.
