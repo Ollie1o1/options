@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
@@ -260,7 +260,8 @@ def build_board(
     """Every candidate, ranked. Slippage is measured for the size each one would actually trade."""
     tested = {str(r["strategy_id"]) for r in scoreboard}
     out: List[Decision] = []
-    for c in (*bundle.directional, *bundle.carry):
+    candidates: List[Union[LeverageShout, CarryOpportunity]] = [*bundle.directional, *bundle.carry]
+    for c in candidates:
         size = c.sizing_plan.notional_usd if isinstance(c, LeverageShout) else c.notional_usd
         book = book_features(books.get(c.coin), size) if size > 0.0 else None
         ok = c.playbook_id in tested
