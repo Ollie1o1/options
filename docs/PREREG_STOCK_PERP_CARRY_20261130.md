@@ -61,3 +61,15 @@ cannot see rare losses: it is one year of one venue, and a venue failure or a tr
 
 **Estimator:** `src/crypto_desk/stock_carry_study.py` (`opt crypto validate-stock-carry`).
 **Result:** `docs/RESULT_STOCK_PERP_CARRY_20261130.md`.
+
+## Pre-run data note (2026-11-30, committed before the estimator ran)
+
+Coverage, dates and name matching only. No funding rate, price change or average was computed.
+
+- **One change:** `CL` is excluded by identity. The perp is crude oil and the US ticker is Colgate, and their prices happened to
+  be within 5% on 7 decision dates. `GOLD` is excluded for the same reason (it never passed). No other market has a price clash.
+- The other 36 markets have no gap in 4h bars or hourly prints. No delisted market passed the volume screen on any date.
+- The first week has no 20 complete volume days behind it, so it has no position. Eligible markets rise from 2 to about 31.
+- "Eligible" applies to keeping as well as opening: a holder that stops being usable, liquid or printed is closed.
+- Splits in the sample: KORU 2026-07-15 and SNXX 2026-06-03 (before they were eligible), SNDK 2026-11-20 (that week is skipped).
+- If a print is missing it is not credited. None is missing.

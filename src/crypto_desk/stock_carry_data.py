@@ -13,6 +13,7 @@ from src.crypto_desk import stock_carry_study as st
 from src.paths import repo_path
 
 FOLDER = "data/stock_perp_study"
+NOT_THE_STOCK = frozenset({"CL", "GOLD"})     # crude oil and gold, not Colgate and the GOLD share (see the pre-run note)
 END = st.LAST_WEEK + 8 * st.DAY_MS
 Say = Callable[[str], None]
 
@@ -185,7 +186,7 @@ def load() -> Tuple[Dict[str, st.Market], List[int], Dict[int, float]]:
     stocks, splits = _stocks(days), read("splits.json")
     growth = {u["symbol"]: bool(u["growth"]) for u in read("universe.json")}
     markets: Dict[str, st.Market] = {}
-    for s in read("screened.json"):
+    for s in (x for x in read("screened.json") if x not in NOT_THE_STOCK):
         dates: Set[int] = {_midnight(x) for x in splits.get(s, [])}
         markets[s] = st.Market(s, growth[s], _bars(s), parse_funding(read(f"funding/{s}.json")), stocks.get(s, {}), dates)
     return markets, days, {_midnight(k): float(v) for k, v in read("bills.json").items()}
