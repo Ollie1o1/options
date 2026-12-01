@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 3 lead · 7 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 49 questions.
+**2 validated · 3 lead · 9 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 51 questions.
 
 ## Status meanings
 
@@ -24,12 +24,14 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | LEAD | Do uptrend pullbacks in shares earn after costs? | Positive absolute holdout return; no excess over SPY on the same days. | — | [PREREG_EQUITY_PULLBACKS_20261124](PREREG_EQUITY_PULLBACKS_20261124.md) | [RESULT_EQUITY_PULLBACKS_20261124](RESULT_EQUITY_PULLBACKS_20261124.md) |
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
 | LOCKED until 2028-01-03 | Do weekly BTC, ETH and SOL coin calls point the right way? | Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | — |
+| LOCKED | Does the coin-call lean show timing skill on ETH 2016 to 2019? | Registered; not yet run. | — | [PREREG_CRYPTO_ETH_TREND_20261130](PREREG_CRYPTO_ETH_TREND_20261130.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
 | LOCKED | Do real O1 orders fill at k ≤ 0.35 of the half-spread? | Forward real-fill tracker; `opt lab` shows progress. | — | [PREREG_O1_FILL_K_20261125](PREREG_O1_FILL_K_20261125.md) | — |
 | LOCKED until 2027-01-15 | Post-earnings drift and estimate revisions | Drift arm failed and is closed; the revisions arm is locked until its read date. | — | [PREREG_PEAD_AND_REVISIONS_20261124](PREREG_PEAD_AND_REVISIONS_20261124.md) | [RESULT_PEAD_EQUITY_20261124](RESULT_PEAD_EQUITY_20261124.md) |
 | LOCKED until 2027-06-01 | Does sector-relative strength improve breakout forecasts? | Collection starts 2026-11-30; needs 26 weekly observations. | — | [SECTOR_RELATIVE_FORWARD_STUDY](SECTOR_RELATIVE_FORWARD_STUDY.md) | — |
 | LOCKED until 2027-03-01 | Generic selector vs liquidity-first baseline, forward | Needs ≥ 12 ISO weeks and ≥ 40 resolved pairs. | — | [PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md) | — |
+| LOCKED | Does carry on Hyperliquid stock perps beat Treasury bills after costs? | Registered; not yet run. | — | [PREREG_STOCK_PERP_CARRY_20261130](PREREG_STOCK_PERP_CARRY_20261130.md) | — |
 | INCONCLUSIVE | Do gated spreads beat a delta-matched shares benchmark? | The interval on the excess contains zero. | — | [PREREG_DELTA_MATCHED_BENCHMARK_20261015](PREREG_DELTA_MATCHED_BENCHMARK_20261015.md) | [RESULT_DELTA_MATCHED_BENCHMARK_20261015](RESULT_DELTA_MATCHED_BENCHMARK_20261015.md) |
 | INCONCLUSIVE | Do index bull puts beat single-name bull puts on the same days? | Paired daily difference not separated from zero. | — | [PREREG_INDEX_VS_SINGLE_BULL_PUT_20261015](PREREG_INDEX_VS_SINGLE_BULL_PUT_20261015.md) | [RESULT_INDEX_VS_SINGLE_BULL_PUT_20261015](RESULT_INDEX_VS_SINGLE_BULL_PUT_20261015.md) |
 | INCONCLUSIVE | Does the live bull-put rule survive OptionsDX stress tests? | Hold to expiry +0.03% [−2.91%, +2.90%] after adjustment across 927 trades. | +0.03 [-2.91, +2.90] % return on risk, adjusted (MDE ±4.15) | [PREREG_LIVE_BULL_PUT_ODX_STRESS_20261015](PREREG_LIVE_BULL_PUT_ODX_STRESS_20261015.md) | [RESULT_LIVE_BULL_PUT_ODX_STRESS_20261015](RESULT_LIVE_BULL_PUT_ODX_STRESS_20261015.md) |
