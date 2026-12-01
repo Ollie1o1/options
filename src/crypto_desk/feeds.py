@@ -252,6 +252,30 @@ def get_deribit_chain_snapshot(currency: str = "BTC") -> pd.DataFrame:
     return get_options_chain(currency)
 
 
+def get_deribit_usdc_chain(coin: str, *, get_transport: Optional[GetTransport] = None, timeout: float = 15.0) -> pd.DataFrame:
+    """Deribit's USDC-settled options for one coin (SOL), with the columns `build_deribit_surface` needs."""
+    import datetime as _dt
+
+    getter = get_transport if get_transport is not None else _default_get
+    raw = getter(
+        "https://www.deribit.com/api/v2/public/get_book_summary_by_currency", {"currency": "USDC", "kind": "option"}, None, timeout
+    )
+    rows: List[Dict[str, Any]] = []
+    for item in (raw.get("result") or []) if isinstance(raw, dict) else []:
+        parts = str(item.get("instrument_name") or "").split("-")
+        iv, und = _safe_float(item.get("mark_iv"), default=0.0), _safe_float(item.get("underlying_price"), default=0.0)
+        if len(parts) != 4 or parts[0] != f"{coin.upper()}_USDC" or parts[3] not in ("C", "P") or iv <= 0.0 or und <= 0.0:
+            continue
+        try:
+            exp = _dt.datetime.strptime(parts[1], "%d%b%y").replace(hour=8, tzinfo=_dt.timezone.utc)
+            strike = float(parts[2].replace("d", "."))
+        except ValueError:
+            continue
+        rows.append({"instrument_name": "-".join(parts), "underlying_price": und, "strike": strike, "mark_iv": iv,
+                     "type": "call" if parts[3] == "C" else "put", "expiration_timestamp_ms": int(exp.timestamp() * 1000)})
+    return pd.DataFrame(rows)
+
+
 # ── 2. Kraken Futures Public Tickers ──────────────────────────────────────
 
 def _kraken_symbol_to_coin(symbol: str, pair: str) -> str:

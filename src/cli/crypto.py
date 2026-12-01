@@ -115,6 +115,43 @@ def book_cmd(ctx: click.Context) -> None:
     _show(ctx, {"book": d["book"], "paper": d["paper"]}, r.header_text(d), r.book_table(d))
 
 
+@crypto_group.command("call")
+@click.argument("coin", required=False)
+@click.option("--open", "do_open", is_flag=True, help="Open the call on paper.")
+@click.option("--reason", default=None, help="Required with --open: calls have no proven edge. Stored with the trade.")
+@click.option("--taker", is_flag=True, help="Cross the spread instead of resting.")
+@click.pass_context
+def call_cmd(ctx: click.Context, coin: Optional[str], do_open: bool, reason: Optional[str], taker: bool) -> None:
+    """Lean, size and exit for BTC, ETH or SOL, e.g. `opt crypto call BTC`."""
+    from src.crypto_desk import paper_book as pb
+    from src.crypto_desk import render as r
+    from src.crypto_desk.coin_call import COINS
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import call_payload
+
+    desk = _desk()
+    name = coin.upper() if coin else None
+    if do_open:
+        if name is None:
+            _fail("Name a coin to open its call.")
+        _scan(desk)        # the portfolio, heat and loss limits need current marks
+        try:
+            ticket = desk.stage_call(str(name), order_mode="taker" if taker else None)
+        except DeskError as exc:
+            _fail(str(exc))
+        _finish_ticket(ctx, desk, ticket, True, reason)
+        return
+    calls = []
+    for c in (name,) if name else COINS:
+        try:
+            calls.append(call_payload(desk.coin_call(c), logged=pb.call_log_count(db_path=desk.paper_db)))
+        except DeskError as exc:
+            if name:
+                _fail(str(exc))
+            click.echo(f"✗ {c}: {exc}", err=True)
+    _show(ctx, calls if name is None else calls[0], *[r.call_panel(c) for c in calls])
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
@@ -378,6 +415,29 @@ def validate_ideas_cmd(download: bool, do_run: bool) -> None:
         click.echo(f"{rule:18} {v['verdict']:12} t {d['t']:+.2f}  Sharpe {d['sharpe']:+.2f}  "
                    f"{d['avg_net_bps'] or 0:+.0f} bps  {d['trades']} trades  drawdown {d['drawdown'] * 100:.0f}%")
     click.echo(f"Report: {out}")
+
+
+@crypto_group.command("validate-call")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_call_cmd(do_run: bool) -> None:
+    """Coin-call timing test on Bitcoin 2014 to 2019: audit the dates, or with --run read it once."""
+    from pathlib import Path
+
+    from src.crypto_desk import btc_trend_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_btc_trend_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_BTC_TREND_20261130.md.")
+    df = study.download()
+    days = (study.END - study.WARM_UP) // study.DAY_MS + 1
+    click.echo(f"{len(df)} of {days} registered days have trading.")
+    if not do_run:
+        return
+    out = study.evaluate(df)
+    path = Path(repo_path(f"reports/crypto_btc_trend_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
 
 
 @crypto_group.command("tui")

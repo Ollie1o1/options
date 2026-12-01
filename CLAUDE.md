@@ -20,7 +20,7 @@
 - Start at `docs/RESEARCH_LEDGER.md`. Register a study in `configs/research_ledger.json` and commit its
   preregistration before running the estimator; regenerate the page with `python -m scripts.research_ledger`.
 - Forward studies have locked read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative
-  2027-06-01, crypto shadow book 2027-06-01, revisions 2027-01-15). Never print or summarize their returns before then.
+  2027-06-01, crypto shadow book 2027-06-01, crypto coin calls 2028-01-03, revisions 2027-01-15). Never print or summarize their returns before then.
 - Historical grids listed under "Data already read" in the ledger are spent; a new question needs fresh data.
 - `data/equity_ohlcv.db` closes are split and dividend adjusted; never compare them raw against option strikes.
 

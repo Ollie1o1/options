@@ -23,6 +23,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from src.crypto_desk.coin_call import CoinCall
 from src.crypto_desk.high_risk import HOLD_HOURS, MAX_OPEN, HighRiskBet
 from src.crypto_desk.pricing import FeeSchedule
 from src.crypto_desk.profile import CryptoProfile
@@ -118,6 +119,17 @@ CREATE TABLE IF NOT EXISTS funding_accruals (
     notional_usd REAL NOT NULL,
     usd REAL NOT NULL,
     PRIMARY KEY (position_id, time_ms)
+);
+CREATE TABLE IF NOT EXISTS coin_calls (
+    week_ms INTEGER NOT NULL,
+    coin TEXT NOT NULL,
+    logged_ms INTEGER NOT NULL,
+    side TEXT,
+    price REAL NOT NULL,
+    stop_px REAL,
+    p_below REAL,
+    call_json TEXT NOT NULL,
+    PRIMARY KEY (week_ms, coin)
 );
 CREATE TABLE IF NOT EXISTS equity_marks (
     day_utc TEXT PRIMARY KEY,
@@ -765,6 +777,27 @@ def high_risk_summary(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, Any]
     return {**_r_stats(closed), "staked_usd": sum(float(p["max_loss_usd"] or 0.0) for p in closed)}
 
 
+def logged_calls(week_ms: int, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> set[str]:
+    with _connect(db_path) as conn:
+        return {str(r["coin"]) for r in conn.execute("SELECT coin FROM coin_calls WHERE week_ms=?", (int(week_ms),))}
+
+
+def log_call(week_ms: int, call: CoinCall, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> None:
+    """Store a weekly call before its outcome exists. The first row of a week is kept."""
+    with _connect(db_path, write=True) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO coin_calls VALUES (?,?,?,?,?,?,?,?)",
+            (int(week_ms), call.coin, call.asof_ms, call.side, call.price, call.stop_px,
+             call.odds.p_below if call.odds is not None else None, json.dumps(asdict(call), default=str)),
+        )
+
+
+def call_log_count(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
+    """Counts only. Outcomes of the forward log stay unread until 2028-01-03."""
+    with _connect(db_path) as conn:
+        return int(conn.execute("SELECT COUNT(*) AS n FROM coin_calls").fetchone()["n"])
+
+
 def shadow_progress(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> Dict[str, Any]:
     """Counts only. Outcomes of the forward sample stay unread until the registered read date."""
     rows = list_positions(book=BOOK_SHADOW, db_path=db_path)
@@ -820,6 +853,6 @@ def export_tax_csv(path: str, *, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
 
 __all__ = [
     "BOOK_DESK", "BOOK_HIGH_RISK", "BOOK_SHADOW", "CLOSE_TAGS", "DEFAULT_PAPER_DB_PATH", "PaperBookError", "book_state",
-    "close_position", "export_tax_csv", "high_risk_summary", "list_positions", "live_coins", "mark_positions", "open_shadow",
+    "call_log_count", "close_position", "export_tax_csv", "log_call", "logged_calls", "high_risk_summary", "list_positions", "live_coins", "mark_positions", "open_shadow",
     "open_high_risk", "open_ticket", "process_book", "shadow_progress", "summarize", "tag_position",
 ]

@@ -1,7 +1,7 @@
 # Option B — Crypto & Leverage Desk: build status
 
-**Last updated:** 2026-11-30 (review and guides)
-**Branch:** `feat/option-b-crypto-desk` (not merged, not pushed)
+**Last updated:** 2026-11-30 (coin call)
+**Branch:** `feat/option-b-crypto-desk` merged to `main` as PR #172 on 2026-11-30. The coin call is on `feat/crypto-coin-call`.
 **User guide:** `docs/CRYPTO_DESK.md` · **Result:** `docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md`
 
 ## Done
@@ -16,7 +16,7 @@
   none in the crypto tests. Three tests differ each way. The three that failed only on the branch pass on a rerun. One of
   them, the theme test, fails on `main` too when a saved `settings.json` theme is present, because `test_strategies_menu`
   leaves it set. After `0dc5ac8` only the web page and docs changed; the crypto tests were rerun and pass. mypy: the same
-  five Windows-only errors, none in the crypto files. CI (Linux, 3.11 and 3.12) has not run.
+  five Windows-only errors, none in the crypto files. CI (Linux, 3.11 and 3.12, and mypy) passed on `126b2d1`. Coin call: 390 crypto tests pass.
 
 ## Remaining
 
@@ -28,8 +28,11 @@
    limitation (see its result).
 2. Token-unlock short: feasibility checked, not registered (`docs/FEASIBILITY_TOKEN_UNLOCKS_20261130.md`). The user wants
    a paper desk for now. Next candidate: funding carry on Hyperliquid stock perps, feasibility first.
-3. Ask the user about merging, pushing for CI (Python 3.11 / Linux has not run), and installing
-   `scripts/install_crypto_task.ps1`.
+   Coin call built 2026-11-30 (`src/crypto_desk/coin_call.py`, `opt crypto call`, web): registered Bitcoin 2014 to 2019 test
+   passed (t 2.58, timing p 0.020), longs only (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). Forward log locked to 2028-01-03.
+3. Decided 2026-11-30: the user does not want the recorder task (`scripts/install_crypto_task.ps1`), because their PC cannot
+   stay on. The shadow book and the weekly call log therefore grow only when the desk is opened. For the call log that is
+   Monday UTC: Sunday 7 pm to Monday 7 pm Eastern (8 pm to 8 pm in summer). Missed weeks stay missing; never backfill them.
 4. Known minors (paper only): the carry ticket does not apply the gross exposure cap, and can leave the spot leg on a
    non-lot size. A market-order desk ticket is not checked against the 15-minute bar it opens in (high-risk
    bets are); changing it would also touch the engine the registered shadow book uses.

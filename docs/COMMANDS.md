@@ -220,6 +220,8 @@ The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto`
 | `opt crypto tui` / `opt desk --crypto` | Dedicated five-tab crypto terminal app |
 | `opt crypto stage COIN --playbook squeeze [--risk 1 --leverage 2 --taker] [--open --reason "..."]` | Order ticket for a current signal: post-only ladder, stop, clock exit, liquidation, every gate |
 | `opt crypto plan BTC long --stop 58000 [--target 66000 --hold 72]` | Size and gate your own idea |
+| `opt crypto call [BTC\|ETH\|SOL] [--open --reason "..." --taker]` | Coin call: lean, evidence, size, stop and options odds. Without a coin, all three |
+| `opt crypto validate-call [--run]` | Audit the Bitcoin 2014 to 2019 history. The one registered `--run` is done and a second is refused |
 | `opt crypto high-risk [COIN --side long --open]` | Volatile longs and shorts as fixed $100 paper bets, at most three open, closed after 72 hours. Directions are unproven |
 | `opt crypto carry` / `book` / `wallet` / `board` | Carry and perp-vs-option · paper results · live account (read only) · walk-forward scoreboard |
 | `opt crypto close 3 --tag good_process` / `tag 3 thesis_wrong` / `export trades.csv` | Close at the live book, tag why, export a tax-style CSV |

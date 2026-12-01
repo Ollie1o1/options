@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from src.crypto_desk import paper_book as pb
 from src.crypto_desk.live import CryptoDesk, DeskError
-from src.crypto_desk.payload import clean, profile_payload, snapshot_payload, ticket_payload
+from src.crypto_desk.payload import call_payload, clean, profile_payload, snapshot_payload, ticket_payload
 from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
 
 logger = logging.getLogger("crypto_web")
@@ -174,6 +174,9 @@ class CryptoWebApp:
             return _json(self.overview())
         if path.startswith("/crypto/api/coin/"):
             return _json(self.desk.coin_detail(urllib.parse.unquote(path.rsplit("/", 1)[1])))
+        if path.startswith("/crypto/api/call/"):
+            call = self.desk.coin_call(urllib.parse.unquote(path.rsplit("/", 1)[1]))
+            return _json(call_payload(call, logged=pb.call_log_count(db_path=self.desk.paper_db)))
         if path == "/crypto/api/profile":
             return _json(profile_payload(self.desk.profile()))
         if path == "/crypto/api/paper/export":
@@ -208,6 +211,11 @@ class CryptoWebApp:
                 leverage=_opt_float(d, "leverage"), order_mode=d.get("order_mode") or None,
             )
             return _json(ticket_payload(manual))
+        if path == "/crypto/api/stage-call":
+            return _json(ticket_payload(self.desk.stage_call(
+                str(d.get("coin") or ""), risk_pct=_opt_float(d, "risk_pct"), leverage=_opt_float(d, "leverage"),
+                order_mode=d.get("order_mode") or None,
+            )))
         if path == "/crypto/api/paper/open":
             pid = self.desk.open_paper(str(d.get("ticket_id") or ""), override_reason=str(d.get("reason") or "") or None)
             return _json({"position_id": pid})

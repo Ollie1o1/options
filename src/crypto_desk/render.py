@@ -252,6 +252,33 @@ def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
     return Group(*parts)
 
 
+def call_panel(c: Mapping[str, Any]) -> RenderableType:
+    """One coin: lean, evidence, size, exit, and the case each way."""
+    style = {"supported": GOOD, "weak": WARN}.get(str(c["evidence"]), MUTED)
+    parts: List[RenderableType] = [Text.assemble((f"{c['headline']}", f"bold {style}"), (f"   {px(c['price'])}", MUTED)),
+                                   Text(c["evidence_text"], style=MUTED)]
+    rows: List[Tuple[str, str]] = []
+    if c["side"]:
+        rows += [
+            ("Size", f"{c['side']} {num(c['qty'], 4)} {c['coin']}, about {usd(c['notional_usd'])}"),
+            ("Risk", f"{usd(c['risk_usd'], 2)} at the stop ({num(c['risk_pct'], 2)}% of bankroll)"),
+            ("Exit", f"stop {px(c['stop_px'])} ({pct(c['stop_frac'], 1)} away), or after {c['hold_days']} days"),
+            ("Ends if", f"a daily close {'below' if c['side'] == 'long' else 'above'} {px(c['flip_px'])}"),
+        ]
+    o = c["odds"]
+    rows.append(("Options", "unavailable" if o is None else
+                 f"{pct(o['p_below'], 0)} chance of finishing lower in a week, normal move {pct(o['sd_frac'], 1)} either way"
+                 + (f", {pct(o['p_touch_stop'], 0)} chance of touching the stop" if o["p_touch_stop"] is not None else "")))
+    rows += [("For", x) for x in c["reasons_for"]] + [("Against", x) for x in c["reasons_against"]]
+    t = Table(show_header=False, box=None, padding=(0, 1), expand=False)
+    t.add_column(style=MUTED, no_wrap=True)
+    t.add_column()
+    for a, b in rows:
+        t.add_row(a, b)
+    parts += [t, Text(f"{c['logged']} weekly calls logged. Their results stay unread until {c['read_date']}.", style=MUTED)]
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)
@@ -438,6 +465,6 @@ def ticket_panel(t: Mapping[str, Any]) -> RenderableType:
 
 
 __all__ = [
-    "AdaptiveTable", "alerts_text", "board_table", "book_table", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
+    "AdaptiveTable", "alerts_text", "board_table", "book_table", "call_panel", "carry_table", "gates_text", "header_text", "odds_table", "pipes_text",
     "high_risk_table", "ideas_table", "rail_text", "signals_table", "ticket_panel", "tier_text", "vehicles_table", "wallet_table",
 ]
