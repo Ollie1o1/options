@@ -29,7 +29,9 @@
     {"grid": "Bitstamp BTC/USD daily, 2014-01-05..2019-12-31", "read_by": ["crypto-btc-trend"],
      "status": "Spent for Bitcoin trend rules."},
     {"grid": "Bitfinex ETH/USD daily, 2016-06-19..2019-12-31", "read_by": ["crypto-eth-trend"],
-     "status": "Spent for ETH trend rules."}
+     "status": "Spent for ETH trend rules."},
+    {"grid": "Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)",
+     "read_by": ["stock-perp-carry"], "status": "Spent for stock-perp carry rules."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -184,8 +186,8 @@
      "prereg": "PREREG_CRYPTO_BTC_TREND_20261130.md", "results": ["RESULT_CRYPTO_BTC_TREND_20261130.md"], "status": "LEAD",
      "finding": "Passed its rule (t 2.58, timing p 0.020). Longs carried it; shorts lost slightly and are unsupported. Pre-2020 only; paper tracking."},
     {"id": "stock-perp-carry", "question": "Does carry on Hyperliquid stock perps beat Treasury bills after costs?",
-     "prereg": "PREREG_STOCK_PERP_CARRY_20261130.md", "results": [], "status": "LOCKED",
-     "finding": "Registered; not yet run."},
+     "prereg": "PREREG_STOCK_PERP_CARRY_20261130.md", "results": ["RESULT_STOCK_PERP_CARRY_20261130.md"], "status": "CLOSED",
+     "finding": "Failed (t 0.36): +0.4% a year over bills. Funding was about 11% and the hedge tracked, but two liquidations in 46 weeks took most of it, and weeks since August were negative."},
     {"id": "crypto-eth-trend", "question": "Does the coin-call lean show timing skill on ETH 2016 to 2019?",
      "prereg": "PREREG_CRYPTO_ETH_TREND_20261130.md", "results": ["RESULT_CRYPTO_ETH_TREND_20261130.md"], "status": "LEAD",
      "finding": "Passed its rule (t 1.82, timing p 0.030), about three quarters of it in 2017 and correlated with the Bitcoin read. Shorts near zero and kept small. Pre-2020 only."},

@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 4 lead · 8 locked · 5 inconclusive · 9 null · 20 closed · 3 recorded** across 51 questions.
+**2 validated · 4 lead · 7 locked · 5 inconclusive · 9 null · 21 closed · 3 recorded** across 51 questions.
 
 ## Status meanings
 
@@ -31,7 +31,6 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | LOCKED until 2027-01-15 | Post-earnings drift and estimate revisions | Drift arm failed and is closed; the revisions arm is locked until its read date. | — | [PREREG_PEAD_AND_REVISIONS_20261124](PREREG_PEAD_AND_REVISIONS_20261124.md) | [RESULT_PEAD_EQUITY_20261124](RESULT_PEAD_EQUITY_20261124.md) |
 | LOCKED until 2027-06-01 | Does sector-relative strength improve breakout forecasts? | Collection starts 2026-11-30; needs 26 weekly observations. | — | [SECTOR_RELATIVE_FORWARD_STUDY](SECTOR_RELATIVE_FORWARD_STUDY.md) | — |
 | LOCKED until 2027-03-01 | Generic selector vs liquidity-first baseline, forward | Needs ≥ 12 ISO weeks and ≥ 40 resolved pairs. | — | [PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md) | — |
-| LOCKED | Does carry on Hyperliquid stock perps beat Treasury bills after costs? | Registered; not yet run. | — | [PREREG_STOCK_PERP_CARRY_20261130](PREREG_STOCK_PERP_CARRY_20261130.md) | — |
 | INCONCLUSIVE | Do gated spreads beat a delta-matched shares benchmark? | The interval on the excess contains zero. | — | [PREREG_DELTA_MATCHED_BENCHMARK_20261015](PREREG_DELTA_MATCHED_BENCHMARK_20261015.md) | [RESULT_DELTA_MATCHED_BENCHMARK_20261015](RESULT_DELTA_MATCHED_BENCHMARK_20261015.md) |
 | INCONCLUSIVE | Do index bull puts beat single-name bull puts on the same days? | Paired daily difference not separated from zero. | — | [PREREG_INDEX_VS_SINGLE_BULL_PUT_20261015](PREREG_INDEX_VS_SINGLE_BULL_PUT_20261015.md) | [RESULT_INDEX_VS_SINGLE_BULL_PUT_20261015](RESULT_INDEX_VS_SINGLE_BULL_PUT_20261015.md) |
 | INCONCLUSIVE | Does the live bull-put rule survive OptionsDX stress tests? | Hold to expiry +0.03% [−2.91%, +2.90%] after adjustment across 927 trades. | +0.03 [-2.91, +2.90] % return on risk, adjusted (MDE ±4.15) | [PREREG_LIVE_BULL_PUT_ODX_STRESS_20261015](PREREG_LIVE_BULL_PUT_ODX_STRESS_20261015.md) | [RESULT_LIVE_BULL_PUT_ODX_STRESS_20261015](RESULT_LIVE_BULL_PUT_ODX_STRESS_20261015.md) |
@@ -65,6 +64,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | CLOSED | Should pullbacks filter out overnight gap-downs? | Both hypotheses failed with the opposite sign; do not filter gap-downs. | — | [PREREG_PULLBACK_INTRADAY_VS_GAP_20261127](PREREG_PULLBACK_INTRADAY_VS_GAP_20261127.md) | [RESULT_PULLBACK_INTRADAY_VS_GAP_20261127](RESULT_PULLBACK_INTRADAY_VS_GAP_20261127.md) |
 | CLOSED | Does intraday or HAR volatility improve the sleeve over RV20? | Both claimants failed; the live sleeve keeps RV20. | — | [PREREG_SLEEVE_INTRADAY_VOL_20261127](PREREG_SLEEVE_INTRADAY_VOL_20261127.md) | [RESULT_SLEEVE_INTRADAY_VOL_20261127](RESULT_SLEEVE_INTRADAY_VOL_20261127.md) |
 | CLOSED | Short-squeeze path signals in shares | Failed across all arms. | — | [PREREG_SQUEEZE_PATH_EQUITY_20261124](PREREG_SQUEEZE_PATH_EQUITY_20261124.md) | [RESULT_SQUEEZE_PATH_EQUITY_20261124](RESULT_SQUEEZE_PATH_EQUITY_20261124.md) |
+| CLOSED | Does carry on Hyperliquid stock perps beat Treasury bills after costs? | Failed (t 0.36): +0.4% a year over bills. Funding was about 11% and the hedge tracked, but two liquidations in 46 weeks took most of it, and weeks since August were negative. | — | [PREREG_STOCK_PERP_CARRY_20261130](PREREG_STOCK_PERP_CARRY_20261130.md) | [RESULT_STOCK_PERP_CARRY_20261130](RESULT_STOCK_PERP_CARRY_20261130.md) |
 | CLOSED | Do three sleeve refinements beat the live rotation? | All three arms failed; the live sleeve is unchanged. | — | [PREREG_VM_OUTLOOK_V2_20261127](PREREG_VM_OUTLOOK_V2_20261127.md) | [RESULT_VM_OUTLOOK_V2_20261127](RESULT_VM_OUTLOOK_V2_20261127.md) |
 | RECORDED | Do gate-passed candidates beat refused ones within the same chain? | Per-strategy separation is in the result; an earlier long-put inversion was an artifact and is retracted. | — | [PREREG_GATE_SEPARATION_20260929](PREREG_GATE_SEPARATION_20260929.md) | [GATE_SEPARATION_RESULT_20260929](GATE_SEPARATION_RESULT_20260929.md) |
 | RECORDED | Does the candidate ranker order outcomes? | Specification and outcome definitions; see the linked documents. | — | [PREREG_RANKER_TEST](PREREG_RANKER_TEST.md) | [PREREG_RANKER_TEST_SPEC](PREREG_RANKER_TEST_SPEC.md) |
@@ -81,6 +81,7 @@ A historical sample answers one registered question. Reusing it for the next ide
 - **Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)** — read by crypto-ideas. Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread.
 - **Bitstamp BTC/USD daily, 2014-01-05..2019-12-31** — read by crypto-btc-trend. Spent for Bitcoin trend rules.
 - **Bitfinex ETH/USD daily, 2016-06-19..2019-12-31** — read by crypto-eth-trend. Spent for ETH trend rules.
+- **Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)** — read by stock-perp-carry. Spent for stock-perp carry rules.
 
 ## Before registering a new study
 
