@@ -105,17 +105,22 @@ Not every part of this repo is equally proven. These tiers are honest about wher
 
 This tool separates **verifiable facts** from **unproven predictions**, and labels each honestly.
 
-### Where the evidence stands — snapshot, 2026-08-24
+### Where the evidence stands — snapshot, 2026-11-30
 
 A summary of settled questions. It is a snapshot and will go stale; the live
 numbers come from `reports/TRACK_RECORD.md` and the checkpoint reports, which
-are generated, not written by hand.
+are generated, not written by hand. Rows that were not re-measured keep their
+2026-08-24 figures. Every registered study is in the
+[research ledger](docs/RESEARCH_LEDGER.md): 51 questions, 2 validated, 4 leads,
+21 closed.
 
 | Question | Verdict | Evidence |
 |---|---|---|
 | Is real money switched on? | **No.** | No gate authorises it and no live path is wired. |
-| Does the **book** have a measured edge? | **No.** | 912 closed. Equal-weighted on capital at risk, PF **1.044, CI [0.87, 1.24]** — contains 1. Always name the denominator: on entry premium the same trades give 0.971. |
-| Which structure makes money? | **Bull Put, and only Bull Put.** | Mean return on capital at risk **+16.80% [+6.85%, +26.95%]**, P(highest true mean) = 99.0%. Short Put +0.59%, Long Call −0.18%, Bear Call −4.73%, Long Put −4.96%, Iron Condor −5.33%. |
+| Does the **book** have a measured edge? | **No.** | 1,001 closed (track record of 2026-11-18). Equal-weighted on capital at risk, PF **0.989, CI [0.83, 1.17]** — contains 1. Always name the denominator: on entry premium the same trades give 0.932. |
+| Which structure makes money? | **On paper, only Bull Put clears the bar, and it is blocked.** | 201 closed, PF **1.787 [1.24, 2.63]** (track record of 2026-11-18). But on SPY 2010-23 the live rule earns **−2.10% [−2.72%, −1.59%]** of capital at risk per trade against its own delta, so it is vetoed for real money and no longer auto-logged. See [the decision rule](docs/DECISION_RULE_20261015.md). |
+| Is anything **validated**? | **The core ETF sleeve, mainly for drawdown.** | `VM_OUTLOOK_TOP3`, 2006-2026 backtest: max drawdown −17.33% vs −55.01% for SPY, CAGR +9.90% vs +10.65%. The Sharpe difference is not significant, CI [−0.24, +0.48]. See [the result](docs/RESULT_VOL_MANAGED_OUTLOOK_20261124.md). |
+| Which options trade is still a lead? | **SPY 60-120 DTE bull put (O1), limit fills only.** | Crossing the spread missed the bar by 27 bps; `k = 0.35` limit fills give +1.59% [+0.26%, +2.67%] over delta. TLT, QQQ and IWM are closed. See [the result](docs/RESULT_ODX_WIDE_60_120_20261124.md). |
 | Should Bear Call / Iron Condor trade? | **No** — measured failure, not absence of evidence | Under the exits actually used, Iron Condor needs a 60.1% win rate and delivers 50.0% (−10.1pp over 142 closed); Bear Call needs 66.7% against 59.3% (−7.4pp). |
 | Does the scorer rank **long calls**? | **STOP** — resolved 2026-07-31, do not re-litigate without new data | n=92 closed, Pearson −0.065, rank IC −0.132, P(true rank IC ≥ 0.08) = 4%. |
 | Is the per-contract **probability of closing green** trustworthy? | **Yes** — it passed its own out-of-sample guard | Walk-forward over 612 held-out trades: reliability slope **0.572, 95% CI [0.329, 0.815]**. With the strategy term removed entirely it is 0.871 [0.577, 1.165], so the discrimination comes from the contract, not the structure label. |
@@ -137,7 +142,8 @@ green and nothing more; the board says so beside the number.
 **Entries are drawn at random among gate survivors, by design.** A cohort
 selected by rule X cannot be used to test rule X. So the pick at the top of
 your board and the trade the book actually enters are deliberately different
-things, and will stay that way until the pre-registration reads out.
+things. The pre-registered ranker test read out on 2026-08-27 as FAIL, and its
+rule says entries then stay random.
 
 **Descriptive layer — verifiable (trust the numbers, mind the staleness).**
 Market prices, IV rank/percentile, spreads, open interest, and Greeks are computed from the live chain. As of the trust-data-integrity work, every contract also carries:
