@@ -56,7 +56,9 @@ HARD_GATES: frozenset[str] = frozenset(
     }
 )
 # Signal gates that describe the strategy or venue rather than this account's current size
-_POLICY_GATES: frozenset[str] = frozenset({"STRATEGY_DEAD", "MACRO_HEDGED_ONLY", "WIDE_IMPACT_SPREAD"})
+_POLICY_GATES: frozenset[str] = frozenset({
+    "STRATEGY_DEAD", "MACRO_HEDGED_ONLY", "WIDE_IMPACT_SPREAD", "SKEW_NOT_CONFIRMED", "SKEW_UNKNOWN", "BTC_TREND_EXPANSION",
+})
 
 
 @dataclass(frozen=True)

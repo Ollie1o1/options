@@ -21,6 +21,7 @@ DAY_MS = 86_400_000
 
 FUNDING_WINDOW_DAYS: int = 30
 MIN_FUNDING_PRINTS: int = 480                # two thirds of 30 days of hourly prints
+FUNDING_MAX_STALENESS_HOURS: float = 3.0     # a history that stops earlier than this says nothing about now
 # Hyperliquid funding rests at one value for days, so a tiny change over a tiny deviation would read as extreme.
 # 0.00025% an hour is about 2.2% a year: less than that is not crowding.
 FUNDING_STD_FLOOR_HOURLY: float = 2.5e-6
@@ -84,9 +85,16 @@ def zscore(current_hourly: float, history_hourly: np.ndarray) -> Optional[Fundin
 
 
 def funding_stats(current_hourly: float, df: Optional[pd.DataFrame], *, asof_ms: int) -> Optional[FundingStats]:
-    """30-day z-score of the current rate. Needs two thirds of the window; otherwise unavailable."""
-    _, rates = funding_prints(df, start_ms=asof_ms - FUNDING_WINDOW_DAYS * DAY_MS, end_ms=asof_ms)
-    return zscore(current_hourly, rates)
+    """30-day z-score of the current rate. Needs two thirds of the window, up to date; otherwise unavailable."""
+    return zscore(current_hourly, recent_prints(df, asof_ms=asof_ms))
+
+
+def recent_prints(df: Optional[pd.DataFrame], *, asof_ms: int) -> np.ndarray:
+    """Hourly prints of the last 30 days, or none when the history stops more than three hours ago."""
+    ts, rates = funding_prints(df, start_ms=asof_ms - FUNDING_WINDOW_DAYS * DAY_MS, end_ms=asof_ms)
+    if len(ts) == 0 or asof_ms - int(ts[-1]) > FUNDING_MAX_STALENESS_HOURS * HOUR_MS:
+        return np.array([], dtype=float)
+    return rates
 
 
 def recent_funding_ratio(rates: np.ndarray) -> Optional[float]:
@@ -257,7 +265,7 @@ def build_features(
     target_notional_usd: float = 10_000.0,
     fees: Optional[FeeSchedule] = None,
 ) -> MicroFeatures:
-    _, rates = funding_prints(funding_df, start_ms=asof_ms - FUNDING_WINDOW_DAYS * DAY_MS, end_ms=asof_ms)
+    rates = recent_prints(funding_df, asof_ms=asof_ms)
     stats = zscore(asset.funding_hourly, rates)
     hl = (predicted or {}).get("HlPerp")
     pred = hl.funding_rate_hourly if hl is not None else None
@@ -329,5 +337,5 @@ __all__ = [
     "MicroFeatures", "NEUTRAL_FUNDING_HOURLY", "RangeStats", "SQUEEZE_MAX_RANGE_ATR", "SQUEEZE_MIN_ABS_Z",
     "SQUEEZE_MIN_OI_CHANGE", "book_features", "book_row", "breakeven_hours", "build_features", "carry_is_persistent",
     "cross_venue_spreads", "funding_prints", "funding_stats", "oi_change", "range_stats", "recent_funding_ratio",
-    "round_trip_cost_bps", "skew_confirms", "squeeze_side", "zscore",
+    "recent_prints", "round_trip_cost_bps", "skew_confirms", "squeeze_side", "zscore",
 ]

@@ -316,7 +316,8 @@ function renderDesk(s) {
 }
 const PB = [['xsect_momentum','Momentum','Buys the strongest and sells the weakest coins for their volatility, for five days.'],
   ['oi_washout_reversal','Washout reversal','Buys after forced sellers are flushed out, open interest collapses and price closes back above the break.'],
-  ['neg_funding_squeeze','Short squeeze','Buys strong coins while crowded shorts pay to stay short.']];
+  ['neg_funding_squeeze','Short squeeze','Buys strong coins while crowded shorts pay to stay short.'],
+  ['oi_compression_squeeze','OI-compression squeeze','Fades the crowded side when leverage builds inside a tight range and the order book leans against it.']];
 function boardLine(r) {
   if (!r || !r.tested) return 'Not walk-forward tested yet. Expected values below use an untested prior.';
   return `Walk-forward: ${r.passing} of ${r.windows} blocks positive, Sharpe ${num(r.sharpe)}, t ${num(r.tstat)}, ${num(r.maker_bps,0)} bps per trade resting and ${num(r.taker_bps,0)} bps crossing the spread.`;

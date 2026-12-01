@@ -113,6 +113,13 @@ def test_funding_z_is_unavailable_without_two_thirds_of_the_window() -> None:
     assert ft.funding_stats(math.nan, _funding([1e-5] * 720), asof_ms=ASOF) is None
 
 
+def test_a_history_that_stopped_hours_ago_gives_no_z_score() -> None:
+    rates = list(np.random.default_rng(3).normal(2e-5, 1e-5, 700))
+    hour = ASOF - ASOF % HOUR
+    assert ft.funding_stats(5e-5, _funding(rates, end=hour - 3 * HOUR), asof_ms=hour) is not None
+    assert ft.funding_stats(5e-5, _funding(rates, end=hour - 4 * HOUR), asof_ms=hour) is None
+
+
 def test_a_flat_history_cannot_turn_a_trivial_move_into_an_extreme() -> None:
     got = ft.funding_stats(1.3e-5, _funding([1.25e-5] * 720), asof_ms=ASOF)
     assert got is not None and got.std_hourly == pytest.approx(0.0, abs=1e-15) and abs(got.z) < 1.0

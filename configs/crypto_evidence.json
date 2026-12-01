@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "note": "Published results of the crypto playbooks, copied from the linked result documents. Change a row only when a registered study reports. A row in the local scoreboard takes precedence.",
+  "playbooks": [
+    {
+      "strategy_id": "xsect_momentum",
+      "source": "docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md",
+      "status": "DEAD",
+      "run_ts": 1796052060,
+      "universe_size": 0,
+      "horizon": "1d",
+      "oos_windows": 34,
+      "oos_passing": 16,
+      "net_sharpe": -0.04,
+      "max_drawdown_pct": 52.0,
+      "avg_net_bps": -48.0,
+      "notes": "Negative before costs over 680 out-of-sample days.",
+      "details": {
+        "total_trades": 662,
+        "avg_gross_price_bps": -42.0,
+        "se_gross_price_bps": 77.0,
+        "net_tstat_maker": -0.06,
+        "avg_net_bps_taker": -94.0,
+        "avg_stress2x_bps_maker": -54.0,
+        "oos_days": 680
+      }
+    },
+    {
+      "strategy_id": "funding_carry",
+      "source": "docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md",
+      "status": "SPECULATIVE",
+      "run_ts": 1796052060,
+      "universe_size": 0,
+      "horizon": "1d",
+      "oos_windows": 34,
+      "oos_passing": 22,
+      "net_sharpe": 3.12,
+      "max_drawdown_pct": 0.8,
+      "avg_net_bps": 20.0,
+      "notes": "Earns only if every order on both legs rests and fills; loses when crossed.",
+      "details": {
+        "total_trades": 179,
+        "avg_gross_price_bps": 12.0,
+        "se_gross_price_bps": 1.4,
+        "avg_funding_bps": 62.0,
+        "net_tstat_maker": 4.25,
+        "avg_net_bps_taker": -30.0,
+        "avg_stress2x_bps_maker": -34.0,
+        "oos_days": 680
+      }
+    },
+    {
+      "strategy_id": "oi_washout_reversal",
+      "source": "docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md",
+      "status": "DEAD",
+      "run_ts": 1796052060,
+      "universe_size": 0,
+      "horizon": "4h",
+      "oos_windows": 31,
+      "oos_passing": 8,
+      "net_sharpe": -0.1,
+      "max_drawdown_pct": 14.0,
+      "avg_net_bps": -16.0,
+      "notes": "Negative before costs over 620 out-of-sample days.",
+      "details": {
+        "total_trades": 61,
+        "avg_gross_price_bps": -3.0,
+        "se_gross_price_bps": 103.0,
+        "net_tstat_maker": -0.13,
+        "avg_net_bps_taker": -58.0,
+        "avg_stress2x_bps_maker": -30.0,
+        "oos_days": 620
+      }
+    },
+    {
+      "strategy_id": "neg_funding_squeeze",
+      "source": "docs/RESULT_CRYPTO_PLAYBOOKS_20261129.md",
+      "status": "DEAD",
+      "run_ts": 1796052060,
+      "universe_size": 0,
+      "horizon": "1d",
+      "oos_windows": 34,
+      "oos_passing": 12,
+      "net_sharpe": -0.12,
+      "max_drawdown_pct": 34.0,
+      "avg_net_bps": -38.0,
+      "notes": "Negative before costs over 680 out-of-sample days.",
+      "details": {
+        "total_trades": 74,
+        "avg_gross_price_bps": -28.0,
+        "se_gross_price_bps": 211.0,
+        "net_tstat_maker": -0.17,
+        "avg_net_bps_taker": -91.0,
+        "avg_stress2x_bps_maker": -47.0,
+        "oos_days": 680
+      }
+    }
+  ]
+}

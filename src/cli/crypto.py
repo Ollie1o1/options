@@ -11,6 +11,12 @@ import click
 from src.cli.render import make_console
 
 
+_PLAYBOOKS: Dict[str, str] = {
+    "momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze", "carry": "funding_carry",
+    "compression": "oi_compression_squeeze", "persistent-carry": "persistent_carry",
+}
+
+
 def _desk() -> Any:
     from src.crypto_desk.live import CryptoDesk
 
@@ -86,8 +92,8 @@ def record_cmd(ctx: click.Context) -> None:
         snap = _desk().refresh()
     except DeskError as exc:
         _fail(str(exc))
-    out = {"status": snap.status, "signals": len(snap.bundle.xsect_momentum) + len(snap.bundle.oi_washout)
-           + len(snap.bundle.neg_funding_squeeze), "carry": len(snap.bundle.funding_carry), "logged": snap.shadow["total"]}
+    out = {"status": snap.status, "signals": len(snap.bundle.directional), "carry": len(snap.bundle.carry),
+           "logged": snap.shadow["total"]}
     if _use_json(ctx):
         click.echo(json.dumps(out))
     else:
@@ -218,7 +224,7 @@ def _finish_ticket(ctx: click.Context, desk: Any, ticket: Any, do_open: bool, re
 
 @crypto_group.command("stage")
 @click.argument("coin")
-@click.option("--playbook", type=click.Choice(["momentum", "washout", "squeeze", "carry"]), default="momentum", show_default=True)
+@click.option("--playbook", type=click.Choice(sorted(_PLAYBOOKS)), default="momentum", show_default=True)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None)
 @click.option("--risk", type=float, default=None, help="Risk per trade in percent of equity.")
 @click.option("--leverage", type=float, default=None)
@@ -235,8 +241,7 @@ def stage_cmd(
 
     desk = _desk()
     _scan(desk)
-    pid = {"momentum": "xsect_momentum", "washout": "oi_washout_reversal", "squeeze": "neg_funding_squeeze",
-           "carry": "funding_carry"}[playbook]
+    pid = _PLAYBOOKS[playbook]
     try:
         ticket = desk.stage(pid, coin, side=side, risk_pct=risk, leverage=leverage, order_mode="taker" if taker else None)
     except DeskError as exc:

@@ -49,6 +49,16 @@ GATE_TEXT: Dict[str, str] = {
     "ILLIQUID_SPOT_BOOK": "The spot order book is too thin for this size.",
     "NON_POSITIVE_FUNDING": "Funding is not positive.",
     "IMMEDIATELY_LIQUIDATABLE": "This position would be liquidated at once.",
+    "SKEW_NOT_CONFIRMED": "The order book does not lean against the crowd.",
+    "SKEW_UNKNOWN": "The order book could not be read, so its lean is unknown.",
+    "BTC_TREND_EXPANSION": "Bitcoin is trending with rising volatility; fades are suppressed.",
+    "FUNDING_DECAYING": "Funding is fading: predicted or recent funding is below 80% of its level.",
+    "FUNDING_STABILITY_UNKNOWN": "Too little funding history or no prediction, so stability is unknown.",
+    "SLOW_CARRY_BREAKEVEN": "Funding needs more than 36 hours to repay the round trip.",
+    "RETURN_BELOW_HURDLE": "The net return on posted capital is below the Treasury-bill hurdle.",
+    "SLOW_BREAKEVEN": "Funding needs more than a week to repay the round trip.",
+    "TIGHT_SHORT_LIQ_BUFFER": "The short leg would be liquidated by a move of less than 20%.",
+    "NEGATIVE_BASIS_ENTRY": "The perp trades below spot, so the hedge starts with a loss.",
 }
 
 
@@ -134,7 +144,9 @@ def shout_row(s: LeverageShout) -> Dict[str, Any]:
 def carry_row(o: CarryOpportunity) -> Dict[str, Any]:
     return {
         "playbook_id": o.playbook_id,
+        "playbook": PLAYBOOK_LABELS.get(o.playbook_id, o.playbook_id),
         "coin": o.coin,
+        "leverage": o.perp_leverage,
         "native_spot": o.spot_venue_tag == "HL_NATIVE_SPOT",
         "spot_pair": o.spot_pair,
         "perp_px": o.perp_px,
@@ -276,7 +288,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
     ]
     ctx = {k: ({a: c for a, c in v.items() if a not in ("history", "raw")} if isinstance(v, Mapping) else v)
            for k, v in snap.context.items()}
-    signals = [shout_row(s) for s in (*b.xsect_momentum, *b.oi_washout, *b.neg_funding_squeeze)]
+    signals = [shout_row(s) for s in b.directional]
     tested = {str(r["strategy_id"]) for r in snap.scoreboard}
     for row in signals:
         row["tested"] = row["playbook_id"] in tested
@@ -290,6 +302,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
             "btc": {"px": btc.mark_px, "ret": btc.return_24h, "funding_apr": btc.funding_apr_simple} if btc else None,
             "eth": {"px": eth.mark_px, "ret": eth.return_24h, "funding_apr": eth.funding_apr_simple} if eth else None,
             "regime": b.btc_regime,
+            "gate": {**clean(b.btc_gate), "text": b.btc_gate.text},
             "weekend_window": b.weekend_momentum_window,
             "universe_size": len(snap.universe),
             "context": ctx,
@@ -311,6 +324,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
         "ideas": decide(signals, order_mode=p.default_order_mode),
         "high_risk": section(snap.high_risk, [_paper_row(r) for r in snap.high_risk_rows], snap.high_risk_summary),
         "carry": [carry_row(o) for o in b.funding_carry],
+        "persistent_carry": [carry_row(o) for o in b.persistent_carry],
         "vehicles": [_vehicle_row(v) for v in snap.vehicles],
         "divergence": _divergence(snap),
         "paper": {

@@ -20,11 +20,21 @@ from src.crypto_desk import paper_book as pb
 from src.crypto_desk import pred_bridge as bridge
 from src.crypto_desk.db import (
     DEFAULT_MARKET_DB_PATH,
-    latest_validation_scoreboard,
     load_funding_history,
     load_oi_snapshots,
     load_oracle_marks,
+    insert_book_snapshots,
     load_perp_candles,
+)
+from src.crypto_desk.evidence import DEFAULT_EVIDENCE_PATH, desk_scoreboard
+from src.crypto_desk.features import (
+    FUNDING_WINDOW_DAYS,
+    MIN_FUNDING_PRINTS,
+    SQUEEZE_MIN_OI_CHANGE,
+    MicroFeatures,
+    book_row,
+    build_features,
+    oi_change,
 )
 from src.crypto_desk.hyperliquid import (
     HyperliquidClient,
@@ -34,6 +44,7 @@ from src.crypto_desk.hyperliquid import (
     SpotAssetContext,
     match_spot_for_perp,
     sync_oi_snapshots_from_ctxs,
+    sync_predicted_fundings,
 )
 from src.crypto_desk.paper_book import DEFAULT_PAPER_DB_PATH
 from src.crypto_desk.pricing import FeeSchedule, HOURS_PER_YEAR, max_safe_leverage, realized_vol_annualized
@@ -45,10 +56,15 @@ from src.crypto_desk.scanners import (
     LeverageShout,
     PLAYBOOK_FUNDING_CARRY,
     PLAYBOOK_NEG_FUNDING_SQUEEZE,
+    PLAYBOOK_OI_COMPRESSION,
     PLAYBOOK_OI_WASHOUT,
+    PLAYBOOK_PERSISTENT_CARRY,
     PLAYBOOK_XSECT_MOMENTUM,
     _build_leverage_shout,
+    _extract_oi_series,
+    carry_triggered,
     compute_atr,
+    drop_incomplete_bars,
     load_validation_tiers,
     run_all_playbooks,
     select_scanner_universe,
@@ -72,12 +88,16 @@ PLAYBOOK_LABELS: Dict[str, str] = {
     PLAYBOOK_FUNDING_CARRY: "Funding carry",
     PLAYBOOK_OI_WASHOUT: "Washout reversal",
     PLAYBOOK_NEG_FUNDING_SQUEEZE: "Short squeeze",
+    PLAYBOOK_OI_COMPRESSION: "OI-compression squeeze",
+    PLAYBOOK_PERSISTENT_CARRY: "Persistent carry",
     "manual": "Manual idea",
     "coin_call": "Coin call",
 }
 PLAYBOOK_ORDER: Tuple[str, ...] = (
     PLAYBOOK_XSECT_MOMENTUM, PLAYBOOK_FUNDING_CARRY, PLAYBOOK_OI_WASHOUT, PLAYBOOK_NEG_FUNDING_SQUEEZE,
+    PLAYBOOK_OI_COMPRESSION, PLAYBOOK_PERSISTENT_CARRY,
 )
+CARRY_PLAYBOOKS: Tuple[str, ...] = (PLAYBOOK_FUNDING_CARRY, PLAYBOOK_PERSISTENT_CARRY)
 MIN_REFRESH_SEC: float = 20.0
 MACRO_MAX_AGE_SEC: float = 3600.0
 SHADOW_ADVANCE_SEC: float = 1800.0       # shadow positions are marked less often to save request budget
@@ -85,6 +105,11 @@ OI_RECORD_SEC: float = 1800.0
 OI_RECORD_MIN_USD: float = 1_000_000.0
 UNIVERSE_LIMIT: int = 60
 DAILY_LOOKBACK_DAYS: int = 260
+HOURLY_LOOKBACK_DAYS: float = 3.0
+# Thirty days of hourly funding costs about 90 weight a coin, so it is read only where a signal could need it: coins
+# whose open interest is near the squeeze trigger, coins paying carry, and a few more each scan until all are cached.
+NEAR_SQUEEZE_OI_CHANGE: float = 0.8 * SQUEEZE_MIN_OI_CHANGE
+HYDRATE_PER_SCAN: int = 3
 Ticket = Union[LeverageTicket, CarryTicket]
 
 
@@ -254,15 +279,18 @@ class CryptoDesk:
         profile_path: str = DEFAULT_CRYPTO_PROFILE_PATH,
         clock: Callable[[], float] = time.time,
         record_shadow: bool = True,
+        evidence_path: Optional[str] = DEFAULT_EVIDENCE_PATH,
     ) -> None:
         self.feeds = feeds if feeds is not None else DeskFeeds.production(market_db)
         self.market_db, self.paper_db, self.profile_path = market_db, paper_db, profile_path
         self.clock = clock
         self.record_shadow = record_shadow
+        self.evidence_path = evidence_path
         self._lock = threading.RLock()
         self._last: Optional[DeskSnapshot] = None
         self._tickets: Dict[str, Ticket] = {}
         self._last_oi_record = 0.0
+        self._last_prediction_record = 0.0
         self._last_shadow_advance = 0.0
         self._caches: Dict[str, _Cached] = {
             "macro": _Cached("macro odds", 600.0, MACRO_MAX_AGE_SEC),
@@ -311,6 +339,41 @@ class CryptoDesk:
 
         value = cache.get(fetch, now)
         return value if isinstance(value, dict) else None
+
+    def _microstructure_history(
+        self,
+        universe: Sequence[PerpAssetContext],
+        predicted: Mapping[str, Mapping[str, PredictedFundingQuote]],
+        oi_series: Mapping[str, Tuple[Optional[pd.Series], str, bool, str]],
+        failed: List[str],
+        now_ms: int,
+    ) -> Tuple[Dict[str, pd.DataFrame], Dict[str, pd.DataFrame]]:
+        """30 days of hourly funding and recent hourly candles, for the coins that could need them."""
+        funding: Dict[str, pd.DataFrame] = {}
+        hourly: Dict[str, pd.DataFrame] = {}
+        spare = HYDRATE_PER_SCAN
+        for a in universe:
+            chg = oi_change(oi_series[a.coin][0], asof_ms=now_ms)
+            near = chg is not None and chg >= NEAR_SQUEEZE_OI_CHANGE
+            pred = (predicted.get(a.coin) or {}).get("HlPerp")
+            carry = max(a.funding_apr_simple, pred.apr_simple if pred is not None else -math.inf) >= DEFAULT_MIN_CARRY_FUNDING_APR
+            cached = load_funding_history(
+                a.coin, start_ms=now_ms - FUNDING_WINDOW_DAYS * DAY_MS, end_ms=now_ms, db_path=self.market_db
+            )
+            backfill = len(cached) < MIN_FUNDING_PRINTS and spare > 0
+            funding[a.coin] = cached
+            if near or carry or backfill:
+                spare -= int(not (near or carry))
+                try:
+                    funding[a.coin] = self._funding(a.coin, float(FUNDING_WINDOW_DAYS), now_ms)
+                except Exception:
+                    failed.append(f"{a.coin} funding")
+            if near:
+                try:
+                    hourly[a.coin] = self._candles(a.coin, "1h", HOURLY_LOOKBACK_DAYS, 600, now_ms)
+                except Exception:
+                    failed.append(f"{a.coin} 1h")
+        return funding, hourly
 
     def _book(self, coin: str) -> Optional[L2BookSnapshot]:
         try:
@@ -363,6 +426,9 @@ class CryptoDesk:
         predicted: Dict[str, Dict[str, PredictedFundingQuote]] = {}
         try:
             predicted = client.get_predicted_fundings()
+            if now - self._last_prediction_record >= OI_RECORD_SEC:
+                sync_predicted_fundings(predicted, ts_ms=now_ms, db_path=self.market_db)
+                self._last_prediction_record = now
             pipes.append(PipeStatus("predicted funding", "ok", f"{len(predicted)} coins", 0.0))
         except Exception as exc:
             pipes.append(PipeStatus("predicted funding", "error", str(exc)[:160], None))
@@ -393,28 +459,34 @@ class CryptoDesk:
                        f"missing {', '.join(failed[:6])}" if failed else f"{len(daily)} coins", 0.0)
         )
 
-        funding_hist: Dict[str, pd.DataFrame] = {}
-        for a in universe:
-            pred = (predicted.get(a.coin) or {}).get("HlPerp")
-            peak = max(a.funding_apr_simple, pred.apr_simple if pred is not None else -math.inf)
-            if peak >= DEFAULT_MIN_CARRY_FUNDING_APR:
-                try:
-                    funding_hist[a.coin] = self._funding(a.coin, 8.0, now_ms)
-                except Exception:
-                    failed.append(f"{a.coin} funding")
-
         oi: Dict[str, Dict[str, Any]] = {}
         for coin in coins:
             got = self._oi_for(coin, now)
             if got is not None:
                 oi[coin] = got
         pipes.append(PipeStatus("open interest", "ok" if oi else "error", f"{len(oi)}/{len(coins)} coins", 0.0))
+        oi_series = {c: _extract_oi_series(oi.get(c), daily.get(c)) for c in coins}
+        funding_hist, hourly = self._microstructure_history(universe, predicted, oi_series, failed, now_ms)
 
         macro_contracts = self._caches["macro"].get(self.feeds.macro, now) or []
         macro = bridge.assess_macro_catalyst_throttle(macro_contracts, now_ms=now_ms)
         kraken = self._caches["kraken"].get(self.feeds.kraken, now) or {}
         context = self._caches["context"].get(self.feeds.context, now) or {}
-        tiers = load_validation_tiers(db_path=self.market_db)
+        scoreboard = desk_scoreboard(db_path=self.market_db, registry_path=self.evidence_path)
+        tiers = load_validation_tiers(rows=scoreboard)
+        fees = FeeSchedule.for_profile(profile)
+        atr = {c: compute_atr(drop_incomplete_bars(daily.get(c), now_ms), 14) for c in coins}
+
+        def features(books: Mapping[str, L2BookSnapshot]) -> Dict[str, MicroFeatures]:
+            return {
+                a.coin: build_features(
+                    a, asof_ms=now_ms, funding_df=funding_hist.get(a.coin), predicted=predicted.get(a.coin),
+                    oi_series=oi_series[a.coin][0], oi_source=oi_series[a.coin][1], oi_is_proxy=oi_series[a.coin][2],
+                    hourly=hourly.get(a.coin), atr_daily=atr[a.coin], book=books.get(a.coin),
+                    target_notional_usd=profile.default_staged_notional_usd, fees=fees,
+                )
+                for a in universe
+            }
 
         def scan(
             books: Optional[Mapping[str, L2BookSnapshot]], spot_books: Optional[Mapping[str, L2BookSnapshot]]
@@ -424,24 +496,27 @@ class CryptoDesk:
                 predicted_fundings=predicted, funding_history_by_coin=funding_hist, oi_history_by_coin=oi,
                 kraken_tickers=kraken, l2_books=books, spot_l2_books=spot_books, macro_assessment=macro,
                 profile=profile, validation_tiers=tiers, asof_ms=now_ms, universe_limit=UNIVERSE_LIMIT,
+                features_by_coin=features(books or {}),
             )
 
         first = scan(None, None)
         books: Dict[str, L2BookSnapshot] = {}
         spot_books: Dict[str, L2BookSnapshot] = {}
-        wanted = dict.fromkeys(s.coin for group in (
-            first.xsect_momentum, first.oi_washout, first.neg_funding_squeeze, first.funding_carry) for s in group)
+        wanted = dict.fromkeys([*(s.coin for s in first.directional), *(o.coin for o in first.carry)])
         for coin in wanted:
             got_book = self._book(coin)
             if got_book is not None:
                 books[coin] = got_book
-        for o in first.funding_carry:
+        for o in {c.coin: c for c in first.carry}.values():
             sp = match_spot_for_perp(o.coin, spots, perp_px=assets[o.coin].mark_px)
             if sp is not None:
                 got_book = self._book(sp.pair_name)
                 if got_book is not None:
                     spot_books[sp.pair_name] = got_book
         bundle = scan(books, spot_books) if books else first
+        insert_book_snapshots(
+            [book_row(c, now_ms, f.book) for c, f in bundle.features.items() if f.book is not None], db_path=self.market_db
+        )
 
         divergence, vehicles = self._bridge_and_vehicles(assets, daily, context, macro, profile, now, now_ms)
 
@@ -480,7 +555,7 @@ class CryptoDesk:
             paper_summary=pb.summarize(profile, db_path=self.paper_db),
             paper_events=tuple(events),
             shadow=pb.shadow_progress(db_path=self.paper_db),
-            scoreboard=tuple(latest_validation_scoreboard(db_path=self.market_db)),
+            scoreboard=tuple(scoreboard),
             high_risk=find_bets(
                 assets, {c: daily[c] for c in coins if c in daily}, now_ms=now_ms, fees=FeeSchedule.for_profile(profile),
                 max_leverage=profile.max_leverage_cap,
@@ -599,13 +674,13 @@ class CryptoDesk:
         """Log every signal in the forward sample with an empty book, so nothing depends on discretion."""
         empty = BookState(equity_usd=profile.bankroll_usd)
         fees = FeeSchedule.for_profile(profile)
-        for s in (*bundle.xsect_momentum, *bundle.oi_washout, *bundle.neg_funding_squeeze):
+        for s in bundle.directional:
             t = build_leverage_ticket(
                 s, assets[s.coin], profile, book_state=empty, now_ms=now_ms, l2_book=books.get(s.coin), fee_schedule=fees
             )
             pb.open_shadow(t, now_ms=now_ms, fee_schedule=fees, db_path=self.paper_db)
-        for o in bundle.funding_carry:
-            if o.auto_exit_triggered:
+        for o in bundle.carry:
+            if o.auto_exit_triggered or (o.playbook_id == PLAYBOOK_PERSISTENT_CARRY and not carry_triggered(o)):
                 continue
             a = assets[o.coin]
             c = build_carry_ticket(
@@ -641,13 +716,8 @@ class CryptoDesk:
         snap = self._last
         if snap is None:
             raise DeskError("Scan the market first.")
-        groups = {
-            PLAYBOOK_XSECT_MOMENTUM: snap.bundle.xsect_momentum,
-            PLAYBOOK_OI_WASHOUT: snap.bundle.oi_washout,
-            PLAYBOOK_NEG_FUNDING_SQUEEZE: snap.bundle.neg_funding_squeeze,
-        }
-        for s in groups.get(playbook_id, ()):
-            if s.coin == coin and (side is None or s.side == side):
+        for s in snap.bundle.directional:
+            if s.playbook_id == playbook_id and s.coin == coin and (side is None or s.side == side):
                 return s
         raise DeskError(f"No current {PLAYBOOK_LABELS.get(playbook_id, playbook_id)} signal for {coin}.")
 
@@ -667,13 +737,13 @@ class CryptoDesk:
         """
         now_ms = int(self.clock() * 1000)
         profile = self.profile()
-        if playbook_id == PLAYBOOK_FUNDING_CARRY:
+        if playbook_id in CARRY_PLAYBOOKS:
             snap = self._last
             opp: Optional[CarryOpportunity] = next(
-                (o for o in snap.bundle.funding_carry if o.coin == coin), None
+                (o for o in snap.bundle.carry if o.coin == coin and o.playbook_id == playbook_id), None
             ) if snap is not None else None
             if snap is None or opp is None:
-                raise DeskError(f"No current funding-carry signal for {coin}.")
+                raise DeskError(f"No current {PLAYBOOK_LABELS[playbook_id].lower()} signal for {coin}.")
             asset = self._fresh_asset(coin)
             spot = match_spot_for_perp(coin, snap.spots, perp_px=asset.mark_px)
             return self._remember(build_carry_ticket(

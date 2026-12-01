@@ -128,7 +128,7 @@ def env(tmp_path: Path) -> Dict[str, Any]:
     prof_path = str(tmp_path / "crypto_profile.json")
     save_crypto_profile(CryptoProfile(), prof_path)
     desk = CryptoDesk(feeds, market_db=str(tmp_path / "m.db"), paper_db=str(tmp_path / "p.db"),
-                      profile_path=prof_path, clock=lambda: clock["t"])
+                      profile_path=prof_path, clock=lambda: clock["t"], evidence_path=None)
     return {"desk": desk, "client": client, "clock": clock, "feeds": feeds_state, "paper_db": str(tmp_path / "p.db"),
             "profile_path": prof_path}
 
