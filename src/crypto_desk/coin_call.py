@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -21,9 +21,19 @@ RET_DAYS, SMA_DAYS = 28, 100
 STOP_ATR, HOLD_DAYS = 2.0, 7
 DAY_MS = 86_400_000
 READ_DATE = "2028-01-03"
-SUPPORTED = frozenset({("BTC", "long")})     # sides that passed the registered history test
+# Sides whose registered history test supports the larger size. ETH short also met the letter of its rule, on an average
+# of +0.03% a trade, and is kept at the smaller size (docs/RESULT_CRYPTO_ETH_TREND_20261130.md).
+SUPPORTED = frozenset({("BTC", "long"), ("ETH", "long")})
 RISK_SUPPORTED, RISK_WEAK = 1.0, 0.5         # percent of bankroll lost at the stop, fixed in the registration
 _MONDAY_MS = 4 * DAY_MS                      # 1970-01-05 was a Monday
+
+
+_EVIDENCE: Dict[Tuple[str, str], str] = {
+    ("BTC", "long"): "Supported on Bitcoin 2014 to 2019 only. Whether it still works is not known.",
+    ("BTC", "short"): "Weak: short calls did not pay in the 2014 to 2019 Bitcoin test.",
+    ("ETH", "long"): "Supported on 2016 to 2019 data, when ETH moved with Bitcoin. Whether it still works is not known.",
+    ("ETH", "short"): "Weak: short calls earned almost nothing in the 2016 to 2019 ETH test.",
+}
 
 
 @dataclass(frozen=True)
@@ -157,11 +167,7 @@ def build_call(
         sign = 1.0 if side == "long" else -1.0
         supported = (coin, side) in SUPPORTED
         evidence, risk = ("supported", RISK_SUPPORTED) if supported else ("weak", RISK_WEAK)
-        text = (
-            "Supported on Bitcoin 2014 to 2019 only. Whether it still works is not known." if supported else
-            "Weak: short calls did not pay in the 2014 to 2019 Bitcoin test." if coin == "BTC" else
-            f"Weak: this rule was tested on Bitcoin, not on {coin}."
-        )
+        text = _EVIDENCE.get((coin, side), f"Weak: this rule was tested on Bitcoin and ETH, not on {coin}.")
         headline = f"{coin}: lean {side}, {'supported on old data' if supported else 'weak evidence'}"
         pro.append(f"28 days {_pct(got.ret28 or 0.0)} and {_pct(got.vs_sma100 or 0.0)} against the 100-day average")
         weekly = apr * HOLD_DAYS / 365.0

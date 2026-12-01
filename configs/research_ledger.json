@@ -27,7 +27,9 @@
      "read_by": ["crypto-ideas"],
      "status": "Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread."},
     {"grid": "Bitstamp BTC/USD daily, 2014-01-05..2019-12-31", "read_by": ["crypto-btc-trend"],
-     "status": "Spent for Bitcoin trend rules."}
+     "status": "Spent for Bitcoin trend rules."},
+    {"grid": "Bitfinex ETH/USD daily, 2016-06-19..2019-12-31", "read_by": ["crypto-eth-trend"],
+     "status": "Spent for ETH trend rules."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -185,8 +187,8 @@
      "prereg": "PREREG_STOCK_PERP_CARRY_20261130.md", "results": [], "status": "LOCKED",
      "finding": "Registered; not yet run."},
     {"id": "crypto-eth-trend", "question": "Does the coin-call lean show timing skill on ETH 2016 to 2019?",
-     "prereg": "PREREG_CRYPTO_ETH_TREND_20261130.md", "results": [], "status": "LOCKED",
-     "finding": "Registered; not yet run."},
+     "prereg": "PREREG_CRYPTO_ETH_TREND_20261130.md", "results": ["RESULT_CRYPTO_ETH_TREND_20261130.md"], "status": "LEAD",
+     "finding": "Passed its rule (t 1.82, timing p 0.030), about three quarters of it in 2017 and correlated with the Bitcoin read. Shorts near zero and kept small. Pre-2020 only."},
     {"id": "crypto-coin-call", "question": "Do weekly BTC, ETH and SOL coin calls point the right way?",
      "prereg": "PREREG_CRYPTO_BTC_TREND_20261130.md", "results": [], "status": "LOCKED", "read_date": "2028-01-03",
      "finding": "Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate."},
