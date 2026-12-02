@@ -337,7 +337,7 @@ function renderDesk(s) {
     ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model a leveraged idea, or stage one of the signals below.</p>`}</div>
   <div class="c4"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
   <div class="c12"><h2>Majors — Coin call &amp; Trade Lab</h2><p class="muted">Open Coin call for the registered trend lean and evidence-scaled size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
-  <div class="c8"><h2>Action queue</h2>
+  <div class="c8"><h2>Decision board</h2>
     <p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>
     ${decOn.map(decRow).join('')}
     ${(v.longs.length || v.shorts.length) ? `<div class="cardset" style="margin-top:10px"><div><h3>Clear longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Clear shorts</h3>${ideas(v.shorts, 'None clear.')}</div></div>` : ''}
