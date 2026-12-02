@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 DEFAULT_FILLS_DB = "data/fills.db"
 
@@ -30,9 +31,16 @@ CREATE TABLE IF NOT EXISTS real_fills (
     filled INTEGER NOT NULL,
     fill_price REAL,
     wait_seconds INTEGER,
-    notes TEXT DEFAULT ''
+    notes TEXT DEFAULT '',
+    mark_after_mid REAL,
+    mark_after_minutes REAL
 );
 """
+
+_MIGRATION_COLS = (
+    ("mark_after_mid", "REAL"),
+    ("mark_after_minutes", "REAL"),
+)
 
 
 def init_fills_db(db_path: str = DEFAULT_FILLS_DB) -> None:
@@ -42,9 +50,23 @@ def init_fills_db(db_path: str = DEFAULT_FILLS_DB) -> None:
     con = sqlite3.connect(db_path)
     try:
         con.executescript(_SCHEMA_SQL)
+        existing = {str(r[1]) for r in con.execute("PRAGMA table_info(real_fills)").fetchall()}
+        for col, ctype in _MIGRATION_COLS:
+            if col not in existing:
+                con.execute(f"ALTER TABLE real_fills ADD COLUMN {col} {ctype}")
         con.commit()
     finally:
         con.close()
+
+
+def compute_markout(side: str, ref_price: float, mark_after_mid: float) -> float:
+    """Signed post-event markout in dollars/spread: positive = favorable move, negative = adverse selection."""
+    s = str(side).upper()
+    if s == "BUY":
+        return float(mark_after_mid) - float(ref_price)
+    if s == "SELL":
+        return float(ref_price) - float(mark_after_mid)
+    raise ValueError(f"side must be 'BUY' or 'SELL', got {side!r}")
 
 
 def compute_concession_pct(side: str, bid: float, ask: float, limit_posted: float) -> float:
@@ -80,6 +102,8 @@ def log_real_fill(
     wait_seconds: Optional[int] = None,
     notes: str = "",
     ts_utc: Optional[str] = None,
+    mark_after_mid: Optional[float] = None,
+    mark_after_minutes: Optional[float] = None,
     db_path: str = DEFAULT_FILLS_DB,
 ) -> int:
     """Insert one limit-order attempt (filled or cancelled) into `real_fills`."""
@@ -91,6 +115,12 @@ def log_real_fill(
     concession = compute_concession_pct(side, bid_f, ask_f, lim_f)
     ts = ts_utc or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     legs_json = json.dumps(legs if legs is not None else [])
+    mark_f = float(mark_after_mid) if mark_after_mid is not None else None
+    mins_f = float(mark_after_minutes) if mark_after_minutes is not None else None
+    if mark_f is not None and not math.isfinite(mark_f):
+        raise ValueError("mark_after_mid must be finite")
+    if mins_f is not None and (not math.isfinite(mins_f) or mins_f < 0.0):
+        raise ValueError("mark_after_minutes must be non-negative")
     con = sqlite3.connect(db_path)
     try:
         cur = con.execute(
@@ -98,8 +128,9 @@ def log_real_fill(
             INSERT INTO real_fills (
                 ts_utc, broker, ticker, structure, legs_json, side,
                 bid, ask, mid, limit_posted, concession_pct,
-                filled, fill_price, wait_seconds, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                filled, fill_price, wait_seconds, notes,
+                mark_after_mid, mark_after_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts,
@@ -117,10 +148,47 @@ def log_real_fill(
                 float(fill_price) if fill_price is not None else None,
                 int(wait_seconds) if wait_seconds is not None else None,
                 str(notes or ""),
+                mark_f,
+                mins_f,
             ),
         )
         con.commit()
         return int(cur.lastrowid or 0)
+    finally:
+        con.close()
+
+
+def log_fill_markout(
+    fill_id: int,
+    *,
+    mark_after_mid: float,
+    mark_after_minutes: Optional[float] = 5.0,
+    db_path: str = DEFAULT_FILLS_DB,
+) -> Dict[str, Any]:
+    """Attach a subsequent combo mid to a previously logged attempt (filled or unfilled) to measure adverse selection."""
+    mark_f = float(mark_after_mid)
+    if not math.isfinite(mark_f):
+        raise ValueError("mark_after_mid must be finite")
+    mins_f = float(mark_after_minutes) if mark_after_minutes is not None else None
+    if mins_f is not None and (not math.isfinite(mins_f) or mins_f < 0.0):
+        raise ValueError("mark_after_minutes must be non-negative")
+    if not os.path.exists(db_path):
+        raise ValueError(f"Fill attempt #{fill_id} not found (database does not exist).")
+    init_fills_db(db_path)
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute("SELECT * FROM real_fills WHERE fill_id = ?", (int(fill_id),)).fetchone()
+        if row is None:
+            raise ValueError(f"Fill attempt #{fill_id} not found.")
+        con.execute(
+            "UPDATE real_fills SET mark_after_mid = ?, mark_after_minutes = ? WHERE fill_id = ?",
+            (mark_f, mins_f, int(fill_id)),
+        )
+        con.commit()
+        updated = con.execute("SELECT * FROM real_fills WHERE fill_id = ?", (int(fill_id),)).fetchone()
+        assert updated is not None
+        return dict(updated)
     finally:
         con.close()
 
@@ -205,6 +273,65 @@ def is_o1_structure(structure: Any) -> bool:
     return str(structure or "").strip().upper().startswith(O1_PREFIX)
 
 
+def o1_markout_summary(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Diagnostic post-fill & unfilled adverse-selection summary for O1 attempts (never alters the frozen k verdict).
+
+    For filled orders, `effective_k = -markout(side, fill_price, mark_after_mid) / half_spread` equals
+    realized posting concession `k` plus any adverse drift against you after filling.
+    For unfilled orders, `missed_markout = markout(side, posting_mid, mark_after_mid)` measures whether the market
+    systematically ran away in your favor on orders that failed to fill.
+    """
+    f_mo: List[float] = []
+    f_eff_k: List[float] = []
+    f_adv_k: List[float] = []
+    u_mo: List[float] = []
+    u_missed_k: List[float] = []
+    for r in rows:
+        if not is_o1_structure(r.get("structure")):
+            continue
+        ma = r.get("mark_after_mid")
+        if ma is None:
+            continue
+        try:
+            ma_f = float(ma)
+            bid_f, ask_f = float(r["bid"]), float(r["ask"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if not (math.isfinite(ma_f) and math.isfinite(bid_f) and math.isfinite(ask_f)):
+            continue
+        half = 0.5 * (ask_f - bid_f)
+        mid = 0.5 * (bid_f + ask_f)
+        side = str(r["side"])
+        if r.get("filled"):
+            px = float(r["fill_price"] if r.get("fill_price") is not None else r["limit_posted"])
+            mo = compute_markout(side, px, ma_f)
+            f_mo.append(mo)
+            if half > 1e-12:
+                eff_k = -mo / half
+                post_k = compute_concession_pct(side, bid_f, ask_f, px)
+                f_eff_k.append(eff_k)
+                f_adv_k.append(eff_k - post_k)
+        else:
+            mo = compute_markout(side, mid, ma_f)
+            u_mo.append(mo)
+            if half > 1e-12:
+                u_missed_k.append(mo / half)
+
+    mean_f_eff = (sum(f_eff_k) / len(f_eff_k)) if f_eff_k else None
+    mean_f_adv = (sum(f_adv_k) / len(f_adv_k)) if f_adv_k else None
+    mean_u_miss = (sum(u_missed_k) / len(u_missed_k)) if u_missed_k else None
+    return {
+        "filled_n": len(f_mo),
+        "filled_mean_markout": round(sum(f_mo) / len(f_mo), 4) if f_mo else None,
+        "filled_mean_effective_k": round(mean_f_eff, 4) if mean_f_eff is not None else None,
+        "adverse_selection_k": round(mean_f_adv, 4) if mean_f_adv is not None else None,
+        "unfilled_n": len(u_mo),
+        "unfilled_mean_markout": round(sum(u_mo) / len(u_mo), 4) if u_mo else None,
+        "unfilled_mean_missed_k": round(mean_u_miss, 4) if mean_u_miss is not None else None,
+        "adverse_selection_flag": bool(len(f_eff_k) >= 5 and mean_f_eff is not None and mean_f_eff > O1_TARGET_K),
+    }
+
+
 def o1_fill_verdict(db_path: str = DEFAULT_FILLS_DB) -> Dict[str, Any]:
     """Preregistered O1 verdict: is the mean realized concession k <= 0.35?
 
@@ -242,6 +369,7 @@ def o1_fill_verdict(db_path: str = DEFAULT_FILLS_DB) -> Dict[str, Any]:
         "k_hi": None,
         "ks": [round(k, 4) for k in ks],
         "fill_rate_flag": bool(o1) and n < 0.5 * len(o1),
+        "markout": o1_markout_summary(o1),
         "prereg": "docs/PREREG_O1_FILL_K_20261125.md",
     }
     if n:
