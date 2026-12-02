@@ -142,3 +142,17 @@ def test_finder_records_to_the_env_database_only(tmp_path: Path, monkeypatch: py
     assert out["pick_log"]["new"] >= 1
     with sqlite3.connect(str(db)) as con:
         assert con.execute("SELECT COUNT(*) FROM picks").fetchone()[0] >= 1
+
+
+def test_nonpositive_benchmark_returns_none_and_cli_accepts_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    unit = {"et_date": "2026-12-07", "asset_class": "equity", "symbol": "AAA", "direction": "bull",
+            "horizon_days": 7.0, "recorded_ms": _ms(dt.date(2026, 12, 7))}
+    aaa = _weekday_closes(dt.date(2026, 12, 1), dt.date(2026, 12, 31), growth=0.01)
+    bad_spy = {d: 0.0 for d in aaa}
+    assert pl.pick_outcome(unit, lambda _ac, sym: aaa if sym == "AAA" else bad_spy, today="2026-12-31") is None
+
+    monkeypatch.setenv(pl.DB_PATH_ENV, str(tmp_path / "cli_picks.db"))
+    assert pl.main(["--report"]) == 0
+    assert '"locked": true' in capsys.readouterr().out

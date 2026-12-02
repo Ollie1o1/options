@@ -286,8 +286,8 @@ function renderFinder() {
   if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
   $('tab-finder').innerHTML = filtBar + `<div class="grid">
-    ${sec('Tier 1 — Proven & scheduled actions', 'Only rules with positive registered evidence or documented conditional leads.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
-    ${sec('Tier 2 — Multi-lens confluence', 'Names where multiple independent live engines agree with zero AVOID flags. Unproven combination — always run the Pre-Buy Gate and size small.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
+    ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
+    ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>
   </div>`;
@@ -829,7 +829,9 @@ document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id === 'ev-form') {
     const fd = new FormData(f), v = Object.fromEntries(fd);
-    S.evalReq = {...S.evalReq, symbol:v.symbol.trim().toUpperCase(), asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||14, risk_usd:+v.risk_usd||150, stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null};
+    const sym = v.symbol.trim().toUpperCase();
+    const changedIdea = sym !== S.evalReq.symbol || v.asset_class !== S.evalReq.asset_class || v.direction !== S.evalReq.direction;
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||14, risk_usd:+v.risk_usd||150, stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null, ...(changedIdea ? {signal_id:null, source:'my_idea'} : {})};
     runEvaluate();
   } else if (f.id === 'f-jlog') {
     const d = S.evalRes; if (!d) return;

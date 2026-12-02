@@ -958,6 +958,8 @@ def test_decide_page_carries_signal_and_paper_only_verdict(tmp_path: Path) -> No
     from src.decision_hub.web_page import DECIDE_HTML
 
     assert "PAPER_ONLY" in DECIDE_HTML and "signal_id" in DECIDE_HTML
+    assert "Tier 1 — Tested" in DECIDE_HTML and "Tier 2 — Unproven" in DECIDE_HTML
+    assert "changedIdea" in DECIDE_HTML
 
 
 def test_share_spread_is_never_invented(tmp_path: Path) -> None:
@@ -993,3 +995,77 @@ def test_a_tier1_signal_only_backs_the_symbol_it_was_shown_for(tmp_path: Path) -
     shown = dh.evaluate_idea(symbol="XLK", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
                              vehicle_id="shares", signal_id="core_sleeve")
     assert shown["evidence"]["ok_for_real_money"] is True
+
+
+def test_finder_skips_empty_tickers_and_uses_pullback_horizon() -> None:
+    best = BestActionBundle(
+        as_of="2026-12-01", execution_window="MIDDAY", execution_note="",
+        actions=[
+            ActionCard("TFSA_CORE", "TFSA", "PROVEN", "100% cash", "p", "w", tickers=()),
+            ActionCard("TAXABLE_OPTIONS", "TAXABLE_ONLY", "PROMISING", "No matching quote example", "p", "w", tickers=()),
+            ActionCard("TFSA_STOCK", "TFSA", "PROMISING", "Pullback AAPL", "p", "w", tickers=("AAPL",)),
+        ],
+    )
+    out = build_opportunity_finder(equity_best=best, asset_filter="equity")
+    assert [r["symbol"] for r in out["tier1_proven"]] == ["AAPL"]
+    pb = out["tier1_proven"][0]
+    assert pb["evaluate_params"]["horizon_days"] == 14.0 and pb["evaluate_params"]["stop_pct"] == 0.07
+
+
+def test_finder_confluence_requires_distinct_lenses_and_blocks_avoid_flags() -> None:
+    from src.topdown.lenses import Lens, LensResult, LensRow
+
+    edgar = Lens("edgar_events", "SEC EDGAR events", "WATCHLIST", "events", "t", "s", "order")
+    spreads = Lens("etf_spreads", "ETF spreads", "PROMISING", "spreads", "t", "s", "order")
+    skew = Lens("opt_skew", "Options skew", "WATCHLIST", "skew", "t", "s", "order")
+    leaders = Lens("leaders", "Leaders", "WATCHLIST", "leaders", "t", "s", "order")
+    revs = Lens("revisions", "Revisions", "TESTING", "revs", "t", "s", "order")
+
+    hub = DiscoveryHub(
+        built_at="2026-12-01T15:00Z", macro=MacroSnapshot(vol={}, spy={}),
+        board=SectorBoard(as_of="2026-12-01", rows=[]),
+        lenses=[
+            LensResult(edgar, [LensRow("GDRX", None, why="8-K"), LensRow("GDRX", None, why="10-K/A"), LensRow("GDRX", None, why="raise")]),
+            LensResult(spreads, [LensRow("IWM", None, why="bull put")]),
+            LensResult(skew, [LensRow("IWM", None, why="CRASH_SMIRK_AVOID", flags=("CRASH_SMIRK_AVOID",))]),
+            LensResult(leaders, [LensRow("CVX", "XLE", why="leader")]),
+            LensResult(revs, [LensRow("CVX", "XLE", why="revisions")]),
+        ],
+        ctx=LensContext(ohlcv={}, board=SectorBoard(as_of="2026-12-01", rows=[]), snapshot=None),
+        ohlcv={},
+    )
+    out = build_opportunity_finder(equity_hub=hub, asset_filter="equity")
+    t2_syms = {r["symbol"] for r in out["tier2_confluence"]}
+    assert "GDRX" not in t2_syms and "IWM" not in t2_syms and "CVX" in t2_syms
+
+
+def test_stale_chain_demotes_o1_and_stale_ohlcv_cannot_proceed(tmp_path: Path) -> None:
+    best = BestActionBundle(
+        as_of="2026-12-01", execution_window="MIDDAY", execution_note="",
+        actions=[ActionCard("TAXABLE_OPTIONS", "TAXABLE_ONLY", "PROMISING", "SPY 90d bull put", "O1", "w", tickers=("SPY",))],
+    )
+    stale_ch = {"equity_ohlcv": {"status": "ok"}, "chain_archive": {"status": "stale"}}
+    out = build_opportunity_finder(equity_best=best, asset_filter="equity", freshness=stale_ch)
+    assert not out["tier1_proven"]
+    t3 = [r for r in out["tier3_on_deck"] if r["symbol"] == "SPY" and r["badge"] == "REFRESH DATA"]
+    assert t3 and t3[0]["evaluate_params"]["signal_id"] is None
+
+    base = _equity_dh(tmp_path, "XLK")
+    stale_clock = lambda: base.clock() + 10 * 86_400.0
+    dh_stale = DecisionHub(
+        equity_hub_loader=base._equity_hub_loader, equity_best_loader=base._equity_best_loader,
+        crypto_desk_loader=lambda: None, profile_loader=base._profile_loader, exec_window_fn=base._exec_window_fn,
+        ohlcv_db=base.ohlcv_db, chain_db=base.chain_db, dolt_db=base.dolt_db,
+        journal_db=base.journal_db, clock=stale_clock,
+    )
+    res = dh_stale.evaluate_idea(symbol="XLK", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                                 vehicle_id="shares", signal_id="core_sleeve")
+    assert res["evidence"]["matches"] is False and res["gate"]["verdict"] != "PROCEED"
+
+
+def test_paper_desk_ticket_banner_says_paper_only_desk() -> None:
+    btc_ev = ev_mod.check_idea("btc_trend_long", asset_class="crypto", symbol="BTC", direction="bull", vehicle_id="hl_perp")
+    g = evaluate_prebuy_gate(**_gate_args(_V_SHARES), evidence=btc_ev)
+    assert g["verdict"] == "PAPER_ONLY"
+    first_line = g["order_ticket"]["plain_text"].splitlines()[0]
+    assert "paper-only desk" in first_line and "no tested edge" not in first_line

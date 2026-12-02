@@ -267,3 +267,13 @@ def test_the_web_serves_the_call_and_stages_it_only_with_the_desk_header(btc: Di
 
 def test_the_forward_log_is_counts_only_everywhere() -> None:
     assert set(call_payload(_call(), logged=1)) & {"outcome", "result", "hit_rate", "win_rate"} == set()
+
+
+def test_rule_lean_drops_long_when_stop_is_nonpositive() -> None:
+    df = _daily(0.01)
+    # Huge intraday range makes 2 * ATR exceed price -> stop <= 0, matching build_call
+    df["high"] = df["close"] * 3.0
+    df["low"] = df["close"] * 0.1
+    price = float(df["close"].iloc[-1])
+    got, stop_frac = cc.rule_lean(df, NOW, price)
+    assert got.side is None and stop_frac is None

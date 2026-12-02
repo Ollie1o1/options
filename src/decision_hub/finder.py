@@ -126,8 +126,12 @@ def _collect_equity_tiers(
     if best is not None:
         for act in best.actions:
             if act.evidence_label in ("PROVEN", "PROMISING"):
-                primary_sym = act.tickers[0] if act.tickers else "SPY"
+                if not act.tickers:
+                    continue
+                primary_sym = act.tickers[0]
                 sig = SLOT_SIGNAL.get(act.slot, "my_idea")
+                slot_horizon = 30.0 if act.slot == "TFSA_CORE" else (14.0 if act.slot == "TFSA_STOCK" else 60.0)
+                slot_stop = 0.07 if act.slot == "TFSA_STOCK" else 0.05
                 if wide_open and act.slot == "TAXABLE_OPTIONS":
                     t3.append(_item(
                         asset_class="equity",
@@ -158,8 +162,8 @@ def _collect_equity_tiers(
                         friction_note=act.sizing_text or exec_note or "Follow scheduled rebalance / limit fill rule.",
                         signal_id=sig,
                         ref=_equity_ref(hub, primary_sym),
-                        horizon_days=30.0 if act.slot == "TFSA_CORE" else 60.0,
-                        stop_pct=0.05,
+                        horizon_days=slot_horizon,
+                        stop_pct=slot_stop,
                         source_tag="tier1_proven",
                         score_key=100.0 if act.evidence_label == "PROVEN" else 80.0,
                     ))
@@ -167,17 +171,25 @@ def _collect_equity_tiers(
     # ── Tier 2 & 3: Multi-Lens Convergence across DiscoveryHub ────────────
     if hub is not None and hub.lenses:
         pos_hits: Dict[str, List[Dict[str, Any]]] = {}
+        seen_lenses: Dict[str, set[str]] = {}
         avoid_hits: Dict[str, List[str]] = {}
 
         for res in hub.lenses:
             lbl = str(res.lens.label or "").upper()
+            lens_key = str(getattr(res.lens, "id", "") or res.lens.title)
             for row in res.rows:
                 tk = str(row.ticker).strip().upper()
                 if not tk:
                     continue
-                if lbl == "AVOID":
+                row_avoids = [str(f) for f in (row.flags or ()) if "AVOID" in str(f).upper()]
+                if lbl == "AVOID" or row_avoids:
                     avoid_hits.setdefault(tk, []).append(f"{res.lens.title}: {row.why}")
                 else:
+                    # One lens emitting multiple filings/rows for the same ticker is still one lens.
+                    seen_tk = seen_lenses.setdefault(tk, set())
+                    if lens_key in seen_tk:
+                        continue
+                    seen_tk.add(lens_key)
                     pos_hits.setdefault(tk, []).append({
                         "lens": res.lens.title,
                         "label": lbl,
@@ -412,12 +424,18 @@ def _collect_crypto_tiers(snap: Optional[DeskSnapshot]) -> TupleListDict:
 TupleListDict = tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]
 
 
-def _fresh(freshness: Optional[Mapping[str, Any]], asset_class: str) -> bool:
-    """True when no freshness report was given, or its status for this asset class is `ok`."""
+def _fresh(freshness: Optional[Mapping[str, Any]], asset_class: str, *, signal_id: Optional[str] = None) -> bool:
+    """True when no freshness report was given, or the data backing this pick has status `ok`."""
     if freshness is None:
         return True
     entry = freshness.get(FRESHNESS_KEY.get(asset_class, "")) or {}
-    return str(entry.get("status") or "") == "ok"
+    if str(entry.get("status") or "") != "ok":
+        return False
+    if signal_id == "spy_o1_bull_put" and "chain_archive" in freshness:
+        ch = freshness.get("chain_archive") or {}
+        if str(ch.get("status") or "") != "ok":
+            return False
+    return True
 
 
 def _place_by_evidence(
@@ -440,10 +458,12 @@ def _place_by_evidence(
             row["evaluate_params"]["source"] = "tier2_confluence"
             row["friction_note"] = f"{row['friction_note']} Research ledger: {ev['status']} — {ev['finding']}".strip()
             t2.append(row)
-        elif not _fresh(freshness, row["asset_class"]):
+        elif not _fresh(freshness, row["asset_class"], signal_id=row["signal_id"]):
             row["tier"] = 3
             row["badge"] = "REFRESH DATA"
             row["trigger_note"] = "The data behind this pick is stale. Refresh, then re-check before acting."
+            row["evaluate_params"]["signal_id"] = None
+            row["evaluate_params"]["source"] = "my_idea"
             t3.append(row)
         else:
             kept.append(row)

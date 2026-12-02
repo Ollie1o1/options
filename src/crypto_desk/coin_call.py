@@ -114,7 +114,10 @@ def rule_lean(daily: pd.DataFrame, now_ms: int, price: float) -> Tuple[Lean, Opt
         return Lean(None), None
     got = lean(bars["close"].to_numpy(dtype=float))
     atr = compute_atr(bars, 14)
-    usable = math.isfinite(price) and price > 0.0 and atr is not None and math.isfinite(atr) and atr > 0.0
+    usable = (
+        math.isfinite(price) and price > 0.0 and atr is not None and math.isfinite(atr) and atr > 0.0
+        and (got.side != "long" or STOP_ATR * atr < price)
+    )
     if got.side is None or not usable or atr is None:
         return replace(got, side=None), None
     return got, STOP_ATR * atr / price

@@ -173,9 +173,10 @@ def pick_outcome(unit: Mapping[str, Any], closes_fn: ClosesFn, *, today: str) ->
     bench = BENCH[ac]
     if sym != bench:
         bpx = closes_fn(ac, bench)
-        if _f(bpx.get(win[0])) is None or _f(bpx.get(win[1])) is None:
+        b0, b1 = _f(bpx.get(win[0])), _f(bpx.get(win[1]))
+        if b0 is None or b1 is None or b0 <= 0.0 or b1 <= 0.0:
             return None
-        r -= math.log(float(bpx[win[1]]) / float(bpx[win[0]]))
+        r -= math.log(b1 / b0)
     sign = -1.0 if str(unit["direction"]) == "bear" else 1.0
     return sign * r - COST[ac]
 
@@ -236,7 +237,10 @@ def _default_closes(asset_class: str, symbol: str) -> Dict[str, float]:
         return {str(d)[:10]: float(c) for d, c in rows if _f(c) is not None}
     from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH, load_perp_candles
 
-    df = load_perp_candles(symbol, "1d", db_path=repo_path(DEFAULT_MARKET_DB_PATH))
+    cpath = repo_path(DEFAULT_MARKET_DB_PATH)
+    if not os.path.exists(cpath):
+        return {}
+    df = load_perp_candles(symbol, "1d", db_path=cpath)
     return {
         dt.datetime.fromtimestamp(int(t) / 1000.0, tz=dt.timezone.utc).date().isoformat(): float(c)
         for t, c in zip(df["open_time_ms"], df["close"]) if _f(c) is not None
@@ -297,7 +301,9 @@ __all__ = [
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Print the forward report as JSON: counts only before the read date."""
-    argparse.ArgumentParser(description=main.__doc__).parse_args(argv)
+    p = argparse.ArgumentParser(description=main.__doc__)
+    p.add_argument("--report", action="store_true", help="Print the forward report (default action).")
+    p.parse_args(argv)
     print(json.dumps(forward_report(), indent=2, default=str))
     return 0
 

@@ -306,11 +306,15 @@ class DecisionHub:
             refresh_live_quotes=bool(refresh_live_quotes), signal_id=signal_id,
         )
 
-    def _current_equity_picks(self, hub: Optional[DiscoveryHub], signal_id: Optional[str]) -> Optional[Tuple[str, ...]]:
+    def _current_equity_picks(
+        self, hub: Optional[DiscoveryHub], signal_id: Optional[str], *, stale: bool = False,
+    ) -> Optional[Tuple[str, ...]]:
         """Symbols a stock Tier 1 source shows right now; None for other sources (nothing to confirm)."""
         sid = str(signal_id or "").strip().lower()
         if sid not in SLOT_SIGNAL.values():
             return None
+        if stale:
+            return ()
         best = self._get_equity_best(hub)
         return tuple(
             t for a in (best.actions if best is not None else [])
@@ -433,8 +437,20 @@ class DecisionHub:
         chosen_id = vehicle_id or scenarios["recommended_id"]
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
-        evidence = check_idea(signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"],
-                              current_symbols=self._current_equity_picks(hub, signal_id))
+        stale_equity = False
+        try:
+            stale_equity = (asof_date - dt.date.fromisoformat(str(dates[-1])[:10])).days > 4
+        except ValueError:
+            stale_equity = False
+        if not stale_equity and "SPY" in hub.ohlcv and hub.ohlcv["SPY"][0]:
+            try:
+                stale_equity = (asof_date - dt.date.fromisoformat(str(hub.ohlcv["SPY"][0][-1])[:10])).days > 4
+            except ValueError:
+                pass
+        evidence = check_idea(
+            signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"],
+            current_symbols=self._current_equity_picks(hub, signal_id, stale=stale_equity),
+        )
         ref_spot = float(chosen_v.get("chain_spot") or spot_px) if is_opt_vehicle else spot_px
         sign = 1.0 if direction == "bull" else -1.0
         stop_px = ref_spot * (1.0 - sign * stop_pct)

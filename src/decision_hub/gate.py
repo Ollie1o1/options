@@ -4,7 +4,7 @@ Turns raw live market data from either Option A (stocks/options) or Option B (cr
   1. Top facts FOR your direction vs Top facts AGAINST your direction (including Crypto L2 walls).
   2. Four Green/Amber/Red survival checks (Cost Wall, Execution/Liquidity, Catalyst/Regime, Risk Budget)
      with total portfolio heat, SPY/BTC-beta -10% shock, and Tilt / Cooldown Circuit Breaker.
-  3. One honest action verdict (`PROCEED`, `WAIT`, `RESIZE_OR_SWITCH`, `PASS`), 3-step Walk-Away Limit
+  3. One honest action verdict (`PROCEED`, `PAPER_ONLY`, `WAIT`, `RESIZE_OR_SWITCH`, `PASS`), 3-step Walk-Away Limit
      Ladder (`src/structure/execution_plan.py`), and copyable Broker Order Ticket.
 """
 from __future__ import annotations
@@ -876,7 +876,11 @@ def evaluate_prebuy_gate(
     )
     ticket["mode"] = "REAL" if verdict == "PROCEED" else ("PAPER" if verdict == "PAPER_ONLY" else "HOLD")
     if verdict == "PAPER_ONLY":
-        banner = "=== PAPER ONLY — not for real money: no tested edge ==="
+        banner = (
+            "=== PAPER ONLY — not for real money: paper-only desk ==="
+            if ev_st == "amber"
+            else "=== PAPER ONLY — not for real money: no tested edge ==="
+        )
         ticket["plain_text"] = banner + "\n" + str(ticket.get("plain_text") or "")
 
     return {
