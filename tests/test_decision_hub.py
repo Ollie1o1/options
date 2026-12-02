@@ -958,3 +958,11 @@ def test_decide_page_carries_signal_and_paper_only_verdict(tmp_path: Path) -> No
     from src.decision_hub.web_page import DECIDE_HTML
 
     assert "PAPER_ONLY" in DECIDE_HTML and "signal_id" in DECIDE_HTML
+
+
+def test_share_spread_is_never_invented(tmp_path: Path) -> None:
+    res = _equity_dh(tmp_path, "XLK").evaluate_idea(symbol="XLK", asset_class="equity", direction="bull",
+                                                   horizon_days=21, stop_pct=0.05, vehicle_id="shares")
+    liq = _check(res["gate"], "execution_liquidity")
+    assert liq["status"] == "amber" and "unavailable" in liq["headline"].lower()
+    assert "uncalibrated" in res["market_win_prob_note"].lower()

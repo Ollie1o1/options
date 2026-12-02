@@ -450,8 +450,9 @@ class DecisionHub:
             else "No earnings or FOMC blackout flagged."
         )
 
-        # Real quoted spread bps for options (None only when theoretical BS!)
-        real_spread_bps = chosen_v.get("spread_bps") if is_opt_vehicle else 6.0
+        # Quoted option spread when a real quote exists. No share quote is read here, so a share spread is
+        # unavailable, never an assumed number.
+        real_spread_bps = chosen_v.get("spread_bps") if is_opt_vehicle else None
         q_lbl = str(chosen_v.get("quote_source") or "theoretical_bs").replace("_", " ")
         exec_detail = (
             f"{win_note} · Quote source: {q_lbl}"
@@ -497,6 +498,10 @@ class DecisionHub:
             "stop_pct": stop_pct,
             "target_pct": target_pct,
             "market_win_prob_ref": mkt_prob,
+            "market_win_prob_note": (
+                "Uncalibrated reference: how often similar past setups in this same symbol reached the target "
+                "first. Not a tested forecast."
+            ),
             "selected_vehicle_id": chosen_v["id"],
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
@@ -645,6 +650,7 @@ class DecisionHub:
             "stop_pct": stop_pct,
             "target_pct": pl.get("target_dist_frac"),
             "market_win_prob_ref": float(mc_zero["p_profit"]),
+            "market_win_prob_note": "Uncalibrated reference: a zero-drift simulation that assumes no edge. Not a forecast.",
             "selected_vehicle_id": chosen_v["id"],
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
