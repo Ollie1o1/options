@@ -1,0 +1,886 @@
+"""Steelman / Red-Team synthesis, Equity SPY-Beta Stress, Broker Ticket & 4-Check Pre-Buy Gate.
+
+Turns raw live market data from either Option A (stocks/options) or Option B (crypto) into:
+  1. Top facts FOR your direction vs Top facts AGAINST your direction (including Crypto L2 walls).
+  2. Four Green/Amber/Red survival checks (Cost Wall, Execution/Liquidity, Catalyst/Regime, Risk Budget)
+     with total portfolio heat, SPY/BTC-beta -10% shock, and Tilt / Cooldown Circuit Breaker.
+  3. One honest action verdict (`PROCEED`, `WAIT`, `RESIZE_OR_SWITCH`, `PASS`), 3-step Walk-Away Limit
+     Ladder (`src/structure/execution_plan.py`), and copyable Broker Order Ticket.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import math
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import numpy as np
+
+from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
+
+SPY_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
+OPTION_VEHICLE_IDS: frozenset[str] = frozenset({
+    "long_option_90d", "debit_vertical", "credit_spread", "deribit_option",
+})
+
+
+def _fact(text: str, source: str, tag: str = "market_context", weight: int = 2) -> Dict[str, Any]:
+    return {"text": text, "source": source, "tag": tag, "weight": weight}
+
+
+def _fmt_px(px: Optional[float]) -> str:
+    if px is None or not math.isfinite(px):
+        return "n/a"
+    if px >= 1000.0:
+        return f"${px:,.2f}"
+    if px >= 1.0:
+        return f"${px:,.4g}"
+    return f"${px:.6g}"
+
+
+# ── Equity SPY-Beta Portfolio Stress ──────────────────────────────────────
+
+
+def _logret_map(ohlcv: Mapping[str, Tuple[Sequence[str], Any, Any]], sym: str) -> Dict[str, float]:
+    tup = ohlcv.get(sym)
+    if tup is None:
+        return {}
+    ds, cs = tup[0], np.asarray(tup[1], dtype=float)
+    out: Dict[str, float] = {}
+    for i in range(1, len(cs)):
+        if cs[i] > 0.0 and cs[i - 1] > 0.0 and math.isfinite(cs[i]) and math.isfinite(cs[i - 1]):
+            out[str(ds[i])[:10]] = float(math.log(cs[i] / cs[i - 1]))
+    return out
+
+
+def estimate_spy_beta(
+    ohlcv: Mapping[str, Tuple[Sequence[str], Any, Any]],
+    symbol: str,
+    *,
+    window: int = 126,
+    min_common: int = 40,
+) -> Optional[float]:
+    """Estimate trailing OLS beta vs SPY using daily log returns (`SPY` -> 1.0)."""
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return None
+    if sym == "SPY":
+        return 1.0
+    if sym not in ohlcv or "SPY" not in ohlcv:
+        return None
+    a = _logret_map(ohlcv, sym)
+    b = _logret_map(ohlcv, "SPY")
+    common = sorted(set(a) & set(b))[-window:]
+    if len(common) < min_common:
+        return None
+    x = np.asarray([a[d] for d in common], dtype=float)
+    y = np.asarray([b[d] for d in common], dtype=float)
+    var_y = float(np.var(y, ddof=1))
+    if var_y <= 1e-14:
+        return None
+    beta = float(np.cov(x, y, ddof=1)[0, 1] / var_y)
+    return beta if math.isfinite(beta) else None
+
+
+def compute_equity_spy_stress(
+    *,
+    candidate_symbol: str,
+    candidate_direction: str,
+    candidate_notional_usd: float,
+    candidate_max_loss_usd: float,
+    candidate_vehicle_id: str,
+    ohlcv: Mapping[str, Tuple[Sequence[str], Any, Any]],
+    holdings: Sequence[Any] = (),
+    core_holdings: Optional[Mapping[str, float]] = None,
+    open_journal_equity: Sequence[Mapping[str, Any]] = (),
+    equity_usd: float = 5_000.0,
+) -> Dict[str, Any]:
+    """Compute SPY-beta shock stress across existing holdings + open equity journal + proposed trade."""
+    eq = max(1.0, float(equity_usd))
+    sym = str(candidate_symbol or "").strip().upper()
+    cand_sign = 1.0 if str(candidate_direction).strip().lower() in ("bull", "long") else -1.0
+
+    # Assemble normalized existing positions: (ticker, sign, notional_usd, max_loss_cap_usd_or_none, source)
+    positions: List[Tuple[str, float, float, Optional[float], str]] = []
+    has_real_core = bool(core_holdings)
+
+    if core_holdings:
+        for tk, sh in core_holdings.items():
+            t = str(tk).upper().strip()
+            s_qty = float(sh or 0.0)
+            if t and s_qty > 0.0 and t in ohlcv and len(ohlcv[t][1]) > 0:
+                last_px = float(ohlcv[t][1][-1])
+                if math.isfinite(last_px) and last_px > 0.0:
+                    positions.append((t, 1.0, s_qty * last_px, None, "core_holdings"))
+
+    for h in holdings:
+        t = str(getattr(h, "ticker", "") or "").upper().strip()
+        src = str(getattr(h, "source", "") or "holding")
+        if not t:
+            continue
+        if has_real_core and "core sleeve" in src.lower():
+            continue
+        sh_v = getattr(h, "shares", None)
+        wt_v = getattr(h, "weight", None)
+        if sh_v is not None and float(sh_v) > 0.0 and t in ohlcv and len(ohlcv[t][1]) > 0:
+            last_px = float(ohlcv[t][1][-1])
+            if math.isfinite(last_px) and last_px > 0.0:
+                positions.append((t, 1.0, float(sh_v) * last_px, None, src))
+        elif wt_v is not None and float(wt_v) > 0.0:
+            positions.append((t, 1.0, float(wt_v) * eq, None, src))
+
+    open_journal_heat_usd = 0.0
+    for r in open_journal_equity:
+        if str(r.get("asset_class") or "").lower() != "equity":
+            continue
+        rk = max(0.0, float(r.get("max_risk_usd") or 0.0))
+        open_journal_heat_usd += rk
+        t = str(r.get("symbol") or "").upper().strip()
+        if not t or rk <= 0.0:
+            continue
+        sgn = 1.0 if str(r.get("direction") or "bull").lower() == "bull" else -1.0
+        epx = float(r.get("entry_px") or 0.0)
+        spx = float(r["stop_px"]) if r.get("stop_px") not in (None, "") else None
+        if epx > 0.0 and spx is not None and abs(epx - spx) > 1e-9:
+            stop_d = max(0.01, abs(epx - spx) / epx)
+            ntl = min(eq * 2.0, rk / stop_d)
+        else:
+            ntl = rk * 10.0  # conservative 10% move proxy if no stop stored
+        positions.append((t, sgn, ntl, rk, "journal"))
+
+    betas: Dict[str, Optional[float]] = {sym: estimate_spy_beta(ohlcv, sym)}
+    for t, _, _, _, _ in positions:
+        if t not in betas:
+            betas[t] = estimate_spy_beta(ohlcv, t)
+
+    unmodeled: List[str] = sorted({t for t, b in betas.items() if b is None})
+    cand_beta = betas.get(sym)
+    cand_cap = max(0.0, float(candidate_max_loss_usd))
+    cand_ntl = max(0.0, float(candidate_notional_usd))
+    is_opt = candidate_vehicle_id in OPTION_VEHICLE_IDS
+
+    shocks: List[Dict[str, Any]] = []
+    shock_m10_pct: Optional[float] = None
+
+    for sh in SPY_SHOCK_GRID:
+        exist_pnl = 0.0
+        events: List[Dict[str, str]] = []
+        for t, sgn, ntl, cap, src in positions:
+            b = betas.get(t)
+            if b is None:
+                continue
+            move = max(-0.95, b * sh)
+            pnl = sgn * ntl * move
+            if cap is not None and pnl < -cap:
+                pnl = -cap
+                events.append({"symbol": t, "source": src, "event": "stop"})
+            exist_pnl += pnl
+
+        cand_pnl = 0.0
+        if cand_beta is not None:
+            c_move = max(-0.95, cand_beta * sh)
+            if is_opt:
+                # Approximate delta-equivalent exposure (~0.55 ATM delta on underlying notional) capped at premium
+                eff_ntl = max(cand_ntl, cand_cap * 3.0) * 0.55
+                cand_pnl = cand_sign * eff_ntl * c_move
+            else:
+                cand_pnl = cand_sign * cand_ntl * c_move
+            if cand_pnl < -cand_cap:
+                cand_pnl = -cand_cap
+                events.append({"symbol": sym, "source": "proposed", "event": "max_loss"})
+
+        comb = exist_pnl + cand_pnl
+        comb_pct = comb / eq
+        if sh == -0.10:
+            shock_m10_pct = comb_pct
+        shocks.append({
+            "spy_shock_pct": sh,
+            "existing_pnl_usd": exist_pnl,
+            "new_trade_pnl_usd": cand_pnl,
+            "combined_pnl_usd": comb,
+            "combined_equity_pct": comb_pct,
+            "events": events,
+        })
+
+    return {
+        "candidate_spy_beta": cand_beta,
+        "existing_positions_count": len(positions),
+        "open_journal_heat_usd": open_journal_heat_usd,
+        "unmodeled_tickers": unmodeled,
+        "shock_m10_equity_pct": shock_m10_pct,
+        "shocks": shocks,
+    }
+
+
+# ── Steelman / Red-Team Synthesis ─────────────────────────────────────────
+
+
+def build_steelman_redteam_equity(
+    *,
+    direction: str,
+    symbol: str,
+    card_dict: Optional[Mapping[str, Any]],
+    analogues: Mapping[str, Any],
+    scenario_matrix: Mapping[str, Any],
+    execution_window: str,
+    earnings_days: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Extract top facts FOR and AGAINST an equity/option directional idea."""
+    is_bull = direction == "bull"
+    pros: List[Dict[str, Any]] = []
+    cons: List[Dict[str, Any]] = []
+
+    if card_dict:
+        verdict = str(card_dict.get("verdict") or "")
+        for r in (card_dict.get("reasons") or [])[:4]:
+            txt = str(r)
+            if verdict in ("TESTED SETUP", "SETUP + WARNINGS"):
+                pros.append(_fact(txt, "Evidence Card", "tested_rule", 3))
+            else:
+                (pros if is_bull else cons).append(_fact(txt, "Evidence Card", "market_context", 2))
+        for w in (card_dict.get("warnings") or [])[:4]:
+            cons.append(_fact(str(w), "Evidence Card", "risk_warning", 3))
+
+        hits = card_dict.get("lens_hits") or []
+        if hits:
+            labels = [str(h[0] if isinstance(h, (list, tuple)) else h) for h in hits[:3]]
+            target_list = pros if is_bull else cons
+            target_list.append(_fact(
+                f"Appears on {len(hits)} Discover lens{'es' if len(hits) != 1 else ''}: {', '.join(labels)}.",
+                "Discover Lenses", "confluence", 3,
+            ))
+
+        sec = card_dict.get("sector") or {}
+        if sec.get("sector"):
+            rs = sec.get("rel_vs_spy_20d") or sec.get("ret_20d")
+            if isinstance(rs, (int, float)) and math.isfinite(rs):
+                aligned = (rs > 0 and is_bull) or (rs < 0 and not is_bull)
+                (pros if aligned else cons).append(_fact(
+                    f"Sector {sec['sector']} 20d strength is {rs * 100:+.1f}%.",
+                    "Sector Board", "market_context", 2,
+                ))
+
+    if earnings_days is not None and 0 <= earnings_days <= 10:
+        cons.append(_fact(
+            f"Earnings in {earnings_days} day{'s' if earnings_days != 1 else ''} — binary gap & IV-crush risk.",
+            "Earnings Calendar", "catalyst_risk", 4,
+        ))
+
+    if analogues.get("available"):
+        summ = analogues["summary"]
+        hit = float(summ["favorable_hit_rate"])
+        med = float(summ["median_favorable_ret"])
+        wick = summ.get("stop_wick_rate")
+        hl_note = " (intraday OHLC)" if analogues.get("intraday_extremes_used") else " (close-only)"
+        msg = (
+            f"In the {analogues['n_found']} closest past regimes, {hit * 100:.0f}% moved in your direction "
+            f"(median {med * 100:+.1f}% over {analogues['horizon_bars']} bars)."
+        )
+        (pros if hit >= 0.55 else cons).append(_fact(msg, "Historical Analogues", "historical_context", 2))
+        if wick is not None and wick >= 0.45:
+            cons.append(_fact(
+                f"{wick * 100:.0f}% of historical analogues wicked through your stop{hl_note} before the horizon ended.",
+                "Historical Analogues", "stop_noise", 3,
+            ))
+
+    if execution_window and "WIDE" in execution_window.upper():
+        cons.append(_fact(
+            "Options spreads are historically widest early in the session; 12:00 and 15:45 ET are far tighter.",
+            "Validated Execution Study", "validated_fact", 3,
+        ))
+
+    rec_id = scenario_matrix.get("recommended_id")
+    rec_v = next((v for v in (scenario_matrix.get("vehicles") or []) if v["id"] == rec_id), None)
+    if rec_v is not None:
+        if rec_v["cost_drag_pct"] <= 12.0:
+            pros.append(_fact(
+                f"{rec_v['name']} keeps cost drag low ({rec_v['cost_drag_pct']:.1f}% of a 1σ favorable move).",
+                "Scenario Matrix", "structural_cost", 2,
+            ))
+        elif rec_v["cost_drag_pct"] > 25.0:
+            cons.append(_fact(
+                f"Cost wall is heavy ({rec_v['cost_drag_pct']:.0f}% of a 1σ move eaten by fees/spread/decay).",
+                "Scenario Matrix", "structural_cost", 4,
+            ))
+
+    if not pros:
+        pros.append(_fact(
+            f"Clean defined-risk sizing available on {symbol}; no system rule confirms directional edge.",
+            "System Honesty", "market_context", 1,
+        ))
+    if not cons:
+        cons.append(_fact(
+            "No registered single-name directional signal clears costs reliably; treat as discretionary sizing.",
+            "Research Ledger", "research_ledger", 2,
+        ))
+
+    pros.sort(key=lambda x: -x["weight"])
+    cons.sort(key=lambda x: -x["weight"])
+    return {"for_side": pros[:4], "against_side": cons[:4]}
+
+
+def build_steelman_redteam_crypto(
+    *,
+    direction: str,
+    sim_result: Mapping[str, Any],
+    analogues: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Extract top facts FOR and AGAINST a crypto directional idea from `trade_lab` + L2 walls + analogues."""
+    want_lean = "long" if direction == "bull" else "short"
+    opp_lean = "short" if want_lean == "long" else "long"
+    pros: List[Dict[str, Any]] = []
+    cons: List[Dict[str, Any]] = []
+
+    p = sim_result["primary"]
+    pl = p["plan"]
+    rq = p["required_edge"]
+
+    for pil in (sim_result.get("compass") or {}).get("pillars") or []:
+        lean = pil.get("lean")
+        item = _fact(f"{pil['label']}: {pil['value']} — {pil['detail']}", "Evidence Compass", str(pil["evidence_tag"]), 3)
+        if lean == want_lean:
+            pros.append(item)
+        elif lean == opp_lean:
+            cons.append(item)
+
+    if rq.get("funding_is_tailwind"):
+        pros.append(_fact(
+            f"Funding tailwind: you earn ~${abs(float(rq['funding_cost_usd'])):,.2f} over {pl['hold_hours']:.0f}h at today's rate.",
+            "Hyperliquid Funding", "structural_cost", 4,
+        ))
+    elif float(rq.get("funding_cost_usd") or 0.0) > 0.0:
+        cons.append(_fact(
+            f"Funding headwind: you pay ~${float(rq['funding_cost_usd']):,.2f} over {pl['hold_hours']:.0f}h before price moves.",
+            "Hyperliquid Funding", "structural_cost", 3,
+        ))
+
+    if pl.get("liq_trap"):
+        cons.append(_fact(
+            f"LIQ TRAP: {pl['leverage']:.1f}x leverage puts liquidation too close to your stop (max safe {pl['max_safe_leverage']:.1f}x).",
+            "Margin Engine", "hard_risk", 5,
+        ))
+
+    # L2 Order Book Walls, Spoof Risk & Air-Pockets (execution intelligence only — never alters odds)
+    ob = sim_result.get("orderbook") or {}
+    if ob.get("available"):
+        for hz in (ob.get("hazards") or [])[:3]:
+            wt = 5 if hz.get("severity") == "high" else 4
+            cons.append(_fact(str(hz.get("detail") or hz.get("title") or ""), "Hyperliquid L2 Book", "l2_execution", wt))
+        alo = ob.get("maker_alo_suggestion")
+        if isinstance(alo, Mapping) and alo.get("basis") == "structural_shelf":
+            pros.append(_fact(str(alo.get("note") or ""), "Hyperliquid L2 Book", "l2_execution", 3))
+
+    be_fav = rq.get("breakeven_favorable_drift_pct")
+    if isinstance(be_fav, (int, float)) and math.isfinite(be_fav) and be_fav > 0.025:
+        cons.append(_fact(
+            f"Requires {be_fav * 100:+.1f}% favorable drift over {pl['hold_hours']:.0f}h just to reach $0 EV.",
+            "Required Edge Solver", "structural_cost", 3,
+        ))
+
+    if analogues.get("available"):
+        summ = analogues["summary"]
+        hit = float(summ["favorable_hit_rate"])
+        wick = summ.get("stop_wick_rate")
+        (pros if hit >= 0.55 else cons).append(_fact(
+            f"Closest {analogues['n_found']} historical regimes: {hit * 100:.0f}% finished in your direction "
+            f"(median {float(summ['median_favorable_ret']) * 100:+.1f}%).",
+            "Historical Analogues", "historical_context", 2,
+        ))
+        if wick is not None and wick >= 0.45:
+            cons.append(_fact(
+                f"{wick * 100:.0f}% of similar past windows wicked your stop before exit.",
+                "Historical Analogues", "stop_noise", 3,
+            ))
+
+    if not pros:
+        pros.append(_fact(
+            "Exact stop, liquidation rail, and bounded dollar risk are clearly defined before entry.",
+            "Trade Lab", "market_context", 1,
+        ))
+    cons.append(_fact(
+        "No directional crypto perp rule has proven modern out-of-sample alpha; size conservatively.",
+        "Research Ledger", "research_ledger", 2,
+    ))
+
+    pros.sort(key=lambda x: -x["weight"])
+    cons.sort(key=lambda x: -x["weight"])
+    return {"for_side": pros[:4], "against_side": cons[:4]}
+
+
+# ── Walk-Away Limit Ladder & Broker Order Ticket ──────────────────────────
+
+
+def _build_gate_ladder(
+    *,
+    asset_class: str,
+    symbol: str,
+    direction: str,
+    spot_px: float,
+    selected_vehicle: Mapping[str, Any],
+    orderbook_analysis: Optional[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Return a structured 3-step Walk-Away Limit Ladder for options, shares, or crypto."""
+    existing = selected_vehicle.get("walk_away_ladder")
+    if isinstance(existing, Mapping) and existing.get("available"):
+        return dict(existing)
+
+    is_bull = direction == "bull"
+    veh_id = str(selected_vehicle.get("id") or "")
+    k_val = calibrated_limit_k()
+
+    if asset_class == "crypto":
+        alo = (orderbook_analysis or {}).get("maker_alo_suggestion") if orderbook_analysis else None
+        alo_px = float(alo["suggested_px"]) if isinstance(alo, Mapping) and alo.get("suggested_px") else spot_px
+        best_b = (orderbook_analysis or {}).get("best_bid") if orderbook_analysis else None
+        best_a = (orderbook_analysis or {}).get("best_ask") if orderbook_analysis else None
+        p_mid = float(alo_px)
+        p_step2 = float(best_b if (is_bull and best_b) else best_a if ((not is_bull) and best_a) else spot_px)
+        p_walk = spot_px * (1.0015 if is_bull else 0.9985)
+        action = "BUY" if is_bull else "SELL"
+        return {
+            "available": True,
+            "structure": f"{symbol} {selected_vehicle.get('name') or veh_id}",
+            "is_credit": not is_bull,
+            "calibrated_k": round(k_val, 3),
+            "quote_source": "hyperliquid_l2" if (orderbook_analysis and orderbook_analysis.get("available")) else "mark_px",
+            "p_mid": p_mid,
+            "p_step25": p_step2,
+            "p_walk": p_walk,
+            "p_cross": spot_px * (1.0025 if is_bull else 0.9975),
+            "half_spread": abs(p_walk - p_mid),
+            "step1_label": (
+                f"Step 1 (Maker ALO): Post {action} LIMIT @ {_fmt_px(p_mid)}"
+                + (" (ahead of structural shelf)" if isinstance(alo, Mapping) and alo.get("basis") == "structural_shelf" else " (passive touch)")
+            ),
+            "step2_label": f"Step 2 (Re-quote): Re-post Maker ALO @ {_fmt_px(p_step2)} (best {'bid' if is_bull else 'ask'})",
+            "abort_label": f"HARD ABORT: Cancel if price moves past {_fmt_px(p_walk)} (never market-chase)",
+            "never_chase_warning": False,
+        }
+
+    # Equity shares or theoretical option fallback
+    if veh_id in OPTION_VEHICLE_IDS:
+        mid_opt = float(selected_vehicle.get("mid") or 0.0)
+        if mid_opt > 0.0:
+            est_cross = mid_opt + 0.05
+            lad = build_walk_away_ladder(
+                structure=f"{symbol} {selected_vehicle.get('name') or veh_id}",
+                is_credit=False,
+                p_mid=mid_opt,
+                p_cross=est_cross,
+                max_concession_k=k_val,
+            )
+            out = dataclasses.asdict(lad)
+            out["available"] = True
+            out["calibrated_k"] = round(k_val, 3)
+            out["quote_source"] = str(selected_vehicle.get("quote_source") or "theoretical_bs")
+            return out
+
+    # Shares: tight limit band (+0.05% step 2, +0.20% hard abort)
+    action = "BUY" if is_bull else "SELL SHORT"
+    p_mid = spot_px
+    p_step2 = spot_px * (1.0008 if is_bull else 0.9992)
+    p_walk = spot_px * (1.0025 if is_bull else 0.9975)
+    return {
+        "available": True,
+        "structure": f"{symbol} {selected_vehicle.get('name') or 'Shares'}",
+        "is_credit": not is_bull,
+        "calibrated_k": round(k_val, 3),
+        "quote_source": "equity_ohlcv",
+        "p_mid": round(p_mid, 2),
+        "p_step25": round(p_step2, 2),
+        "p_walk": round(p_walk, 2),
+        "p_cross": round(p_walk, 2),
+        "half_spread": round(abs(p_walk - p_mid), 3),
+        "step1_label": f"Step 1 (0-3m): Post {action} LIMIT @ ${p_mid:.2f} (last/mid)",
+        "step2_label": f"Step 2 (3-6m): Step to ${p_step2:.2f} (<=8 bps concession)",
+        "abort_label": f"HARD ABORT: Cancel if not filled by ${p_walk:.2f} (<=25 bps cap)",
+        "never_chase_warning": False,
+    }
+
+
+def build_broker_order_ticket(
+    *,
+    asset_class: str,
+    symbol: str,
+    direction: str,
+    broker: str,
+    selected_vehicle: Mapping[str, Any],
+    ladder: Mapping[str, Any],
+    stop_px: float,
+    target_px: Optional[float],
+    exit_date: str,
+    max_loss_usd: float,
+) -> Dict[str, Any]:
+    """Build a clean, copyable Broker Order Ticket formatted for Wealthsimple / IBKR / Hyperliquid."""
+    veh_id = str(selected_vehicle.get("id") or "")
+    is_bull = direction == "bull"
+    venue = (
+        "Hyperliquid"
+        if asset_class == "crypto"
+        else ("Wealthsimple USD" if "wealthsimple" in str(broker or "").lower() else "IBKR Canada")
+    )
+
+    lines: List[str] = [f"=== ORDER TICKET ({venue}) ==="]
+    fields: Dict[str, Any] = {
+        "venue": venue,
+        "symbol": symbol,
+        "asset_class": asset_class,
+        "direction": "LONG / BULL" if is_bull else "SHORT / BEAR",
+        "vehicle_id": veh_id,
+        "vehicle_name": str(selected_vehicle.get("name") or veh_id),
+        "step1_limit_px": ladder.get("p_mid"),
+        "step2_limit_px": ladder.get("p_step25"),
+        "hard_abort_px": ladder.get("p_walk"),
+        "stop_px": stop_px,
+        "target_px": target_px,
+        "exit_date": exit_date,
+        "max_loss_usd": max_loss_usd,
+    }
+
+    if asset_class == "crypto":
+        side_word = "LONG" if is_bull else "SHORT"
+        ntl = float(selected_vehicle.get("notional_usd") or selected_vehicle.get("capital_required_usd") or 0.0)
+        lev = float(selected_vehicle.get("leverage") or 1.0)
+        qty = selected_vehicle.get("qty")
+        margin = float(selected_vehicle.get("margin_usd") or selected_vehicle.get("capital_required_usd") or 0.0)
+        mode = str(selected_vehicle.get("order_mode") or "maker_alo").upper()
+        fields.update({"notional_usd": ntl, "leverage": lev, "qty": qty, "margin_usd": margin, "order_mode": mode})
+        lines.append(f"Asset:      {symbol}-PERP ({side_word}) · {lev:.1f}x ISOLATED" if veh_id == "hl_perp" else f"Asset:      {symbol} ({selected_vehicle.get('name')})")
+        lines.append(f"Size:       Notional ${ntl:,.0f} (Margin ${margin:,.0f}" + (f", Qty {float(qty):.4g})" if qty else ")"))
+        lines.append(f"Order Type: {mode} (Post-Only Limit)")
+    elif veh_id == "long_option_90d":
+        exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 90)} DTE")
+        strike = selected_vehicle.get("strike")
+        ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
+        n_c = int(selected_vehicle.get("contracts") or 1)
+        occ = selected_vehicle.get("contract")
+        qsrc = str(selected_vehicle.get("quote_source") or "theoretical_bs")
+        k_txt = f"${float(strike):g}" if isinstance(strike, (int, float)) else "ATM"
+        fields.update({"contract": occ, "expiration": exp, "strike": strike, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
+        lines.append(f"Contract:   BUY TO OPEN {n_c}x {symbol} {exp} {k_txt} {ot}" + (f" [{occ}]" if occ else ""))
+        b_v, a_v = selected_vehicle.get("bid"), selected_vehicle.get("ask")
+        lines.append(
+            f"Quote Src:  {qsrc.upper()}"
+            + (f" (Bid ${float(b_v):.2f} / Ask ${float(a_v):.2f})" if isinstance(b_v, (int, float)) and isinstance(a_v, (int, float)) else "")
+        )
+    elif veh_id == "debit_vertical":
+        exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 45)} DTE")
+        kl = selected_vehicle.get("long_strike")
+        ks = selected_vehicle.get("short_strike")
+        ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
+        n_c = int(selected_vehicle.get("contracts") or 1)
+        qsrc = str(selected_vehicle.get("quote_source") or "theoretical_bs")
+        sp_txt = (
+            f"{float(kl):g}/{float(ks):g}"
+            if isinstance(kl, (int, float)) and isinstance(ks, (int, float))
+            else "ATM/OTM"
+        )
+        fields.update({"expiration": exp, "long_strike": kl, "short_strike": ks, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
+        lines.append(f"Spread:     BUY {n_c}x {symbol} {exp} {sp_txt} {ot} DEBIT VERTICAL [TAXABLE_ONLY]")
+        lines.append(f"Quote Src:  {qsrc.upper()}")
+    else:
+        qty_sh = selected_vehicle.get("shares_qty")
+        cap = float(selected_vehicle.get("capital_required_usd") or 0.0)
+        fields.update({"shares_qty": qty_sh, "notional_usd": cap})
+        lines.append(f"Order:      {'BUY' if is_bull else 'SELL SHORT'} {float(qty_sh or 0.0):.2f} sh {symbol} (~${cap:,.0f})")
+
+    lines.append(f"Step 1:     {ladder.get('step1_label', _fmt_px(ladder.get('p_mid')))}")
+    lines.append(f"Step 2:     {ladder.get('step2_label', _fmt_px(ladder.get('p_step25')))}")
+    lines.append(f"Hard Abort: {ladder.get('abort_label', _fmt_px(ladder.get('p_walk')))}")
+    lines.append(f"Stop Loss:  {_fmt_px(stop_px)} (underlying invalidation)")
+    if target_px is not None:
+        lines.append(f"Target:     {_fmt_px(target_px)}")
+    lines.append(f"Time Exit:  {exit_date} · Pre-accepted Max Loss: ${max_loss_usd:,.0f}")
+
+    fields["plain_text"] = "\n".join(lines)
+    return fields
+
+
+# ── 4-Check Pre-Buy Survival Gate ─────────────────────────────────────────
+
+
+def evaluate_prebuy_gate(
+    *,
+    asset_class: str,
+    symbol: str,
+    direction: str,
+    spot_px: float,
+    stop_px: float,
+    target_px: Optional[float],
+    horizon_days: float,
+    risk_usd: float,
+    equity_usd: float,
+    selected_vehicle: Mapping[str, Any],
+    all_vehicles: Sequence[Mapping[str, Any]],
+    spread_or_slip_bps: Optional[float],
+    execution_window_note: str,
+    execution_window_bad: bool = False,
+    catalyst_block: bool = False,
+    catalyst_warn: bool = False,
+    catalyst_note: str = "No imminent binary event flagged.",
+    liq_trap: bool = False,
+    shock_10_pct_equity: Optional[float] = None,
+    asof_date: Optional[dt.date] = None,
+    open_heat_usd: float = 0.0,
+    max_portfolio_heat_pct: Optional[float] = None,
+    tilt_status: Optional[Mapping[str, Any]] = None,
+    walk_away_ladder: Optional[Mapping[str, Any]] = None,
+    orderbook_analysis: Optional[Mapping[str, Any]] = None,
+    broker: str = "wealthsimple_usd",
+) -> Dict[str, Any]:
+    """Run the 4-check Pre-Buy Survival Gate and return verdict, Walk-Away Ladder & Order Ticket."""
+    checks: List[Dict[str, Any]] = []
+    veh_id = str(selected_vehicle.get("id") or "")
+    is_option = veh_id in OPTION_VEHICLE_IDS
+
+    # 1. Cost Wall
+    drag = float(selected_vehicle.get("cost_drag_pct") or 0.0)
+    if drag <= 12.0:
+        c_st, c_head = "green", f"Cost drag {drag:.1f}% of 1σ move (clean)"
+    elif drag <= 25.0:
+        c_st, c_head = "amber", f"Cost drag {drag:.1f}% of 1σ move (moderate)"
+    else:
+        c_st, c_head = "red", f"Cost wall breached ({drag:.0f}% eaten by friction/decay)"
+    checks.append({
+        "id": "cost_wall",
+        "label": "Cost Wall",
+        "status": c_st,
+        "headline": c_head,
+        "detail": (
+            f"Estimated cost/bleed ${float(selected_vehicle.get('cost_usd') or 0.0):,.2f} vs "
+            f"+1σ payoff ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
+        ),
+    })
+
+    # 2. Execution Timing & Liquidity (with real option spread tiers + crypto L2 wall/air-pocket hazards)
+    e_detail_parts: List[str] = [execution_window_note] if execution_window_note else []
+    if execution_window_bad:
+        e_st, e_head = "red", "Poor liquidity window right now"
+    elif spread_or_slip_bps is None:
+        e_st, e_head = "amber", (
+            "Theoretical option quote — real bid/ask spread unavailable"
+            if is_option
+            else "Live spread / order book unavailable"
+        )
+    elif is_option:
+        sp_pct = spread_or_slip_bps / 100.0
+        if spread_or_slip_bps <= 200.0:
+            e_st, e_head = "green", f"Tight option spread ({sp_pct:.2f}% / {spread_or_slip_bps:.0f} bps)"
+        elif spread_or_slip_bps <= 600.0:
+            e_st, e_head = "amber", f"Moderate option spread ({sp_pct:.2f}% / {spread_or_slip_bps:.0f} bps — use ladder)"
+        else:
+            e_st, e_head = "red", f"Wide option spread ({sp_pct:.2f}% / {spread_or_slip_bps:.0f} bps)"
+    else:
+        if spread_or_slip_bps <= 10.0:
+            e_st, e_head = "green", f"Tight execution (~{spread_or_slip_bps:.1f} bps)"
+        elif spread_or_slip_bps <= 25.0:
+            e_st, e_head = "amber", f"Moderate spread/slippage (~{spread_or_slip_bps:.1f} bps — use limit)"
+        else:
+            e_st, e_head = "red", f"Wide spread/slippage (~{spread_or_slip_bps:.1f} bps)"
+
+    if orderbook_analysis and orderbook_analysis.get("available"):
+        ob_hazards = orderbook_analysis.get("hazards") or []
+        if ob_hazards:
+            high_hz = [h for h in ob_hazards if h.get("severity") == "high"]
+            if high_hz:
+                e_st = "red"
+                e_head = f"{high_hz[0].get('title', 'Severe L2 liquidity hazard')}"
+            elif e_st == "green":
+                e_st = "amber"
+                e_head = f"{e_head} · L2 wall/stop warning"
+            e_detail_parts.append(" ".join(str(h.get("title") or "") for h in ob_hazards[:2]))
+
+    checks.append({
+        "id": "execution_liquidity",
+        "label": "Timing & Liquidity",
+        "status": e_st,
+        "headline": e_head,
+        "detail": " | ".join(p for p in e_detail_parts if p),
+    })
+
+    # 3. Catalyst & Regime Guard
+    if catalyst_block:
+        cat_st, cat_head = "red", "Binary catalyst / macro hold active"
+    elif catalyst_warn:
+        cat_st, cat_head = "amber", "Catalyst or regime caution"
+    else:
+        cat_st, cat_head = "green", "No imminent binary landmine"
+    checks.append({
+        "id": "catalyst_regime",
+        "label": "Catalyst & Regime",
+        "status": cat_st,
+        "headline": cat_head,
+        "detail": catalyst_note,
+    })
+
+    # 4. Pre-Accepted Max Loss, Total Portfolio Heat, Beta Shock & Tilt Circuit Breaker
+    eq = max(1.0, float(equity_usd))
+    max_loss = float(selected_vehicle.get("max_loss_usd") or risk_usd)
+    risk_pct_eq = (max_loss / eq) * 100.0
+    total_heat_usd = max(0.0, float(open_heat_usd)) + max_loss
+    total_heat_pct = (total_heat_usd / eq) * 100.0
+    heat_breach = max_portfolio_heat_pct is not None and total_heat_pct > float(max_portfolio_heat_pct) + 1e-9
+    heat_near = max_portfolio_heat_pct is not None and total_heat_pct > 0.80 * float(max_portfolio_heat_pct)
+    tfsa_blocked = bool(selected_vehicle.get("tfsa_blocked"))
+    shock_txt = (
+        f"; -10% {'SPY' if asset_class == 'equity' else 'BTC'} shock moves book {shock_10_pct_equity * 100:+.1f}%."
+        if shock_10_pct_equity is not None
+        else "."
+    )
+    heat_txt = (
+        f" Total heat ${total_heat_usd:,.0f} ({total_heat_pct:.1f}% vs {float(max_portfolio_heat_pct):.0f}% cap)"
+        if max_portfolio_heat_pct is not None
+        else ""
+    )
+
+    if tfsa_blocked:
+        r_st, r_head = "red", "Blocked by CRA TFSA rule"
+        r_det = str(selected_vehicle.get("tfsa_note") or "Not permitted in TFSA.")
+    elif liq_trap:
+        r_st, r_head = "red", "Liquidation trap (leverage too high)"
+        r_det = "Liquidation sits within 3 stop-distances of entry. Lower leverage or switch vehicle."
+    elif heat_breach and max_portfolio_heat_pct is not None:
+        r_st, r_head = "red", f"Portfolio heat cap breached ({total_heat_pct:.1f}% > {float(max_portfolio_heat_pct):.0f}%)"
+        r_det = (
+            f"Open risk ${open_heat_usd:,.0f} + candidate ${max_loss:,.0f} = ${total_heat_usd:,.0f} "
+            f"exceeds {float(max_portfolio_heat_pct):.0f}% of ${eq:,.0f}{shock_txt}"
+        )
+    elif risk_pct_eq > 4.0:
+        r_st, r_head = "red", f"Oversized ({risk_pct_eq:.1f}% of equity at risk)"
+        r_det = f"Max loss ${max_loss:,.0f} exceeds 4% of ${eq:,.0f} account equity{shock_txt}"
+    elif risk_pct_eq > 2.0 or heat_near or (shock_10_pct_equity is not None and shock_10_pct_equity <= -0.08):
+        r_st, r_head = "amber", f"Elevated risk ({risk_pct_eq:.1f}% trade / {total_heat_pct:.1f}% heat)" if max_portfolio_heat_pct is not None else f"Elevated risk ({risk_pct_eq:.1f}% of equity)"
+        r_det = f"Max loss ${max_loss:,.0f}.{heat_txt}{shock_txt}"
+    else:
+        r_st, r_head = "green", f"Bounded loss (${max_loss:,.0f} = {risk_pct_eq:.2f}% of equity)"
+        r_det = f"Inside strict risk discipline.{heat_txt}{shock_txt}"
+
+    # Tilt / Cooldown Circuit Breaker downgrade (never hides data; lets paper practice continue)
+    tilt_triggered = bool(tilt_status and tilt_status.get("triggered"))
+    if tilt_triggered and tilt_status is not None:
+        t_reasons = " ".join(str(x) for x in (tilt_status.get("reasons") or []))
+        if int(tilt_status.get("trigger_count") or 1) >= 2:
+            if r_st != "red":
+                r_st = "red"
+                r_head = f"Tilt cooldown active ({r_head})"
+        elif r_st == "green":
+            r_st = "amber"
+            r_head = f"Tilt warning ({r_head})"
+        r_det = f"{r_det} TILT BREAKER: {t_reasons} Paper practice remains open."
+
+    checks.append({
+        "id": "risk_budget",
+        "label": "Max Loss & Account",
+        "status": r_st,
+        "headline": r_head,
+        "detail": r_det.strip(),
+    })
+
+    pass_count = sum(1 for c in checks if c["status"] == "green")
+    reds = {c["id"] for c in checks if c["status"] == "red"}
+    better = next(
+        (
+            v for v in all_vehicles
+            if v["id"] != selected_vehicle["id"]
+            and v.get("available")
+            and not v.get("tfsa_blocked")
+            and not v.get("liq_trap")
+            and float(v.get("cost_drag_pct") or 100.0) <= 22.0
+            and float(v.get("max_loss_usd") or 0.0) / eq <= 0.04
+            and (
+                max_portfolio_heat_pct is None
+                or (open_heat_usd + float(v.get("max_loss_usd") or 0.0)) / eq * 100.0 <= float(max_portfolio_heat_pct)
+            )
+        ),
+        None,
+    )
+
+    if ("risk_budget" in reds or "cost_wall" in reds) and better is not None and not (tilt_triggered and int((tilt_status or {}).get("trigger_count") or 0) >= 2):
+        verdict = "RESIZE_OR_SWITCH"
+        headline = f"Switch to {better['name']} (clears cost/risk guardrails better than {selected_vehicle['name']})."
+    elif "risk_budget" in reds or "cost_wall" in reds:
+        verdict = "PASS"
+        headline = (
+            "Cooldown active — pause real-money entries and practice on paper until discipline resets."
+            if (tilt_triggered and int((tilt_status or {}).get("trigger_count") or 0) >= 2)
+            else "Pass for now — risk or cost wall fails hard discipline."
+        )
+    elif "execution_liquidity" in reds or "catalyst_regime" in reds:
+        verdict = "WAIT"
+        headline = "Wait for better entry — liquidity window or imminent catalyst is working against you."
+    else:
+        verdict = "PROCEED"
+        headline = f"Ready to stage with a disciplined limit order ({pass_count}/4 green checks)."
+
+    ladder = (
+        dict(walk_away_ladder)
+        if isinstance(walk_away_ladder, Mapping) and walk_away_ladder.get("available")
+        else _build_gate_ladder(
+            asset_class=asset_class,
+            symbol=symbol,
+            direction=direction,
+            spot_px=spot_px,
+            selected_vehicle=selected_vehicle,
+            orderbook_analysis=orderbook_analysis,
+        )
+    )
+    today = asof_date or dt.date.today()
+    exit_date = (today + dt.timedelta(days=max(1, int(round(horizon_days))))).isoformat()
+    limit_px = float(ladder["p_walk"]) if ladder.get("p_walk") is not None else spot_px * (1.0025 if direction == "bull" else 0.9975)
+
+    ticket = build_broker_order_ticket(
+        asset_class=asset_class,
+        symbol=symbol,
+        direction=direction,
+        broker=broker,
+        selected_vehicle=selected_vehicle,
+        ladder=ladder,
+        stop_px=stop_px,
+        target_px=target_px,
+        exit_date=exit_date,
+        max_loss_usd=max_loss,
+    )
+
+    return {
+        "verdict": verdict,
+        "headline": headline,
+        "pass_count": pass_count,
+        "total_checks": len(checks),
+        "checks": checks,
+        "suggested_vehicle_id": better["id"] if verdict == "RESIZE_OR_SWITCH" and better is not None else selected_vehicle["id"],
+        "tilt_status": dict(tilt_status) if tilt_status is not None else None,
+        "portfolio_heat": {
+            "open_heat_usd": float(open_heat_usd),
+            "candidate_risk_usd": max_loss,
+            "total_heat_usd": total_heat_usd,
+            "total_heat_pct": total_heat_pct,
+            "max_portfolio_heat_pct": float(max_portfolio_heat_pct) if max_portfolio_heat_pct is not None else None,
+            "breached": heat_breach,
+        },
+        "walk_away_ladder": ladder,
+        "order_ticket": ticket,
+        "walk_away_plan": {
+            "symbol": symbol,
+            "asset_class": asset_class,
+            "direction": direction,
+            "vehicle": selected_vehicle["name"],
+            "walk_away_limit_px": limit_px,
+            "invalidation_stop_px": stop_px,
+            "target_px": target_px,
+            "exit_date": exit_date,
+            "max_loss_usd": max_loss,
+            "rule": str(ladder.get("abort_label") or "Post a limit order at or better than the walk-away price. If price runs away, let it go."),
+        },
+    }
+
+
+__all__ = [
+    "OPTION_VEHICLE_IDS",
+    "SPY_SHOCK_GRID",
+    "build_broker_order_ticket",
+    "build_steelman_redteam_crypto",
+    "build_steelman_redteam_equity",
+    "compute_equity_spy_stress",
+    "estimate_spy_beta",
+    "evaluate_prebuy_gate",
+]

@@ -21,18 +21,22 @@ from src.crypto_desk import pred_bridge as bridge
 from src.crypto_desk.decision import btc_correlation
 from src.crypto_desk.db import (
     DEFAULT_MARKET_DB_PATH,
+    insert_book_snapshots,
+    insert_l2_depth_snapshots,
     load_funding_history,
+    load_l2_depth_snapshots,
     load_oi_snapshots,
     load_oracle_marks,
-    insert_book_snapshots,
     load_perp_candles,
 )
+from src.crypto_desk.orderbook import analyze_order_book, choose_macro_sig_figs, l2_depth_snapshot_row
 from src.crypto_desk.evidence import DEFAULT_EVIDENCE_PATH, desk_scoreboard
 from src.crypto_desk.features import (
     FUNDING_WINDOW_DAYS,
     MIN_FUNDING_PRINTS,
     SQUEEZE_MIN_OI_CHANGE,
     MicroFeatures,
+    book_features,
     book_row,
     build_features,
     oi_change,
@@ -79,6 +83,7 @@ from src.crypto_desk.staging import (
     build_leverage_ticket,
 )
 from src.crypto_desk import coin_call as cc
+from src.crypto_desk import trade_lab as tl
 from src.crypto_desk.high_risk import HighRiskBet, build_bet, find_bets
 from src.crypto_desk.sync import DAY_MS, sync_candles, sync_funding
 from src.crypto_desk.vehicle import CryptoVehicleComparison, compare_perp_vs_option, select_deribit_option_for_view
@@ -392,6 +397,39 @@ class CryptoDesk:
         except Exception:
             return None
 
+    def fetch_dual_books(self, coin: str) -> Tuple[Optional[L2BookSnapshot], Optional[L2BookSnapshot]]:
+        """Fetch fine top-of-book (`nSigFigs=None`) plus macro aggregated book (~±2%..±10% around spot).
+
+        Gracefully degrades to `(fine, None)` or `(None, None)` when offline or if the macro query fails.
+        """
+        try:
+            fine = self.feeds.client.get_l2_book(coin)
+        except Exception:
+            return None, None
+        if not fine.bids or not fine.asks or not fine.mid_px:
+            return fine, None
+
+        mid = float(fine.mid_px)
+        macro: Optional[L2BookSnapshot] = None
+        try:
+            n_sf = choose_macro_sig_figs(mid)
+            cand = self.feeds.client.get_l2_book(coin, n_sig_figs=n_sf)
+            if cand.bids and cand.asks:
+                span_b = (mid - cand.bids[-1][0]) / mid
+                span_a = (cand.asks[-1][0] - mid) / mid
+                # If 20 levels at nSigFigs=3 still span <1.8%, step down once to nSigFigs=2 for wider macro view
+                if min(span_b, span_a) < 0.018 and len(cand.bids) >= 20 and n_sf > 2:
+                    try:
+                        wider = self.feeds.client.get_l2_book(coin, n_sig_figs=2)
+                        if wider.bids and wider.asks:
+                            cand = wider
+                    except Exception:
+                        pass
+                macro = cand
+        except Exception:
+            macro = None
+        return fine, macro
+
     # ── Refresh ───────────────────────────────────────────────────────────
 
     def refresh(self, *, force: bool = False) -> DeskSnapshot:
@@ -520,6 +558,17 @@ class CryptoDesk:
         insert_book_snapshots(
             [book_row(c, now_ms, f.book) for c, f in bundle.features.items() if f.book is not None], db_path=self.market_db
         )
+        if books:
+            depth_rows = []
+            for _c, b_snap in books.items():
+                row = l2_depth_snapshot_row(analyze_order_book(b_snap, asof_ms=now_ms), ts_ms=now_ms)
+                if row is not None:
+                    depth_rows.append(row)
+            if depth_rows:
+                try:
+                    insert_l2_depth_snapshots(depth_rows, db_path=self.market_db)
+                except Exception:
+                    pass
 
         divergence, vehicles = self._bridge_and_vehicles(assets, daily, context, macro, profile, now, now_ms)
 
@@ -1031,15 +1080,279 @@ class CryptoDesk:
             if book is not None and book.best_ask and book.best_bid and book.mid_px else None,
         }
 
+    # ── Trade Lab simulation ──────────────────────────────────────────────
+
+    def _deribit_chain_and_surface(
+        self, coin: str, spot_px: float, now_ms: int
+    ) -> Tuple[Optional[pd.DataFrame], Optional[bridge.DeribitSurface]]:
+        """Cached Deribit chain & SVI surface for BTC, ETH or SOL; (None, None) when unavailable."""
+        if coin not in cc.COINS:
+            return None, None
+        now = now_ms / 1000.0
+        if coin in self._chain:
+            cache = self._chain[coin]
+
+            def fetch() -> Optional[pd.DataFrame]:
+                df = self.feeds.deribit_chain(coin)
+                return None if df is None or df.empty else df
+        else:
+            cache = self._call_chain.setdefault(coin, _Cached(f"{coin} options for calls", 300.0, 1800.0))
+
+            def fetch() -> Optional[pd.DataFrame]:
+                df = self.feeds.usdc_chain(coin)
+                return None if df is None or df.empty else df
+
+        chain = cache.get(fetch, now)
+        if chain is None or not isinstance(chain, pd.DataFrame) or chain.empty:
+            return None, None
+        try:
+            surface = bridge.build_deribit_surface(chain, currency=coin, now_ms=now_ms, spot_px=spot_px)
+        except Exception:
+            return chain, None
+        return chain, (surface if surface.slices else None)
+
+    def simulate_trade(
+        self,
+        coin: str,
+        *,
+        side: str = "long",
+        compare_both: bool = True,
+        stop_px: Optional[float] = None,
+        stop_pct: Optional[float] = None,
+        target_px: Optional[float] = None,
+        target_r: Optional[float] = None,
+        hold_hours: float = 72.0,
+        risk_pct: Optional[float] = None,
+        leverage: Optional[float] = None,
+        order_mode: Optional[str] = None,
+        view_drift_pct: float = 0.0,
+        view_vol_mult: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Run the multi-model Trade Lab analysis for one coin without mutating any book."""
+        coin_key = str(coin or "").strip().upper()
+        if not coin_key:
+            raise DeskError("Enter a coin symbol.")
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        asset = self._fresh_asset(coin_key)
+        fine_book, macro_book = self.fetch_dual_books(coin_key)
+        book = fine_book
+        if (
+            fine_book is not None
+            and macro_book is not None
+            and fine_book.bids
+            and fine_book.asks
+            and fine_book.mid_px
+            and len(fine_book.bids) >= 20
+            and ((fine_book.bids[0][0] - fine_book.bids[-1][0]) / fine_book.mid_px * 10_000.0) < 15.0
+        ):
+            book = _merge_books(fine_book, macro_book)
+        recent_l2 = load_l2_depth_snapshots(coin_key, limit=12, db_path=self.market_db)
+        snap = self._last
+        fees = FeeSchedule.for_profile(profile)
+
+        try:
+            daily = overlay_mark(
+                self._candles(coin_key, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms), asset.mark_px, now_ms
+            )
+        except Exception:
+            daily = load_perp_candles(
+                coin_key, "1d", start_ms=int(now_ms - DAILY_LOOKBACK_DAYS * DAY_MS), db_path=self.market_db
+            )
+
+        # Prefer cached 1h history; sync only when empty & horizon <= 7d (graceful fallback on error)
+        hourly = load_perp_candles(
+            coin_key, "1h", start_ms=int(now_ms - 30 * DAY_MS), db_path=self.market_db
+        )
+        if len(hourly) < 72 and hold_hours <= 168.0:
+            try:
+                hourly = self._candles(coin_key, "1h", 30.0, 1800, now_ms)
+            except Exception:
+                pass
+
+        # BTC daily history for correlation & portfolio beta stress
+        btc_daily: Optional[pd.DataFrame] = None
+        if coin_key == "BTC":
+            btc_daily = daily
+        elif snap is not None and "BTC" in snap.high_risk_daily:
+            btc_daily = snap.high_risk_daily["BTC"]
+        else:
+            btc_daily = load_perp_candles(
+                "BTC", "1d", start_ms=int(now_ms - DAILY_LOOKBACK_DAYS * DAY_MS), db_path=self.market_db
+            )
+            if btc_daily.empty:
+                try:
+                    btc_daily = self._candles("BTC", "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+                except Exception:
+                    btc_daily = None
+
+        # Microstructure features (reuse snapshot when available, refreshed with live L2 book)
+        micro: Optional[MicroFeatures] = snap.bundle.features.get(coin_key) if snap is not None else None
+        if micro is not None and book is not None:
+            micro = dataclasses.replace(micro, book=book_features(book, profile.default_staged_notional_usd))
+        elif micro is None:
+            cached_funding = load_funding_history(
+                coin_key, start_ms=now_ms - FUNDING_WINDOW_DAYS * DAY_MS, end_ms=now_ms, db_path=self.market_db
+            )
+            atr_d = compute_atr(drop_incomplete_bars(daily, now_ms), 14) if not daily.empty else None
+            micro = build_features(
+                asset,
+                asof_ms=now_ms,
+                funding_df=cached_funding if not cached_funding.empty else None,
+                hourly=hourly if not hourly.empty else None,
+                atr_daily=atr_d,
+                book=book,
+                target_notional_usd=profile.default_staged_notional_usd,
+                fees=fees,
+            )
+
+        chain_df, surface = self._deribit_chain_and_surface(coin_key, asset.oracle_px, now_ms)
+        dvol = (
+            (snap.context.get(f"dvol_{coin_key.lower()}") or {}).get("current_dvol")
+            if snap is not None
+            else None
+        )
+        btc_gate = snap.bundle.btc_gate if snap is not None else None
+        divergence = snap.divergence if snap is not None else None
+        macro = snap.macro if snap is not None else None
+
+        state = self._book_state(profile, now_ms)
+        existing: List[tl.BookPositionInput] = []
+        paper_rows = (
+            snap.paper_rows
+            if snap is not None
+            else tuple(pb.mark_positions({coin_key: asset.mark_px}, db_path=self.paper_db))
+        )
+        for row in paper_rows:
+            if row.get("status") != "open":
+                continue
+            r_mark = float(row.get("mark_px") or row.get("entry_px") or 0.0)
+            r_qty = float(row.get("qty") or 0.0)
+            if r_mark <= 0.0 or r_qty <= 0.0:
+                continue
+            existing.append(
+                tl.BookPositionInput(
+                    coin=str(row["coin"]),
+                    side="carry" if row.get("kind") == "carry" else str(row["side"]),
+                    source="paper",
+                    qty=r_qty,
+                    mark_px=r_mark,
+                    margin_usd=float(row.get("margin_usd") or 0.0),
+                    stop_px=float(row["stop_px"]) if row.get("stop_px") else None,
+                    liq_px=float(row["liq_px"]) if row.get("liq_px") else None,
+                )
+            )
+        if snap is not None and snap.wallet.status == "LIVE":
+            for wp in snap.wallet.positions:
+                w_mark = float(wp.mark_px or wp.entry_px or 0.0)
+                if w_mark <= 0.0 or wp.size == 0.0:
+                    continue
+                existing.append(
+                    tl.BookPositionInput(
+                        coin=wp.coin,
+                        side=wp.side,
+                        source="wallet",
+                        qty=abs(float(wp.size)),
+                        mark_px=w_mark,
+                        margin_usd=float(wp.margin_used_usd),
+                        stop_px=wp.stop_px,
+                        liq_px=wp.liq_px,
+                    )
+                )
+
+        # Compute 30d BTC betas for open positions (purely from cached candles)
+        pos_betas: Dict[str, Optional[float]] = {}
+        for pos in existing:
+            if pos.coin in pos_betas:
+                continue
+            if pos.coin == "BTC":
+                pos_betas[pos.coin] = 1.0
+                continue
+            c_df = (
+                daily
+                if pos.coin == coin_key
+                else snap.high_risk_daily.get(pos.coin)
+                if snap is not None and pos.coin in snap.high_risk_daily
+                else load_perp_candles(
+                    pos.coin, "1d", start_ms=int(now_ms - 90 * DAY_MS), db_path=self.market_db
+                )
+            )
+            beta_val, _ = tl.estimate_btc_beta(c_df, btc_daily, asof_ms=now_ms)
+            pos_betas[pos.coin] = beta_val
+
+        result = tl.simulate_trade_lab(
+            asset=asset,
+            profile=profile,
+            side=side,
+            compare_both=compare_both,
+            stop_px=stop_px,
+            stop_pct=stop_pct,
+            target_px=target_px,
+            target_r=target_r,
+            hold_hours=hold_hours,
+            risk_pct=risk_pct,
+            leverage=leverage,
+            order_mode=order_mode,
+            view_drift_pct=view_drift_pct,
+            view_vol_mult=view_vol_mult,
+            daily=daily,
+            hourly=hourly if not hourly.empty else None,
+            btc_daily=btc_daily,
+            asof_ms=now_ms,
+            book=book,
+            fine_book=fine_book,
+            macro_book=macro_book,
+            recent_l2_snapshots=recent_l2,
+            micro=micro,
+            btc_gate=btc_gate,
+            surface=surface,
+            deribit_chain=chain_df,
+            dvol=float(dvol) if dvol is not None else None,
+            divergence=divergence,
+            macro=macro,
+            equity_usd=float(state.equity_usd),
+            open_risk_usd=float(state.open_risk_usd),
+            daily_pnl_usd=float(state.daily_pnl_usd),
+            existing_positions=existing,
+            position_betas=pos_betas,
+            fee_schedule=fees,
+        )
+        ob_row = l2_depth_snapshot_row(result.get("orderbook") or {}, ts_ms=now_ms)
+        if ob_row is not None:
+            try:
+                insert_l2_depth_snapshots([ob_row], db_path=self.market_db)
+            except Exception:
+                pass
+        return result
+
 
 def _merge_books(fine: L2BookSnapshot, wide: L2BookSnapshot) -> L2BookSnapshot:
-    """Fine levels near the touch plus aggregated levels strictly beyond them."""
+    """Fine levels near the touch plus aggregated levels strictly beyond them, preserving order counts."""
     last_bid, last_ask = fine.bids[-1][0], fine.asks[-1][0]
+    fine_has_b = len(fine.bid_counts) == len(fine.bids)
+    wide_has_b = len(wide.bid_counts) == len(wide.bids)
+    fine_has_a = len(fine.ask_counts) == len(fine.asks)
+    wide_has_a = len(wide.ask_counts) == len(wide.asks)
+
     # Skip the first aggregated level past the fine view: it overlaps levels already counted
-    bids = [lv for lv in wide.bids if lv[0] < last_bid][1:]
-    asks = [lv for lv in wide.asks if lv[0] > last_ask][1:]
+    wide_bids_idx = [i for i, lv in enumerate(wide.bids) if lv[0] < last_bid][1:]
+    wide_asks_idx = [i for i, lv in enumerate(wide.asks) if lv[0] > last_ask][1:]
+
+    bids = tuple([*fine.bids, *(wide.bids[i] for i in wide_bids_idx)])
+    asks = tuple([*fine.asks, *(wide.asks[i] for i in wide_asks_idx)])
+    bid_counts = (
+        tuple([*fine.bid_counts, *(wide.bid_counts[i] for i in wide_bids_idx)])
+        if (fine_has_b and wide_has_b)
+        else ()
+    )
+    ask_counts = (
+        tuple([*fine.ask_counts, *(wide.ask_counts[i] for i in wide_asks_idx)])
+        if (fine_has_a and wide_has_a)
+        else ()
+    )
     return L2BookSnapshot(
-        coin=fine.coin, time_ms=fine.time_ms, bids=tuple([*fine.bids, *bids]), asks=tuple([*fine.asks, *asks])
+        coin=fine.coin, time_ms=fine.time_ms, bids=bids, asks=asks,
+        bid_counts=bid_counts, ask_counts=ask_counts,
     )
 
 

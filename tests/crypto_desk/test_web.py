@@ -162,6 +162,47 @@ def test_hard_gated_ticket_cannot_be_opened_through_the_api(app: CryptoWebApp) -
     assert r.status == 400 and "cannot be overridden" in _data(r)["error"]
 
 
+def test_simulate_endpoint_returns_mirror_models_and_validates_inputs(app: CryptoWebApp, env: Dict[str, Any]) -> None:  # noqa: F811
+    before = _data(_get(app, "/crypto/api/overview"))["snapshot"]["shadow"]["total"]
+    px = env["client"].assets["ETH"].mark_px
+    r = _post(app, "/crypto/api/simulate", {
+        "coin": "ETH", "side": "long", "compare_both": True,
+        "stop_px": px * 0.95, "target_px": px * 1.10, "hold_hours": 72,
+        "view_drift_pct": 0.04, "view_vol_mult": 1.1,
+    })
+    assert r.status == 200
+    d = _data(r)
+    assert d["coin"] == "ETH" and d["primary"]["plan"]["side"] == "long"
+    assert d["mirror"]["plan"]["side"] == "short"
+    assert d["compass"]["pillars"] and d["survival_frontier"]["rows"] and d["portfolio_stress"]["shocks"]
+    assert "NaN" not in json.dumps(d) and "Infinity" not in json.dumps(d)
+    # Read-only: must never touch the forward shadow sample
+    assert _data(_get(app, "/crypto/api/overview"))["snapshot"]["shadow"]["total"] == before
+    # Security & input validation
+    assert _post(app, "/crypto/api/simulate", {"coin": "ETH"}, HOST).status == 403
+    for bad in (
+        {"coin": "ETH", "side": "up"},
+        {"coin": "ETH", "side": "long", "stop_px": px * 1.05},
+        {"coin": "ETH", "view_vol_mult": 0},
+        {"coin": "NOPE_COIN"},
+    ):
+        assert _post(app, "/crypto/api/simulate", bad).status == 400
+
+
+def test_simulate_includes_open_paper_position_in_btc_stress(app: CryptoWebApp, env: Dict[str, Any]) -> None:  # noqa: F811
+    _get(app, "/crypto/api/overview")
+    px = env["client"].assets["ETH"].mark_px
+    tk = _data(_post(app, "/crypto/api/stage-manual", {
+        "coin": "ETH", "side": "long", "stop_px": px * 0.94, "order_mode": "taker",
+    }))
+    _post(app, "/crypto/api/paper/open", {"ticket_id": tk["ticket_id"], "reason": "stress test"})
+    sim = _data(_post(app, "/crypto/api/simulate", {
+        "coin": "BTC", "side": "long", "stop_pct": 0.05, "hold_hours": 72,
+    }))
+    assert sim["portfolio_stress"]["existing_positions_count"] == 1
+    assert sim["portfolio_stress"]["candidate_btc_beta"] == pytest.approx(1.0)
+
+
 # ── Settings ──────────────────────────────────────────────────────────────
 
 def test_settings_save_validate_and_refuse_secrets(app: CryptoWebApp, env: Dict[str, Any]) -> None:  # noqa: F811
@@ -206,8 +247,9 @@ def test_page_is_self_contained_and_carries_its_own_theme_key() -> None:
     assert "crypto-desk-theme" in CRYPTO_HTML and "desk-bloomberg-theme" not in CRYPTO_HTML
     assert not re.findall(r"""(?:src|href)=["']https?://""", CRYPTO_HTML)
     assert 'href="/desk"' in CRYPTO_HTML
-    for tab in ("desk", "signals", "carry", "book", "lab"):
+    for tab in ("desk", "trade", "signals", "carry", "book", "lab"):
         assert f'id="tab-{tab}"' in CRYPTO_HTML
+    assert "/crypto/api/simulate" in CRYPTO_HTML or "'simulate'" in CRYPTO_HTML
 
 
 def test_page_escapes_every_server_string_it_inserts() -> None:

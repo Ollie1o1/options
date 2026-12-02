@@ -1,0 +1,743 @@
+"""5-Scenario x 3-Checkpoint Dollar Payoff Matrix across Risk-Matched Vehicles.
+
+Shows exact net USD P&L across five plain-English market paths (-2 sigma, -1 sigma, 0% chop,
++1 sigma, +2 sigma) at Day 1, Mid-Hold, and Exit for up to three risk-matched vehicles:
+  - Equities: Shares, ~90 DTE Long Option (Black-Scholes), Defined-Risk Debit Spread ([TAXABLE_ONLY] in TFSA)
+  - Crypto:   1x Spot, Safe-Leverage Isolated Perp, Deribit Option / Debit Vertical (Black-76)
+"""
+from __future__ import annotations
+
+import dataclasses
+import math
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from scipy.stats import norm
+
+from src.crypto_desk.vehicle import black76_greeks, deribit_option_fee_usd
+from src.decision_hub.chain_loader import option_commission_per_contract
+from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
+
+RISK_FREE_RATE: float = 0.045
+EQUITY_MULT: float = 100.0
+DEFAULT_OPTION_COMM: float = 0.65
+DEFAULT_OPTION_SLIP_PER_SHARE: float = 0.05
+SHOCK_SIGMAS: Tuple[Tuple[str, float], ...] = (
+    ("Big down (-2σ)", -2.0),
+    ("Mild down (-1σ)", -1.0),
+    ("Flat / chop (0%)", 0.0),
+    ("Mild up (+1σ)", 1.0),
+    ("Big up (+2σ)", 2.0),
+)
+
+
+def bs_option_price(
+    opt_type: str,
+    spot: float,
+    strike: float,
+    T_years: float,
+    r: float,
+    sigma: float,
+) -> float:
+    """Exact Black-Scholes European option price (`opt_type` in {'call', 'put'})."""
+    ot = str(opt_type).strip().lower()
+    s = max(1e-9, float(spot))
+    k = max(1e-9, float(strike))
+    t = max(0.0, float(T_years))
+    sig = max(1e-4, float(sigma))
+    intrinsic = max(0.0, s - k) if ot == "call" else max(0.0, k - s)
+    if t <= 1e-8:
+        return intrinsic
+    sqrt_t = math.sqrt(t)
+    vol_t = sig * sqrt_t
+    d1 = (math.log(s / k) + (r + 0.5 * sig * sig) * t) / vol_t
+    d2 = d1 - vol_t
+    disc = math.exp(-r * t)
+    if ot == "call":
+        val = s * float(norm.cdf(d1)) - k * disc * float(norm.cdf(d2))
+    else:
+        val = k * disc * float(norm.cdf(-d2)) - s * float(norm.cdf(-d1))
+    return max(intrinsic, float(val))
+
+
+def _round_strike(px: float) -> float:
+    if px >= 500.0:
+        return round(px / 5.0) * 5.0
+    if px >= 50.0:
+        return round(px)
+    if px >= 10.0:
+        return round(px * 2.0) / 2.0
+    return round(px, 2)
+
+
+def _scenario_columns(spot: float, sigma_annual: float, horizon_days: float, ann_days: float) -> List[Dict[str, Any]]:
+    sig_h = max(0.02, min(0.45, sigma_annual * math.sqrt(max(0.25, horizon_days) / ann_days)))
+    cols: List[Dict[str, Any]] = []
+    for label, z in SHOCK_SIGMAS:
+        proj_px = spot * math.exp(z * sig_h)
+        move_frac = proj_px / spot - 1.0
+        cols.append({
+            "label": label,
+            "z": z,
+            "move_frac": move_frac,
+            "price": proj_px,
+        })
+    return cols
+
+
+def _time_checkpoints(horizon_days: float) -> List[Dict[str, Any]]:
+    h = max(1.0, float(horizon_days))
+    day1 = min(1.0, h * 0.25) if h < 3.0 else 1.0
+    mid = h * 0.5
+    return [
+        {"label": f"Day {day1:g}" if day1 >= 1.0 else f"{day1 * 24:.0f}h", "elapsed_days": day1},
+        {"label": f"Mid ({mid:.0f}d)" if mid >= 2.0 else f"Mid ({mid * 24:.0f}h)", "elapsed_days": mid},
+        {"label": f"Exit ({h:.0f}d)" if h >= 2.0 else f"Exit ({h * 24:.0f}h)", "elapsed_days": h},
+    ]
+
+
+def _ladder_dict(
+    *,
+    structure: str,
+    is_credit: bool,
+    p_mid: float,
+    p_cross: float,
+    k_val: float,
+    quote_source: str,
+) -> Dict[str, Any]:
+    lad = build_walk_away_ladder(
+        structure=structure,
+        is_credit=is_credit,
+        p_mid=p_mid,
+        p_cross=p_cross,
+        max_concession_k=k_val,
+    )
+    out = dataclasses.asdict(lad)
+    out["available"] = True
+    out["calibrated_k"] = round(float(k_val), 3)
+    out["quote_source"] = quote_source
+    return out
+
+
+def build_equity_scenario_matrix(
+    *,
+    symbol: str,
+    direction: str,
+    spot_px: float,
+    sigma_annual: float,
+    horizon_days: float = 21.0,
+    risk_budget_usd: float = 200.0,
+    max_capital_usd: float = 5_000.0,
+    stop_dist_frac: float = 0.05,
+    target_dist_frac: Optional[float] = None,
+    account_type: str = "tfsa",
+    option_iv: Optional[float] = None,
+    broker: str = "wealthsimple_usd",
+    commission_per_contract: Optional[float] = None,
+    option_slip_per_share: float = DEFAULT_OPTION_SLIP_PER_SHARE,
+    share_rt_slip_bps: float = 6.0,
+    option_quote_long: Optional[Mapping[str, Any]] = None,
+    option_quote_spread: Optional[Mapping[str, Any]] = None,
+    limit_k: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Compare Shares, ~90 DTE Option, and Defined-Risk Debit Vertical on one 5x3 USD PnL grid.
+
+    Uses real listed two-sided option quotes when provided (`option_quote_long`, `option_quote_spread`),
+    falling back gracefully to theoretical Black-Scholes only when no real quote exists, and explicitly
+    labels quote provenance on every vehicle.
+    """
+    is_bull = str(direction).strip().lower() in ("bull", "bullish", "long", "up")
+    sign = 1.0 if is_bull else -1.0
+    is_tfsa = str(account_type or "tfsa").strip().lower() == "tfsa"
+
+    spot = float(spot_px)
+    sig = max(0.08, min(2.50, float(sigma_annual)))
+    iv_default = max(0.08, min(2.50, float(option_iv))) if (option_iv is not None and option_iv > 0.0) else sig
+    h_days = max(1.0, float(horizon_days))
+    risk_usd = max(25.0, float(risk_budget_usd))
+    max_cap = max(risk_usd, float(max_capital_usd))
+    stop_d = max(0.01, min(0.50, float(stop_dist_frac)))
+    tgt_d = float(target_dist_frac) if (target_dist_frac is not None and target_dist_frac > 0.0) else max(2.0 * stop_d, sig * math.sqrt(h_days / 252.0))
+    comm = (
+        float(commission_per_contract)
+        if commission_per_contract is not None
+        else option_commission_per_contract(broker, symbol)
+    )
+    k_val = float(limit_k) if limit_k is not None else calibrated_limit_k()
+
+    cols = _scenario_columns(spot, sig, h_days, ann_days=252.0)
+    ckpts = _time_checkpoints(h_days)
+    fav_idx = 3 if is_bull else 1  # +1 sigma for bull, -1 sigma for bear
+    adv_idx = 1 if is_bull else 3
+
+    vehicles: List[Dict[str, Any]] = []
+
+    # ── 1. Shares ─────────────────────────────────────────────────────────
+    raw_notional = risk_usd / stop_d
+    sh_notional = min(raw_notional, max_cap)
+    sh_qty = sh_notional / spot
+    sh_cost = sh_notional * (share_rt_slip_bps / 10_000.0)
+    stop_px = spot * (1.0 - sign * stop_d)
+    sh_max_loss = sh_notional * stop_d + sh_cost
+
+    sh_grid: List[List[float]] = []
+    for _ in ckpts:
+        row: List[float] = []
+        for col in cols:
+            p = float(col["price"])
+            if (is_bull and p <= stop_px) or (not is_bull and p >= stop_px):
+                pnl = -sh_max_loss
+            else:
+                pnl = sign * sh_qty * (p - spot) - sh_cost
+            row.append(float(pnl))
+        sh_grid.append(row)
+
+    sh_gain_1sd = sh_grid[-1][fav_idx]
+    sh_drag = (sh_cost / sh_gain_1sd * 100.0) if sh_gain_1sd > 0.0 else 100.0
+    vehicles.append({
+        "id": "shares",
+        "name": f"{'Long' if is_bull else 'Short'} shares ({sh_qty:.1f} sh)",
+        "available": is_bull or not is_tfsa,
+        "tfsa_blocked": (not is_bull) and is_tfsa,
+        "tfsa_note": "Short selling shares is not permitted in a CRA TFSA." if ((not is_bull) and is_tfsa) else "",
+        "quote_source": "equity_ohlcv",
+        "is_real_quote": True,
+        "quote_as_of": None,
+        "shares_qty": sh_qty,
+        "spread_bps": float(share_rt_slip_bps),
+        "walk_away_ladder": None,
+        "capital_required_usd": sh_notional,
+        "max_loss_usd": sh_max_loss,
+        "cost_usd": sh_cost,
+        "cost_drag_pct": sh_drag,
+        "breakeven_px": spot * (1.0 + sign * (share_rt_slip_bps / 10_000.0)),
+        "breakeven_move_frac": share_rt_slip_bps / 10_000.0,
+        "chop_loss_usd": sh_grid[-1][2],
+        "right_1sd_usd": sh_gain_1sd,
+        "wrong_1sd_usd": sh_grid[-1][adv_idx],
+        "grid": sh_grid,
+        "summary": "Zero time decay in chop; requires more upfront capital and a disciplined stop.",
+    })
+
+    # ── 2. ~90 DTE Long Option (Real Listed Quote or Theoretical BS Fallback) ──
+    opt_type = "call" if is_bull else "put"
+    has_real_long = bool(
+        option_quote_long is not None
+        and float(option_quote_long.get("bid") or 0.0) > 0.0
+        and float(option_quote_long.get("ask") or 0.0) >= float(option_quote_long.get("bid") or 0.0)
+        and float(option_quote_long.get("strike") or 0.0) > 0.0
+        and int(option_quote_long.get("dte") or 0) > 0
+    )
+
+    if has_real_long and option_quote_long is not None:
+        q_l = option_quote_long
+        opt_spot = float(q_l.get("chain_spot") or q_l.get("spot") or spot)
+        k_atm = float(q_l["strike"])
+        opt_dte = float(q_l["dte"])
+        opt_exp = str(q_l.get("expiration") or "")
+        opt_contract = str(q_l.get("contract") or "")
+        opt_bid = float(q_l["bid"])
+        opt_ask = float(q_l["ask"])
+        opt_mid = float(q_l.get("mid") or (0.5 * (opt_bid + opt_ask)))
+        opt_half_sp = max(0.005, 0.5 * (opt_ask - opt_bid))
+        raw_sp_bps = q_l.get("spread_bps")
+        opt_spread_bps: Optional[float] = (
+            float(raw_sp_bps) if raw_sp_bps is not None else ((opt_ask - opt_bid) / opt_mid * 10_000.0)
+        )
+        opt_iv_used = float(q_l["iv"]) if (q_l.get("iv") is not None and 0.02 <= float(q_l["iv"]) <= 4.0) else iv_default
+        opt_oi: Optional[int] = int(q_l.get("open_interest") or 0)
+        opt_delta = float(q_l["delta"]) if q_l.get("delta") is not None else None
+        opt_theta = float(q_l["theta"]) if q_l.get("theta") is not None else None
+        opt_qsrc = str(q_l.get("quote_source") or "archived_chain")
+        opt_asof = str(q_l.get("quote_as_of") or q_l.get("snap_date") or "") or None
+
+        t0 = opt_dte / 365.0
+        bs_at_entry = bs_option_price(opt_type, opt_spot, k_atm, t0, RISK_FREE_RATE, opt_iv_used)
+        bs_bias = opt_mid - bs_at_entry
+
+        one_contract_prem = opt_mid * EQUITY_MULT
+        # Realistic round-trip: entry limit concession (k * half_spread) + exit crossing (half_spread) + 2x commission
+        one_contract_rt_cost = ((k_val + 1.0) * opt_half_sp * EQUITY_MULT) + 2.0 * comm
+        one_contract_in = (opt_mid + k_val * opt_half_sp) * EQUITY_MULT + comm
+        opt_ladder: Optional[Dict[str, Any]] = _ladder_dict(
+            structure=f"Long {symbol} {opt_exp} {k_atm:g} {opt_type}",
+            is_credit=False,
+            p_mid=opt_mid,
+            p_cross=opt_ask,
+            k_val=k_val,
+            quote_source=opt_qsrc,
+        )
+    else:
+        opt_spot = spot
+        opt_dte = max(90.0, h_days + 30.0)
+        opt_exp = ""
+        opt_contract = ""
+        k_atm = _round_strike(spot)
+        opt_iv_used = iv_default
+        opt_mid = bs_option_price(opt_type, opt_spot, k_atm, opt_dte / 365.0, RISK_FREE_RATE, opt_iv_used)
+        opt_bid = max(0.01, opt_mid - option_slip_per_share)
+        opt_ask = opt_mid + option_slip_per_share
+        opt_half_sp = option_slip_per_share
+        opt_spread_bps = None  # Never fabricate a real spread for theoretical BS
+        opt_oi = None
+        opt_delta = None
+        opt_theta = None
+        opt_qsrc = "theoretical_bs"
+        opt_asof = None
+        t0 = opt_dte / 365.0
+        bs_bias = 0.0
+        one_contract_prem = opt_mid * EQUITY_MULT
+        one_contract_rt_cost = 2.0 * (option_slip_per_share * EQUITY_MULT + comm)
+        one_contract_in = one_contract_prem + 0.5 * one_contract_rt_cost
+        opt_ladder = None
+
+    n_opt = max(1, int(round(risk_usd / max(one_contract_in, 1.0))))
+    opt_cap = n_opt * one_contract_in
+    opt_cost = n_opt * one_contract_rt_cost
+    opt_over_budget = opt_cap > risk_usd * 1.35
+
+    opt_grid: List[List[float]] = []
+    for ck in ckpts:
+        t_rem = max(0.0, (opt_dte - float(ck["elapsed_days"])) / 365.0)
+        bias_rem = bs_bias * (t_rem / t0) if t0 > 0.0 else 0.0
+        row = []
+        for col in cols:
+            proj_opt_s = opt_spot * (1.0 + float(col["move_frac"]))
+            val_sh = max(0.0, bs_option_price(opt_type, proj_opt_s, k_atm, t_rem, RISK_FREE_RATE, opt_iv_used) + bias_rem)
+            net = n_opt * (val_sh * EQUITY_MULT - opt_mid * EQUITY_MULT - one_contract_rt_cost)
+            row.append(max(-opt_cap, float(net)))
+        opt_grid.append(row)
+
+    opt_gain_1sd = opt_grid[-1][fav_idx]
+    opt_theta_chop = max(0.0, -opt_grid[-1][2])
+    opt_drag = ((opt_cost + opt_theta_chop) / opt_gain_1sd * 100.0) if opt_gain_1sd > 0.0 else 100.0
+    be_opt = (k_atm + opt_mid + one_contract_rt_cost / EQUITY_MULT) if is_bull else max(0.0, k_atm - opt_mid - one_contract_rt_cost / EQUITY_MULT)
+    exp_tag = f"{opt_exp} ({opt_dte:.0f} DTE)" if opt_exp else f"~{opt_dte:.0f} DTE"
+    src_note = (
+        f"Real {opt_qsrc.replace('_', ' ')} quote (bid ${opt_bid:.2f} / ask ${opt_ask:.2f}, OI {opt_oi:,})."
+        if has_real_long and opt_oi is not None
+        else "Theoretical Black-Scholes estimate (no live/archived chain quote found)."
+    )
+    vehicles.append({
+        "id": "long_option_90d",
+        "name": f"Long {k_atm:g} {opt_type} ({exp_tag}, {n_opt}x)",
+        "available": True,
+        "tfsa_blocked": False,
+        "tfsa_note": "",
+        "over_budget": opt_over_budget,
+        "quote_source": opt_qsrc,
+        "is_real_quote": has_real_long,
+        "quote_as_of": opt_asof,
+        "contract": opt_contract or None,
+        "expiration": opt_exp or None,
+        "dte": int(round(opt_dte)),
+        "strike": k_atm,
+        "opt_type": opt_type,
+        "contracts": n_opt,
+        "bid": opt_bid if has_real_long else None,
+        "ask": opt_ask if has_real_long else None,
+        "mid": opt_mid,
+        "half_spread": opt_half_sp if has_real_long else None,
+        "spread_bps": opt_spread_bps,
+        "iv": opt_iv_used,
+        "delta": opt_delta,
+        "theta": opt_theta,
+        "open_interest": opt_oi,
+        "chain_spot": opt_spot,
+        "walk_away_ladder": opt_ladder,
+        "capital_required_usd": opt_cap,
+        "max_loss_usd": opt_cap,
+        "cost_usd": opt_cost,
+        "cost_drag_pct": opt_drag,
+        "breakeven_px": be_opt,
+        "breakeven_move_frac": sign * (be_opt - opt_spot) / opt_spot,
+        "chop_loss_usd": opt_grid[-1][2],
+        "right_1sd_usd": opt_gain_1sd,
+        "wrong_1sd_usd": opt_grid[-1][adv_idx],
+        "grid": opt_grid,
+        "summary": (
+            f"Defined risk with zero stop-out wicks. {src_note}"
+            + (f" Note: 1 contract costs ${opt_cap:,.0f} (above your ${risk_usd:,.0f} risk budget)." if opt_over_budget else "")
+        ),
+    })
+
+    # ── 3. Defined-Risk Debit Vertical Spread ([TAXABLE_ONLY] in TFSA) ────
+    has_real_sp = bool(
+        option_quote_spread is not None
+        and float(option_quote_spread.get("net_mid") or 0.0) > 0.0
+        and float(option_quote_spread.get("long_strike") or 0.0) > 0.0
+        and float(option_quote_spread.get("short_strike") or 0.0) > 0.0
+        and int(option_quote_spread.get("dte") or 0) > 0
+    )
+
+    if has_real_sp and option_quote_spread is not None:
+        qs = option_quote_spread
+        sp_spot = float(qs.get("chain_spot") or opt_spot)
+        sp_dte = float(qs["dte"])
+        sp_exp = str(qs.get("expiration") or "")
+        k_long = float(qs["long_strike"])
+        k_short = float(qs["short_strike"])
+        width = abs(k_short - k_long)
+        net_debit = float(qs["net_mid"])
+        sp_net_bid = float(qs.get("net_bid") or max(0.0, net_debit - float(qs.get("half_spread") or 0.05)))
+        sp_net_ask = float(qs.get("net_ask") or qs.get("net_cross") or (net_debit + float(qs.get("half_spread") or 0.05)))
+        sp_half_sp = max(0.005, float(qs.get("half_spread") or (sp_net_ask - net_debit)))
+        raw_vsp_bps = qs.get("spread_bps")
+        sp_spread_bps: Optional[float] = (
+            float(raw_vsp_bps) if raw_vsp_bps is not None else ((2.0 * sp_half_sp / net_debit) * 10_000.0)
+        )
+        sp_iv_used = float(qs["iv"]) if (qs.get("iv") is not None and 0.02 <= float(qs["iv"]) <= 4.0) else iv_default
+        sp_oi: Optional[int] = int(qs.get("open_interest") or 0)
+        sp_qsrc = str(qs.get("quote_source") or "archived_chain")
+        sp_asof = str(qs.get("quote_as_of") or qs.get("snap_date") or "") or None
+        sp_t0 = sp_dte / 365.0
+        bs_sp_entry = (
+            bs_option_price(opt_type, sp_spot, k_long, sp_t0, RISK_FREE_RATE, sp_iv_used)
+            - bs_option_price(opt_type, sp_spot, k_short, sp_t0, RISK_FREE_RATE, sp_iv_used)
+        )
+        sp_bias = net_debit - bs_sp_entry
+        sp_rt_cost = ((k_val + 1.0) * sp_half_sp * EQUITY_MULT) + 4.0 * comm
+        sp_in_1 = (net_debit + k_val * sp_half_sp) * EQUITY_MULT + 2.0 * comm
+        sp_ladder: Optional[Dict[str, Any]] = _ladder_dict(
+            structure=f"{symbol} {sp_exp} {k_long:g}/{k_short:g} {opt_type} debit spread",
+            is_credit=False,
+            p_mid=net_debit,
+            p_cross=sp_net_ask,
+            k_val=k_val,
+            quote_source=sp_qsrc,
+        )
+    else:
+        sp_spot = spot
+        sp_dte = max(45.0, h_days + 15.0)
+        sp_exp = ""
+        k_long = _round_strike(spot)
+        raw_short = spot * (1.0 + sign * max(0.04, min(0.25, tgt_d)))
+        k_short = _round_strike(raw_short)
+        if abs(k_short - k_long) < max(1.0, spot * 0.02):
+            k_short = _round_strike(k_long * (1.0 + sign * 0.05))
+        if (is_bull and k_short <= k_long) or (not is_bull and k_short >= k_long):
+            k_short = k_long + sign * max(1.0, round(spot * 0.05))
+        sp_iv_used = iv_default
+        p_long = bs_option_price(opt_type, sp_spot, k_long, sp_dte / 365.0, RISK_FREE_RATE, sp_iv_used)
+        p_short = bs_option_price(opt_type, sp_spot, k_short, sp_dte / 365.0, RISK_FREE_RATE, sp_iv_used)
+        net_debit = max(0.05, p_long - p_short)
+        width = abs(k_short - k_long)
+        sp_net_bid = max(0.01, net_debit - 2.0 * option_slip_per_share)
+        sp_net_ask = net_debit + 2.0 * option_slip_per_share
+        sp_half_sp = 2.0 * option_slip_per_share
+        sp_spread_bps = None
+        sp_oi = None
+        sp_qsrc = "theoretical_bs"
+        sp_asof = None
+        sp_t0 = sp_dte / 365.0
+        sp_bias = 0.0
+        sp_rt_cost = 4.0 * (option_slip_per_share * EQUITY_MULT + comm)
+        sp_in_1 = net_debit * EQUITY_MULT + 0.5 * sp_rt_cost
+        sp_ladder = None
+
+    n_sp = max(1, int(round(risk_usd / max(sp_in_1, 1.0))))
+    sp_cap = n_sp * sp_in_1
+    sp_cost = n_sp * sp_rt_cost
+    sp_max_gain = max(0.0, n_sp * ((width - net_debit) * EQUITY_MULT - sp_rt_cost))
+
+    sp_grid: List[List[float]] = []
+    for ck in ckpts:
+        t_rem = max(0.0, (sp_dte - float(ck["elapsed_days"])) / 365.0)
+        b_rem = sp_bias * (t_rem / sp_t0) if sp_t0 > 0.0 else 0.0
+        row = []
+        for col in cols:
+            proj_sp_s = sp_spot * (1.0 + float(col["move_frac"]))
+            v_l = bs_option_price(opt_type, proj_sp_s, k_long, t_rem, RISK_FREE_RATE, sp_iv_used)
+            v_s = bs_option_price(opt_type, proj_sp_s, k_short, t_rem, RISK_FREE_RATE, sp_iv_used)
+            val_sp = max(0.0, min(width, (v_l - v_s) + b_rem))
+            net = n_sp * ((val_sp - net_debit) * EQUITY_MULT - sp_rt_cost)
+            row.append(max(-sp_cap, min(sp_max_gain, float(net))))
+        sp_grid.append(row)
+
+    sp_gain_1sd = sp_grid[-1][fav_idx]
+    sp_drag = (sp_cost / sp_max_gain * 100.0) if sp_max_gain > 0.0 else 100.0
+    be_sp = (k_long + net_debit + sp_rt_cost / EQUITY_MULT) if is_bull else max(0.0, k_long - net_debit - sp_rt_cost / EQUITY_MULT)
+    sp_exp_tag = f"{sp_exp} ({sp_dte:.0f} DTE)" if sp_exp else f"~{sp_dte:.0f} DTE"
+    sp_src_note = (
+        f"Real {sp_qsrc.replace('_', ' ')} quotes (mid ${net_debit:.2f}, natural ${sp_net_ask:.2f})."
+        if has_real_sp
+        else "Theoretical Black-Scholes estimate (no live/archived spread quotes found)."
+    )
+    vehicles.append({
+        "id": "debit_vertical",
+        "name": f"{k_long:g}/{k_short:g} {opt_type} spread ({sp_exp_tag}, {n_sp}x)",
+        "available": not is_tfsa,
+        "tfsa_blocked": is_tfsa,
+        "tfsa_note": "[TAXABLE_ONLY] Multi-leg option spreads are not permitted in a CRA TFSA." if is_tfsa else "",
+        "quote_source": sp_qsrc,
+        "is_real_quote": has_real_sp,
+        "quote_as_of": sp_asof,
+        "expiration": sp_exp or None,
+        "dte": int(round(sp_dte)),
+        "long_strike": k_long,
+        "short_strike": k_short,
+        "opt_type": opt_type,
+        "contracts": n_sp,
+        "bid": sp_net_bid if has_real_sp else None,
+        "ask": sp_net_ask if has_real_sp else None,
+        "mid": net_debit,
+        "half_spread": sp_half_sp if has_real_sp else None,
+        "spread_bps": sp_spread_bps,
+        "iv": sp_iv_used,
+        "open_interest": sp_oi,
+        "chain_spot": sp_spot,
+        "walk_away_ladder": sp_ladder,
+        "capital_required_usd": sp_cap,
+        "max_loss_usd": sp_cap,
+        "max_gain_usd": sp_max_gain,
+        "cost_usd": sp_cost,
+        "cost_drag_pct": sp_drag,
+        "breakeven_px": be_sp,
+        "breakeven_move_frac": sign * (be_sp - sp_spot) / sp_spot,
+        "chop_loss_usd": sp_grid[-1][2],
+        "right_1sd_usd": sp_gain_1sd,
+        "wrong_1sd_usd": sp_grid[-1][adv_idx],
+        "grid": sp_grid,
+        "summary": f"Cuts option premium and theta bleed by capping upside at {k_short:g}. {sp_src_note}",
+    })
+
+    # Recommend the cleanest available vehicle for this thesis & account
+    eligible = [v for v in vehicles if v["available"] and not v["tfsa_blocked"] and not v.get("over_budget")]
+    if not eligible:
+        eligible = [v for v in vehicles if v["available"] and not v["tfsa_blocked"]]
+    recommended = min(eligible, key=lambda v: v["cost_drag_pct"])["id"] if eligible else "shares"
+
+    return {
+        "asset_class": "equity",
+        "symbol": symbol,
+        "direction": "bull" if is_bull else "bear",
+        "spot_px": spot,
+        "chain_spot_px": opt_spot if has_real_long else (sp_spot if has_real_sp else None),
+        "sigma_annual": sig,
+        "option_iv": opt_iv_used,
+        "broker": broker,
+        "commission_per_contract": comm,
+        "calibrated_limit_k": k_val,
+        "quote_source": opt_qsrc if has_real_long else (sp_qsrc if has_real_sp else "theoretical_bs"),
+        "quote_as_of": opt_asof or sp_asof,
+        "horizon_days": h_days,
+        "columns": cols,
+        "checkpoints": ckpts,
+        "vehicles": vehicles,
+        "recommended_id": recommended,
+    }
+
+
+def build_crypto_scenario_matrix(
+    *,
+    sim_result: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Build the identical 5x3 USD PnL grid for Crypto from a `trade_lab.simulate_trade_lab` output."""
+    p = sim_result["primary"]
+    pl = p["plan"]
+    rq = p["required_edge"]
+    mc = p["models"]["monte_carlo"]
+    veh_data = sim_result.get("vehicles") or {}
+
+    coin = str(sim_result["coin"])
+    is_bull = str(pl["side"]) == "long"
+    sign = 1.0 if is_bull else -1.0
+    spot = float(pl["entry_px"])
+    sig = max(0.15, float(mc.get("sigma_view") or sim_result.get("rv20") or 0.70))
+    h_hours = max(1.0, float(pl["hold_hours"]))
+    h_days = h_hours / 24.0
+    risk_usd = max(1.0, float(pl["risk_usd"]))
+    stop_d = float(pl["stop_dist_frac"])
+
+    cols = _scenario_columns(spot, sig, h_days, ann_days=365.0)
+    ckpts = _time_checkpoints(h_days)
+    fav_idx = 3 if is_bull else 1
+    adv_idx = 1 if is_bull else 3
+
+    vehicles: List[Dict[str, Any]] = []
+
+    # ── 1. 1x Spot (Unleveraged, long only) ───────────────────────────────
+    if is_bull:
+        sp_notional = float(pl["notional_usd"])
+        sp_qty = sp_notional / spot if spot > 0.0 else 0.0
+        sp_fee_rt = sp_notional * 0.0008  # 8 bps Hyperliquid spot maker round trip
+        sp_stop_px = float(pl["stop_px"])
+        sp_max_loss = sp_notional * stop_d + sp_fee_rt
+        sp_grid: List[List[float]] = []
+        for _ in ckpts:
+            row: List[float] = []
+            for col in cols:
+                pr = float(col["price"])
+                if pr <= sp_stop_px:
+                    pnl = -sp_max_loss
+                else:
+                    pnl = sp_qty * (pr - spot) - sp_fee_rt
+                row.append(float(pnl))
+            sp_grid.append(row)
+        sp_gain_1sd = sp_grid[-1][fav_idx]
+        vehicles.append({
+            "id": "spot_1x",
+            "name": f"1x Spot {coin} (no leverage)",
+            "available": True,
+            "tfsa_blocked": False,
+            "tfsa_note": "",
+            "quote_source": "hyperliquid_live",
+            "is_real_quote": True,
+            "notional_usd": sp_notional,
+            "qty": sp_qty,
+            "leverage": 1.0,
+            "margin_usd": sp_notional,
+            "order_mode": "maker_alo",
+            "capital_required_usd": sp_notional,
+            "max_loss_usd": sp_max_loss,
+            "cost_usd": sp_fee_rt,
+            "cost_drag_pct": (sp_fee_rt / sp_gain_1sd * 100.0) if sp_gain_1sd > 0.0 else 100.0,
+            "breakeven_px": spot * 1.0008,
+            "breakeven_move_frac": 0.0008,
+            "chop_loss_usd": sp_grid[-1][2],
+            "right_1sd_usd": sp_gain_1sd,
+            "wrong_1sd_usd": sp_grid[-1][adv_idx],
+            "grid": sp_grid,
+            "summary": "Zero liquidation risk and zero funding bleed; ties up full notional capital.",
+        })
+
+    # ── 2. Isolated Hyperliquid Perp ──────────────────────────────────────
+    ntl = float(pl["notional_usd"])
+    margin = float(pl["margin_usd"])
+    lev = float(pl["leverage"])
+    stop_px = float(pl["stop_px"])
+    liq_px = pl.get("liq_px")
+    rt_fee_slip = float(rq["round_trip_fee_usd"]) + float(rq["round_trip_slip_usd"])
+    full_funding_usd = float(rq["funding_cost_usd"])  # signed (+cost, -earn) over full hold_hours
+    liq_floor = -(margin + 0.5 * rt_fee_slip)
+
+    perp_grid: List[List[float]] = []
+    for ck in ckpts:
+        frac_t = min(1.0, float(ck["elapsed_days"]) / max(h_days, 1e-6))
+        f_cost = full_funding_usd * frac_t
+        row = []
+        for col in cols:
+            pr = float(col["price"])
+            hit_liq = liq_px is not None and ((is_bull and pr <= float(liq_px)) or (not is_bull and pr >= float(liq_px)))
+            hit_stop = (is_bull and pr <= stop_px) or (not is_bull and pr >= stop_px)
+            if hit_liq and pl.get("liq_trap"):
+                pnl = liq_floor
+            elif hit_stop:
+                pnl = -float(rq["loss_at_stop_usd"]) - (f_cost - 0.5 * full_funding_usd)
+                if liq_px is not None:
+                    pnl = max(liq_floor, pnl)
+            elif hit_liq:
+                pnl = liq_floor
+            else:
+                pnl = ntl * sign * (pr / spot - 1.0) - rt_fee_slip - f_cost
+                if liq_px is not None:
+                    pnl = max(liq_floor, pnl)
+            row.append(float(pnl))
+        perp_grid.append(row)
+
+    perp_gain_1sd = perp_grid[-1][fav_idx]
+    perp_eff_cost = max(0.0, float(rq["total_friction_usd"]))
+    perp_drag = (perp_eff_cost / perp_gain_1sd * 100.0) if perp_gain_1sd > 0.0 else 100.0
+    vehicles.append({
+        "id": "hl_perp",
+        "name": f"Hyperliquid Perp ({lev:.1f}x isolated)",
+        "available": True,
+        "tfsa_blocked": False,
+        "tfsa_note": "",
+        "quote_source": "hyperliquid_live",
+        "is_real_quote": True,
+        "notional_usd": ntl,
+        "qty": float(pl["qty"]),
+        "leverage": lev,
+        "margin_usd": margin,
+        "liq_px": float(liq_px) if liq_px is not None else None,
+        "order_mode": str(pl.get("order_mode") or "maker_alo"),
+        "liq_trap": bool(pl.get("liq_trap")),
+        "capital_required_usd": margin,
+        "max_loss_usd": float(rq["loss_at_stop_usd"]),
+        "cost_usd": float(rq["total_friction_usd"]),
+        "cost_drag_pct": perp_drag,
+        "breakeven_px": float(rq["breakeven_px"]),
+        "breakeven_move_frac": float(rq["breakeven_move_frac"]),
+        "chop_loss_usd": perp_grid[-1][2],
+        "right_1sd_usd": perp_gain_1sd,
+        "wrong_1sd_usd": perp_grid[-1][adv_idx],
+        "grid": perp_grid,
+        "summary": (
+            f"Uses ${margin:,.0f} margin for ${ntl:,.0f} exposure; funding "
+            f"{'pays you' if rq['funding_is_tailwind'] else 'costs'} ${abs(full_funding_usd):,.2f} over {h_hours:.0f}h."
+        ),
+    })
+
+    # ── 3. Deribit Long Option (when chain available) ─────────────────────
+    if veh_data.get("available") and veh_data.get("long_option"):
+        lo = veh_data["long_option"]
+        opt_type = "call" if is_bull else "put"
+        k_opt = float(lo["strike"])
+        dte_opt = float(lo["dte_days"])
+        iv_opt = float(lo["iv"])
+        qty_opt = float(lo["contracts"])
+        max_loss_opt = float(lo["max_loss_usd"])
+        entry_val = black76_greeks(opt_type, spot, k_opt, dte_opt / 365.0, iv_opt)["price"]
+        fee_unit = deribit_option_fee_usd(spot, entry_val)
+
+        opt_grid: List[List[float]] = []
+        for ck in ckpts:
+            t_rem = max(0.0, (dte_opt - float(ck["elapsed_days"])) / 365.0)
+            row = []
+            for col in cols:
+                pr = float(col["price"])
+                val = black76_greeks(opt_type, pr, k_opt, t_rem, iv_opt)["price"]
+                pnl = qty_opt * (val - entry_val - fee_unit)
+                row.append(max(-max_loss_opt, float(pnl)))
+            opt_grid.append(row)
+
+        opt_gain_1sd = opt_grid[-1][fav_idx]
+        opt_chop = max(0.0, -opt_grid[-1][2])
+        vehicles.append({
+            "id": "deribit_option",
+            "name": f"Deribit {lo['label']}",
+            "available": True,
+            "tfsa_blocked": False,
+            "tfsa_note": "",
+            "capital_required_usd": max_loss_opt,
+            "max_loss_usd": max_loss_opt,
+            "cost_usd": float(lo["theta_drag_hold_usd"]),
+            "cost_drag_pct": (opt_chop / opt_gain_1sd * 100.0) if opt_gain_1sd > 0.0 else 100.0,
+            "breakeven_px": float(lo["breakeven_px"]),
+            "breakeven_move_frac": float(lo["breakeven_move_frac"]),
+            "chop_loss_usd": opt_grid[-1][2],
+            "right_1sd_usd": opt_gain_1sd,
+            "wrong_1sd_usd": opt_grid[-1][adv_idx],
+            "grid": opt_grid,
+            "summary": "Zero liquidation and cannot be wicked out on intraday spikes; pays theta if price chops.",
+        })
+
+    # Recommended vehicle
+    if veh_data.get("available") and veh_data.get("verdict") == "DERIBIT_OPTION":
+        rec = "deribit_option"
+    elif pl.get("liq_trap") and any(v["id"] == "spot_1x" for v in vehicles):
+        rec = "spot_1x"
+    elif is_bull and not rq["funding_is_tailwind"] and float(rq["funding_cost_usd"]) > 0.08 * risk_usd:
+        rec = "spot_1x"
+    else:
+        rec = "hl_perp"
+
+    return {
+        "asset_class": "crypto",
+        "symbol": coin,
+        "direction": "bull" if is_bull else "bear",
+        "spot_px": spot,
+        "sigma_annual": sig,
+        "horizon_days": h_days,
+        "columns": cols,
+        "checkpoints": ckpts,
+        "vehicles": vehicles,
+        "recommended_id": rec,
+    }
+
+
+__all__ = [
+    "bs_option_price",
+    "build_crypto_scenario_matrix",
+    "build_equity_scenario_matrix",
+]

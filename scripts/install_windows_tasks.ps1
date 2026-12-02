@@ -15,11 +15,6 @@ param(
 )
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$PyExe = Join-Path $RepoRoot "venv\Scripts\python.exe"
-if (-not (Test-Path $PyExe)) {
-    $PyExe = "python"
-}
-
 $MorningName = "OptionsDesk_MorningDispatch"
 $RefreshName = "OptionsDesk_PostCloseRefresh"
 
@@ -28,6 +23,14 @@ if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $RefreshName -Confirm:$false -ErrorAction SilentlyContinue
     Write-Host "Removed OptionsDesk Windows Scheduled Tasks."
     exit 0
+}
+
+# A task stores this path, so it must be an environment in this folder that starts. Never whatever `python` PATH finds.
+$PyExe = @('.venv', 'venv') | ForEach-Object { Join-Path $RepoRoot "$_\Scripts\python.exe" } |
+    Where-Object { (Test-Path -LiteralPath $_) -and $(& $_ -c "import sys" 2>$null; $LASTEXITCODE -eq 0) } | Select-Object -First 1
+if (-not $PyExe) {
+    Write-Host "No working Python in $RepoRoot. Run scripts\setup_windows.ps1 first."
+    exit 1
 }
 
 $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable

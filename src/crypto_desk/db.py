@@ -142,6 +142,32 @@ CREATE TABLE IF NOT EXISTS book_snapshots (
     PRIMARY KEY (coin, ts_ms)
 );
 
+CREATE TABLE IF NOT EXISTS l2_depth_snapshots (
+    coin TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    mid_px REAL,
+    spread_bps REAL,
+    bid_05_usd REAL,
+    ask_05_usd REAL,
+    imb_05 REAL,
+    n_bid_05 INTEGER,
+    n_ask_05 INTEGER,
+    bid_20_usd REAL,
+    ask_20_usd REAL,
+    imb_20 REAL,
+    n_bid_20 INTEGER,
+    n_ask_20 INTEGER,
+    bid_50_usd REAL,
+    ask_50_usd REAL,
+    imb_50 REAL,
+    n_bid_50 INTEGER,
+    n_ask_50 INTEGER,
+    top_walls_json TEXT,
+    PRIMARY KEY (coin, ts_ms)
+);
+CREATE INDEX IF NOT EXISTS idx_l2_depth_lookup
+    ON l2_depth_snapshots (coin, ts_ms);
+
 CREATE TABLE IF NOT EXISTS validation_scoreboard (
     strategy_id TEXT NOT NULL,
     run_ts INTEGER NOT NULL,
@@ -683,6 +709,89 @@ def load_book_snapshots(
             (canonical_coin_key(coin), int(start_ms or 0)),
         ).fetchall()
     return pd.DataFrame([dict(r) for r in rows], columns=cols)
+
+
+def insert_l2_depth_snapshots(
+    rows: Iterable[Mapping[str, Any]], *, db_path: str = DEFAULT_MARKET_DB_PATH
+) -> int:
+    """Persist compact multi-band L2 depth + top resting wall summaries to `l2_depth_snapshots`."""
+    def _opt_f(v: Any) -> Optional[float]:
+        return float(v) if v is not None else None
+
+    def _opt_i(v: Any) -> Optional[int]:
+        return int(v) if v is not None else None
+
+    tuples = []
+    for r in rows:
+        walls = r.get("top_walls")
+        walls_json = (
+            str(r["top_walls_json"])
+            if r.get("top_walls_json") is not None
+            else json.dumps(walls if walls is not None else [], default=str)
+        )
+        tuples.append(
+            (
+                canonical_coin_key(str(r["coin"])),
+                int(r["ts_ms"]),
+                _opt_f(r.get("mid_px")),
+                _opt_f(r.get("spread_bps")),
+                _opt_f(r.get("bid_05_usd")),
+                _opt_f(r.get("ask_05_usd")),
+                _opt_f(r.get("imb_05")),
+                _opt_i(r.get("n_bid_05")),
+                _opt_i(r.get("n_ask_05")),
+                _opt_f(r.get("bid_20_usd")),
+                _opt_f(r.get("ask_20_usd")),
+                _opt_f(r.get("imb_20")),
+                _opt_i(r.get("n_bid_20")),
+                _opt_i(r.get("n_ask_20")),
+                _opt_f(r.get("bid_50_usd")),
+                _opt_f(r.get("ask_50_usd")),
+                _opt_f(r.get("imb_50")),
+                _opt_i(r.get("n_bid_50")),
+                _opt_i(r.get("n_ask_50")),
+                walls_json,
+            )
+        )
+    if tuples:
+        with connect(db_path) as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO l2_depth_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                tuples,
+            )
+    return len(tuples)
+
+
+def load_l2_depth_snapshots(
+    coin: str,
+    *,
+    start_ms: Optional[int] = None,
+    limit: int = 20,
+    db_path: str = DEFAULT_MARKET_DB_PATH,
+) -> List[Dict[str, Any]]:
+    """Return recent multi-band L2 depth snapshots for `coin` (newest first, with parsed `top_walls`)."""
+    lim = max(1, int(limit))
+    with connect(db_path) as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM l2_depth_snapshots
+                WHERE coin = ? AND ts_ms >= ?
+                ORDER BY ts_ms DESC
+                LIMIT ?
+                """,
+                (canonical_coin_key(coin), int(start_ms or 0), lim),
+            ).fetchall()
+        ]
+    for r in rows:
+        raw_w = r.pop("top_walls_json", None)
+        try:
+            parsed = json.loads(raw_w) if raw_w else []
+            r["top_walls"] = parsed if isinstance(parsed, list) else []
+        except ValueError:
+            r["top_walls"] = []
+    return rows
 
 
 # ── Walk-Forward Validation Scoreboard ────────────────────────────────────

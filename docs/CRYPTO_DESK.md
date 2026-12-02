@@ -68,6 +68,19 @@ Persistent carry is **dead** and the OI-compression squeeze is **untested** (18 
 Four simpler long/short rules were then tested on unspent 2020 to 2023 Binance history and all **failed**
 (`docs/RESULT_CRYPTO_IDEAS_20261130.md`), so none of them is on the desk.
 
+## Trade Lab (directional & leverage simulator)
+
+Open **2 Trade Lab** in the `/crypto` web cockpit (press `2`, or click **Trade Lab** on any coin, major, or signal) to test a leveraged idea before staging it. It is read-only and never touches the paper book, shadow book, or weekly call log.
+
+- **Long vs. Short mirror.** Compares Long and Short at the same dollar risk, stop distance, R-multiple target, and holding period, showing asymmetric Hyperliquid liquidation room, funding carry flip (paying vs. earning), L2 slippage, and break-even drift side-by-side.
+- **Three transparent probability models.** None is a forecast:
+  1. **Empirical history**: sliding contiguous `1h` or `1d` OHLC windows (gaps skipped, stop beats target inside the same bar), plus a volatility-regime-matched slice.
+  2. **Fat-tail Student-t Monte Carlo**: kurtosis-fitted $\nu$ with exact Brownian-bridge intra-step extremes, run at both zero drift and your view tilt (`drift %` and `vol multiplier`).
+  3. **Deribit SVI options** (BTC, ETH, SOL when covered by listed expiries): risk-neutral Market $Q$ and view-tilted $P$ terminal odds, one-touch barrier odds, and 25-delta skew.
+- **Required-edge inversion & Kelly curve.** Solves for the exact break-even win rate and zero-EV horizon price drift after fees, slippage, and signed funding, alongside exact log-utility Kelly sizing and 25-trade 20%-drawdown odds.
+- **Survival frontier, vehicle switch, and BTC shock.** Clickable stop-distance × hold-time heatmap, risk-matched Perp vs. Long Option vs. Debit Vertical Spread comparison (BTC/ETH), and a 30-day BTC-beta stress test across your existing open positions plus the proposed trade.
+- **Stage this plan.** Sends the exact simulated setup straight into the live-book gated manual ticket flow.
+
 ## What is clear to trade
 
 The web Desk tab answers it in one place: longs, shorts and no trade, ranked by tier and then by expected

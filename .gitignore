@@ -12,6 +12,7 @@ __pycache__/
 *$py.class
 .venv
 venv/
+.venv.broken-*/
 ENV/
 build/
 dist/
