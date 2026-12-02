@@ -645,6 +645,7 @@ async def crypto_desk_route(request: Request, rest: str = ""):
 
 @app.api_route("/decide", methods=["GET", "POST"])
 @app.api_route("/decide/{rest:path}", methods=["GET", "POST"])
+@app.api_route("/guide", methods=["GET"])
 async def decision_hub_route(request: Request, rest: str = ""):
     """Delegate `/decide` requests to the shared Decision Hub handler."""
     import asyncio

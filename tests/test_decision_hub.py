@@ -695,3 +695,32 @@ def test_proof_sprint_freshness_and_crypto_staging_ringfence(env: Dict[str, Any]
     assert (desk.last.shadow["total"] if desk.last else 0) == shadow_before
 
 
+def test_guide_page_and_switcher_links(tmp_path: Path) -> None:
+    from src.crypto_desk.web_page import CRYPTO_HTML
+    from src.decision_hub.guide_page import GUIDE_HTML
+    from src.decision_hub.web_page import DECIDE_HTML
+    from src.web_terminal import TERMINAL_HTML
+
+    assert is_decide_path("/guide")
+    assert is_decide_path("/guide/")
+
+    hub = DecisionHub(journal_db=str(tmp_path / "j.db"))
+    app = DecisionWebApp(hub=hub)
+    r = app.handle("GET", "/guide", headers={"Host": "127.0.0.1:8080"})
+    assert r is not None and r.status == 200
+    assert "default-src 'none'" in r.headers["Content-Security-Policy"]
+    html = r.body.decode("utf-8")
+    assert html == GUIDE_HTML
+    assert "http://" not in html and "https://" not in html
+    assert 'data-tab="decide"' in html
+    assert 'data-tab="stocks"' in html
+    assert 'data-tab="crypto"' in html
+    assert 'href="/decide"' in html and 'href="/desk"' in html and 'href="/crypto"' in html
+
+    # All 3 desks link to /guide in their top switcher bar
+    assert 'href="/guide#decide"' in DECIDE_HTML
+    assert 'href="/guide#stocks"' in TERMINAL_HTML
+    assert 'href="/guide#crypto"' in CRYPTO_HTML
+
+
+
