@@ -926,7 +926,7 @@ def _equity_dh(tmp_path: Path, sym: str) -> DecisionHub:
     asof_ts = dt.datetime.fromisoformat(dates[-1] + "T16:00:00+00:00").timestamp()
     return DecisionHub(
         equity_hub_loader=lambda: eq_hub,
-        equity_best_loader=lambda _h: None,
+        equity_best_loader=lambda _h: _core_best(),       # the core sleeve currently shows XLK
         crypto_desk_loader=lambda: None,
         profile_loader=lambda: UserProfile(broker="wealthsimple_usd", account_type="tfsa", tfsa_usd=15_000.0, risk_budget_usd=150.0),
         exec_window_fn=lambda: {"window": "OPTIMAL_OPRA_WINDOW", "note": "Tight spreads"},
@@ -975,3 +975,21 @@ def test_guide_explains_paper_only_and_where_trust_is_documented() -> None:
     assert "PICK_TRUST.md" in GUIDE_HTML and "PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md" in GUIDE_HTML
     assert "REFRESH DATA" in GUIDE_HTML and "Ontario" in GUIDE_HTML
     assert "4-Check Pre-Buy Gate" not in GUIDE_HTML
+
+
+def test_a_tier1_signal_only_backs_the_symbol_it_was_shown_for(tmp_path: Path) -> None:
+    base = _equity_dh(tmp_path, "XLK")
+    hub = base._equity_hub_loader()  # type: ignore[misc]
+    assert hub is not None
+    hub.ohlcv["NVDA"] = hub.ohlcv["XLK"]
+    best = _core_best()                                   # the sleeve currently shows XLK only
+    dh = DecisionHub(equity_hub_loader=lambda: hub, equity_best_loader=lambda _h: best, crypto_desk_loader=lambda: None,
+                     profile_loader=base._profile_loader, exec_window_fn=base._exec_window_fn,
+                     ohlcv_db=base.ohlcv_db, chain_db=base.chain_db, dolt_db=base.dolt_db,
+                     journal_db=base.journal_db, clock=base.clock)
+    swapped = dh.evaluate_idea(symbol="NVDA", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                               vehicle_id="shares", signal_id="core_sleeve")
+    assert swapped["evidence"]["matches"] is False and swapped["gate"]["verdict"] != "PROCEED"
+    shown = dh.evaluate_idea(symbol="XLK", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                             vehicle_id="shares", signal_id="core_sleeve")
+    assert shown["evidence"]["ok_for_real_money"] is True

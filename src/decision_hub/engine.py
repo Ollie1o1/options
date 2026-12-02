@@ -29,7 +29,7 @@ from src.decision_hub.chain_loader import (
     option_commission_per_contract,
 )
 from src.decision_hub.evidence import check_idea
-from src.decision_hub.finder import build_opportunity_finder
+from src.decision_hub.finder import SLOT_SIGNAL, build_opportunity_finder
 from src.decision_hub.pick_log import record_picks
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
@@ -306,6 +306,18 @@ class DecisionHub:
             refresh_live_quotes=bool(refresh_live_quotes), signal_id=signal_id,
         )
 
+    def _current_equity_picks(self, hub: Optional[DiscoveryHub], signal_id: Optional[str]) -> Optional[Tuple[str, ...]]:
+        """Symbols a stock Tier 1 source shows right now; None for other sources (nothing to confirm)."""
+        sid = str(signal_id or "").strip().lower()
+        if sid not in SLOT_SIGNAL.values():
+            return None
+        best = self._get_equity_best(hub)
+        return tuple(
+            t for a in (best.actions if best is not None else [])
+            if SLOT_SIGNAL.get(a.slot) == sid and a.evidence_label in ("PROVEN", "PROMISING")
+            for t in a.tickers
+        )
+
     def _evaluate_equity(
         self,
         *,
@@ -421,7 +433,8 @@ class DecisionHub:
         chosen_id = vehicle_id or scenarios["recommended_id"]
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
-        evidence = check_idea(signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"])
+        evidence = check_idea(signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"],
+                              current_symbols=self._current_equity_picks(hub, signal_id))
         ref_spot = float(chosen_v.get("chain_spot") or spot_px) if is_opt_vehicle else spot_px
         sign = 1.0 if direction == "bull" else -1.0
         stop_px = ref_spot * (1.0 - sign * stop_pct)

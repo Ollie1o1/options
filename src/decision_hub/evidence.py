@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from src.paths import repo_path
 
@@ -119,6 +119,7 @@ def check_idea(
     symbol: str,
     direction: str,
     vehicle_id: Optional[str] = None,
+    current_symbols: Optional[Sequence[str]] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Is this exact idea (asset class, symbol, side, vehicle) a tested rule, and may it hold real money?"""
@@ -139,6 +140,8 @@ def check_idea(
             f"{spec.title} was tested with {', '.join(spec.vehicles).replace('_', ' ')} only, "
             f"not {str(vehicle_id).replace('_', ' ')}."
         )
+    elif current_symbols is not None and sym not in {str(c).strip().upper() for c in current_symbols}:
+        matches, why = False, f"{sym} is not a current {spec.title} pick; the test backs the picks the rule makes."
     else:
         matches, why = True, ""
     ok = bool(out["proven"]) and matches and bool(out["real_money"])

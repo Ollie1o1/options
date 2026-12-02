@@ -81,3 +81,15 @@ def test_check_idea_requires_the_tested_vehicle() -> None:
     assert perp["matches"] is True
     any_vehicle = ev.check_idea("my_idea", asset_class="equity", symbol="SPY", direction="bull", vehicle_id="debit_vertical")
     assert any_vehicle["matches"] is True and any_vehicle["ok_for_real_money"] is False
+
+
+def test_check_idea_requires_a_currently_shown_pick() -> None:
+    off = ev.check_idea("core_sleeve", asset_class="equity", symbol="NVDA", direction="bull", vehicle_id="shares",
+                        current_symbols=("XLE", "XLV"))
+    assert off["matches"] is False and off["ok_for_real_money"] is False and "NVDA" in off["reason"]
+    on = ev.check_idea("core_sleeve", asset_class="equity", symbol="xle", direction="bull", vehicle_id="shares",
+                       current_symbols=("XLE", "XLV"))
+    assert on["ok_for_real_money"] is True
+    unknown = ev.check_idea("core_sleeve", asset_class="equity", symbol="XLE", direction="bull", vehicle_id="shares",
+                            current_symbols=())
+    assert unknown["matches"] is False
