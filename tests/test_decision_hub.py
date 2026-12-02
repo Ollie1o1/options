@@ -966,3 +966,12 @@ def test_share_spread_is_never_invented(tmp_path: Path) -> None:
     liq = _check(res["gate"], "execution_liquidity")
     assert liq["status"] == "amber" and "unavailable" in liq["headline"].lower()
     assert "uncalibrated" in res["market_win_prob_note"].lower()
+
+
+def test_guide_explains_paper_only_and_where_trust_is_documented() -> None:
+    from src.decision_hub.guide_page import GUIDE_HTML
+
+    assert "PAPER ONLY" in GUIDE_HTML and "Tested Edge" in GUIDE_HTML
+    assert "PICK_TRUST.md" in GUIDE_HTML and "PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md" in GUIDE_HTML
+    assert "REFRESH DATA" in GUIDE_HTML and "Ontario" in GUIDE_HTML
+    assert "4-Check Pre-Buy Gate" not in GUIDE_HTML
