@@ -60,7 +60,22 @@ def _item(
     stop_pct: float = 0.05,
     source_tag: str = "tier2_confluence",
     score_key: float = 0.0,
+    account_type: Optional[str] = None,
+    vehicle_id: Optional[str] = None,
 ) -> Dict[str, Any]:
+    ep: Dict[str, Any] = {
+        "asset_class": asset_class,
+        "symbol": symbol,
+        "direction": direction,
+        "horizon_days": horizon_days,
+        "stop_pct": stop_pct,
+        "source": source_tag,
+        "signal_id": signal_id,
+    }
+    if account_type:
+        ep["account_type"] = account_type
+    if vehicle_id:
+        ep["vehicle_id"] = vehicle_id
     return {
         "asset_class": asset_class,
         "symbol": symbol,
@@ -75,15 +90,7 @@ def _item(
         "ref_px": ref[0],
         "ref_asof": ref[1],
         "ref_source": ref[2],
-        "evaluate_params": {
-            "asset_class": asset_class,
-            "symbol": symbol,
-            "direction": direction,
-            "horizon_days": horizon_days,
-            "stop_pct": stop_pct,
-            "source": source_tag,
-            "signal_id": signal_id,
-        },
+        "evaluate_params": ep,
         "_sort": score_key,
     }
 
@@ -132,6 +139,8 @@ def _collect_equity_tiers(
                 sig = SLOT_SIGNAL.get(act.slot, "my_idea")
                 slot_horizon = 30.0 if act.slot == "TFSA_CORE" else (14.0 if act.slot == "TFSA_STOCK" else 60.0)
                 slot_stop = 0.07 if act.slot == "TFSA_STOCK" else 0.05
+                slot_acct = "taxable" if act.slot == "TAXABLE_OPTIONS" else None
+                slot_veh = "bull_put_spread" if act.slot == "TAXABLE_OPTIONS" else None
                 if wide_open and act.slot == "TAXABLE_OPTIONS":
                     t3.append(_item(
                         asset_class="equity",
@@ -149,6 +158,8 @@ def _collect_equity_tiers(
                         stop_pct=0.05,
                         source_tag="tier1_proven",
                         score_key=90.0,
+                        account_type=slot_acct,
+                        vehicle_id=slot_veh,
                     ))
                 else:
                     t1.append(_item(
@@ -166,6 +177,8 @@ def _collect_equity_tiers(
                         stop_pct=slot_stop,
                         source_tag="tier1_proven",
                         score_key=100.0 if act.evidence_label == "PROVEN" else 80.0,
+                        account_type=slot_acct,
+                        vehicle_id=slot_veh,
                     ))
 
     # ── Tier 2 & 3: Multi-Lens Convergence across DiscoveryHub ────────────

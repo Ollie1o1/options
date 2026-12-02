@@ -422,6 +422,7 @@ class DecisionHub:
             broker=broker, commission_per_contract=comm,
             option_quote_long=chain_bundle.get("long_option"),
             option_quote_spread=chain_bundle.get("debit_vertical"),
+            option_quote_bull_put=chain_bundle.get("bull_put_spread"),
         )
 
         win_info = self._exec_window_fn()
@@ -434,7 +435,10 @@ class DecisionHub:
             execution_window=win_code, earnings_days=earnings_days,
         )
 
-        chosen_id = vehicle_id or scenarios["recommended_id"]
+        sid_norm = str(signal_id or "").strip().lower()
+        has_bp = any(v["id"] == "bull_put_spread" for v in scenarios["vehicles"])
+        default_vid = "bull_put_spread" if (sid_norm == "spy_o1_bull_put" and has_bp) else scenarios["recommended_id"]
+        chosen_id = vehicle_id or default_vid
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
         stale_equity = False
@@ -447,6 +451,15 @@ class DecisionHub:
                 stale_equity = (asof_date - dt.date.fromisoformat(str(hub.ohlcv["SPY"][0][-1])[:10])).days > 4
             except ValueError:
                 pass
+        if not stale_equity and sid_norm == "spy_o1_bull_put":
+            snap_d = chain_bundle.get("snap_date")
+            if not snap_d:
+                stale_equity = True
+            else:
+                try:
+                    stale_equity = (asof_date - dt.date.fromisoformat(str(snap_d)[:10])).days > 4
+                except ValueError:
+                    stale_equity = True
         evidence = check_idea(
             signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"],
             current_symbols=self._current_equity_picks(hub, signal_id, stale=stale_equity),

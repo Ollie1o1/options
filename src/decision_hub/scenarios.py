@@ -137,6 +137,7 @@ def build_equity_scenario_matrix(
     share_rt_slip_bps: float = 6.0,
     option_quote_long: Optional[Mapping[str, Any]] = None,
     option_quote_spread: Optional[Mapping[str, Any]] = None,
+    option_quote_bull_put: Optional[Mapping[str, Any]] = None,
     limit_k: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compare Shares, ~90 DTE Option, and Defined-Risk Debit Vertical on one 5x3 USD PnL grid.
@@ -500,6 +501,128 @@ def build_equity_scenario_matrix(
         "summary": f"Cuts option premium and theta bleed by capping upside at {k_short:g}. {sp_src_note}",
     })
 
+    # ── 4. 60-120 DTE 5%-Wide Bull Put Credit Spread (O1 Structure, Real Quotes Only) ──
+    has_real_bp = bool(
+        is_bull
+        and option_quote_bull_put is not None
+        and float(option_quote_bull_put.get("credit_mid") or 0.0) > 0.05
+        and float(option_quote_bull_put.get("credit_cross") or 0.0) > 0.0
+        and float(option_quote_bull_put.get("width") or 0.0) > float(option_quote_bull_put.get("credit_mid") or 0.0)
+        and int(option_quote_bull_put.get("dte") or 0) > 0
+    )
+    bp_qsrc = "theoretical_bs"
+    bp_asof: Optional[str] = None
+    bp_spot = opt_spot
+    if has_real_bp and option_quote_bull_put is not None:
+        qb = option_quote_bull_put
+        bp_spot = float(qb.get("chain_spot") or opt_spot)
+        bp_dte = float(qb["dte"])
+        bp_exp = str(qb.get("expiration") or "")
+        bp_ks = float(qb["short_strike"])
+        bp_kl = float(qb["long_strike"])
+        bp_width = float(qb["width"])
+        cr_mid = float(qb["credit_mid"])
+        cr_cross = float(qb["credit_cross"])
+        cr_ask = float(qb.get("credit_ask") or (cr_mid + float(qb.get("half_spread") or 0.05)))
+        bp_half = max(0.005, float(qb.get("half_spread") or (cr_mid - cr_cross)))
+        bp_fric = float(qb.get("friction_pct") or ((2.0 * bp_half) / max(cr_cross, 0.01)))
+        bp_spread_bps = float(qb.get("spread_bps") or ((2.0 * bp_half / cr_mid) * 10_000.0))
+        bp_iv_used = float(qb["iv"]) if (qb.get("iv") is not None and 0.02 <= float(qb["iv"]) <= 4.0) else iv_default
+        bp_oi: Optional[int] = int(qb.get("open_interest") or 0)
+        bp_sdelta = float(qb["short_delta"]) if qb.get("short_delta") is not None else None
+        bp_qsrc = str(qb.get("quote_source") or "archived_chain")
+        bp_asof = str(qb.get("quote_as_of") or qb.get("snap_date") or "") or None
+
+        bp_t0 = bp_dte / 365.0
+        bs_bp_entry = (
+            bs_option_price("put", bp_spot, bp_ks, bp_t0, RISK_FREE_RATE, bp_iv_used)
+            - bs_option_price("put", bp_spot, bp_kl, bp_t0, RISK_FREE_RATE, bp_iv_used)
+        )
+        bp_bias = cr_mid - bs_bp_entry
+        entry_cr = max(cr_cross, cr_mid - k_val * bp_half)
+        bp_rt_cost = ((k_val + 1.0) * bp_half * EQUITY_MULT) + 4.0 * comm
+        one_bp_max_loss = max(1.0, (bp_width - entry_cr) * EQUITY_MULT + 2.0 * comm)
+        one_bp_max_gain = max(0.0, cr_mid * EQUITY_MULT - bp_rt_cost)
+        n_bp = max(1, int(risk_usd // one_bp_max_loss))
+        bp_over_budget = one_bp_max_loss > risk_usd * 1.35
+        bp_max_loss = n_bp * one_bp_max_loss
+        bp_max_gain = n_bp * one_bp_max_gain
+        bp_cost = n_bp * bp_rt_cost
+
+        bp_grid: List[List[float]] = []
+        for ck in ckpts:
+            t_rem = max(0.0, (bp_dte - float(ck["elapsed_days"])) / 365.0)
+            b_rem = bp_bias * (t_rem / bp_t0) if bp_t0 > 0.0 else 0.0
+            row = []
+            for col in cols:
+                proj_s = bp_spot * (1.0 + float(col["move_frac"]))
+                v_s = bs_option_price("put", proj_s, bp_ks, t_rem, RISK_FREE_RATE, bp_iv_used)
+                v_l = bs_option_price("put", proj_s, bp_kl, t_rem, RISK_FREE_RATE, bp_iv_used)
+                val_bp = max(0.0, min(bp_width, (v_s - v_l) + b_rem))
+                net = n_bp * ((cr_mid - val_bp) * EQUITY_MULT - bp_rt_cost)
+                row.append(max(-bp_max_loss, min(bp_max_gain, float(net))))
+            bp_grid.append(row)
+
+        bp_gain_1sd = bp_grid[-1][fav_idx]
+        bp_drag = (bp_cost / bp_max_gain * 100.0) if bp_max_gain > 0.0 else 100.0
+        be_bp = bp_ks - entry_cr + (4.0 * comm / EQUITY_MULT)
+        bp_exp_tag = f"{bp_exp} ({bp_dte:.0f} DTE)" if bp_exp else f"~{bp_dte:.0f} DTE"
+        bp_ladder = _ladder_dict(
+            structure=f"O1 {symbol} {bp_exp} {bp_ks:g}/{bp_kl:g}P bull put",
+            is_credit=True,
+            p_mid=cr_mid,
+            p_cross=cr_cross,
+            k_val=k_val,
+            quote_source=bp_qsrc,
+        )
+        vehicles.append({
+            "id": "bull_put_spread",
+            "name": f"Short {bp_ks:g}/{bp_kl:g}P credit ({bp_exp_tag}, {n_bp}x)",
+            "available": not is_tfsa,
+            "tfsa_blocked": is_tfsa,
+            "tfsa_note": "[TAXABLE_ONLY] Credit spreads are not permitted in a CRA TFSA." if is_tfsa else "",
+            "over_budget": bp_over_budget,
+            "is_credit": True,
+            "quote_source": bp_qsrc,
+            "is_real_quote": True,
+            "quote_as_of": bp_asof,
+            "expiration": bp_exp or None,
+            "dte": int(round(bp_dte)),
+            "short_strike": bp_ks,
+            "long_strike": bp_kl,
+            "opt_type": "put",
+            "contracts": n_bp,
+            "bid": cr_cross,
+            "ask": cr_ask,
+            "mid": cr_mid,
+            "credit_mid": cr_mid,
+            "credit_cross": cr_cross,
+            "half_spread": bp_half,
+            "spread_bps": bp_spread_bps,
+            "friction_pct": bp_fric,
+            "short_delta": bp_sdelta,
+            "iv": bp_iv_used,
+            "open_interest": bp_oi,
+            "chain_spot": bp_spot,
+            "walk_away_ladder": bp_ladder,
+            "capital_required_usd": bp_max_loss,
+            "max_loss_usd": bp_max_loss,
+            "max_gain_usd": bp_max_gain,
+            "cost_usd": bp_cost,
+            "cost_drag_pct": bp_drag,
+            "breakeven_px": be_bp,
+            "breakeven_move_frac": (be_bp - bp_spot) / bp_spot,
+            "chop_loss_usd": bp_grid[-1][2],
+            "right_1sd_usd": bp_gain_1sd,
+            "wrong_1sd_usd": bp_grid[-1][adv_idx],
+            "grid": bp_grid,
+            "summary": (
+                f"60-120 DTE 5%-wide bull put (TP50 / 21 DTE, k<={k_val:.2f} limit). "
+                f"Real {bp_qsrc.replace('_', ' ')} quotes (mid ${cr_mid:.2f}, natural ${cr_cross:.2f}, fric {bp_fric * 100:.1f}%)."
+                + (f" Note: 1 spread risks ${one_bp_max_loss:,.0f} (above your ${risk_usd:,.0f} risk budget)." if bp_over_budget else "")
+            ),
+        })
+
     # Recommend the cleanest available vehicle for this thesis & account
     eligible = [v for v in vehicles if v["available"] and not v["tfsa_blocked"] and not v.get("over_budget")]
     if not eligible:
@@ -511,14 +634,14 @@ def build_equity_scenario_matrix(
         "symbol": symbol,
         "direction": "bull" if is_bull else "bear",
         "spot_px": spot,
-        "chain_spot_px": opt_spot if has_real_long else (sp_spot if has_real_sp else None),
+        "chain_spot_px": opt_spot if has_real_long else (sp_spot if has_real_sp else (bp_spot if has_real_bp else None)),
         "sigma_annual": sig,
         "option_iv": opt_iv_used,
         "broker": broker,
         "commission_per_contract": comm,
         "calibrated_limit_k": k_val,
-        "quote_source": opt_qsrc if has_real_long else (sp_qsrc if has_real_sp else "theoretical_bs"),
-        "quote_as_of": opt_asof or sp_asof,
+        "quote_source": opt_qsrc if has_real_long else (sp_qsrc if has_real_sp else (bp_qsrc if has_real_bp else "theoretical_bs")),
+        "quote_as_of": opt_asof or sp_asof or bp_asof,
         "horizon_days": h_days,
         "columns": cols,
         "checkpoints": ckpts,

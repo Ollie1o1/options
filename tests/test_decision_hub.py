@@ -1069,3 +1069,82 @@ def test_paper_desk_ticket_banner_says_paper_only_desk() -> None:
     assert g["verdict"] == "PAPER_ONLY"
     first_line = g["order_ticket"]["plain_text"].splitlines()[0]
     assert "paper-only desk" in first_line and "no tested edge" not in first_line
+
+
+def test_o1_bull_put_spread_vehicle_evaluates_end_to_end(tmp_path: Path) -> None:
+    import sqlite3
+
+    from src.chain_archive import ensure_db
+
+    base = _equity_dh(tmp_path, "SPY")
+    hub = base._equity_hub_loader()  # type: ignore[misc]
+    assert hub is not None
+    dates, _closes, vols = hub.ohlcv["SPY"]
+    closes = np.full(len(dates), 600.0, dtype=float)
+    hub.ohlcv["SPY"] = (dates, closes, vols)
+    hub.ohlcv["QQQ"] = (dates, closes, vols)
+    snap_d = dates[-1]
+    exp_d = (dt.date.fromisoformat(snap_d) + dt.timedelta(days=90)).isoformat()
+
+    ch_db = str(tmp_path / "o1_chain.db")
+    ensure_db(ch_db)
+    rows = []
+    for sym in ("SPY", "QQQ"):
+        rows.extend([
+            (sym, snap_d, f"{sym}C600", "call", 600.0, exp_d, 18.0, 18.4, 50, 50, 0.20, 0.52,
+             0.01, -0.1, 0.5, 0.1, 2000, 300, snap_d, 600.0, f"{snap_d}T19:00:00Z", "cboe"),
+            (sym, snap_d, f"{sym}C640", "call", 640.0, exp_d, 5.0, 5.3, 50, 50, 0.19, 0.22,
+             0.01, -0.05, 0.3, 0.05, 1500, 200, snap_d, 600.0, f"{snap_d}T19:00:00Z", "cboe"),
+            (sym, snap_d, f"{sym}P570", "put", 570.0, exp_d, 8.0, 8.2, 50, 50, 0.21, -0.26,
+             0.01, -0.08, 0.4, -0.1, 2500, 400, snap_d, 600.0, f"{snap_d}T19:00:00Z", "cboe"),
+            (sym, snap_d, f"{sym}P540", "put", 540.0, exp_d, 3.8, 4.0, 50, 50, 0.23, -0.14,
+             0.01, -0.04, 0.2, -0.05, 1800, 250, snap_d, 600.0, f"{snap_d}T19:00:00Z", "cboe"),
+        ])
+    with sqlite3.connect(ch_db) as con:
+        con.executemany(
+            "INSERT INTO chain_snapshots (symbol, snap_date, contract, type, strike, expiration, bid, ask, bid_size, "
+            "ask_size, iv, delta, gamma, theta, vega, rho, open_interest, volume, last_trade_time, spot, snapshot_ts, "
+            "source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        con.commit()
+
+    o1_best = BestActionBundle(
+        as_of=snap_d, execution_window="MIDDAY", execution_note="Liquid midday",
+        actions=[ActionCard("TAXABLE_OPTIONS", "TAXABLE_ONLY", "PROMISING", "SPY 570/540P", "O1", "w", tickers=("SPY",))],
+    )
+    dh = DecisionHub(
+        equity_hub_loader=lambda: hub,
+        equity_best_loader=lambda _h: o1_best,
+        crypto_desk_loader=lambda: None,
+        profile_loader=lambda: UserProfile(broker="ibkr_canada", account_type="taxable", tfsa_usd=15_000.0, taxable_usd=100_000.0, risk_budget_usd=3_000.0),
+        exec_window_fn=base._exec_window_fn,
+        ohlcv_db=base.ohlcv_db, chain_db=ch_db, dolt_db=base.dolt_db,
+        journal_db=base.journal_db, clock=base.clock,
+    )
+
+    # Finder attaches taxable + bull_put_spread evaluate_params for TAXABLE_OPTIONS
+    f_out = dh.finder(asset_filter="equity")
+    spy_card = next(r for r in f_out["tier1_proven"] if r["signal_id"] == "spy_o1_bull_put")
+    assert spy_card["evaluate_params"]["account_type"] == "taxable"
+    assert spy_card["evaluate_params"]["vehicle_id"] == "bull_put_spread"
+
+    # Evaluate SPY O1 in taxable mode -> auto-selects bull_put_spread and reaches PROCEED
+    res = dh.evaluate_idea(symbol="SPY", asset_class="equity", direction="bull", horizon_days=60, stop_pct=0.05,
+                           account_type="taxable", signal_id="spy_o1_bull_put")
+    assert res["selected_vehicle_id"] == "bull_put_spread"
+    assert res["evidence"]["ok_for_real_money"] is True
+    assert res["gate"]["verdict"] == "PROCEED"
+    tkt = res["gate"]["order_ticket"]["plain_text"]
+    assert "BULL PUT CREDIT [TAXABLE_ONLY]" in tkt and "opt lab log-fill" in tkt
+
+    # In TFSA, bull_put_spread is CRA-blocked and can never PROCEED
+    res_tfsa = dh.evaluate_idea(symbol="SPY", asset_class="equity", direction="bull", horizon_days=60, stop_pct=0.05,
+                                account_type="tfsa", vehicle_id="bull_put_spread", signal_id="spy_o1_bull_put")
+    assert res_tfsa["gate"]["verdict"] != "PROCEED"
+
+    # Any other stock (QQQ) still surfaces its cleanest 60-120D bull put spread, honestly marked PAPER_ONLY
+    res_qqq = dh.evaluate_idea(symbol="QQQ", asset_class="equity", direction="bull", horizon_days=60, stop_pct=0.05,
+                               account_type="taxable", vehicle_id="bull_put_spread")
+    assert res_qqq["selected_vehicle_id"] == "bull_put_spread"
+    assert res_qqq["gate"]["verdict"] == "PAPER_ONLY"

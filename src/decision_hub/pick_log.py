@@ -235,15 +235,20 @@ def _default_closes(asset_class: str, symbol: str) -> Dict[str, float]:
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
             rows = con.execute("SELECT date, close FROM ohlcv WHERE ticker = ? ORDER BY date", (symbol,)).fetchall()
         return {str(d)[:10]: float(c) for d, c in rows if _f(c) is not None}
-    from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH, load_perp_candles
+    from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH, canonical_coin_key
 
     cpath = repo_path(DEFAULT_MARKET_DB_PATH)
     if not os.path.exists(cpath):
         return {}
-    df = load_perp_candles(symbol, "1d", db_path=cpath)
+    with closing(sqlite3.connect(f"file:{cpath}?mode=ro", uri=True)) as con:
+        rows = con.execute(
+            "SELECT open_time_ms, close FROM perp_candles "
+            "WHERE venue = 'hyperliquid' AND coin = ? AND interval = '1d' ORDER BY open_time_ms",
+            (canonical_coin_key(symbol),),
+        ).fetchall()
     return {
         dt.datetime.fromtimestamp(int(t) / 1000.0, tz=dt.timezone.utc).date().isoformat(): float(c)
-        for t, c in zip(df["open_time_ms"], df["close"]) if _f(c) is not None
+        for t, c in rows if _f(c) is not None
     }
 
 

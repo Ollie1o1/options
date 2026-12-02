@@ -259,7 +259,7 @@ function renderActionBanner() {
 function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
   const ep = it.evaluate_params || {};
-  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence', ep.signal_id||it.signal_id||''].join('|');
+  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence', ep.signal_id||it.signal_id||'', ep.account_type||'', ep.vehicle_id||''].join('|');
   return `<div class="item ${tierCls}">
     <div class="top">
       <b style="color:var(--strong)">${esc(it.symbol)}</b>
@@ -796,8 +796,8 @@ document.addEventListener('click', async e => {
   else if (ds.dref) triggerDataRefresh(ds.dref);
   else if (ds.af) { S.assetFilter = ds.af; S.finder = null; renderFinder(); loadFinder(); }
   else if (ds.eval) {
-    const [sym, ac, dir, hd, sp, src, sig] = ds.eval.split('|');
-    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, vehicle_id:null, source:src||'tier2_confluence', signal_id:sig||null};
+    const [sym, ac, dir, hd, sp, src, sig, acct, vid] = ds.eval.split('|');
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, account_type:acct||S.evalReq.account_type, vehicle_id:vid||null, source:src||'tier2_confluence', signal_id:sig||null};
     show('evaluate'); runEvaluate();
   }
   else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea', signal_id:null}; syncEvalForm(); runEvaluate(); }
