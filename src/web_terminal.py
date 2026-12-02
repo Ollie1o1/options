@@ -1174,7 +1174,7 @@ svg { width: 100%; height: auto; display: block; }
 <body>
 <div class="topbar">
   <span class="brand">◆ OPTIONS DESK</span>
-  <span style="display:inline-flex;gap:4px"><a class="btn" href="/decide" style="text-decoration:none" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] DECIDE</a><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a></span>
+  <span style="display:inline-flex;gap:4px"><a class="btn" href="/decide" style="text-decoration:none" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] DECIDE</a><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a><a class="btn" href="/guide#stocks" style="text-decoration:none" title="Platform Guide for Decide, Stocks & Crypto">[?] GUIDE</a></span>
   <span id="tb-spy" class="pill">SPY —</span>
   <span id="tb-vix" class="pill">VIX —</span>
   <span id="tb-regime" class="pill">—</span>

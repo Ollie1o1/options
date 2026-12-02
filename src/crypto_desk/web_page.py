@@ -135,7 +135,7 @@ input[type=range] { accent-color:var(--amber); padding:0; }
 <header>
   <div class="bar">
     <span class="brand">Crypto desk</span>
-    <span class="switch" aria-label="Desk switcher"><a href="/decide" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] Decide</a><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span></span>
+    <span class="switch" aria-label="Desk switcher"><a href="/decide" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] Decide</a><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span><a href="/guide#crypto" title="Platform Guide for Decide, Stocks & Crypto">[?] Guide</a></span>
     <span class="stat" id="h-btc"></span><span class="stat" id="h-macro"></span><span class="stat" id="h-heat"></span><span class="stat" id="h-day"></span>
     <span class="right"><span id="h-age" class="muted" role="status"></span><button class="btn go" id="b-scan">Scan now</button><button class="btn" id="b-theme">Theme</button></span>
   </div>

@@ -77,7 +77,7 @@ class DecisionWebApp:
     ) -> Optional[Reply]:
         parsed = urllib.parse.urlparse(raw_path)
         path = parsed.path.rstrip("/")
-        if path != "/decide" and not path.startswith("/decide/"):
+        if path not in ("/decide", "/guide") and not path.startswith("/decide/"):
             return None
         hdrs = {k.lower(): v for k, v in headers.items()}
         host = hdrs.get("host", "").strip()
@@ -109,6 +109,10 @@ class DecisionWebApp:
             from src.decision_hub.web_page import DECIDE_HTML
 
             return Reply(200, DECIDE_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
+        if path == "/guide":
+            from src.decision_hub.guide_page import GUIDE_HTML
+
+            return Reply(200, GUIDE_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
         if path == "/decide/api/finder":
             asset = (qs.get("asset") or ["all"])[0]
             return _json(self.hub.finder(asset_filter=str(asset)))
@@ -166,8 +170,8 @@ def get_app() -> DecisionWebApp:
 
 
 def is_decide_path(raw_path: str) -> bool:
-    path = urllib.parse.urlparse(raw_path).path
-    return path == "/decide" or path.startswith("/decide/")
+    path = urllib.parse.urlparse(raw_path).path.rstrip("/")
+    return path in ("/decide", "/guide") or path.startswith("/decide/")
 
 
 __all__ = ["DecisionWebApp", "Reply", "WRITE_HEADER", "get_app", "is_decide_path"]

@@ -132,6 +132,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
       <span aria-current="page">[★] Decide</span>
       <a href="/desk" title="Stocks & Options TFSA desk (press a)">[A] TFSA</a>
       <a href="/crypto" title="Crypto & Leverage desk (press b)">[B] Crypto</a>
+      <a href="/guide#decide" title="Platform Guide for Decide, Stocks & Crypto (press g)">[?] Guide</a>
     </span>
     <span id="h-win" class="muted"></span>
     <span class="right">
@@ -868,6 +869,7 @@ document.addEventListener('keydown', e => {
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key === 'a') location.href = '/desk';
   else if (e.key === 'b') location.href = '/crypto';
+  else if (e.key === 'g') location.href = '/guide#decide';
   else if (e.key === 't') theme();
 });
 
