@@ -627,8 +627,15 @@ def evaluate_prebuy_gate(
     walk_away_ladder: Optional[Mapping[str, Any]] = None,
     orderbook_analysis: Optional[Mapping[str, Any]] = None,
     broker: str = "wealthsimple_usd",
+    evidence: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Run the 4-check Pre-Buy Survival Gate and return verdict, Walk-Away Ladder & Order Ticket."""
+    """Run the 4-check Pre-Buy Survival Gate plus the Tested Edge check; return verdict, Walk-Away Ladder & Ticket.
+
+    `evidence` is `src.decision_hub.evidence.check_idea(...)` for this exact idea. PROCEED needs it green: a
+    VALIDATED or LEAD rule matching the asset, symbol, side and vehicle, on a desk that may hold real money.
+    Anything less is PAPER_ONLY. `None` means no registered test covers the idea. `pass_count` and
+    `total_checks` count the four survival checks only (the journal's Process Score is defined over them).
+    """
     checks: List[Dict[str, Any]] = []
     veh_id = str(selected_vehicle.get("id") or "")
     is_option = veh_id in OPTION_VEHICLE_IDS
@@ -777,7 +784,26 @@ def evaluate_prebuy_gate(
     })
 
     pass_count = sum(1 for c in checks if c["status"] == "green")
+    total_survival = len(checks)
     reds = {c["id"] for c in checks if c["status"] == "red"}
+
+    # 5. Tested Edge: is this exact idea a rule that passed a registered test, on a real-money desk?
+    ev = dict(evidence) if evidence is not None else None
+    if ev is not None and ev.get("ok_for_real_money"):
+        ev_st, ev_head = "green", f"Tested edge: {ev.get('title', 'rule')} ({ev.get('status', '')})"
+    elif ev is not None and ev.get("proven") and ev.get("matches"):
+        ev_st, ev_head = "amber", f"Tested lead on a paper-only desk ({ev.get('status', '')})"
+    else:
+        ev_st, ev_head = "red", "No tested edge for this exact idea"
+    ev_check = {
+        "id": "evidence",
+        "label": "Tested Edge",
+        "status": ev_st,
+        "headline": ev_head,
+        "detail": str((ev or {}).get("reason") or "No registered test covers this idea."),
+        "verdict_gate": True,
+    }
+    checks.append(ev_check)
     better = next(
         (
             v for v in all_vehicles
@@ -804,6 +830,14 @@ def evaluate_prebuy_gate(
             "Cooldown active — pause real-money entries and practice on paper until discipline resets."
             if (tilt_triggered and int((tilt_status or {}).get("trigger_count") or 0) >= 2)
             else "Pass for now — risk or cost wall fails hard discipline."
+        )
+    elif ev_st != "green":
+        verdict = "PAPER_ONLY"
+        headline = (
+            "Paper only — a tested lead, but this desk trades paper only."
+            if ev_st == "amber"
+            else "Paper only — no registered test backs this exact idea. Practice it on paper; "
+            "nothing measured says it earns."
         )
     elif "execution_liquidity" in reds or "catalyst_regime" in reds:
         verdict = "WAIT"
@@ -840,12 +874,18 @@ def evaluate_prebuy_gate(
         exit_date=exit_date,
         max_loss_usd=max_loss,
     )
+    ticket["mode"] = "REAL" if verdict == "PROCEED" else ("PAPER" if verdict == "PAPER_ONLY" else "HOLD")
+    if verdict == "PAPER_ONLY":
+        banner = "=== PAPER ONLY — not for real money: no tested edge ==="
+        ticket["plain_text"] = banner + "\n" + str(ticket.get("plain_text") or "")
 
     return {
         "verdict": verdict,
         "headline": headline,
         "pass_count": pass_count,
-        "total_checks": len(checks),
+        "total_checks": total_survival,
+        "evidence_check": ev_check,
+        "evidence": ev,
         "checks": checks,
         "suggested_vehicle_id": better["id"] if verdict == "RESIZE_OR_SWITCH" and better is not None else selected_vehicle["id"],
         "tilt_status": dict(tilt_status) if tilt_status is not None else None,

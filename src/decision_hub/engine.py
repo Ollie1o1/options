@@ -28,6 +28,7 @@ from src.decision_hub.chain_loader import (
     load_upcoming_earnings_days,
     option_commission_per_contract,
 )
+from src.decision_hub.evidence import check_idea
 from src.decision_hub.finder import build_opportunity_finder
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
@@ -265,7 +266,10 @@ class DecisionHub:
         account_type: Optional[str] = None,
         vehicle_id: Optional[str] = None,
         refresh_live_quotes: bool = False,
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Evaluate one idea. `signal_id` names the finder source it came from (None: your own idea); the gate
+        checks that this exact idea is the tested rule before it will say PROCEED."""
         sym, hint = _normalize_symbol(symbol)
         dir_norm = _norm_dir(direction)
         ac = self._resolve_asset_class(sym, asset_class, hint)
@@ -286,12 +290,12 @@ class DecisionHub:
         if ac == "crypto":
             return self._evaluate_crypto(
                 coin=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
-                stop_pct=sp, target_pct=tp, leverage=leverage, vehicle_id=vehicle_id,
+                stop_pct=sp, target_pct=tp, leverage=leverage, vehicle_id=vehicle_id, signal_id=signal_id,
             )
         return self._evaluate_equity(
             ticker=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
             stop_pct=sp, target_pct=tp, account_type=account_type, vehicle_id=vehicle_id,
-            refresh_live_quotes=bool(refresh_live_quotes),
+            refresh_live_quotes=bool(refresh_live_quotes), signal_id=signal_id,
         )
 
     def _evaluate_equity(
@@ -306,6 +310,7 @@ class DecisionHub:
         account_type: Optional[str],
         vehicle_id: Optional[str],
         refresh_live_quotes: bool = False,
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         hub = self._get_equity_hub()
         prof = self._profile_loader()
@@ -408,6 +413,7 @@ class DecisionHub:
         chosen_id = vehicle_id or scenarios["recommended_id"]
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
+        evidence = check_idea(signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"])
         ref_spot = float(chosen_v.get("chain_spot") or spot_px) if is_opt_vehicle else spot_px
         sign = 1.0 if direction == "bull" else -1.0
         stop_px = ref_spot * (1.0 - sign * stop_pct)
@@ -469,6 +475,7 @@ class DecisionHub:
             tilt_status=tilt,
             walk_away_ladder=chosen_v.get("walk_away_ladder"),
             broker=broker,
+            evidence=evidence,
         )
 
         mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
@@ -496,6 +503,7 @@ class DecisionHub:
             "analogues": analogues,
             "portfolio_stress": spy_stress,
             "gate": gate,
+            "evidence": evidence,
             "deep_link": "/desk",
             "asof_ms": now_ms,
         }
@@ -511,6 +519,7 @@ class DecisionHub:
         target_pct: Optional[float],
         leverage: Optional[float],
         vehicle_id: Optional[str],
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         desk = self._get_crypto_desk()
         if desk is None:
@@ -571,6 +580,7 @@ class DecisionHub:
 
         chosen_id = vehicle_id or scenarios["recommended_id"]
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
+        evidence = check_idea(signal_id, asset_class="crypto", symbol=coin, direction=direction, vehicle_id=chosen_v["id"])
         pl = sim["primary"]["plan"]
         mc_zero = sim["primary"]["models"]["monte_carlo"]["zero_drift"]
         slip_bps = float(pl.get("entry_slip_bps") or 0.0) + float(pl.get("exit_slip_bps") or 0.0)
@@ -617,6 +627,7 @@ class DecisionHub:
             tilt_status=tilt,
             orderbook_analysis=orderbook,
             broker="hyperliquid",
+            evidence=evidence,
         )
 
         return {
@@ -641,6 +652,7 @@ class DecisionHub:
             "orderbook": orderbook,
             "portfolio_stress": sim.get("portfolio_stress"),
             "gate": gate,
+            "evidence": evidence,
             "crypto_summary": {
                 "mc_zero_drift": mc_zero,
                 "required_edge": sim["primary"]["required_edge"],

@@ -77,6 +77,7 @@ p { margin:0 0 8px; max-width:82ch; }
 .vbanner { padding:12px 15px; border-radius:4px; border-left:4px solid var(--line); background:var(--panel); display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
 .vbanner.PROCEED { border-left-color:var(--good); } .vbanner.WAIT { border-left-color:var(--warn); }
 .vbanner.RESIZE_OR_SWITCH { border-left-color:var(--amber); } .vbanner.PASS { border-left-color:var(--bad); }
+.vbanner.PAPER_ONLY { border-left-color:var(--amber); border-left-style:dashed; }
 .vtabs { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px 14px; margin:10px 0 14px; }
 .vcard { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:9px 11px; cursor:pointer; }
 .vcard:hover { border-color:var(--amber); }
@@ -165,7 +166,7 @@ const S = {
   freshness: null,
   actionAlerts: [],
   refreshingData: false,
-  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', refresh_live_quotes:false },
+  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', signal_id:null, refresh_live_quotes:false },
   evalRes: null,
   evalBusy: false,
   evalErr: '',
@@ -258,7 +259,7 @@ function renderActionBanner() {
 function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
   const ep = it.evaluate_params || {};
-  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence'].join('|');
+  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence', ep.signal_id||it.signal_id||''].join('|');
   return `<div class="item ${tierCls}">
     <div class="top">
       <b style="color:var(--strong)">${esc(it.symbol)}</b>
@@ -392,7 +393,7 @@ function paintEvalResult() {
   const ticketHtml = (tkt && tkt.plain_text)
     ? `<div style="margin-top:10px">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <b style="color:var(--strong)">Copyable Broker Order Ticket (${esc(tkt.venue || '')})</b>
+          <b style="color:var(--strong)">${tkt.mode === 'PAPER' ? 'Paper Ticket — not for real money' : 'Copyable Broker Order Ticket'} (${esc(tkt.venue || '')})</b>
           <button type="button" class="btn" id="b-copy-ticket">Copy ticket</button>
           <span id="copy-msg" class="muted" role="status"></span>
         </div>
@@ -542,7 +543,8 @@ async function runEvaluate() {
       leverage: r.leverage ? +r.leverage : null,
       account_type: r.account_type,
       vehicle_id: r.vehicle_id,
-      refresh_live_quotes: !!r.refresh_live_quotes
+      refresh_live_quotes: !!r.refresh_live_quotes,
+      signal_id: r.signal_id || null
     });
     if (seq !== S.evalSeq) return;
     S.evalRes = res; S.evalBusy = false; S.evalErr = '';
@@ -794,11 +796,11 @@ document.addEventListener('click', async e => {
   else if (ds.dref) triggerDataRefresh(ds.dref);
   else if (ds.af) { S.assetFilter = ds.af; S.finder = null; renderFinder(); loadFinder(); }
   else if (ds.eval) {
-    const [sym, ac, dir, hd, sp, src] = ds.eval.split('|');
-    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, vehicle_id:null, source:src||'tier2_confluence'};
+    const [sym, ac, dir, hd, sp, src, sig] = ds.eval.split('|');
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, vehicle_id:null, source:src||'tier2_confluence', signal_id:sig||null};
     show('evaluate'); runEvaluate();
   }
-  else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea'}; syncEvalForm(); runEvaluate(); }
+  else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea', signal_id:null}; syncEvalForm(); runEvaluate(); }
   else if (ds.veh) { S.evalReq.vehicle_id = ds.veh; runEvaluate(); }
   else if (t.id === 'b-log-decision') openLogModal();
   else if (t.id === 'b-stage-crypto') stageCryptoFromEval();

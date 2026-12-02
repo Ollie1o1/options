@@ -68,3 +68,16 @@ def test_check_idea_requires_the_tested_rule() -> None:
     assert unknown["status"] == "UNTESTED" and unknown["matches"] is False and unknown["ok_for_real_money"] is False
     none_given = ev.check_idea(None, asset_class="equity", symbol="SPY", direction="bull")
     assert none_given["signal_id"] == "my_idea" and none_given["ok_for_real_money"] is False
+
+
+def test_check_idea_requires_the_tested_vehicle() -> None:
+    shares = ev.check_idea("core_sleeve", asset_class="equity", symbol="XLK", direction="bull", vehicle_id="shares")
+    assert shares["ok_for_real_money"] is True
+    calls = ev.check_idea("core_sleeve", asset_class="equity", symbol="XLK", direction="bull", vehicle_id="long_option_90d")
+    assert calls["matches"] is False and "shares" in calls["reason"]
+    o1_shares = ev.check_idea("spy_o1_bull_put", asset_class="equity", symbol="SPY", direction="bull", vehicle_id="shares")
+    assert o1_shares["matches"] is False and o1_shares["ok_for_real_money"] is False
+    perp = ev.check_idea("btc_trend_long", asset_class="crypto", symbol="BTC", direction="bull", vehicle_id="hl_perp")
+    assert perp["matches"] is True
+    any_vehicle = ev.check_idea("my_idea", asset_class="equity", symbol="SPY", direction="bull", vehicle_id="debit_vertical")
+    assert any_vehicle["matches"] is True and any_vehicle["ok_for_real_money"] is False

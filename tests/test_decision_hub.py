@@ -159,10 +159,13 @@ def test_prebuy_gate_verdicts_and_vehicle_switch() -> None:
     v_tfsa = {"id": "debit_vertical", "name": "Spread", "available": False, "tfsa_blocked": True,
               "tfsa_note": "TFSA blocked", "cost_drag_pct": 10.0, "cost_usd": 20.0, "right_1sd_usd": 200.0, "max_loss_usd": 100.0}
 
+    from src.decision_hub.evidence import check_idea
+
+    tested = check_idea("core_sleeve", asset_class="equity", symbol="SPY", direction="bull", vehicle_id="shares")
     ok_g = evaluate_prebuy_gate(
         asset_class="equity", symbol="SPY", direction="bull", spot_px=550.0, stop_px=522.5, target_px=605.0,
         horizon_days=21.0, risk_usd=100.0, equity_usd=10_000.0, selected_vehicle=v_clean, all_vehicles=[v_clean],
-        spread_or_slip_bps=5.0, execution_window_note="Optimal", asof_date=dt.date(2026, 12, 1),
+        spread_or_slip_bps=5.0, execution_window_note="Optimal", asof_date=dt.date(2026, 12, 1), evidence=tested,
     )
     assert ok_g["verdict"] == "PROCEED" and ok_g["pass_count"] == 4
     assert ok_g["walk_away_plan"]["exit_date"] == "2026-12-22"
@@ -170,7 +173,7 @@ def test_prebuy_gate_verdicts_and_vehicle_switch() -> None:
     wait_g = evaluate_prebuy_gate(
         asset_class="equity", symbol="SPY", direction="bull", spot_px=550.0, stop_px=522.5, target_px=605.0,
         horizon_days=21.0, risk_usd=100.0, equity_usd=10_000.0, selected_vehicle=v_clean, all_vehicles=[v_clean],
-        spread_or_slip_bps=5.0, execution_window_note="09:45 wide", execution_window_bad=True,
+        spread_or_slip_bps=5.0, execution_window_note="09:45 wide", execution_window_bad=True, evidence=tested,
     )
     assert wait_g["verdict"] == "WAIT"
 
@@ -325,7 +328,7 @@ def test_decision_web_app_security_and_cross_asset_roundtrip(env: Dict[str, Any]
     }).encode())
     assert r_eq is not None and r_eq.status == 200
     d_eq = json.loads(r_eq.body.decode())
-    assert d_eq["asset_class"] == "equity" and d_eq["gate"]["verdict"] in ("PROCEED", "WAIT", "RESIZE_OR_SWITCH", "PASS")
+    assert d_eq["asset_class"] == "equity" and d_eq["gate"]["verdict"] in ("PROCEED", "WAIT", "RESIZE_OR_SWITCH", "PASS", "PAPER_ONLY")
     assert len(d_eq["scenarios"]["vehicles"]) == 3 and d_eq["analogues"]["available"] is True
 
     # Evaluate Crypto (ETH)
@@ -861,3 +864,97 @@ def test_finder_items_carry_reference_prices() -> None:
     out_c = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": daily}), asset_filter="crypto")
     btc = next(r for r in out_c["tier1_proven"] if r["symbol"] == "BTC")
     assert btc["ref_px"] == pytest.approx(float(daily["close"].iloc[-1])) and btc["ref_source"] == "hyperliquid_mark"
+
+
+# ── 12. The Pre-Buy Gate requires a tested edge before PROCEED ──────────────
+
+_V_SHARES = {"id": "shares", "name": "Long shares", "available": True, "tfsa_blocked": False,
+             "cost_drag_pct": 4.0, "cost_usd": 5.0, "right_1sd_usd": 200.0, "max_loss_usd": 100.0}
+
+
+def _gate_args(vehicle: Dict[str, Any], **over: Any) -> Dict[str, Any]:
+    base: Dict[str, Any] = dict(
+        asset_class="equity", symbol="XLK", direction="bull", spot_px=200.0, stop_px=190.0, target_px=220.0,
+        horizon_days=21.0, risk_usd=100.0, equity_usd=10_000.0, selected_vehicle=vehicle, all_vehicles=[vehicle],
+        spread_or_slip_bps=5.0, execution_window_note="Optimal", asof_date=dt.date(2026, 12, 1),
+    )
+    base.update(over)
+    return base
+
+
+def _check(gate: Dict[str, Any], cid: str) -> Dict[str, Any]:
+    return next(c for c in gate["checks"] if c["id"] == cid)
+
+
+def test_gate_proceeds_only_with_a_tested_real_money_edge() -> None:
+    ok_ev = ev_mod.check_idea("core_sleeve", asset_class="equity", symbol="XLK", direction="bull", vehicle_id="shares")
+    g = evaluate_prebuy_gate(**_gate_args(_V_SHARES), evidence=ok_ev)
+    assert g["verdict"] == "PROCEED" and g["pass_count"] == 4 and g["total_checks"] == 4
+    assert _check(g, "evidence")["status"] == "green" and g["order_ticket"]["mode"] == "REAL"
+
+    untested = evaluate_prebuy_gate(**_gate_args(_V_SHARES))
+    assert untested["verdict"] == "PAPER_ONLY" and untested["pass_count"] == 4
+    assert _check(untested, "evidence")["status"] == "red"
+    assert untested["order_ticket"]["mode"] == "PAPER" and "PAPER" in untested["order_ticket"]["plain_text"].splitlines()[0]
+
+    paper_desk = {**ok_ev, "ok_for_real_money": False, "real_money": False, "reason": "Paper-only desk."}
+    g_paper = evaluate_prebuy_gate(**_gate_args(_V_SHARES), evidence=paper_desk)
+    assert g_paper["verdict"] == "PAPER_ONLY" and _check(g_paper, "evidence")["status"] == "amber"
+
+    # Evidence outranks timing: an untested idea in a bad window is still paper only, not "wait"
+    g_wait = evaluate_prebuy_gate(**_gate_args(_V_SHARES, execution_window_bad=True))
+    assert g_wait["verdict"] == "PAPER_ONLY"
+    assert evaluate_prebuy_gate(**_gate_args(_V_SHARES, execution_window_bad=True), evidence=ok_ev)["verdict"] == "WAIT"
+
+    # A cost-wall failure is still a PASS first
+    costly = {**_V_SHARES, "cost_drag_pct": 40.0}
+    assert evaluate_prebuy_gate(**_gate_args(costly))["verdict"] == "PASS"
+
+
+def _equity_dh(tmp_path: Path, sym: str) -> DecisionHub:
+    n = 140
+    d0 = dt.date(2026, 7, 1)
+    dates = [(d0 + dt.timedelta(days=i)).isoformat() for i in range(n)]
+    closes = np.array([200.0 + (i % 4) * 0.4 for i in range(n)], dtype=float)
+    vols = np.full(n, 2_000_000.0)
+    eq_hub = DiscoveryHub(
+        built_at=f"{dates[-1]}T16:00Z", macro=MacroSnapshot(vol={}, spy={}),
+        board=SectorBoard(as_of=dates[-1], rows=[]), lenses=[],
+        ctx=LensContext(ohlcv={sym: (dates, closes, vols)}, board=SectorBoard(as_of=dates[-1], rows=[]), snapshot=None),
+        ohlcv={sym: (dates, closes, vols)},
+    )
+    asof_ts = dt.datetime.fromisoformat(dates[-1] + "T16:00:00+00:00").timestamp()
+    return DecisionHub(
+        equity_hub_loader=lambda: eq_hub,
+        equity_best_loader=lambda _h: None,
+        crypto_desk_loader=lambda: None,
+        profile_loader=lambda: UserProfile(broker="wealthsimple_usd", account_type="tfsa", tfsa_usd=15_000.0, risk_budget_usd=150.0),
+        exec_window_fn=lambda: {"window": "OPTIMAL_OPRA_WINDOW", "note": "Tight spreads"},
+        ohlcv_db=str(tmp_path / "none_ohlcv.db"),
+        chain_db=str(tmp_path / "none_chain.db"),
+        dolt_db=str(tmp_path / "none_dolt.db"),
+        journal_db=str(tmp_path / "j.db"),
+        clock=lambda: asof_ts,
+    )
+
+
+def test_evaluate_idea_reports_evidence_for_the_exact_idea(tmp_path: Path) -> None:
+    dh = _equity_dh(tmp_path, "XLK")
+    core = dh.evaluate_idea(symbol="XLK", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                            vehicle_id="shares", signal_id="core_sleeve")
+    assert core["evidence"]["signal_id"] == "core_sleeve" and core["evidence"]["ok_for_real_money"] is True
+    assert core["gate"]["verdict"] != "PAPER_ONLY"
+
+    mine = dh.evaluate_idea(symbol="XLK", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                            vehicle_id="shares")
+    assert mine["evidence"]["signal_id"] == "my_idea" and mine["gate"]["verdict"] != "PROCEED"
+
+    spy = _equity_dh(tmp_path, "SPY").evaluate_idea(symbol="SPY", asset_class="equity", direction="bull", horizon_days=21,
+                                                   stop_pct=0.05, vehicle_id="shares", signal_id="spy_o1_bull_put")
+    assert spy["evidence"]["matches"] is False and spy["gate"]["verdict"] != "PROCEED"
+
+
+def test_decide_page_carries_signal_and_paper_only_verdict(tmp_path: Path) -> None:
+    from src.decision_hub.web_page import DECIDE_HTML
+
+    assert "PAPER_ONLY" in DECIDE_HTML and "signal_id" in DECIDE_HTML

@@ -32,19 +32,20 @@ class SignalSpec:
     directions: Tuple[str, ...]
     real_money: bool                      # False: the desk that trades it is paper only
     note: str
+    vehicles: Optional[Tuple[str, ...]] = None   # Decision Hub vehicle ids the test covers; None: any
 
 
 SIGNALS: Dict[str, SignalSpec] = {s.id: s for s in (
     SignalSpec("core_sleeve", "Core ETF sleeve (VM_OUTLOOK_TOP3)", ("vol-managed-outlook",), "equity", None, ("bull",),
-               True, "Monthly volatility-managed sector rotation in the TFSA."),
+               True, "Monthly volatility-managed sector rotation in the TFSA.", ("shares",)),
     SignalSpec("equity_pullback", "Uptrend pullbacks (shares)", ("equity-pullbacks",), "equity", None, ("bull",),
-               True, "Positive holdout return, but no excess over SPY on the same days."),
+               True, "Positive holdout return, but no excess over SPY on the same days.", ("shares",)),
     SignalSpec("spy_o1_bull_put", "SPY 60-120 DTE 5%-wide bull put (O1)", ("options-dte-o1",), "equity", ("SPY",),
-               ("bull",), True, "Taxable account only; passed only at limit fills k <= 0.35."),
+               ("bull",), True, "Taxable account only; passed only at limit fills k <= 0.35.", ("bull_put_spread",)),
     SignalSpec("btc_trend_long", "Bitcoin long trend lean", ("crypto-btc-trend",), "crypto", ("BTC",), ("bull",),
-               False, "Passed on 2014-2019 data only; the crypto desk is paper only."),
+               False, "Passed on 2014-2019 data only; the crypto desk is paper only.", ("spot_1x", "hl_perp")),
     SignalSpec("eth_trend_long", "ETH long trend lean", ("crypto-eth-trend",), "crypto", ("ETH",), ("bull",),
-               False, "Passed on 2016-2019 data only; the crypto desk is paper only."),
+               False, "Passed on 2016-2019 data only; the crypto desk is paper only.", ("spot_1x", "hl_perp")),
     SignalSpec("crypto_funding_carry", "Spot-perp funding carry", ("crypto-playbooks",), "crypto", None, ("bull",),
                False, "Positive only if every order fills passively; the registered test failed."),
     SignalSpec("equity_lens_confluence", "Multi-lens confluence (shares)", (), "equity", None, ("bull",),
@@ -117,9 +118,10 @@ def check_idea(
     asset_class: str,
     symbol: str,
     direction: str,
+    vehicle_id: Optional[str] = None,
     ledger: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Is this exact idea (asset class, symbol, side) the rule a registered test passed, and may it hold real money?"""
+    """Is this exact idea (asset class, symbol, side, vehicle) a tested rule, and may it hold real money?"""
     sid = str(signal_id or "my_idea").strip().lower()
     out = signal_status(sid, ledger=ledger)
     spec = _spec(sid)
@@ -132,6 +134,11 @@ def check_idea(
         matches, why = False, f"{spec.title} was tested on {', '.join(spec.symbols)} only, not {sym}."
     elif side not in spec.directions:
         matches, why = False, f"{spec.title} was tested {'/'.join(spec.directions)} only, not {side}."
+    elif vehicle_id is not None and spec.vehicles is not None and str(vehicle_id) not in spec.vehicles:
+        matches, why = False, (
+            f"{spec.title} was tested with {', '.join(spec.vehicles).replace('_', ' ')} only, "
+            f"not {str(vehicle_id).replace('_', ' ')}."
+        )
     else:
         matches, why = True, ""
     ok = bool(out["proven"]) and matches and bool(out["real_money"])
