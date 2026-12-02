@@ -65,6 +65,9 @@ checks the configured archive and verifies local database access without fetchin
 with `-Check` to verify the Eastern timezone and project interpreter before registering a task. The
 installer checks `.venv` first, then `venv`. `-PythonPath` selects an explicit environment.
 
+A task stores full paths. After moving the folder, run `scripts/setup_windows.ps1`; `opt lab capture-health` says when a
+task can no longer run.
+
 Run the installer with `-Research` to register the separate research job at 20:15 and 21:15 ET.
 It refreshes the frozen study's symbols and updates the two forward study records. The forward-study view shows
 resolved and missing observations while the readouts are locked. [Sector study protocol](SECTOR_RELATIVE_FORWARD_STUDY.md)

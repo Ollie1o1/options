@@ -273,6 +273,8 @@ class L2BookSnapshot:
     time_ms: int
     bids: Tuple[Tuple[float, float], ...]
     asks: Tuple[Tuple[float, float], ...]
+    bid_counts: Tuple[int, ...] = ()
+    ask_counts: Tuple[int, ...] = ()
 
     @property
     def best_bid(self) -> Optional[float]:
@@ -287,6 +289,13 @@ class L2BookSnapshot:
         if not self.bids or not self.asks:
             return None
         return 0.5 * (self.bids[0][0] + self.asks[0][0])
+
+    @property
+    def has_order_counts(self) -> bool:
+        return (
+            (len(self.bid_counts) == len(self.bids) and any(n > 0 for n in self.bid_counts))
+            or (len(self.ask_counts) == len(self.asks) and any(n > 0 for n in self.ask_counts))
+        )
 
     def assess_liquidity(
         self,
@@ -641,7 +650,7 @@ def parse_predicted_fundings(payload: Any) -> Dict[str, Dict[str, PredictedFundi
 
 
 def parse_l2_book(payload: Any, *, fallback_coin: str = "") -> L2BookSnapshot:
-    """Parse `l2Book` response into sorted `(px, sz)` bids (desc) and asks (asc)."""
+    """Parse `l2Book` response into sorted `(px, sz)` bids (desc) and asks (asc) plus order counts `n`."""
     if not isinstance(payload, dict):
         raise ValueError("Invalid l2Book payload: expected JSON object")
     coin = str(payload.get("coin") or fallback_coin)
@@ -650,23 +659,34 @@ def parse_l2_book(payload: Any, *, fallback_coin: str = "") -> L2BookSnapshot:
     raw_bids = levels[0] if isinstance(levels, list) and len(levels) >= 1 and isinstance(levels[0], list) else []
     raw_asks = levels[1] if isinstance(levels, list) and len(levels) >= 2 and isinstance(levels[1], list) else []
 
-    def _parse_side(raw: List[Any], desc: bool) -> Tuple[Tuple[float, float], ...]:
-        parsed: List[Tuple[float, float]] = []
+    def _parse_side(raw: List[Any], desc: bool) -> Tuple[Tuple[Tuple[float, float], ...], Tuple[int, ...]]:
+        parsed: List[Tuple[float, float, int, bool]] = []
+        any_n = False
         for item in raw:
             if not isinstance(item, dict):
                 continue
             px = _safe_float(item.get("px"))
             sz = _safe_float(item.get("sz"))
             if px > 0.0 and sz > 0.0:
-                parsed.append((px, sz))
-        parsed.sort(key=lambda pair: pair[0], reverse=desc)
-        return tuple(parsed)
+                has_n = item.get("n") is not None and item.get("n") != ""
+                n_val = max(0, int(_safe_float(item.get("n"), default=0.0))) if has_n else 0
+                if has_n and n_val > 0:
+                    any_n = True
+                parsed.append((px, sz, n_val, has_n))
+        parsed.sort(key=lambda triple: triple[0], reverse=desc)
+        pairs = tuple((px, sz) for px, sz, _, _ in parsed)
+        counts = tuple(n_val for _, _, n_val, _ in parsed) if any_n else ()
+        return pairs, counts
 
+    bids, bid_counts = _parse_side(raw_bids, desc=True)
+    asks, ask_counts = _parse_side(raw_asks, desc=False)
     return L2BookSnapshot(
         coin=coin,
         time_ms=ts_ms,
-        bids=_parse_side(raw_bids, desc=True),
-        asks=_parse_side(raw_asks, desc=False),
+        bids=bids,
+        asks=asks,
+        bid_counts=bid_counts,
+        ask_counts=ask_counts,
     )
 
 

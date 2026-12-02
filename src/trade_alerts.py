@@ -33,23 +33,25 @@ DEFAULT_DB = ROOT / "data" / "candidates.db"
 DEFAULT_STATE = ROOT / "data" / "trade_alerts_state.json"
 
 DEFAULTS: Dict[str, Any] = {
-    "enabled": True,
-    # Where the evidence points (docs/RESEARCH_FINDINGS.md, 2026-11-09):
-    # gate-passed Bear Calls on index/sector ETFs. Bull Put is off: the live
-    # rule measured as costly beta (2026-10-15).
-    "strategies": ["Bear Call"],
-    "symbols": ["SPY", "QQQ", "IWM", "DIA", "XLF", "XLE", "XLK", "XLU", "XLV",
-                "XLI", "XLP", "XLY", "XLB", "XLRE", "XLC", "EEM", "EFA", "GLD",
-                "SLV", "TLT", "HYG", "SMH", "XBI", "KRE", "GDX", "USO", "ARKK"],
-    "min_dte": 14,   # the user trades 2 weeks to 2 months out
-    "max_dte": 60,
+    "enabled": False,
+    # Aligned with docs/RESEARCH_LEDGER.md:
+    # - Gate-passed Bear Calls are CLOSED (PREREG_EARNINGS_AND_BEAR_CALL_20261109).
+    # - Non-SPY O1 arms (TLT/QQQ/IWM) are CLOSED (PREREG_OPRA_10YR_TLT_QQQ_IWM_20261127).
+    # - Only active options lead: SPY 60-120 DTE 5%-wide Bull Put (O1) at limit k <= 0.35
+    #   (taxable accounts only; forward fill study still locked).
+    "strategies": ["Bull Put"],
+    "symbols": ["SPY"],
+    "min_dte": 60,
+    "max_dte": 120,
     "max_per_run": 3,
     "dedupe_days": 5,
     "max_age_minutes": 120,
-    "evidence_note": ("Paper evidence only: gate-passed Bear Calls on ETFs, "
-                      "Aug-Oct 2026, PF 2.2, but not yet shown to beat their "
-                      "own market direction. Forward verdict due 2027-01-20. "
-                      "Size small."),
+    "evidence_note": (
+        "O1 lead only (docs/RESEARCH_LEDGER.md): SPY 60-120 DTE 5%-wide Bull Put "
+        "passed at limit fills k <= 0.35; crossed fills failed by 27 bps. "
+        "Taxable accounts only [TAXABLE_ONLY]; forward fill-rate study locked. "
+        "Bear Calls and non-SPY O1 arms are CLOSED."
+    ),
 }
 
 

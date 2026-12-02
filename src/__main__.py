@@ -8,7 +8,11 @@ import sys
 import subprocess
 
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_venv_python = os.path.join(_project_root, "venv", "bin", "python")
+_candidates = [
+    os.path.join(_project_root, folder, *tail)
+    for folder in (".venv", "venv") for tail in (("Scripts", "python.exe"), ("bin", "python"))
+]
+_venv_python = next((p for p in _candidates if os.path.isfile(p)), "")
 
 # With no CLI args, route through the [1]/[2] launcher menu. With args,
 # preserve the historical direct-dispatch to options_screener so cron and

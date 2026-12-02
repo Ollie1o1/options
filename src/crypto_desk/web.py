@@ -216,6 +216,27 @@ class CryptoWebApp:
                 str(d.get("coin") or ""), risk_pct=_opt_float(d, "risk_pct"), leverage=_opt_float(d, "leverage"),
                 order_mode=d.get("order_mode") or None,
             )))
+        if path == "/crypto/api/simulate":
+            hold_h = _opt_float(d, "hold_hours")
+            v_drift = _opt_float(d, "view_drift_pct")
+            v_vol = _opt_float(d, "view_vol_mult")
+            compare_raw = d.get("compare_both")
+            compare_both = True if compare_raw is None else bool(compare_raw)
+            return _json(self.desk.simulate_trade(
+                str(d.get("coin") or ""),
+                side=str(d.get("side") or "long"),
+                compare_both=compare_both,
+                stop_px=_opt_float(d, "stop_px"),
+                stop_pct=_opt_float(d, "stop_pct"),
+                target_px=_opt_float(d, "target_px"),
+                target_r=_opt_float(d, "target_r"),
+                hold_hours=72.0 if hold_h is None else hold_h,
+                risk_pct=_opt_float(d, "risk_pct"),
+                leverage=_opt_float(d, "leverage"),
+                order_mode=d.get("order_mode") or None,
+                view_drift_pct=0.0 if v_drift is None else v_drift,
+                view_vol_mult=1.0 if v_vol is None else v_vol,
+            ))
         if path == "/crypto/api/paper/open":
             pid = self.desk.open_paper(str(d.get("ticket_id") or ""), override_reason=str(d.get("reason") or "") or None)
             return _json({"position_id": pid})

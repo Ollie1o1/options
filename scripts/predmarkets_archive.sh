@@ -10,7 +10,7 @@
 # out cheaply.
 set -uo pipefail
 
-REPO="/Users/ollie/Projects/options"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="$HOME/.venvs/options/bin/python"
 
 cd "$REPO" || exit 1

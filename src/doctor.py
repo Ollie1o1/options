@@ -30,7 +30,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
-from src.paths import repo_path
+from src.paths import PROJECT_ROOT, repo_path
 
 RUN_COMMAND = "python run.py"
 
@@ -132,6 +132,44 @@ def check_dependencies(lock_text: Optional[str],
                             "pip install -r requirements-lock.txt to match the pinned versions")
     return CheckResult("dependencies", "PASS",
                         f"{len(packages)} key packages match requirements-lock.txt")
+
+
+# ── Install location ──────────────────────────────────────────────────────────
+
+REPAIR_COMMAND = r"powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1"
+
+
+def _repair_fix() -> str:
+    if sys.platform == "win32":
+        return f"run from the project folder: {REPAIR_COMMAND}"
+    return "recreate the venv, then `pip install -r requirements-lock.txt` and `pip install -e . --no-deps`"
+
+
+def check_install(problems: Optional[List[str]] = None) -> CheckResult:
+    """A moved folder or a removed Python breaks the venv and the `opt` command."""
+    if problems is None:
+        from src.install_check import install_problems
+        problems = install_problems(PROJECT_ROOT)
+    if problems:
+        return CheckResult("install location", "FAIL", "; ".join(problems), _repair_fix())
+    return CheckResult("install location", "PASS", str(PROJECT_ROOT))
+
+
+def check_scheduled_tasks(problems: Optional[Dict[str, str]] = None,
+                          elsewhere: Optional[Dict[str, str]] = None) -> CheckResult:
+    """Windows tasks store absolute paths, and a task whose folder moved fails without telling anyone."""
+    if problems is None:
+        from src.install_check import live_task_problems, live_tasks_elsewhere
+        problems = live_task_problems()
+        elsewhere = live_tasks_elsewhere(PROJECT_ROOT)
+    if problems:
+        detail = "; ".join(f"{name}: {text}" for name, text in problems.items())
+        return CheckResult("scheduled tasks", "FAIL", detail, _repair_fix())
+    if elsewhere:
+        detail = "; ".join(f"{name} runs another copy in {folder}" for name, folder in elsewhere.items())
+        return CheckResult("scheduled tasks", "WARN", detail,
+                           "expected if you keep two copies; otherwise run the scripts\\install_*.ps1 of the copy you use")
+    return CheckResult("scheduled tasks", "PASS", "every installed task runs this folder")
 
 
 # ── Network reachability ─────────────────────────────────────────────────────
@@ -277,7 +315,7 @@ def check_config(config_path: str = "config.json") -> CheckResult:
                             "restore config.json from git (`git checkout config.json`) or copy a known-good one")
     import json
     try:
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         return CheckResult("config.json", "FAIL", f"invalid JSON: {e}",
@@ -359,7 +397,7 @@ def read_env_keys(dotenv_path: str = ".env",
     values: Dict[str, str] = {}
     try:
         if os.path.exists(dotenv_path):
-            with open(dotenv_path) as f:
+            with open(dotenv_path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if not line or line.startswith("#") or "=" not in line:
@@ -397,9 +435,11 @@ def run_doctor(config_path: str = "config.json",
 
     lock_text = None
     if os.path.exists(lock_path):
-        with open(lock_path) as f:
+        with open(lock_path, encoding="utf-8") as f:
             lock_text = f.read()
     checks.append(check_dependencies(lock_text))
+    checks.append(check_install())
+    checks.append(check_scheduled_tasks())
 
     if network_probe:
         checks.append(check_yahoo_network())
@@ -471,6 +511,9 @@ def render(checks: List[CheckResult], width: int = 96) -> str:
 
 def main(argv: Optional[List[str]] = None) -> None:
     import argparse
+
+    from src.paths import utf8_output
+    utf8_output()
     ap = argparse.ArgumentParser(description="Read-only first-run environment self-check")
     ap.add_argument("--config", default="config.json")
     ap.add_argument("--db", default="paper_trades.db")

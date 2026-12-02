@@ -127,3 +127,37 @@ def test_capture_health_distinguishes_receipts_no_data_and_unavailable_db(monkey
     assert row["archive_run"] is None and row["chain_symbols"] == 0
     assert row["research_run"] == "partial" and row["selector_state"] == "waiting_for_archive"
     assert row["spy_session_present"] is None and row["selector_usable_marks"] is None
+
+
+def _broken_sector_study(monkeypatch, tmp_path):
+    def broken(day, protocol):
+        raise ValueError("cannot convert float NaN to integer")
+
+    ran = []
+    monkeypatch.setattr(research_capture.sector_forward, "PRICES", str(tmp_path / "ohlcv.db"))
+    monkeypatch.setattr(research_capture.sector_forward, "load_protocol", lambda: {"members": {"ABC": "XLK"}})
+    monkeypatch.setattr(research_capture.sector_forward, "record", broken)
+    monkeypatch.setattr(research_capture, "refresh_universe", lambda *a, **kw: {"symbols": {}})
+    monkeypatch.setattr(research_capture, "refresh_price_cache", lambda now: ran.append("prices") or "complete")
+    monkeypatch.setattr(research_capture, "_selector_study_enabled", lambda: True)
+    monkeypatch.setattr(expiry_replay, "load_archived_earnings", lambda *a: None)
+    monkeypatch.setattr(workflow, "run", lambda **kw: ran.append("selector") or {
+        "captures": [{"run_status": "partial"}], "readout": {"paired": {"cross": {"resolved_pairs": 0}}}})
+    return ran
+
+
+def test_one_failing_study_does_not_stop_the_other_records(monkeypatch, tmp_path):
+    ran = _broken_sector_study(monkeypatch, tmp_path)
+    monkeypatch.setattr(research_capture, "receipt", lambda _: ("complete", 40, 40, "18:30"))
+    result = run_research(dt.datetime(2026, 11, 30, 20, 15))
+    assert ran == ["prices", "selector"]
+    assert result["status"] == "failed"                      # reported, and never softened to partial
+    assert "sector study" in result["detail"] and "NaN" in result["detail"]
+    assert "test_daily_archive.py:" in result["detail"]      # where it broke, so the receipt is enough to debug
+
+
+def test_a_failed_study_stays_failed_while_the_archive_is_pending(monkeypatch, tmp_path):
+    _broken_sector_study(monkeypatch, tmp_path)
+    monkeypatch.setattr(research_capture, "receipt", lambda _: None)
+    result = run_research(dt.datetime(2026, 11, 30, 20, 15))
+    assert result["status"] == "failed" and result["selector"] == "waiting_for_archive"

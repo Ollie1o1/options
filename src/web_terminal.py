@@ -873,8 +873,22 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             self._send(reply.status, reply.body, reply.content_type, reply.headers)
             return True
 
+        def _decide(self, method: str) -> bool:
+            """Serve the unified Decision Hub (`/decide`); False when the path belongs to another desk."""
+            from src.decision_hub import web as decide_web
+
+            if not decide_web.is_decide_path(self.path):
+                return False
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(n, 100_000)) if n > 0 else b""
+            reply = decide_web.get_app().handle(method, self.path, headers=dict(self.headers.items()), body=body)
+            if reply is None:
+                return False
+            self._send(reply.status, reply.body, reply.content_type, reply.headers)
+            return True
+
         def do_GET(self) -> None:
-            if self._crypto("GET"):
+            if self._crypto("GET") or self._decide("GET"):
                 return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -986,7 +1000,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             self._send(404, b'{"error":"not found"}', "application/json")
 
         def do_POST(self) -> None:
-            if self._crypto("POST"):
+            if self._crypto("POST") or self._decide("POST"):
                 return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -1160,7 +1174,7 @@ svg { width: 100%; height: auto; display: block; }
 <body>
 <div class="topbar">
   <span class="brand">◆ OPTIONS DESK</span>
-  <span style="display:inline-flex;gap:4px"><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a></span>
+  <span style="display:inline-flex;gap:4px"><a class="btn" href="/decide" style="text-decoration:none" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] DECIDE</a><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a></span>
   <span id="tb-spy" class="pill">SPY —</span>
   <span id="tb-vix" class="pill">VIX —</span>
   <span id="tb-regime" class="pill">—</span>

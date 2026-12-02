@@ -1,0 +1,408 @@
+"""3-Tier Cross-Asset Opportunity Finder ("Find Something For Me").
+
+Aggregates live Option A (stocks/options) and Option B (crypto) snapshots into three honest tiers:
+  - Tier 1 (Proven / Scheduled): only registered validated rules or documented conditional leads.
+  - Tier 2 (Multi-Lens Confluence): names where multiple independent live engines agree with clean
+    friction and zero AVOID/landmine flags — explicitly labelled unproven / discretionary size.
+  - Tier 3 (On Deck): setups one concrete condition away (liquidity window, SMA flip, cooling funding,
+    post-earnings reset) so the user can wait instead of forcing a buy.
+
+Never reads or exposes locked forward-study returns.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from src.crypto_desk.coin_call import COINS as CALL_COINS
+from src.crypto_desk.coin_call import lean as crypto_trend_lean
+from src.crypto_desk.decision import btc_correlation
+from src.crypto_desk.live import DeskSnapshot
+from src.crypto_desk.scanners import drop_incomplete_bars
+from src.crypto_desk.trade_lab import build_evidence_compass
+from src.topdown.best_action import BestActionBundle
+from src.topdown.hub import DiscoveryHub
+
+
+def _item(
+    *,
+    asset_class: str,
+    symbol: str,
+    direction: str,
+    tier: int,
+    badge: str,
+    headline: str,
+    why: str,
+    friction_note: str,
+    trigger_note: str = "",
+    horizon_days: float = 7.0,
+    stop_pct: float = 0.05,
+    source_tag: str = "tier2_confluence",
+    score_key: float = 0.0,
+) -> Dict[str, Any]:
+    return {
+        "asset_class": asset_class,
+        "symbol": symbol,
+        "direction": direction,
+        "tier": tier,
+        "badge": badge,
+        "headline": headline,
+        "why": why,
+        "friction_note": friction_note,
+        "trigger_note": trigger_note,
+        "evaluate_params": {
+            "asset_class": asset_class,
+            "symbol": symbol,
+            "direction": direction,
+            "horizon_days": horizon_days,
+            "stop_pct": stop_pct,
+            "source": source_tag,
+        },
+        "_sort": score_key,
+    }
+
+
+def _collect_equity_tiers(
+    hub: Optional[DiscoveryHub],
+    best: Optional[BestActionBundle],
+) -> TupleListDict:
+    t1: List[Dict[str, Any]] = []
+    t2: List[Dict[str, Any]] = []
+    t3: List[Dict[str, Any]] = []
+
+    exec_win = best.execution_window if best is not None else ""
+    exec_note = best.execution_note if best is not None else ""
+    wide_open = "WIDE" in exec_win.upper()
+
+    # ── Tier 1: Validated Core & O1 Lead ──────────────────────────────────
+    if best is not None:
+        for act in best.actions:
+            if act.evidence_label in ("PROVEN", "PROMISING"):
+                primary_sym = act.tickers[0] if act.tickers else ("SPY" if act.slot == "TAXABLE_OPTIONS" else "SPY")
+                if wide_open and act.slot == "TAXABLE_OPTIONS":
+                    t3.append(_item(
+                        asset_class="equity",
+                        symbol=primary_sym,
+                        direction="bull",
+                        tier=3,
+                        badge="WAIT FOR WINDOW",
+                        headline=f"{primary_sym} — {act.headline}",
+                        why=act.why,
+                        friction_note=exec_note or "09:45 ET spreads are historically wide; wait for 12:00 or 15:45 ET.",
+                        trigger_note="Re-check at 12:00 ET or 15:45 ET for tighter limit fills.",
+                        horizon_days=60.0,
+                        stop_pct=0.05,
+                        source_tag="tier1_proven",
+                        score_key=90.0,
+                    ))
+                else:
+                    t1.append(_item(
+                        asset_class="equity",
+                        symbol=primary_sym,
+                        direction="bull",
+                        tier=1,
+                        badge=act.evidence_label,
+                        headline=act.headline,
+                        why=f"{act.why} {act.prob_text}".strip(),
+                        friction_note=act.sizing_text or exec_note or "Follow scheduled rebalance / limit fill rule.",
+                        horizon_days=30.0 if act.slot == "TFSA_CORE" else 60.0,
+                        stop_pct=0.05,
+                        source_tag="tier1_proven",
+                        score_key=100.0 if act.evidence_label == "PROVEN" else 80.0,
+                    ))
+
+    # ── Tier 2 & 3: Multi-Lens Convergence across DiscoveryHub ────────────
+    if hub is not None and hub.lenses:
+        pos_hits: Dict[str, List[Dict[str, Any]]] = {}
+        avoid_hits: Dict[str, List[str]] = {}
+
+        for res in hub.lenses:
+            lbl = str(res.lens.label or "").upper()
+            for row in res.rows:
+                tk = str(row.ticker).strip().upper()
+                if not tk:
+                    continue
+                if lbl == "AVOID":
+                    avoid_hits.setdefault(tk, []).append(f"{res.lens.title}: {row.why}")
+                else:
+                    pos_hits.setdefault(tk, []).append({
+                        "lens": res.lens.title,
+                        "label": lbl,
+                        "why": row.why,
+                        "flags": list(row.flags),
+                    })
+
+        for tk, hits in pos_hits.items():
+            avoids = avoid_hits.get(tk) or []
+            if avoids:
+                # Interesting on positive lenses, but blocked by an AVOID flag (e.g., earnings) -> On Deck!
+                if len(hits) >= 2:
+                    t3.append(_item(
+                        asset_class="equity",
+                        symbol=tk,
+                        direction="bull",
+                        tier=3,
+                        badge="EVENT HOLD",
+                        headline=f"{tk} — {len(hits)} lenses active, blocked by event/risk flag",
+                        why=" · ".join(h["lens"] for h in hits[:3]),
+                        friction_note=avoids[0],
+                        trigger_note="Re-evaluate after the flagged event clears.",
+                        horizon_days=21.0,
+                        stop_pct=0.05,
+                        source_tag="tier2_confluence",
+                        score_key=float(len(hits) * 10),
+                    ))
+                continue
+
+            if len(hits) >= 2:
+                lens_names = ", ".join(dict.fromkeys(h["lens"] for h in hits[:4]))
+                has_lead = any(h["label"] in ("PROVEN", "PROMISING") for h in hits)
+                t2.append(_item(
+                    asset_class="equity",
+                    symbol=tk,
+                    direction="bull",
+                    tier=2,
+                    badge=f"{len(hits)}-LENS CONFLUENCE",
+                    headline=f"{tk} — aligned across {len(hits)} independent lenses",
+                    why=f"{lens_names}. {hits[0]['why']}",
+                    friction_note=(
+                        "Unproven combination — size small and check Cost Wall in Evaluate."
+                        + (f" ({exec_win})" if exec_win else "")
+                    ),
+                    horizon_days=21.0,
+                    stop_pct=0.05,
+                    source_tag="tier2_confluence",
+                    score_key=float(len(hits) * 20 + (15 if has_lead else 0)),
+                ))
+
+    return t1, t2, t3
+
+
+def _collect_crypto_tiers(snap: Optional[DeskSnapshot]) -> TupleListDict:
+    t1: List[Dict[str, Any]] = []
+    t2: List[Dict[str, Any]] = []
+    t3: List[Dict[str, Any]] = []
+    if snap is None:
+        return t1, t2, t3
+
+    btc_df = snap.high_risk_daily.get("BTC")
+    btc_gate = snap.bundle.btc_gate
+    macro_block = snap.macro.posture == "HEDGED_ONLY"
+
+    # ── Tier 1: BTC / ETH Long Coin Call (Pre-2020 Supported) & Clean Carry ──
+    for sym in ("BTC", "ETH"):
+        asset = snap.assets.get(sym)
+        df = snap.high_risk_daily.get(sym)
+        if asset is None or df is None or df.empty:
+            continue
+        done = drop_incomplete_bars(df, snap.asof_ms)
+        got = crypto_trend_lean(done["close"].to_numpy(dtype=float))
+        if got.side == "long":
+            t1.append(_item(
+                asset_class="crypto",
+                symbol=sym,
+                direction="bull",
+                tier=1,
+                badge="LEAD (PRE-2020)",
+                headline=f"{sym} long trend lean active (28d & 100d aligned)",
+                why=(
+                    f"28d {(got.ret28 or 0.0) * 100:+.1f}%, vs 100d SMA {(got.vs_sma100 or 0.0) * 100:+.1f}%. "
+                    "Supported on 2014–2019 history only; modern survival tracked forward."
+                ),
+                friction_note=f"Funding {asset.funding_apr_simple * 100:+.0f}% APR; macro {snap.macro.posture.lower()}.",
+                horizon_days=7.0,
+                stop_pct=0.06,
+                source_tag="tier1_proven",
+                score_key=85.0 if sym == "BTC" else 80.0,
+            ))
+        elif got.vs_sma100 is not None and abs(got.vs_sma100) <= 0.03:
+            # Close to flipping 100d SMA -> On Deck!
+            t3.append(_item(
+                asset_class="crypto",
+                symbol=sym,
+                direction="bull" if (got.ret28 or 0.0) >= 0.0 else "bear",
+                tier=3,
+                badge="NEAR SMA FLIP",
+                headline=f"{sym} sits {got.vs_sma100 * 100:+.1f}% from its 100-day average",
+                why=f"28d return is {(got.ret28 or 0.0) * 100:+.1f}%; waiting for daily close confirmation.",
+                friction_note=f"Funding {asset.funding_apr_simple * 100:+.0f}% APR.",
+                trigger_note="Watch for a completed daily close back across the 100d SMA.",
+                horizon_days=7.0,
+                stop_pct=0.06,
+                source_tag="tier1_proven",
+                score_key=60.0,
+            ))
+
+    for opp in snap.bundle.funding_carry:
+        if opp.auto_exit_triggered:
+            continue
+        if opp.capital_adjusted_apr >= 0.12 and opp.spot_venue_tag == "HL_NATIVE_SPOT":
+            t1.append(_item(
+                asset_class="crypto",
+                symbol=opp.coin,
+                direction="bull",
+                tier=1,
+                badge="SPECULATIVE CARRY",
+                headline=f"{opp.coin} spot-perp carry ({opp.capital_adjusted_apr * 100:+.1f}% net APR)",
+                why=f"Delta-neutral long {opp.spot_pair} + short perp; breakeven {opp.breakeven_hours:.0f}h.",
+                friction_note="Speculative tier: positive in walk-forward ONLY when filled passively (maker ALO).",
+                horizon_days=14.0,
+                stop_pct=0.10,
+                source_tag="tier1_proven",
+                score_key=70.0 + min(20.0, opp.capital_adjusted_apr * 100.0),
+            ))
+
+    # ── Tier 2 & 3: Structural Compass Confluence across Universe ─────────
+    for coin in snap.universe[:30]:
+        asset = snap.assets.get(coin)
+        if asset is None or asset.day_ntl_vlm < 10_000_000.0:
+            continue
+        df = snap.high_risk_daily.get(coin)
+        micro = snap.bundle.features.get(coin)
+        corr = 1.0 if coin == "BTC" else btc_correlation(df, btc_df, asof_ms=snap.asof_ms)
+        comp = build_evidence_compass(
+            asset,
+            daily=df,
+            asof_ms=snap.asof_ms,
+            btc_gate=btc_gate,
+            btc_corr=corr,
+            micro=micro,
+            deribit_info={"available": False},
+            rv20=None,
+            divergence=snap.divergence,
+        )
+        cnt = comp["counts"]
+        best_side = "long" if cnt["long"] >= cnt["short"] else "short"
+        n_aligned = cnt[best_side]
+        n_opp = cnt["short" if best_side == "long" else "long"]
+
+        if n_aligned >= 3 and n_opp == 0:
+            aligned_names = [p["label"] for p in comp["pillars"] if p["lean"] == best_side]
+            direction = "bull" if best_side == "long" else "bear"
+            if macro_block:
+                t3.append(_item(
+                    asset_class="crypto",
+                    symbol=coin,
+                    direction=direction,
+                    tier=3,
+                    badge="MACRO HOLD",
+                    headline=f"{coin} {best_side} ({n_aligned} aligned pillars) — held for macro event",
+                    why=", ".join(aligned_names),
+                    friction_note=f"Macro throttle is HEDGED_ONLY ({' '.join(snap.macro.reasons[:1])}).",
+                    trigger_note="Re-evaluate once contested macro event passes.",
+                    horizon_days=3.0,
+                    stop_pct=0.05,
+                    source_tag="tier2_confluence",
+                    score_key=float(n_aligned * 15),
+                ))
+            else:
+                f_apr = asset.funding_apr_simple
+                f_tail = (best_side == "long" and f_apr < 0.0) or (best_side == "short" and f_apr > 0.0)
+                t2.append(_item(
+                    asset_class="crypto",
+                    symbol=coin,
+                    direction=direction,
+                    tier=2,
+                    badge=f"{n_aligned}-PILLAR ALIGN",
+                    headline=f"{coin} {best_side} — {n_aligned} structural pillars aligned, 0 opposing",
+                    why=", ".join(aligned_names) + ".",
+                    friction_note=(
+                        f"Funding {'tailwind' if f_tail else 'headwind'} ({f_apr * 100:+.0f}% APR). "
+                        "Unproven discretionary confluence — check Trade Lab odds & safe leverage."
+                    ),
+                    horizon_days=3.0,
+                    stop_pct=0.05,
+                    source_tag="tier2_confluence",
+                    score_key=float(n_aligned * 20 + (10 if f_tail else 0) + math.log10(max(asset.day_ntl_vlm, 1.0))),
+                ))
+        elif n_aligned >= 2 and n_opp == 1 and coin in CALL_COINS:
+            # Major coin with 1 opposing pillar (e.g. high funding headwind) -> On Deck
+            blocker = next((p for p in comp["pillars"] if p["lean"] != best_side and p["lean"] in ("long", "short")), None)
+            if blocker is not None:
+                t3.append(_item(
+                    asset_class="crypto",
+                    symbol=coin,
+                    direction="bull" if best_side == "long" else "bear",
+                    tier=3,
+                    badge="1 FACTOR AWAY",
+                    headline=f"{coin} {best_side} — {n_aligned} pillars aligned, waiting on {blocker['label'].lower()}",
+                    why=f"Opposing factor: {blocker['label']} ({blocker['value']}).",
+                    friction_note=blocker["detail"],
+                    trigger_note=f"Wait for {blocker['label'].lower()} to normalize before entering.",
+                    horizon_days=5.0,
+                    stop_pct=0.05,
+                    source_tag="tier2_confluence",
+                    score_key=50.0,
+                ))
+
+    return t1, t2, t3
+
+
+TupleListDict = tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]
+
+
+def build_opportunity_finder(
+    *,
+    equity_hub: Optional[DiscoveryHub] = None,
+    equity_best: Optional[BestActionBundle] = None,
+    crypto_snap: Optional[DeskSnapshot] = None,
+    asset_filter: str = "all",
+) -> Dict[str, Any]:
+    """Assemble the unified 3-Tier Opportunity Finder across Stocks/Options and Crypto."""
+    filt = str(asset_filter or "all").strip().lower()
+    if filt not in ("all", "equity", "crypto"):
+        filt = "all"
+
+    t1: List[Dict[str, Any]] = []
+    t2: List[Dict[str, Any]] = []
+    t3: List[Dict[str, Any]] = []
+
+    if filt in ("all", "equity"):
+        e1, e2, e3 = _collect_equity_tiers(equity_hub, equity_best)
+        t1.extend(e1)
+        t2.extend(e2)
+        t3.extend(e3)
+
+    if filt in ("all", "crypto"):
+        c1, c2, c3 = _collect_crypto_tiers(crypto_snap)
+        t1.extend(c1)
+        t2.extend(c2)
+        t3.extend(c3)
+
+    def _finish(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+        rows.sort(key=lambda r: (-float(r.get("_sort") or 0.0), r["asset_class"], r["symbol"]))
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        for r in rows:
+            key = (r["asset_class"], r["symbol"], r["direction"], r["badge"])
+            if key in seen:
+                continue
+            seen.add(key)
+            clean_row = {k: v for k, v in r.items() if k != "_sort"}
+            out.append(clean_row)
+            if len(out) >= limit:
+                break
+        return out
+
+    tier1 = _finish(t1, 10)
+    tier2 = _finish(t2, 12)
+    tier3 = _finish(t3, 10)
+
+    return {
+        "asset_filter": filt,
+        "sources": {
+            "equity_available": equity_hub is not None or equity_best is not None,
+            "crypto_available": crypto_snap is not None,
+        },
+        "tier1_proven": tier1,
+        "tier2_confluence": tier2,
+        "tier3_on_deck": tier3,
+        "counts": {"tier1": len(tier1), "tier2": len(tier2), "tier3": len(tier3)},
+        "honest_note": (
+            "Tier 1 shows only rules with positive registered evidence. Tier 2 shows multi-lens structural "
+            "confluence (unproven — always check the Pre-Buy Gate and size small). Tier 3 waits for better timing."
+        ),
+    }
+
+
+__all__ = ["build_opportunity_finder"]

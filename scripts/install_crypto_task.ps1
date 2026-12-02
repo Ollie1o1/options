@@ -23,8 +23,13 @@ if ($Uninstall) {
 }
 
 $PyExe = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"
-if (-not (Test-Path $PyExe)) {
-    Write-Error "Missing $PyExe. Create the .venv first."
+$Console = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $PyExe)) {
+    $PyExe = Join-Path $RepoRoot "venv\Scripts\pythonw.exe"
+    $Console = Join-Path $RepoRoot "venv\Scripts\python.exe"
+}
+if (-not (Test-Path -LiteralPath $PyExe) -or -not $(& $Console -c "import sys" 2>$null; $LASTEXITCODE -eq 0)) {
+    Write-Host "No working Python in $RepoRoot. Run scripts\setup_windows.ps1 first."
     exit 1
 }
 

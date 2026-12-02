@@ -99,6 +99,35 @@ input[type=range] { accent-color:var(--amber); padding:0; }
 .legend { display:flex; gap:18px; margin-bottom:4px; } .legend i { display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; }
 .cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:22px 28px; }
 .verdict { font-weight:700; color:var(--strong); }
+.box { background:var(--surface); border:1px solid var(--line); border-radius:4px; padding:14px 16px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
+.seg button { background:var(--bg); border:0; border-right:1px solid var(--line); padding:4px 11px; color:var(--muted); cursor:pointer; }
+.seg button:last-child { border-right:0; }
+.seg button:hover { color:var(--strong); }
+.seg button.on { background:var(--amber); color:var(--on-amber); font-weight:700; }
+.compass { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px 14px; }
+.pillar { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:8px 11px; }
+.pillar.long { border-left-color:var(--long); } .pillar.short { border-left-color:var(--short); }
+.pillar .ptop { display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin-bottom:2px; }
+.pillar .pval { color:var(--strong); font-weight:700; margin:2px 0; }
+.tag { display:inline-block; padding:0 5px; border:1px solid var(--line); border-radius:2px; font-size:11px; color:var(--muted); }
+.lean-long { color:var(--long); font-weight:700; } .lean-short { color:var(--short); font-weight:700; }
+.mirror { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 20px; }
+@media (max-width:900px){ .mirror{grid-template-columns:1fr} }
+.hm { width:100%; border-collapse:separate; border-spacing:4px; }
+.hm th { border-bottom:0; text-align:center; padding:4px 6px; } .hm th:first-child { text-align:left; }
+.hm td { border:1px solid var(--line); border-radius:3px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color .12s; }
+.hm td:hover { border-color:var(--amber); }
+.hm td.act { border-color:var(--strong); box-shadow:inset 0 0 0 1px var(--strong); }
+.hm td b { display:block; color:var(--strong); font-size:13px; }
+.hm td small { display:block; font-size:11px; color:var(--muted); }
+.hm td.trap small { color:var(--crimson); font-weight:700; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px 14px; margin:10px 0; }
+.kpi { background:var(--panel); border-radius:3px; padding:7px 10px; }
+.kpi span { display:block; font-size:11px; color:var(--muted); }
+.kpi b { font-size:14px; color:var(--strong); }
+.tl-bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:14px; }
+.tl-ctrl { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px 14px; align-items:end; }
 @media (prefers-reduced-motion:no-preference){ .scanning { animation:pulse 1.4s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
@@ -106,18 +135,20 @@ input[type=range] { accent-color:var(--amber); padding:0; }
 <header>
   <div class="bar">
     <span class="brand">Crypto desk</span>
-    <span class="switch" aria-label="Desk switcher"><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span></span>
+    <span class="switch" aria-label="Desk switcher"><a href="/decide" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] Decide</a><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span></span>
     <span class="stat" id="h-btc"></span><span class="stat" id="h-macro"></span><span class="stat" id="h-heat"></span><span class="stat" id="h-day"></span>
     <span class="right"><span id="h-age" class="muted" role="status"></span><button class="btn go" id="b-scan">Scan now</button><button class="btn" id="b-theme">Theme</button></span>
   </div>
   <nav role="tablist" id="tabs">
-    <button role="tab" data-tab="desk">1 Desk</button><button role="tab" data-tab="signals">2 Signals</button>
-    <button role="tab" data-tab="carry">3 Carry and options</button><button role="tab" data-tab="book">4 Book</button><button role="tab" data-tab="lab">5 Lab</button>
+    <button role="tab" data-tab="desk">1 Desk</button><button role="tab" data-tab="trade">2 Trade Lab</button>
+    <button role="tab" data-tab="signals">3 Signals</button><button role="tab" data-tab="carry">4 Carry and options</button>
+    <button role="tab" data-tab="book">5 Book</button><button role="tab" data-tab="lab">6 Lab</button>
   </nav>
 </header>
 <main>
   <div id="notices"></div>
   <section id="tab-desk" class="tab" role="tabpanel"></section>
+  <section id="tab-trade" class="tab" role="tabpanel"></section>
   <section id="tab-signals" class="tab" role="tabpanel"></section>
   <section id="tab-carry" class="tab" role="tabpanel"></section>
   <section id="tab-book" class="tab" role="tabpanel"></section>
@@ -128,7 +159,11 @@ input[type=range] { accent-color:var(--amber); padding:0; }
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const S = { data:null, tab:'desk', ticket:null, coin:null, seq:0 };
+const S = {
+  data:null, tab:'desk', ticket:null, coin:null, seq:0,
+  sim:{ coin:'BTC', side:'long', compare_both:true, stop_pct:5, target_r:2, leverage:'', risk_pct:null, hold_hours:72,
+        order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 }
+};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
 const na = 'n/a';
@@ -269,7 +304,7 @@ function positionBlock(p, live, full) {
 }
 function signalCard(s) {
   return `<div class="pos"><div class="top"><span class="name">${coinBtn(s.coin)} ${esc(s.side)} ${num(s.leverage,2)}x</span><span class="muted">${esc(s.playbook)}</span>${tier(s.tier)}
-    <span>risk ${usd(s.risk_usd)}</span><span class="${sgn(s.maker_ev_usd)}" title="Expected value after costs">${susd(s.maker_ev_usd,2)} EV</span><button class="btn" data-stage="${esc(s.playbook_id)}|${esc(s.coin)}|${esc(s.side)}">Stage</button></div>${rail(s.rail,true)}${gates(s.gates)}</div>`;
+    <span>risk ${usd(s.risk_usd)}</span><span class="${sgn(s.maker_ev_usd)}" title="Expected value after costs">${susd(s.maker_ev_usd,2)} EV</span><button class="btn" data-sim="${esc(s.coin)}|${esc(s.side)}|${ok(s.stop_dist_frac)?(s.stop_dist_frac*100).toFixed(2):''}">Simulate</button><button class="btn" data-stage="${esc(s.playbook_id)}|${esc(s.coin)}|${esc(s.side)}">Stage</button></div>${rail(s.rail,true)}${gates(s.gates)}</div>`;
 }
 function renderDesk(s) {
   const b = s.book, m = s.market, cx = m.context||{};
@@ -288,18 +323,26 @@ function renderDesk(s) {
   const decOn = dec.rows.filter(x=>x.verdict!=='PASS'), decOff = dec.rows.filter(x=>x.verdict==='PASS');
   const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
   const dv = cx.dvol_btc, fg = cx.fear_greed, st = cx.stablecoins;
+  const majors = ['BTC','ETH','SOL'].map(sym => {
+    const row = (s.coins || []).find(q => q.coin === sym);
+    return `<div class="box"><div class="pos" style="padding:0"><div class="top"><span class="name">${esc(sym)}</span>
+      ${row ? `<span>${px(row.px)}</span><span class="${sgn(row.ret)}">${spct(row.ret)}</span><span class="muted">funding ${spct(row.funding_apr,0)}/yr</span>` : '<span class="muted">not in universe</span>'}
+      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-coin="${sym}">Coin call</button></span></div></div></div>`;
+  }).join('');
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8"><h2>Your risk right now</h2>
     ${meter('Open risk against the heat budget', b.open_risk_usd, b.heat_limit_usd, `${usd(b.open_risk_usd)} of ${usd(b.heat_limit_usd)}`)}
     ${meter('Total exposure', b.gross_usd, b.equity_usd*b.max_gross_leverage, `${num(b.gross_leverage,2)}x of ${num(b.max_gross_leverage,0)}x equity`)}
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
-    ${pos || `<p class="muted">No open positions. Stage one of the signals below, or open any coin and plan your own trade.</p>`}</div>
+    ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model a leveraged idea, or stage one of the signals below.</p>`}</div>
   <div class="c4"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
-  <div class="c12"><h2>Decision board</h2><p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>${decOn.map(decRow).join('')}
-    ${decOff.length?`<details id="dec-pass" ${$('dec-pass')&&$('dec-pass').open?'open':''}><summary>${decOff.length} passed on, with the reasons</summary>${decOff.map(decRow).join('')}</details>`:''}</div>
-  <div class="c8"><h2>What is clear to trade</h2><p><b>${esc(v.headline)}</b></p><div class="cardset">
-    <div><h3>Longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Shorts</h3>${ideas(v.shorts, 'None clear.')}</div>
-    <div><h3>No trade</h3>${blocked || '<p class="muted">Nothing blocked.</p>'}</div></div></div>
+  <div class="c12"><h2>Majors — Coin call &amp; Trade Lab</h2><p class="muted">Open Coin call for the registered trend lean and evidence-scaled size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
+  <div class="c8"><h2>Action queue</h2>
+    <p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>
+    ${decOn.map(decRow).join('')}
+    ${(v.longs.length || v.shorts.length) ? `<div class="cardset" style="margin-top:10px"><div><h3>Clear longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Clear shorts</h3>${ideas(v.shorts, 'None clear.')}</div></div>` : ''}
+    ${decOff.length?`<details id="dec-pass" ${$('dec-pass')&&$('dec-pass').open?'open':''}><summary>${decOff.length} passed on, with the reasons</summary>${decOff.map(decRow).join('')}</details>`:''}
+    ${v.no_trade.length?`<details id="dec-blk" ${$('dec-blk')&&$('dec-blk').open?'open':''} style="margin-top:6px"><summary>${v.no_trade.length} blocked candidates (${esc(v.headline)})</summary>${blocked}</details>`:''}</div>
   <div class="c4"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>
@@ -310,14 +353,13 @@ function renderDesk(s) {
     <dt>Weekend window</dt><dd>${m.weekend_window?'open':'closed'}</dd>
     <dt>Coins scanned</dt><dd>${m.universe_size}</dd></dl>
     <p class="muted" style="margin-top:10px">${s.macro.reasons.map(esc).join(' ')}</p></div>
-  <div class="c12"><h2>Coin call</h2><p class="muted">Pick a coin for a lean, a size that matches its evidence, and an exit.</p>${['BTC','ETH','SOL'].map(c=>`<button class="btn" data-coin="${c}">${c}</button>`).join(' ')}</div>
   <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
     <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
     <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
     <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
     ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c12"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
-    ${s.coins.map(c=>`<tr class="row"><td>${coinBtn(c.coin)}</td><td class="n">${px(c.px)}</td><td class="n ${sgn(c.ret)}">${spct(c.ret)}</td><td class="n">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn" data-coin="${esc(c.coin)}">Plan a trade</button></td></tr>`).join('')}
+    ${s.coins.map(c=>`<tr class="row"><td>${coinBtn(c.coin)}</td><td class="n">${px(c.px)}</td><td class="n ${sgn(c.ret)}">${spct(c.ret)}</td><td class="n">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade Lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`).join('')}
     </tbody></table></div></div>
   <div class="c12"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div></div>`;
 }
@@ -375,7 +417,431 @@ function renderLab(s) {
   <p class="muted">Never enter a private key or seed phrase. The desk refuses them.</p><button class="btn go">Save settings</button> <span id="prof-msg" class="muted" role="status"></span></form></div></div>`;
   if (S.tab==='lab') s.scoreboard.forEach((r,i) => r.tested && chart('ch-b'+i, {kind:'bar', h:130, zero:true, series:[{name:r.label, pts:(r.blocks||[]).map((q,j)=>[j,q[1]])}], yf:v=>num(v,1)+'%', label:r.label+' net return by test block', tip:(q,j)=>`${new Date(r.blocks[j][0]).toISOString().slice(0,10)}: ${num(q[1],2)}%`}));
 }
-const RENDER = {desk:renderDesk, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab};
+/* ── Trade Lab: multi-model directional & leverage simulator ─────────── */
+let simTimer = null;
+function renderDistRail(id, plan, dist, viewTilted, ob) {
+  const el = $(id); if (!el || !plan || !ok(plan.entry_px)) return;
+  const W = Math.max(320, el.clientWidth || 860), H = 148, yAxis = 98, yTop = 14, long = plan.side !== 'short';
+  const r = plan.rail || {};
+  const stopD = ok(r.stop) ? Math.abs(r.entry - r.stop) : r.entry * 0.05;
+  const cap = long ? r.entry - 5 * stopD : r.entry + 5 * stopD;
+  const far = ok(r.liq) && (long ? r.liq < cap : r.liq > cap);
+  const liq = !ok(r.liq) ? null : far ? cap : r.liq;
+  const dpts = (dist && Array.isArray(dist.points)) ? dist.points : [];
+  const xs = [r.entry, r.stop, r.target, r.mark, liq, ...dpts.map(p => p.px)].filter(ok);
+  if (liq === null) xs.push(cap);
+  let lo = Math.min(...xs), hi = Math.max(...xs);
+  const pad = (hi - lo) * 0.04 || r.entry * 0.01; lo -= pad; hi += pad;
+  const X = v => Math.max(0, Math.min(W, (v - lo) / (hi - lo) * W));
+  const Yd = h => yAxis - 10 - Math.max(0, Math.min(1, h)) * (yAxis - 10 - yTop);
+
+  let g = '';
+  // Shaded zones behind the density curve
+  if (liq !== null) {
+    const lx0 = long ? 0 : X(liq), lx1 = long ? X(liq) : W;
+    g += `<rect x="${lx0.toFixed(1)}" y="${yTop}" width="${Math.max(0, lx1 - lx0).toFixed(1)}" height="${yAxis - yTop}" fill="var(--crimson-fill)" fill-opacity=".28"/>`;
+  }
+  if (ok(r.stop)) {
+    g += `<rect x="${Math.min(X(r.stop), X(r.entry)).toFixed(1)}" y="${yTop}" width="${Math.abs(X(r.stop) - X(r.entry)).toFixed(1)}" height="${yAxis - yTop}" fill="var(--risk)" fill-opacity=".55"/>`;
+  }
+  if (ok(r.target)) {
+    const tx0 = long ? X(r.target) : 0, tx1 = long ? W : X(r.target);
+    g += `<rect x="${tx0.toFixed(1)}" y="${yTop}" width="${Math.max(0, tx1 - tx0).toFixed(1)}" height="${yAxis - yTop}" fill="var(--good)" fill-opacity=".10"/>`;
+  }
+  // L2 resting order book depth bars (execution overlay only — never alters model density)
+  const obPts = (ob && ob.available && Array.isArray(ob.depth_profile))
+    ? ob.depth_profile.filter(lv => ok(lv.px) && ok(lv.usd) && lv.px >= lo && lv.px <= hi)
+    : [];
+  if (obPts.length) {
+    const maxUsd = Math.max(...obPts.map(lv => lv.usd), 1);
+    const maxBarH = (yAxis - 10 - yTop) * 0.52;
+    const barW = Math.max(2.5, Math.min(8, W / Math.max(obPts.length * 1.6, 30)));
+    obPts.forEach(lv => {
+      const h = Math.max(2, (lv.usd / maxUsd) * maxBarH);
+      const bx = X(lv.px) - barW / 2;
+      const by = (yAxis - 10) - h;
+      const isSpoof = !!lv.spoof_risk || lv.classification === 'concentrated_spoofable';
+      const isStruct = lv.classification === 'structural_shelf';
+      const fill = isSpoof ? 'var(--crimson)' : isStruct ? (lv.side === 'bid' ? 'var(--good)' : 'var(--amber)') : 'var(--muted)';
+      const op = isSpoof ? '.50' : isStruct ? '.36' : '.20';
+      const stroke = isSpoof ? ' stroke="var(--crimson)" stroke-width="1" stroke-dasharray="2 2"' : '';
+      g += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" fill-opacity="${op}"${stroke}/>`;
+    });
+  }
+  // Density polygons
+  if (dpts.length > 2) {
+    const baseY = (yAxis - 10).toFixed(1);
+    const mLine = dpts.map(p => X(p.px).toFixed(1) + ',' + Yd(p.market).toFixed(1)).join(' ');
+    const mArea = `${X(dpts[0].px).toFixed(1)},${baseY} ${mLine} ${X(dpts[dpts.length - 1].px).toFixed(1)},${baseY}`;
+    g += `<polygon points="${mArea}" fill="var(--short)" fill-opacity=".18"/><polyline fill="none" stroke="var(--short)" stroke-width="1.6" points="${mLine}"/>`;
+    if (viewTilted) {
+      const vLine = dpts.map(p => X(p.px).toFixed(1) + ',' + Yd(p.view).toFixed(1)).join(' ');
+      const vArea = `${X(dpts[0].px).toFixed(1)},${baseY} ${vLine} ${X(dpts[dpts.length - 1].px).toFixed(1)},${baseY}`;
+      g += `<polygon points="${vArea}" fill="var(--amber)" fill-opacity=".16"/><polyline fill="none" stroke="var(--amber)" stroke-width="2" points="${vLine}"/>`;
+    }
+  }
+  // To-scale liquidation rail at bottom
+  const band = (a, b, fill) => `<rect x="${Math.min(X(a), X(b)).toFixed(1)}" y="${yAxis - 5}" width="${Math.abs(X(a) - X(b)).toFixed(1)}" height="10" fill="${fill}"/>`;
+  const tick = (v, c, w = 2) => `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${yAxis - 9}" y2="${yAxis + 9}" stroke="${c}" stroke-width="${w}"/>`;
+  const vline = (v, c) => `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${yTop}" y2="${yAxis - 10}" stroke="${c}" stroke-opacity=".55" stroke-dasharray="3 3"/>`;
+  g += `<line x1="0" x2="${W}" y1="${yAxis}" y2="${yAxis}" stroke="var(--line)"/>`;
+  if (liq !== null) g += vline(liq, 'var(--crimson)') + band(long ? lo : liq, long ? liq : hi, 'var(--crimson-fill)') + tick(liq, 'var(--crimson)');
+  if (ok(r.stop)) g += vline(r.stop, 'var(--strong)') + band(r.stop, r.entry, 'var(--risk)') + tick(r.stop, 'var(--strong)');
+  if (ok(r.target)) g += vline(r.target, 'var(--good)') + tick(r.target, 'var(--good)');
+  g += vline(r.entry, 'var(--amber)') + tick(r.entry, 'var(--amber)');
+  if (ok(r.mark)) g += `<circle cx="${X(r.mark).toFixed(1)}" cy="${yAxis}" r="4.5" fill="var(--strong)" stroke="var(--surface)" stroke-width="2"/>`;
+
+  const placed = [];
+  const lab = (v, text, row, c) => {
+    const x = X(v), a = x < 64 ? 'start' : x > W - 64 ? 'end' : 'middle';
+    let y = row === 0 ? yAxis + 22 : yAxis + 37;
+    if (placed.some(p => p.row === row && Math.abs(p.x - x) < 92)) y = row === 0 ? yAxis + 37 : yAxis + 22;
+    placed.push({x, row});
+    return `<text x="${x.toFixed(1)}" y="${y}" text-anchor="${a}" style="fill:${c || 'var(--muted)'}">${text}</text>`;
+  };
+  if (liq !== null) g += lab(liq, (far && long ? '◂ ' : '') + 'liq ' + px(r.liq) + (far && !long ? ' ▸' : ''), 0, 'var(--crimson)');
+  if (ok(r.stop)) g += lab(r.stop, 'stop ' + px(r.stop), 1, 'var(--ink)');
+  g += lab(r.entry, 'entry ' + px(r.entry), 0, 'var(--amber)');
+  if (ok(r.target)) g += lab(r.target, 'target ' + px(r.target), 1, 'var(--good)');
+  g += `<line class="xh" y1="${yTop}" y2="${yAxis + 9}" stroke="var(--strong)" stroke-dasharray="2 3" visibility="hidden"/>`;
+
+  const srcLbl = dist && dist.source === 'deribit_svi' ? 'Deribit SVI options density' : 'Student-t fat-tail density';
+  const obLeg = obPts.length ? '<span><i style="background:var(--good)"></i>L2 structural bids</span><span><i style="background:var(--crimson)"></i>L2 concentrated/spoofable (n≤3)</span>' : '';
+  const leg = `<div class="legend"><span><i style="background:var(--short)"></i>${esc(srcLbl)}</span>${viewTilted ? '<span><i style="background:var(--amber)"></i>Your tilted view</span>' : ''}${obLeg}<span><i style="background:var(--crimson)"></i>Liquidation</span><span><i style="background:var(--good)"></i>Target</span></div>`;
+  el.innerHTML = `${leg}<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Price distribution, L2 depth overlay and liquidation rail">${g}</svg>`;
+  const svg = el.querySelector('svg'), xh = svg.querySelector('.xh');
+  svg.onmousemove = e => {
+    const b = svg.getBoundingClientRect(), mx = Math.max(0, Math.min(W, (e.clientX - b.left) * W / b.width));
+    const pAt = lo + (mx / W) * (hi - lo), move = (pAt - plan.entry_px) / plan.entry_px;
+    const sign = long ? 1 : -1;
+    let pnl = plan.notional_usd * sign * move;
+    let zone = '';
+    if (ok(plan.liq_px) && ((long && pAt <= plan.liq_px) || (!long && pAt >= plan.liq_px))) { pnl = -plan.margin_usd; zone = ' (past liquidation)'; }
+    else if ((long && pAt <= plan.stop_px) || (!long && pAt >= plan.stop_px)) zone = ' (past stop)';
+    else if (ok(plan.target_px) && ((long && pAt >= plan.target_px) || (!long && pAt <= plan.target_px))) zone = ' (past target)';
+    let obTxt = '';
+    if (obPts.length) {
+      let bestLv = null, bestDist = Infinity;
+      for (const lv of obPts) {
+        const dFrac = Math.abs(lv.px - pAt) / Math.max(pAt, 1e-9);
+        if (dFrac < bestDist) { bestDist = dFrac; bestLv = lv; }
+      }
+      if (bestLv && bestDist <= 0.008) {
+        const nStr = ok(bestLv.n) ? ` · n=${bestLv.n}` : '';
+        obTxt = `<br/>L2 ${esc(bestLv.side)} @ ${px(bestLv.px)}: ${usd(bestLv.usd, 0)}${esc(nStr)} (${esc(words(bestLv.classification || ''))})`;
+      }
+    }
+    xh.setAttribute('x1', mx.toFixed(1)); xh.setAttribute('x2', mx.toFixed(1)); xh.setAttribute('visibility', 'visible');
+    tip(e, `<b>${px(pAt)}</b> (${spct(move, 2)})${esc(zone)}<br/>Gross PnL ${susd(pnl, 2)} (${num(pnl / Math.max(plan.risk_usd, 1), 2)}R)${obTxt}`);
+  };
+  svg.onmouseleave = () => { xh.setAttribute('visibility', 'hidden'); tip(); };
+}
+
+function renderKellySvg(id, kZero, kView, viewTilted) {
+  const el = $(id); if (!el) return;
+  const active = viewTilted && kView && kView.available ? kView : kZero;
+  if (!active || !active.available || !active.curve || !active.curve.length) {
+    el.innerHTML = '<p class="muted">Kelly curve unavailable.</p>'; return;
+  }
+  const series = [];
+  if (kZero && kZero.available && kZero.curve.length) {
+    series.push({name:'Zero drift', color:'var(--muted)', pts:kZero.curve.map(q => [q.risk_pct, q.expected_log_growth_pct, q])});
+  }
+  if (viewTilted && kView && kView.available && kView.curve.length) {
+    series.push({name:'Your view', color:'var(--good)', pts:kView.curve.map(q => [q.risk_pct, q.expected_log_growth_pct, q])});
+  }
+  chart(id, {
+    h:195, zero:true, series,
+    xf:v => num(v, 1) + '% risk', yf:v => (v >= 0 ? '+' : '') + num(v, 2) + '%',
+    label:'Expected compound log growth per trade vs risk percent',
+    tip:p => `Risk ${num(p[0], 2)}%: growth ${p[1] >= 0 ? '+' : ''}${num(p[1], 3)}%/trade<br/>P(20% drawdown in 25 trades): ${pct(p[2].p_dd_20_in_25, 0)}`
+  });
+}
+
+function heatmapHtml(frontier, stopFrac, holdH) {
+  if (!frontier || !frontier.rows || !frontier.rows.length) return '<p class="muted">Frontier unavailable.</p>';
+  const bg = p => p < 0.35 ? 'color-mix(in srgb,var(--crimson-fill) 55%,var(--bg))'
+    : p < 0.65 ? 'color-mix(in srgb,var(--amber) 24%,var(--bg))'
+    : 'color-mix(in srgb,var(--good) 24%,var(--bg))';
+  return `<div class="scroll"><table class="hm"><thead><tr><th>Hold \\ Stop</th>${frontier.stop_labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>
+  ${frontier.rows.map(r => `<tr><th>${hrs(r.hold_hours)}</th>${r.cells.map(c => {
+    const act = Math.abs(c.stop_dist_frac - stopFrac) < 0.008 && Math.abs(r.hold_hours - holdH) < 1;
+    const tipTxt = `${c.stop_label} (${pct(c.stop_dist_frac, 1)}) over ${hrs(r.hold_hours)}: ${pct(c.p_survive_stop, 0)} survive noise, max safe ${num(c.max_safe_leverage, 1)}x${c.liq_trap ? ' — LIQ TRAP at current leverage' : ''}. Click to apply.`;
+    return `<td class="${c.liq_trap ? 'trap' : ''} ${act ? 'act' : ''}" style="background:${bg(c.p_survive_stop)}" data-hm="${(c.stop_dist_frac * 100).toFixed(2)}|${r.hold_hours}" data-tip="${esc(tipTxt)}"><b>${pct(c.p_survive_stop, 0)}</b><small>${c.liq_trap ? 'trap · ' : ''}safe ${num(c.max_safe_leverage, 1)}x</small></td>`;
+  }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function mirrorCardHtml(sideData, label, active) {
+  const pl = sideData.plan, rq = sideData.required_edge, mc = sideData.models.monte_carlo.zero_drift;
+  const fTxt = rq.funding_is_tailwind ? `earns ${usd(Math.abs(rq.funding_cost_usd), 2)}` : `pays ${usd(rq.funding_cost_usd, 2)}`;
+  return `<div class="box" style="${active ? 'border-color:var(--amber)' : ''}">
+    <div class="pos" style="padding-top:0"><div class="top"><span class="name ${pl.side === 'long' ? 'lean-long' : 'lean-short'}">${esc(label)} (${esc(pl.side)})</span>
+      <span>${usd(pl.notional_usd)} @ ${num(pl.leverage, 2)}x</span><span class="muted">safe max ${num(pl.max_safe_leverage, 2)}x</span>
+      ${!active ? `<button class="btn" data-flip-side="${esc(pl.side)}">Switch to ${esc(pl.side)}</button>` : '<span class="tag">selected</span>'}</div>
+    ${rail(pl.rail, true, 540)}</div>
+    <dl style="margin-top:8px">
+      <dt>Stop / Target</dt><dd>${px(pl.stop_px)} (${pct(pl.stop_dist_frac, 1)}) / ${ok(pl.target_px) ? px(pl.target_px) : 'clock exit'}</dd>
+      <dt>Liquidation</dt><dd class="liq">${ok(pl.liq_px) ? px(pl.liq_px) + ' (' + pct(pl.liq_dist_frac, 0) + ' away)' : 'none at entry'}${pl.liq_trap ? ' · TRAP' : ''}</dd>
+      <dt>Funding over ${hrs(pl.hold_hours)}</dt><dd class="${rq.funding_is_tailwind ? 'good' : 'warn'}">${fTxt} (${spct(pl.funding_apr_simple, 0)} APR)</dd>
+      <dt>Entry / stop slippage</dt><dd>${num(pl.entry_slip_bps, 1)} / ${num(pl.exit_slip_bps, 1)} bps (${esc(pl.slippage_source)})</dd>
+      <dt>Zero-EV drift needed</dt><dd>${ok(rq.breakeven_favorable_drift_pct) ? spct(rq.breakeven_favorable_drift_pct, 2) + ' favorable' : na}</dd>
+      <dt>MC zero-drift (Target / Stop / EV)</dt><dd>${pct(mc.p_target, 0)} / ${pct(mc.p_stop, 0)} / <span class="${sgn(mc.ev_usd)}">${susd(mc.ev_usd, 2)}</span></dd>
+    </dl></div>`;
+}
+
+function modelsTableHtml(m, viewTilted) {
+  const row = (name, sub, d, isOpt) => {
+    if (!d || !d.available) return `<tr class="row"><td><b>${esc(name)}</b><br/><span class="muted">${esc(sub)}</span></td><td colspan="7" class="muted">${esc((d && d.reason) || 'Unavailable.')}</td></tr>`;
+    if (isOpt) {
+      return `<tr class="row"><td><b>${esc(name)}</b><br/><span class="muted">${esc(sub)}</span></td>
+        <td class="n">${ok(d.p_touch_target) ? pct(d.p_touch_target, 0) + ' touch' : na}</td>
+        <td class="n">${ok(d.p_touch_stop) ? pct(d.p_touch_stop, 0) + ' touch' : na}</td>
+        <td class="n liq">${ok(d.p_touch_liq) ? pct(d.p_touch_liq, 0) + ' touch' : '0%'}</td>
+        <td class="n muted">terminal</td>
+        <td class="n">${pct(d.p_profit_terminal, 0)}</td>
+        <td class="n muted" colspan="2">1σ move ${pct(m.deribit.one_sigma_frac, 1)} · 25Δ skew ${spct(m.deribit.skew_25d, 1)}</td></tr>`;
+    }
+    const q = d.quantiles_r || {};
+    return `<tr class="row"><td><b>${esc(name)}</b><br/><span class="muted">${esc(sub)}</span></td>
+      <td class="n good">${pct(d.p_target, 0)}</td><td class="n warn">${pct(d.p_stop, 0)}</td><td class="n liq">${pct(d.p_liq, 0)}</td>
+      <td class="n muted">${pct(d.p_time_exit, 0)}</td><td class="n">${pct(d.p_profit, 0)}</td>
+      <td class="n ${sgn(d.ev_usd)}">${susd(d.ev_usd, 2)}<br/><span class="muted">${num(d.ev_r, 2)}R</span></td>
+      <td class="n muted">${ok(q.p05) ? num(q.p05, 2) + 'R' : na} / ${ok(q.cvar_05) ? num(q.cvar_05, 2) + 'R' : na}</td></tr>`;
+  };
+  const emp = m.empirical || {}, mc = m.monte_carlo || {}, der = m.deribit || {};
+  const empAll = emp.all_history || {}, empVol = emp.vol_matched || {};
+  let rows = row('Empirical history (all)', emp.available ? `${emp.bar_interval} bars · ${empAll.n_windows} windows` : 'historical OHLC', emp.available ? empAll : emp, false);
+  if (empVol.available) rows += row('Empirical history (similar vol)', `${empVol.n_windows} windows in RV band`, empVol, false);
+  rows += row('Fat-tail Student-t MC (zero drift)', `df ${num(mc.df_t, 1)} · vol ${pct(mc.sigma_base, 0)} (${mc.sigma_source})`, mc.zero_drift, false);
+  if (viewTilted) rows += row('Fat-tail Student-t MC (your view)', `drift ${spct(mc.user_view.drift_horizon_pct, 1)} · vol ${pct(mc.sigma_view, 0)}`, mc.user_view, false);
+  rows += row('Deribit SVI options (Market Q)', der.available ? `risk-neutral · ${der.interpolation_mode}` : 'options surface', der.available ? {...der.market_q, available:true} : der, true);
+  if (der.available && viewTilted) rows += row('Deribit SVI options (your view)', 'view-tilted density', {...der.view_p, available:true}, true);
+  return `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">Target 1st</th><th class="n">Stop 1st</th><th class="n">Liquidated</th><th class="n">Time exit</th><th class="n">P(profit)</th><th class="n">Net EV</th><th class="n">p05 / CVaR 5%</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function orderbookHtml(ob) {
+  if (!ob || !ob.available) {
+    return `<div class="c12 box"><h2>L2 Order Book Depth, Order-Count (n) & Execution Walls</h2><p class="muted">${esc((ob && ob.reason) || 'L2 order book unavailable (offline or not fetched).')}</p></div>`;
+  }
+  const clsBadge = w => {
+    if (w.classification === 'structural_shelf') return '<span class="good">Structural shelf</span>';
+    if (w.classification === 'concentrated_spoofable' || w.spoof_risk) return '<span class="liq">Concentrated / Spoofable</span>';
+    if (w.classification === 'mixed_cluster') return '<span class="warn">Mixed cluster</span>';
+    return '<span class="muted">n unknown</span>';
+  };
+  const persTxt = w => {
+    if (!w.persistence_total || w.persistence_status === 'no_history') return '<span class="muted">no history</span>';
+    const cls = w.persistence_status === 'persistent' ? 'good' : 'warn';
+    return `<span class="${cls}">${esc(words(w.persistence_status))} (${w.persistence_hits}/${w.persistence_total})</span>`;
+  };
+  const wallTbl = (title, rows) => `<div><h3 style="margin:6px 0;font-size:13px">${esc(title)}</h3>${rows && rows.length ? `<div class="scroll"><table><thead><tr><th class="n">Price</th><th class="n">Dist</th><th class="n">USD</th><th class="n">Orders n</th><th class="n">Avg/Order</th><th>Class</th><th>Persistence</th></tr></thead><tbody>${rows.map(w => `<tr class="row"><td class="n">${px(w.px)}</td><td class="n">${spct(w.dist_pct, 2)}</td><td class="n">${usd(w.usd, 0)}</td><td class="n">${ok(w.n) ? w.n : na}</td><td class="n">${ok(w.avg_order_usd) ? usd(w.avg_order_usd, 0) : na}</td><td>${clsBadge(w)}</td><td>${persTxt(w)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No dominant walls detected.</p>'}</div>`;
+  const haz = ob.hazards || [];
+  const hazHtml = haz.length
+    ? `<div class="notice bad" style="margin:8px 0">${haz.map(h => `<div><b class="${h.severity === 'high' ? 'liq' : 'warn'}">[${esc(words(h.code))}]</b> <b>${esc(h.title)}:</b> ${esc(h.detail)}</div>`).join('')}</div>`
+    : '<p class="good" style="margin:6px 0">No stop-sweep, target-wall stall, spoof-reliance, or stop air-pocket hazards detected on current levels.</p>';
+  const alo = ob.maker_alo_suggestion;
+  const aloHtml = alo ? `<div class="notice" style="margin:6px 0"><b>Maker ALO suggestion:</b> ${esc(alo.note || '')}</div>` : '';
+  const bands = ob.bands || [];
+  const bandTbl = bands.length ? `<div class="scroll"><table><thead><tr><th>Band</th><th class="n">Bid USD</th><th class="n">Ask USD</th><th class="n">Imbalance</th><th class="n">Bid n / Ask n</th><th>Coverage</th></tr></thead><tbody>${bands.map(b => `<tr class="row"><td><b>${esc(b.label)}</b> <span class="muted">(${esc(b.source || '')})</span></td><td class="n">${usd(b.bid_usd, 0)}</td><td class="n">${usd(b.ask_usd, 0)}</td><td class="n ${sgn(b.imbalance)}">${ok(b.imbalance) ? spct(b.imbalance, 1) : na}</td><td class="n">${ok(b.bid_orders_n) ? b.bid_orders_n : na} / ${ok(b.ask_orders_n) ? b.ask_orders_n : na}</td><td class="${b.covered ? 'good' : 'muted'}">${b.covered ? 'full' : 'partial'}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const spTxt = ok(ob.spread_bps) ? `${num(ob.spread_bps, 2)} bps spread` : 'spread n/a';
+  const nBadge = ob.has_order_counts ? 'order counts (n) live' : 'order counts unavailable';
+  return `<div class="c12 box"><h2>L2 Order Book Depth, Order-Count (n) & Execution Walls <span class="muted" style="font-weight:400">(${esc(spTxt)} · ${esc(nBadge)} · ${esc(ob.wall_resolution || 'fine')} book)</span></h2>
+    ${hazHtml}${aloHtml}${bandTbl}
+    <div class="two" style="margin-top:8px">${wallTbl('Resting Bid Walls (support)', ob.bid_walls)}${wallTbl('Resting Ask Walls (resistance)', ob.ask_walls)}</div>
+    <p class="muted" style="margin-top:8px">${esc(ob.honest_note || '')}</p></div>`;
+}
+
+function paintSimOutput() {
+  const out = $('tl-out'); if (!out) return;
+  if (S.sim.error) { out.innerHTML = `<div class="notice bad">${esc(S.sim.error)}</div>`; return; }
+  const d = S.sim.result;
+  if (!d) { out.innerHTML = `<p class="muted ${S.sim.loading ? 'scanning' : ''}">${S.sim.loading ? 'Running triple-barrier models, options density and BTC stress…' : 'Choose a coin and parameters above to simulate.'}</p>`; return; }
+
+  const p = d.primary, pl = p.plan, rq = p.required_edge, m = p.models;
+  const viewTilted = Math.abs(d.view.drift_pct) > 1e-6 || Math.abs(d.view.vol_mult - 1.0) > 1e-6;
+  const cmp = d.compass, cnt = cmp.counts;
+  const tagLbl = t => t === 'historical_test' ? 'old history test' : t === 'structural_cost' ? 'structural cost' : 'market context';
+
+  const compassHtml = `<div class="c12"><h2>Directional evidence compass <span class="muted" style="font-weight:400">(${cnt.long} long · ${cnt.short} short · ${cnt.neutral} neutral${cnt.unavailable ? ' · ' + cnt.unavailable + ' n/a' : ''})</span></h2>
+    <div class="compass">${cmp.pillars.map(x => `<div class="pillar ${esc(x.lean)}" data-tip="${esc(x.detail)}"><div class="ptop"><span>${esc(x.label)}</span><span class="${x.lean === 'long' ? 'lean-long' : x.lean === 'short' ? 'lean-short' : 'muted'}">${esc(x.lean)}</span></div>
+      <div class="pval">${esc(x.value)}</div><span class="tag">${esc(tagLbl(x.evidence_tag))}</span></div>`).join('')}</div></div>`;
+
+  const gatesTxt = (pl.gates || []).length ? `<p class="liq" style="margin-top:8px">Gates: ${pl.gates.map(g => esc(words(g))).join(' · ')}</p>` : '';
+  const warnTxt = (pl.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('');
+  const railHtml = `<div class="c12 box">
+    <div class="pos" style="padding:0"><div class="top">
+      <span class="name">${esc(d.coin)} ${esc(pl.side)} ${num(pl.leverage, 2)}x</span>
+      <span>entry ${px(pl.entry_px)}</span><span>stop ${px(pl.stop_px)} (${pct(pl.stop_dist_frac, 1)})</span>
+      <span>${ok(pl.target_px) ? 'target ' + px(pl.target_px) + ' (' + num(pl.reward_risk_gross, 2) + 'R)' : 'clock exit ' + hrs(pl.hold_hours)}</span>
+      <span class="liq">${ok(pl.liq_px) ? 'liq ' + px(pl.liq_px) + ' (' + num(pl.stop_to_liq_ratio, 1) + ' stops)' : 'unliquidatable at entry'}</span>
+      <button class="btn go" id="b-tl-stage">Stage this plan</button>
+    </div></div>
+    <div id="tl-rail" style="margin-top:8px"></div>
+    <div class="kpis">
+      <div class="kpi"><span>Notional / Margin</span><b>${usd(pl.notional_usd)} / ${usd(pl.margin_usd)}</b></div>
+      <div class="kpi"><span>Risk at stop</span><b>${usd(pl.risk_usd, 2)} (${num(pl.risk_pct, 2)}%)</b></div>
+      <div class="kpi"><span>Max safe leverage</span><b>${num(pl.max_safe_leverage, 2)}x</b></div>
+      <div class="kpi"><span>Break-even price</span><b>${px(rq.breakeven_px)} (${spct(rq.breakeven_move_frac, 2)})</b></div>
+      <div class="kpi"><span>Zero-EV drift needed</span><b>${ok(rq.breakeven_favorable_drift_pct) ? spct(rq.breakeven_favorable_drift_pct, 2) : na}</b></div>
+      <div class="kpi"><span>RV 20d / ATR 14d</span><b>${pct(d.rv20, 0)} / ${pct(d.atr_pct, 1)}</b></div>
+    </div>${gatesTxt}${warnTxt}</div>`;
+
+  const mirrorHtml = d.mirror ? `<div class="c12"><h2>Long vs Short mirror <span class="muted" style="font-weight:400">(same risk $, same stop %, same hold)</span></h2>
+    ${d.mirror_summary && d.mirror_summary.highlights.length ? `<div class="notice">${d.mirror_summary.highlights.map(h => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
+    <div class="mirror">${mirrorCardHtml(pl.side === 'long' ? p : d.mirror, 'Long', pl.side === 'long')}${mirrorCardHtml(pl.side === 'short' ? p : d.mirror, 'Short', pl.side === 'short')}</div></div>` : '';
+
+  const modelsHtml = `<div class="c12"><h2>Probability of success — 3 transparent models</h2>${modelsTableHtml(m, viewTilted)}</div>`;
+
+  const kAct = viewTilted ? p.kelly.user_view : p.kelly.zero_drift;
+  const reqKellyHtml = `<div class="c5 box"><h2>Required edge & cost inversion</h2><dl>
+    <dt>Round-trip fees (${esc(words(pl.order_mode))})</dt><dd>${usd(rq.round_trip_fee_usd, 2)}</dd>
+    <dt>Estimated slippage</dt><dd>${usd(rq.round_trip_slip_usd, 2)} (${esc(pl.slippage_source)})</dd>
+    <dt>Funding over ${hrs(pl.hold_hours)}</dt><dd class="${rq.funding_is_tailwind ? 'good' : 'warn'}">${rq.funding_is_tailwind ? 'earn ' : 'pay '}${usd(Math.abs(rq.funding_cost_usd), 2)} (${spct(pl.funding_apr_simple, 0)} APR)</dd>
+    <dt>Total friction</dt><dd>${susd(rq.total_friction_usd, 2)} (${num(rq.total_friction_bps, 1)} bps)</dd>
+    <dt>Net win at target / loss at stop</dt><dd>${ok(rq.win_at_target_usd) ? usd(rq.win_at_target_usd, 2) : 'clock'} / -${usd(rq.loss_at_stop_usd, 2)}</dd>
+    <dt>Break-even win rate</dt><dd>${ok(rq.breakeven_win_rate) ? pct(rq.breakeven_win_rate, 1) : na}</dd>
+    <dt>Solved zero-EV horizon drift</dt><dd>${ok(rq.breakeven_drift_pct) ? spct(rq.breakeven_drift_pct, 2) + ' price move' : 'unreachable'}</dd>
+  </dl></div>
+  <div class="c7 box"><h2>Kelly compound growth & drawdown</h2>
+    <p class="muted">${kAct && kAct.available ? `Full Kelly ${num(kAct.full_kelly_risk_pct, 2)}% · Half ${num(kAct.half_kelly_risk_pct, 2)}% · Quarter ${num(kAct.quarter_kelly_risk_pct, 2)}% risk/trade.${kAct.overbetting ? ' <b class="liq">Current risk is above Kelly for this model.</b>' : ''}` : 'Unavailable.'}</p>
+    <div id="tl-kelly"></div></div>`;
+
+  const hmHtml = `<div class="c12"><h2>Stop × hold-time survival frontier</h2><p class="muted">Probability of surviving normal noise without stopping out, plus max safe leverage. Click any cell to apply its stop and hold time.</p>${heatmapHtml(d.survival_frontier, pl.stop_dist_frac, pl.hold_hours)}</div>`;
+
+  const veh = d.vehicles || {};
+  const vehHtml = `<div class="c12"><h2>Vehicle comparison: perp vs option vs spread</h2>${veh.available ? `<p><b class="verdict">${esc(VERD[veh.verdict] || veh.verdict)}</b> — ${esc(veh.verdict_reason)}</p>
+    <div class="scroll"><table><thead><tr><th>Vehicle</th><th class="n">Max loss</th><th class="n">Breakeven</th><th class="n">Carry / theta</th><th class="n">Market Q EV / PoP</th><th class="n">Your view EV / PoP</th></tr></thead><tbody>
+      <tr class="row"><td><b>Hyperliquid perp (${num(veh.perp.leverage, 1)}x)</b><br/><span class="muted">${veh.perp.liq_trap ? '<span class="liq">LIQ TRAP</span>' : ok(veh.perp.liq_px) ? 'liq ' + px(veh.perp.liq_px) : 'unliquidatable at entry'}</span></td><td class="n">${usd(veh.perp.max_loss_at_stop_usd, 2)}</td><td class="n">${px(veh.perp.breakeven_px)} (${spct(veh.perp.breakeven_move_frac, 2)})</td><td class="n">${susd(veh.perp.carry_and_cost_usd, 2)}</td><td class="n">${susd(m.monte_carlo.zero_drift.ev_usd, 2)} / ${pct(m.monte_carlo.zero_drift.p_profit, 0)}</td><td class="n">${susd(m.monte_carlo.user_view.ev_usd, 2)} / ${pct(m.monte_carlo.user_view.p_profit, 0)}</td></tr>
+      <tr class="row"><td><b>${esc(veh.long_option.label)}</b><br/><span class="muted">IV ${pct(veh.long_option.iv, 0)}, no stop-out wick</span></td><td class="n">${usd(veh.long_option.max_loss_usd, 2)}</td><td class="n">${px(veh.long_option.breakeven_px)} (${spct(veh.long_option.breakeven_move_frac, 1)})</td><td class="n warn">-${usd(veh.long_option.theta_drag_hold_usd, 2)} theta</td><td class="n">${susd(veh.long_option.ev_market_q_usd, 2)} / ${pct(veh.long_option.pop_market_q, 0)}</td><td class="n ${sgn(veh.long_option.ev_view_p_usd)}">${susd(veh.long_option.ev_view_p_usd, 2)} / ${pct(veh.long_option.pop_view_p, 0)}</td></tr>
+      ${veh.debit_spread ? `<tr class="row"><td><b>${esc(veh.debit_spread.label)}</b><br/><span class="muted">max gain ${usd(veh.debit_spread.max_gain_usd, 0)}</span></td><td class="n">${usd(veh.debit_spread.max_loss_usd, 2)}</td><td class="n">${px(veh.debit_spread.breakeven_px)} (${spct(veh.debit_spread.breakeven_move_frac, 1)})</td><td class="n muted">capped spread</td><td class="n">${susd(veh.debit_spread.ev_market_q_usd, 2)} / ${pct(veh.debit_spread.pop_market_q, 0)}</td><td class="n ${sgn(veh.debit_spread.ev_view_p_usd)}">${susd(veh.debit_spread.ev_view_p_usd, 2)} / ${pct(veh.debit_spread.pop_view_p, 0)}</td></tr>` : ''}
+    </tbody></table></div>` : `<p class="muted">${esc(veh.reason || 'Deribit options unavailable for this coin.')}</p>`}</div>`;
+
+  const st = d.portfolio_stress || {shocks:[]};
+  const stressHtml = `<div class="c12"><h2>Portfolio correlated BTC shock</h2>
+    <p class="muted">${esc(d.coin)} 30d beta to BTC: <b>${ok(st.candidate_btc_beta) ? num(st.candidate_btc_beta, 2) : na}</b> · ${st.existing_positions_count || 0} open book positions included.${st.unmodeled_coins && st.unmodeled_coins.length ? ' Unmodeled: ' + st.unmodeled_coins.map(esc).join(', ') + '.' : ''}</p>
+    <div class="scroll"><table><thead><tr><th class="n">BTC shock</th><th class="n">Existing book</th><th class="n">Proposed trade</th><th class="n">Combined PnL</th><th class="n">Equity impact</th><th>Triggered</th></tr></thead><tbody>
+    ${st.shocks.map(r => `<tr class="row"><td class="n ${sgn(r.btc_shock_pct)}">${spct(r.btc_shock_pct, 0)}</td><td class="n ${sgn(r.existing_pnl_usd)}">${susd(r.existing_pnl_usd, 2)}</td><td class="n ${sgn(r.new_trade_pnl_usd)}">${susd(r.new_trade_pnl_usd, 2)}</td><td class="n ${sgn(r.combined_pnl_usd)}"><b>${susd(r.combined_pnl_usd, 2)}</b></td><td class="n ${sgn(r.combined_equity_pct)}">${spct(r.combined_equity_pct, 2)}</td><td>${r.events.map(ev => `<span class="${ev.event.includes('liq') ? 'liq' : 'warn'}">${esc(ev.coin)} ${esc(ev.event)}</span>`).join(', ') || '<span class="muted">none</span>'}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+
+  const obHtml = orderbookHtml(d.orderbook);
+  const notesHtml = `<div class="c12"><p class="muted">${(d.notes || []).map(esc).join(' ')}</p></div>`;
+
+  out.innerHTML = `<div class="grid">${compassHtml}${railHtml}${obHtml}${mirrorHtml}${modelsHtml}${reqKellyHtml}${hmHtml}${vehHtml}${stressHtml}${notesHtml}</div>`;
+  renderDistRail('tl-rail', pl, p.rail_distribution, viewTilted, d.orderbook);
+  renderKellySvg('tl-kelly', p.kelly.zero_drift, p.kelly.user_view, viewTilted);
+}
+
+async function runSim() {
+  clearTimeout(simTimer);
+  const seq = ++S.sim.seq;
+  S.sim.loading = true; S.sim.error = '';
+  const st = $('tl-status'); if (st) { st.textContent = 'Simulating…'; st.className = 'muted scanning'; }
+  const body = {
+    coin: S.sim.coin, side: S.sim.side, compare_both: S.sim.compare_both,
+    stop_pct: Math.max(0.25, +S.sim.stop_pct || 5) / 100,
+    target_r: S.sim.target_r === '' || S.sim.target_r === null ? null : +S.sim.target_r,
+    hold_hours: Math.max(1, +S.sim.hold_hours || 72),
+    risk_pct: S.sim.risk_pct ? +S.sim.risk_pct : null,
+    leverage: S.sim.leverage ? +S.sim.leverage : null,
+    order_mode: S.sim.order_mode || null,
+    view_drift_pct: (+S.sim.view_drift_pct || 0) / 100,
+    view_vol_mult: +S.sim.view_vol_mult || 1.0
+  };
+  try {
+    const res = await api('simulate', body);
+    if (seq !== S.sim.seq) return;
+    S.sim.result = res; S.sim.loading = false; S.sim.error = '';
+    if (st) { st.textContent = `Updated ${px(res.mark_px)}`; st.className = 'muted'; }
+    paintSimOutput();
+  } catch (err) {
+    if (seq !== S.sim.seq) return;
+    S.sim.loading = false; S.sim.error = err.message;
+    if (st) { st.textContent = 'Error'; st.className = 'liq'; }
+    paintSimOutput();
+  }
+}
+
+function scheduleSim(delay = 220) { clearTimeout(simTimer); simTimer = setTimeout(runSim, delay); }
+
+function syncTradeControls() {
+  const f = $('tl-form'); if (!f) return;
+  if (f.coin) f.coin.value = S.sim.coin;
+  if (f.stop_pct) f.stop_pct.value = S.sim.stop_pct;
+  if (f.target_r) f.target_r.value = S.sim.target_r === null ? '' : S.sim.target_r;
+  if (f.hold_hours) f.hold_hours.value = S.sim.hold_hours;
+  if (f.leverage) f.leverage.value = S.sim.leverage;
+  if (f.risk_pct && S.sim.risk_pct !== null) f.risk_pct.value = S.sim.risk_pct;
+  if (f.order_mode && S.sim.order_mode) f.order_mode.value = S.sim.order_mode;
+  if (f.view_drift_pct) f.view_drift_pct.value = S.sim.view_drift_pct;
+  if (f.view_vol_mult) f.view_vol_mult.value = S.sim.view_vol_mult;
+  const setTxt = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+  setTxt('tl-stop-v', num(+S.sim.stop_pct, 1) + '%');
+  setTxt('tl-drift-v', (+S.sim.view_drift_pct >= 0 ? '+' : '') + num(+S.sim.view_drift_pct, 1) + '%');
+  setTxt('tl-vol-v', num(+S.sim.view_vol_mult, 2) + 'x');
+  document.querySelectorAll('[data-tl-mode]').forEach(b => {
+    const m = b.dataset.tlMode;
+    b.classList.toggle('on', (m === 'both' && S.sim.compare_both) || (m !== 'both' && !S.sim.compare_both && S.sim.side === m));
+  });
+}
+
+function openTradeLab(coin, side, stopPct) {
+  if (coin) S.sim.coin = coin;
+  if (side === 'long' || side === 'short') S.sim.side = side;
+  if (stopPct && isFinite(+stopPct) && +stopPct > 0) S.sim.stop_pct = +(+stopPct).toFixed(2);
+  S.sim.result = null;
+  if ($('dlg').open) { S.coin = null; $('dlg').close(); }
+  show('trade');
+  syncTradeControls();
+  runSim();
+}
+
+function renderTrade(s) {
+  const coins = [...new Set(['BTC', 'ETH', 'SOL', ...(s.coins || []).map(c => c.coin)])];
+  if (S.sim.risk_pct === null) S.sim.risk_pct = s.profile.risk_per_trade_pct;
+  if (S.sim.order_mode === null) S.sim.order_mode = s.profile.default_order_mode;
+  if (!coins.includes(S.sim.coin)) coins.unshift(S.sim.coin);
+
+  if (!$('tl-shell')) {
+    $('tab-trade').innerHTML = `<div id="tl-shell">
+      <div class="box" style="margin-bottom:18px">
+        <div class="tl-bar">
+          <b style="color:var(--strong)">Trade Lab</b>
+          <div class="seg" role="group" aria-label="Direction mode">
+            <button type="button" data-tl-mode="long">Long</button>
+            <button type="button" data-tl-mode="short">Short</button>
+            <button type="button" data-tl-mode="both">Compare Both</button>
+          </div>
+          ${['BTC', 'ETH', 'SOL'].map(c => `<button type="button" class="btn" data-tl-coin="${c}">${c}</button>`).join('')}
+          <span id="tl-status" class="muted" style="margin-left:auto" role="status"></span>
+          <button type="button" class="btn go" id="b-tl-run">Run</button>
+        </div>
+        <form id="tl-form" class="tl-ctrl">
+          <label class="f">Coin<select name="coin">${coins.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>
+          <label class="f">Stop distance: <b id="tl-stop-v">${num(+S.sim.stop_pct, 1)}%</b><input name="stop_pct" type="range" min="1" max="20" step="0.5" value="${S.sim.stop_pct}"/></label>
+          <label class="f">Target (R multiple)<select name="target_r"><option value="">None (clock exit)</option><option value="1.5">1.5R</option><option value="2">2.0R</option><option value="2.5">2.5R</option><option value="3">3.0R</option><option value="4">4.0R</option></select></label>
+          <label class="f">Hold horizon<select name="hold_hours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></label>
+          <label class="f">Leverage (blank = safe auto)<input name="leverage" type="number" min="1" max="50" step="0.5" placeholder="auto" value="${esc(S.sim.leverage)}"/></label>
+          <label class="f">Risk per trade, %<input name="risk_pct" type="number" min="0.25" max="10" step="0.25" value="${S.sim.risk_pct}"/></label>
+          <label class="f">Order type<select name="order_mode"><option value="maker_alo">Resting, post-only</option><option value="taker">Cross the spread</option></select></label>
+          <label class="f">View drift: <b id="tl-drift-v">0.0%</b><input name="view_drift_pct" type="range" min="-25" max="25" step="1" value="${S.sim.view_drift_pct}"/></label>
+          <label class="f">View vol: <b id="tl-vol-v">1.00x</b><input name="view_vol_mult" type="range" min="0.5" max="2.0" step="0.05" value="${S.sim.view_vol_mult}"/></label>
+        </form>
+      </div>
+      <div id="tl-out"></div>
+    </div>`;
+    syncTradeControls();
+  } else {
+    const sel = $('tl-form').coin;
+    if (sel && sel.options.length !== coins.length) {
+      sel.innerHTML = coins.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      sel.value = S.sim.coin;
+    }
+  }
+  if (!S.sim.result && !S.sim.loading) runSim();
+  else paintSimOutput();
+}
+
+const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab};
 function show(tab) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id==='tab-'+tab));
@@ -447,7 +913,7 @@ async function coinPanel(c) {
   ${CALL_COINS.includes(c)?'<h3>Coin call</h3><div id="cc-call"><p class="muted scanning">Reading the trend and the options…</p></div>':''}<div id="ch-px"></div>
   <div class="two" style="margin-top:12px"><dl><dt>Funding now</dt><dd>${spct(d.funding_apr)} a year</dd><dt>7-day average</dt><dd>${spct(d.funding_7d_avg_apr)}</dd><dt>Realized vol, 20 days</dt><dd>${pct(d.rv20,0)}</dd><dt>Daily range (ATR)</dt><dd>${pct(d.atr_pct)}</dd></dl><dl><dt>Open interest</dt><dd>${big(d.open_interest_usd)}</dd><dt>24h volume</dt><dd>${big(d.day_volume_usd)}</dd><dt>Spread</dt><dd>${ok(d.spread_bps)?num(d.spread_bps,1)+' bps':na}</dd><dt>Venue maximum</dt><dd>${d.max_leverage}x</dd></dl></div>
   <div class="two"><div><h3>Funding, last 7 days</h3><div id="ch-f"></div><p class="muted">Above zero, longs pay shorts.</p></div><div><h3>Highest safe leverage by stop distance</h3><div id="ch-lv"></div></div></div>
-  <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button></div></form><p class="err" id="cp-err" role="alert"></p>
+  <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button><button type="button" class="btn" style="margin-bottom:10px" data-sim="${esc(c)}">Open in Trade Lab</button></div></form><p class="err" id="cp-err" role="alert"></p>
   <h3>Cost to trade right now</h3>${d.slippage.length?`<table><thead><tr><th>Size</th><th class="n">Buy slippage</th><th class="n">Sell slippage</th></tr></thead><tbody>${d.slippage.map(x=>`<tr><td>${usd(x.notional)}</td><td class="n">${ok(x.entry_slippage_bps)?num(x.entry_slippage_bps,1)+' bps':na}</td><td class="n">${ok(x.exit_slippage_bps)?num(x.exit_slippage_bps,1)+' bps':na}${x.fully_filled?'':' <span class="liq">book too thin</span>'}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">The order book could not be read.</p>'}`);
   const day = v => new Date(v).toLocaleDateString([], {month:'short',day:'numeric'});
   chart('ch-px', {h:210, series:[{name:c, color:'var(--long)', pts:d.candles.map(k=>[k.t,k.c])}], yf:axp, xf:day, label:c+' daily close', tip:p=>`${day(p[0])}: ${px(p[1])}`});
@@ -459,9 +925,27 @@ async function coinPanel(c) {
 
 /* ── Events ───────────────────────────────────────────────────────────── */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button,a'); if (!t) return;
+  const t = e.target.closest('button,a,td[data-hm]'); if (!t) return;
   const ds = t.dataset;
   if (ds.tab) show(ds.tab);
+  else if (ds.sim) { const [c, sd, sp] = ds.sim.split('|'); openTradeLab(c, sd, sp); }
+  else if (ds.tlMode) {
+    if (ds.tlMode === 'both') S.sim.compare_both = true;
+    else { S.sim.compare_both = false; S.sim.side = ds.tlMode; }
+    syncTradeControls(); runSim();
+  }
+  else if (ds.tlCoin) { S.sim.coin = ds.tlCoin; syncTradeControls(); runSim(); }
+  else if (ds.flipSide) { S.sim.side = ds.flipSide; syncTradeControls(); runSim(); }
+  else if (ds.hm) { const [sp, hh] = ds.hm.split('|'); S.sim.stop_pct = +sp; S.sim.hold_hours = +hh; syncTradeControls(); runSim(); }
+  else if (t.id === 'b-tl-run') runSim();
+  else if (t.id === 'b-tl-stage') {
+    const r = S.sim.result; if (!r || !r.primary) return;
+    const pl = r.primary.plan;
+    S.coin = null;
+    S.ticket = {manual:true, coin:pl.coin, side:pl.side, stop_px:pl.stop_px, target_px:ok(pl.target_px)?pl.target_px:undefined, hold_hours:pl.hold_hours, risk_pct:pl.risk_pct, leverage:pl.leverage, order_mode:pl.order_mode};
+    openDlg(dlgHead(esc(pl.coin)) + '<p class="muted scanning">Pricing against the live book…</p>');
+    stage();
+  }
   else if (ds.coin) coinPanel(ds.coin);
   else if (ds.stage) { const [p,c,sd] = ds.stage.split('|'); S.coin=null; S.ticket={playbook_id:p, coin:c, side:sd||undefined}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
   else if (ds.call) { const [c,rk] = ds.call.split('|'); S.ticket={call:true, coin:c, risk_pct:+rk}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
@@ -476,23 +960,43 @@ document.addEventListener('click', async e => {
   else if (ds.doclose) { t.disabled = true; try { await api('paper/close', {id:+ds.doclose, tag:$('cl-tag').value, note:$('cl-note').value}); $('dlg').close(); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
   else if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); t.textContent='Copied'; } catch { t.textContent='Copy failed'; } }
 });
+function readTradeInput(t, immediate) {
+  const nm = t.name; if (!nm) return;
+  if (nm === 'coin') S.sim.coin = t.value;
+  else if (nm === 'stop_pct') S.sim.stop_pct = +t.value;
+  else if (nm === 'target_r') S.sim.target_r = t.value === '' ? null : +t.value;
+  else if (nm === 'hold_hours') S.sim.hold_hours = +t.value;
+  else if (nm === 'leverage') S.sim.leverage = t.value;
+  else if (nm === 'risk_pct') S.sim.risk_pct = t.value ? +t.value : null;
+  else if (nm === 'order_mode') S.sim.order_mode = t.value;
+  else if (nm === 'view_drift_pct') S.sim.view_drift_pct = +t.value;
+  else if (nm === 'view_vol_mult') S.sim.view_vol_mult = +t.value;
+  syncTradeControls();
+  if (immediate) runSim(); else scheduleSim(220);
+}
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.form && t.form.id === 'tl-form') { readTradeInput(t, t.tagName === 'SELECT'); return; }
   if (t.dataset && t.dataset.tag && t.value) { try { await api('paper/tag', {id:+t.dataset.tag, tag:t.value}); } catch (err) { alert(err.message); } t.blur(); load(true); }
   if (!S.ticket) return;
   if (t.id==='rk') { S.ticket.risk_pct = +t.value; stage(); }
   if (t.id==='lv') { S.ticket.leverage = +t.value || undefined; stage(); }
   if (t.id==='om') { S.ticket.order_mode = t.value; stage(); }
 });
-document.addEventListener('input', e => { if (e.target.id==='rk') $('rk-v').textContent = num(+e.target.value)+'%'; });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.form && t.form.id === 'tl-form' && t.type === 'range') { readTradeInput(t, false); return; }
+  if (t.id==='rk') $('rk-v').textContent = num(+t.value)+'%';
+});
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
+  if (f.id==='tl-form') { runSim(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open) return;
-  const tabs = ['desk','signals','carry','book','lab'];
+  const tabs = ['desk','trade','signals','carry','book','lab'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='a') location.href = '/desk';
   else if (e.key==='s') scan();

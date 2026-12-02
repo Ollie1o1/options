@@ -1,0 +1,173 @@
+"""`/decide` Unified Decision Hub HTTP handler shared by the stdlib server and FastAPI app.
+
+Mirrors the security boundary of `src.crypto_desk.web`: local-only Host check, custom write header
+(`X-Decision-Hub: 1`), strict JSON (`allow_nan=False`), zero external assets, frame-ancestors none.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import urllib.parse
+from dataclasses import dataclass, field
+from typing import Any, Dict, Mapping, Optional
+
+from src.crypto_desk.payload import clean
+from src.decision_hub.engine import DecisionHub, DecisionHubError
+
+logger = logging.getLogger("decision_hub_web")
+
+WRITE_HEADER = "x-decision-hub"
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+_PAGE_HEADERS: Dict[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+        "img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+@dataclass
+class Reply:
+    status: int
+    body: bytes
+    content_type: str = "application/json"
+    headers: Dict[str, str] = field(default_factory=dict)
+
+
+def _json(data: Any, status: int = 200) -> Reply:
+    return Reply(status, json.dumps(clean(data), allow_nan=False).encode("utf-8"))
+
+
+def _error(msg: str, status: int) -> Reply:
+    return _json({"error": msg}, status)
+
+
+def _opt_float(body: Mapping[str, Any], key: str) -> Optional[float]:
+    raw = body.get(key)
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be a number.") from exc
+
+
+class DecisionWebApp:
+    """HTTP adapter around `DecisionHub`."""
+
+    def __init__(
+        self,
+        hub: Optional[DecisionHub] = None,
+        *,
+        allowed_hosts: frozenset[str] = _LOCAL_HOSTS,
+    ) -> None:
+        self.hub = hub if hub is not None else DecisionHub()
+        self._allowed_hosts = allowed_hosts
+
+    def handle(
+        self,
+        method: str,
+        raw_path: str,
+        *,
+        headers: Mapping[str, str],
+        body: bytes = b"",
+    ) -> Optional[Reply]:
+        parsed = urllib.parse.urlparse(raw_path)
+        path = parsed.path.rstrip("/")
+        if path != "/decide" and not path.startswith("/decide/"):
+            return None
+        hdrs = {k.lower(): v for k, v in headers.items()}
+        host = hdrs.get("host", "").strip()
+        name = host if host.startswith("[") and host.endswith("]") else host.rsplit(":", 1)[0] if ":" in host else host
+        if name not in self._allowed_hosts:
+            return _error("The decision hub only answers on this machine.", 403)
+        qs = urllib.parse.parse_qs(parsed.query)
+        try:
+            if method == "GET":
+                return self._get(path, qs)
+            if method == "POST":
+                if hdrs.get(WRITE_HEADER) != "1":
+                    return _error("Missing decision hub header.", 403)
+                if len(body) > 64_000:
+                    return _error("Request too large.", 413)
+                data = json.loads(body.decode("utf-8") or "{}")
+                if not isinstance(data, dict):
+                    return _error("Expected a JSON object.", 400)
+                return self._post(path, data)
+            return _error("Method not allowed.", 405)
+        except (DecisionHubError, ValueError) as exc:
+            return _error(str(exc), 400)
+        except Exception:
+            logger.exception("decision hub request failed: %s %s", method, path)
+            return _error("Something failed on the decision hub; see the server log.", 500)
+
+    def _get(self, path: str, qs: Dict[str, Any]) -> Reply:
+        if path == "/decide":
+            from src.decision_hub.web_page import DECIDE_HTML
+
+            return Reply(200, DECIDE_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
+        if path == "/decide/api/finder":
+            asset = (qs.get("asset") or ["all"])[0]
+            return _json(self.hub.finder(asset_filter=str(asset)))
+        if path == "/decide/api/journal":
+            return _json(self.hub.journal_overview())
+        if path == "/decide/api/freshness":
+            return _json(self.hub.freshness())
+        return _error("Not found.", 404)
+
+    def _post(self, path: str, d: Dict[str, Any]) -> Reply:
+        if path == "/decide/api/evaluate":
+            h_days = _opt_float(d, "horizon_days")
+            sp = _opt_float(d, "stop_pct")
+            return _json(self.hub.evaluate_idea(
+                symbol=str(d.get("symbol") or ""),
+                asset_class=str(d.get("asset_class") or "auto"),
+                direction=str(d.get("direction") or "bull"),
+                horizon_days=14.0 if h_days is None else h_days,
+                risk_usd=_opt_float(d, "risk_usd"),
+                stop_pct=0.05 if sp is None else sp,
+                target_pct=_opt_float(d, "target_pct"),
+                leverage=_opt_float(d, "leverage"),
+                account_type=str(d.get("account_type") or "") or None,
+                vehicle_id=str(d.get("vehicle_id") or "") or None,
+                refresh_live_quotes=bool(d.get("refresh_live_quotes", False)),
+            ))
+        if path == "/decide/api/refresh":
+            return _json(self.hub.refresh_data(target=str(d.get("target") or "all")))
+        if path == "/decide/api/stage-crypto":
+            return _json(self.hub.stage_crypto(d))
+        if path == "/decide/api/stage-crypto/open":
+            return _json(self.hub.open_crypto_paper(d))
+        if path == "/decide/api/journal/log":
+            return _json(self.hub.log_entry(d))
+        if path == "/decide/api/journal/close":
+            return _json(self.hub.close_entry(d))
+        if path == "/decide/api/journal/notify":
+            return _json(self.hub.notify_open_positions(dry_run=bool(d.get("dry_run", False))))
+        return _error("Not found.", 404)
+
+
+_APP: Optional[DecisionWebApp] = None
+_APP_LOCK = threading.Lock()
+
+
+def get_app() -> DecisionWebApp:
+    global _APP
+    with _APP_LOCK:
+        if _APP is None:
+            from src.paths import load_project_env
+
+            load_project_env()
+            _APP = DecisionWebApp()
+        return _APP
+
+
+def is_decide_path(raw_path: str) -> bool:
+    path = urllib.parse.urlparse(raw_path).path
+    return path == "/decide" or path.startswith("/decide/")
+
+
+__all__ = ["DecisionWebApp", "Reply", "WRITE_HEADER", "get_app", "is_decide_path"]

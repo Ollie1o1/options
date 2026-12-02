@@ -639,3 +639,30 @@ async def crypto_desk_route(request: Request, rest: str = ""):
         media_type=reply.content_type,
         headers={"Cache-Control": "no-store", **reply.headers},
     )
+
+
+# ── Unified Decision Hub (`/decide`) ────────────────────────────────────────
+
+@app.api_route("/decide", methods=["GET", "POST"])
+@app.api_route("/decide/{rest:path}", methods=["GET", "POST"])
+async def decision_hub_route(request: Request, rest: str = ""):
+    """Delegate `/decide` requests to the shared Decision Hub handler."""
+    import asyncio
+
+    from .decision_hub.web import get_app
+
+    body = await request.body()
+    raw_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    loop = asyncio.get_event_loop()
+    reply = await loop.run_in_executor(
+        _executor,
+        lambda: get_app().handle(request.method, raw_path, headers=dict(request.headers), body=body),
+    )
+    if reply is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return Response(
+        content=reply.body,
+        status_code=reply.status,
+        media_type=reply.content_type,
+        headers={"Cache-Control": "no-store", **reply.headers},
+    )

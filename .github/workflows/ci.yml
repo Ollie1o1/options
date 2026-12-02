@@ -55,6 +55,50 @@ jobs:
         # publishes each as a check-run annotation (publicly readable).
         run: pytest tests/ -q --ignore=tests/_phase3_stress.py -m "not network"
 
+  # A new Windows computer: set up in a folder with a space, move the folder, and repair it. Linux cannot catch what
+  # breaks here (stored paths, code pages, PowerShell).
+  windows-install:
+    name: windows install and move
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Set up in a folder with a space
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\other pc" | Out-Null
+          Copy-Item . "$env:RUNNER_TEMP\other pc\first" -Recurse
+          Set-Location "$env:RUNNER_TEMP\other pc\first"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .venv\Scripts\opt.exe --help | Out-File "$env:RUNNER_TEMP\help.txt"
+          exit $LASTEXITCODE
+      - name: Install, capture and forward-study tests
+        run: |
+          Set-Location "$env:RUNNER_TEMP\other pc\first"
+          .venv\Scripts\python.exe -m pip install -q -r requirements-dev.txt
+          .venv\Scripts\python.exe -m pytest tests/test_install_check.py tests/test_daily_archive.py tests/breakout/test_sector_forward.py -q
+          exit $LASTEXITCODE
+      - name: Move the folder; it must notice and repair itself
+        run: |
+          Set-Location "$env:RUNNER_TEMP\other pc"
+          Rename-Item first second
+          Set-Location second
+          $find = 'from pathlib import Path; from src import install_check as i; raise SystemExit(1 if i.install_problems(Path.cwd()) else 0)'
+          .venv\Scripts\python.exe -c $find
+          if ($LASTEXITCODE -ne 1) { Write-Host 'The move was not noticed'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .venv\Scripts\python.exe -c $find
+          if ($LASTEXITCODE -ne 0) { Write-Host 'The repair did not work'; exit 1 }
+          .venv\Scripts\opt.exe --help | Out-Null
+          exit $LASTEXITCODE
+
   typecheck:
     name: mypy
     runs-on: ubuntu-latest

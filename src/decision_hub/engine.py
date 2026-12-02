@@ -1,0 +1,895 @@
+"""Unified Decision Hub engine orchestrating Finder, Cross-Asset Conviction Evaluation & Journal."""
+from __future__ import annotations
+
+import datetime as dt
+import math
+import os
+import sqlite3
+import time
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+from src.crypto_desk.db import load_perp_candles
+from src.crypto_desk.live import CryptoDesk, DAY_MS, DAILY_LOOKBACK_DAYS
+from src.crypto_desk.payload import ticket_payload
+from src.crypto_desk.scanners import drop_incomplete_bars
+from src.decision_hub import journal as jmod
+from src.decision_hub.alerts import send_open_position_alerts
+from src.decision_hub.analogues import find_historical_analogues
+from src.decision_hub.chain_loader import (
+    DEFAULT_CHAIN_DB,
+    DEFAULT_DOLT_DB,
+    DEFAULT_OHLCV_DB,
+    inspect_local_freshness,
+    load_equity_intraday_hl,
+    load_equity_option_quotes,
+    load_upcoming_earnings_days,
+    option_commission_per_contract,
+)
+from src.decision_hub.finder import build_opportunity_finder
+from src.decision_hub.gate import (
+    OPTION_VEHICLE_IDS,
+    build_steelman_redteam_crypto,
+    build_steelman_redteam_equity,
+    compute_equity_spy_stress,
+    evaluate_prebuy_gate,
+)
+from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix
+from src.paths import repo_path
+from src.profile import UserProfile, load_profile
+from src.radar.live_options import options_execution_window_guidance
+from src.topdown.best_action import BestActionBundle, build_best_action
+from src.topdown.hub import DiscoveryHub, build_hub
+
+KNOWN_CRYPTO_PREFIXES: frozenset[str] = frozenset({
+    "BTC", "ETH", "SOL", "XRP", "DOGE", "HYPE", "AVAX", "LINK", "SUI", "ARB", "OP", "ADA", "LTC", "BNB", "AAVE",
+    "UNI", "PEPE", "kPEPE", "kBONK", "WIF", "TIA", "SEI", "APT", "NEAR", "ATOM", "DOT", "FET", "RENDER", "ONDO",
+    "ENA", "PENGU", "PUMP", "TRUMP",
+})
+
+
+class DecisionHubError(RuntimeError):
+    """User-safe error returned as HTTP 400 by `DecisionWebApp`."""
+
+
+def _normalize_symbol(raw: str) -> Tuple[str, Optional[str]]:
+    s = str(raw or "").strip().upper()
+    if not s:
+        raise DecisionHubError("Enter a stock ticker or crypto coin.")
+    if s.endswith("-USD") or s.endswith("USDT") or s.endswith("-PERP"):
+        coin = s.replace("-USD", "").replace("-PERP", "")
+        if coin.endswith("USDT") and len(coin) > 4:
+            coin = coin[:-4]
+        return coin, "crypto"
+    return s, None
+
+
+def _norm_dir(raw: str) -> str:
+    d = str(raw or "bull").strip().lower()
+    if d in ("bull", "bullish", "long", "up", "buy", "call"):
+        return "bull"
+    if d in ("bear", "bearish", "short", "down", "sell", "put"):
+        return "bear"
+    raise DecisionHubError("Direction must be bull/long or bear/short.")
+
+
+class DecisionHub:
+    """Shared orchestrator for `/decide`: read-only against Option A/B caches; writes only to Decision Journal."""
+
+    def __init__(
+        self,
+        *,
+        equity_hub_loader: Optional[Callable[[], Optional[DiscoveryHub]]] = None,
+        equity_best_loader: Optional[Callable[[Optional[DiscoveryHub]], Optional[BestActionBundle]]] = None,
+        crypto_desk_loader: Optional[Callable[[], Optional[CryptoDesk]]] = None,
+        crypto_refresh_fn: Optional[Callable[[bool], bool]] = None,
+        profile_loader: Optional[Callable[[], UserProfile]] = None,
+        exec_window_fn: Callable[[], Dict[str, Any]] = options_execution_window_guidance,
+        cboe_fetcher: Optional[Callable[[str], List[Dict[str, Any]]]] = None,
+        ohlcv_db: Optional[str] = DEFAULT_OHLCV_DB,
+        chain_db: Optional[str] = DEFAULT_CHAIN_DB,
+        dolt_db: str = DEFAULT_DOLT_DB,
+        journal_db: str = jmod.DEFAULT_JOURNAL_DB_PATH,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._equity_hub_loader = equity_hub_loader
+        self._equity_best_loader = equity_best_loader
+        self._crypto_desk_loader = crypto_desk_loader
+        self._crypto_refresh_fn = crypto_refresh_fn
+        self._profile_loader = profile_loader or load_profile
+        self._exec_window_fn = exec_window_fn
+        self._cboe_fetcher = cboe_fetcher
+        self.ohlcv_db = ohlcv_db
+        self.chain_db = chain_db
+        self.dolt_db = dolt_db
+        self.journal_db = journal_db
+        self.clock = clock
+        self._cached_hub: Optional[DiscoveryHub] = None
+        self._cached_hub_at: float = 0.0
+
+    # ── Lazy Safe Data Loaders ────────────────────────────────────────────
+
+    def _get_equity_hub(self) -> Optional[DiscoveryHub]:
+        if self._equity_hub_loader is not None:
+            return self._equity_hub_loader()
+        now = self.clock()
+        if self._cached_hub is not None and now - self._cached_hub_at < 300.0:
+            return self._cached_hub
+        try:
+            self._cached_hub = build_hub()
+            self._cached_hub_at = now
+        except Exception:
+            return self._cached_hub
+        return self._cached_hub
+
+    def _get_equity_best(self, hub: Optional[DiscoveryHub]) -> Optional[BestActionBundle]:
+        if self._equity_best_loader is not None:
+            return self._equity_best_loader(hub)
+        try:
+            return build_best_action(hub=hub)
+        except Exception:
+            return None
+
+    def _get_crypto_desk(self) -> Optional[CryptoDesk]:
+        if self._crypto_desk_loader is not None:
+            return self._crypto_desk_loader()
+        try:
+            from src.crypto_desk.web import get_app
+
+            return get_app().desk
+        except Exception:
+            return None
+
+    def _crypto_is_refreshing(self) -> bool:
+        if self._crypto_desk_loader is not None:
+            return False
+        try:
+            from src.crypto_desk.web import get_app
+
+            return bool(getattr(get_app(), "_refreshing", False))
+        except Exception:
+            return False
+
+    # ── Unified Data Freshness & Opt-In Refresh ───────────────────────────
+
+    def freshness(self) -> Dict[str, Any]:
+        """Inspect timestamps & status of equity OHLCV, option chain archive, and crypto snapshot."""
+        hub = self._cached_hub
+        if hub is None and self._equity_hub_loader is not None:
+            hub = self._equity_hub_loader()
+        desk = self._get_crypto_desk()
+        snap = desk.last if desk is not None else None
+        return inspect_local_freshness(
+            ohlcv_db=self.ohlcv_db,
+            chain_db=self.chain_db,
+            equity_hub=hub,
+            crypto_snap=snap,
+            crypto_refreshing=self._crypto_is_refreshing(),
+            now_ts=self.clock(),
+        )
+
+    def refresh_data(self, *, target: str = "all") -> Dict[str, Any]:
+        """Opt-in refresh for equity local caches and/or crypto live snapshot."""
+        tgt = str(target or "all").strip().lower()
+        if tgt not in ("all", "equity", "crypto"):
+            raise DecisionHubError("refresh target must be 'all', 'equity', or 'crypto'.")
+        started_crypto = False
+        reloaded_equity = False
+
+        if tgt in ("all", "equity"):
+            self._cached_hub = None
+            self._cached_hub_at = 0.0
+            self._get_equity_hub()
+            reloaded_equity = True
+
+        if tgt in ("all", "crypto"):
+            if self._crypto_refresh_fn is not None:
+                started_crypto = bool(self._crypto_refresh_fn(True))
+            elif self._crypto_desk_loader is not None:
+                desk = self._crypto_desk_loader()
+                if desk is not None:
+                    try:
+                        desk.refresh(force=True)
+                        started_crypto = True
+                    except Exception:
+                        started_crypto = False
+            else:
+                try:
+                    from src.crypto_desk.web import get_app
+
+                    started_crypto = bool(get_app().start_refresh(force=True))
+                except Exception:
+                    started_crypto = False
+
+        return {
+            "target": tgt,
+            "equity_reloaded": reloaded_equity,
+            "crypto_refresh_started": started_crypto,
+            "freshness": self.freshness(),
+        }
+
+    # ── Mode 1: Find Something For Me ─────────────────────────────────────
+
+    def finder(self, *, asset_filter: str = "all") -> Dict[str, Any]:
+        hub = self._get_equity_hub() if asset_filter in ("all", "equity") else None
+        best = self._get_equity_best(hub) if asset_filter in ("all", "equity") else None
+        desk = self._get_crypto_desk() if asset_filter in ("all", "crypto") else None
+        snap = desk.last if desk is not None else None
+        out = build_opportunity_finder(
+            equity_hub=hub, equity_best=best, crypto_snap=snap, asset_filter=asset_filter
+        )
+        out["asof_ms"] = int(self.clock() * 1000)
+        out["execution_window"] = self._exec_window_fn()
+        out["freshness"] = inspect_local_freshness(
+            ohlcv_db=self.ohlcv_db,
+            chain_db=self.chain_db,
+            equity_hub=hub,
+            crypto_snap=snap,
+            crypto_refreshing=self._crypto_is_refreshing(),
+            now_ts=self.clock(),
+        )
+        out["action_alerts"] = self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
+        return out
+
+    # ── Mode 2: Evaluate My Idea ──────────────────────────────────────────
+
+    def _resolve_asset_class(self, symbol: str, requested: str, hint: Optional[str]) -> str:
+        req = str(requested or "auto").strip().lower()
+        if req in ("equity", "stock", "options"):
+            return "equity"
+        if req in ("crypto", "perp"):
+            return "crypto"
+        if hint is not None:
+            return hint
+        desk = self._get_crypto_desk()
+        if desk is not None and desk.last is not None and symbol in desk.last.assets:
+            return "crypto"
+        if symbol in KNOWN_CRYPTO_PREFIXES:
+            return "crypto"
+        return "equity"
+
+    def evaluate_idea(
+        self,
+        *,
+        symbol: str,
+        asset_class: str = "auto",
+        direction: str = "bull",
+        horizon_days: float = 14.0,
+        risk_usd: Optional[float] = None,
+        stop_pct: float = 0.05,
+        target_pct: Optional[float] = None,
+        leverage: Optional[float] = None,
+        account_type: Optional[str] = None,
+        vehicle_id: Optional[str] = None,
+        refresh_live_quotes: bool = False,
+    ) -> Dict[str, Any]:
+        sym, hint = _normalize_symbol(symbol)
+        dir_norm = _norm_dir(direction)
+        ac = self._resolve_asset_class(sym, asset_class, hint)
+
+        h_days = float(horizon_days)
+        if not math.isfinite(h_days) or h_days <= 0.0 or h_days > 365.0:
+            raise DecisionHubError("horizon_days must be between 0.25 and 365.")
+        sp = float(stop_pct)
+        if not math.isfinite(sp) or sp <= 0.002 or sp >= 0.80:
+            raise DecisionHubError("stop_pct must be between 0.2% and 80%.")
+        tp: Optional[float] = None
+        if target_pct is not None:
+            tp_f = float(target_pct)
+            if not math.isfinite(tp_f) or tp_f <= 0.002 or tp_f > 5.0:
+                raise DecisionHubError("target_pct must be between 0.2% and 500%.")
+            tp = tp_f
+
+        if ac == "crypto":
+            return self._evaluate_crypto(
+                coin=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
+                stop_pct=sp, target_pct=tp, leverage=leverage, vehicle_id=vehicle_id,
+            )
+        return self._evaluate_equity(
+            ticker=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
+            stop_pct=sp, target_pct=tp, account_type=account_type, vehicle_id=vehicle_id,
+            refresh_live_quotes=bool(refresh_live_quotes),
+        )
+
+    def _evaluate_equity(
+        self,
+        *,
+        ticker: str,
+        direction: str,
+        horizon_days: float,
+        risk_usd: Optional[float],
+        stop_pct: float,
+        target_pct: Optional[float],
+        account_type: Optional[str],
+        vehicle_id: Optional[str],
+        refresh_live_quotes: bool = False,
+    ) -> Dict[str, Any]:
+        hub = self._get_equity_hub()
+        prof = self._profile_loader()
+        acct = str(account_type or prof.account_type or "tfsa").strip().lower()
+        tfsa_eq = float(prof.tfsa_usd) if prof.tfsa_usd > 0 else 5_000.0
+        tax_eq = float(prof.taxable_usd) if prof.taxable_usd > 0 else 0.0
+        equity_usd = tax_eq if (acct == "taxable" and tax_eq > 0.0) else tfsa_eq
+        total_equity_usd = max(equity_usd, tfsa_eq + tax_eq)
+        # Respect operator's broker profile risk_budget_usd instead of hardcoding tfsa_usd * 0.02
+        default_rk = float(prof.risk_budget_usd) if (prof.risk_budget_usd and prof.risk_budget_usd > 0.0) else max(50.0, round(equity_usd * 0.02, 2))
+        rk = float(risk_usd) if (risk_usd is not None and risk_usd > 0.0) else default_rk
+        broker = str(prof.broker or "wealthsimple_usd")
+        comm = option_commission_per_contract(broker, ticker)
+
+        if hub is None or ticker not in hub.ohlcv:
+            raise DecisionHubError(
+                f"No local daily price history cached for {ticker}. Run `opt refresh` or pick a cached symbol."
+            )
+
+        dates, closes_arr, _vols = hub.ohlcv[ticker]
+        closes = np.asarray(closes_arr, dtype=float)
+        if len(closes) < 25:
+            raise DecisionHubError(f"Insufficient price history for {ticker} ({len(closes)} bars).")
+
+        spot_px = float(closes[-1])
+        log_rets = np.diff(np.log(np.maximum(closes[-22:], 1e-9)))
+        rv20 = float(np.std(log_rets, ddof=1) * math.sqrt(252.0)) if len(log_rets) >= 5 else 0.30
+        rv20 = max(0.08, min(2.50, rv20))
+
+        now_ts = self.clock()
+        now_ms = int(now_ts * 1000)
+        asof_date = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc).date()
+
+        card_dict: Optional[Dict[str, Any]] = None
+        earnings_days: Optional[int] = None
+        option_iv: Optional[float] = None
+        try:
+            card = hub.card(ticker)
+            card_dict = card.to_dict() if hasattr(card, "to_dict") else None
+            dossier = card.dossier
+            if dossier is not None:
+                ed = getattr(dossier, "days_to_earnings", None)
+                if ed is None:
+                    ed = getattr(dossier, "earnings_days", None)
+                if isinstance(ed, (int, float)) and math.isfinite(ed):
+                    earnings_days = int(ed)
+                iv_val = getattr(dossier, "atm_iv", None) or getattr(dossier, "iv30", None)
+                if isinstance(iv_val, (int, float)) and math.isfinite(iv_val) and iv_val > 0.0:
+                    option_iv = float(iv_val) / 100.0 if float(iv_val) > 3.0 else float(iv_val)
+        except Exception:
+            card_dict = None
+        if earnings_days is None:
+            earnings_days = load_upcoming_earnings_days(
+                ticker, dolt_db=self.dolt_db, chain_db=self.chain_db or DEFAULT_CHAIN_DB, today=asof_date
+            )
+
+        # Real intraday highs/lows from equity_ohlcv.db for true equity stop-wick measurement
+        highs, lows = load_equity_intraday_hl(ticker, dates, closes, ohlcv_db=self.ohlcv_db)
+
+        h_bars = max(1, int(round(horizon_days * 252.0 / 365.0)))
+        analogues = find_historical_analogues(
+            closes, dates=dates, highs=highs, lows=lows, horizon_bars=h_bars, direction=direction,
+            stop_dist_frac=stop_pct, target_dist_frac=target_pct, ann_days=252.0,
+        )
+
+        # Real option chains from chain_archive.db (+ optional opt-in live CBOE refresh)
+        chain_bundle = load_equity_option_quotes(
+            ticker,
+            direction=direction,
+            horizon_days=horizon_days,
+            target_dist_frac=target_pct,
+            fallback_spot=spot_px,
+            chain_db=self.chain_db,
+            refresh_live=refresh_live_quotes,
+            cboe_fetcher=self._cboe_fetcher,
+            today=asof_date,
+        )
+        chain_spot = chain_bundle.get("chain_spot")
+        # If chain_spot is live/real and differs negligibly or reflects raw spot, use chain_spot for option pricing
+        scenarios = build_equity_scenario_matrix(
+            symbol=ticker, direction=direction, spot_px=spot_px, sigma_annual=rv20,
+            horizon_days=horizon_days, risk_budget_usd=rk, max_capital_usd=equity_usd,
+            stop_dist_frac=stop_pct, target_dist_frac=target_pct,
+            account_type=acct, option_iv=option_iv,
+            broker=broker, commission_per_contract=comm,
+            option_quote_long=chain_bundle.get("long_option"),
+            option_quote_spread=chain_bundle.get("debit_vertical"),
+        )
+
+        win_info = self._exec_window_fn()
+        win_code = str(win_info.get("window") or "")
+        win_note = str(win_info.get("note") or "")
+
+        steel_red = build_steelman_redteam_equity(
+            direction=direction, symbol=ticker, card_dict=card_dict,
+            analogues=analogues, scenario_matrix=scenarios,
+            execution_window=win_code, earnings_days=earnings_days,
+        )
+
+        chosen_id = vehicle_id or scenarios["recommended_id"]
+        chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
+        is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
+        ref_spot = float(chosen_v.get("chain_spot") or spot_px) if is_opt_vehicle else spot_px
+        sign = 1.0 if direction == "bull" else -1.0
+        stop_px = ref_spot * (1.0 - sign * stop_pct)
+        target_px = ref_spot * (1.0 + sign * target_pct) if target_pct is not None else None
+
+        # Real Equity SPY-Beta Portfolio Stress + Open Journal Heat + Tilt Circuit Breaker
+        open_entries = jmod.list_decisions(status="open", limit=200, db_path=self.journal_db)
+        open_eq_entries = [r for r in open_entries if str(r.get("asset_class") or "").lower() == "equity"]
+        try:
+            real_holdings = hub.holdings()
+        except Exception:
+            real_holdings = []
+
+        spy_stress = compute_equity_spy_stress(
+            candidate_symbol=ticker,
+            candidate_direction=direction,
+            candidate_notional_usd=float(chosen_v.get("capital_required_usd") or rk / max(stop_pct, 0.01)),
+            candidate_max_loss_usd=float(chosen_v.get("max_loss_usd") or rk),
+            candidate_vehicle_id=str(chosen_v["id"]),
+            ohlcv=hub.ohlcv,
+            holdings=real_holdings,
+            core_holdings=prof.core_holdings,
+            open_journal_equity=open_eq_entries,
+            equity_usd=total_equity_usd,
+        )
+        tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
+
+        cat_block = earnings_days is not None and 0 <= earnings_days <= 5
+        cat_warn = (earnings_days is not None and 6 <= earnings_days <= 12) or (win_code == "FED_1400_WINDOW")
+        cat_note = (
+            f"Earnings in {earnings_days} days — high gap & IV-crush risk."
+            if earnings_days is not None and 0 <= earnings_days <= 12
+            else win_note if win_code == "FED_1400_WINDOW"
+            else "No earnings or FOMC blackout flagged."
+        )
+
+        # Real quoted spread bps for options (None only when theoretical BS!)
+        real_spread_bps = chosen_v.get("spread_bps") if is_opt_vehicle else 6.0
+        q_lbl = str(chosen_v.get("quote_source") or "theoretical_bs").replace("_", " ")
+        exec_detail = (
+            f"{win_note} · Quote source: {q_lbl}"
+            + (f" ({chosen_v['quote_as_of']})" if chosen_v.get("quote_as_of") else "")
+            + (f" · Broker {broker} (${comm:.2f}/ct)" if is_opt_vehicle else "")
+        ).strip(" ·")
+
+        gate = evaluate_prebuy_gate(
+            asset_class="equity", symbol=ticker, direction=direction,
+            spot_px=ref_spot, stop_px=stop_px, target_px=target_px,
+            horizon_days=horizon_days, risk_usd=rk, equity_usd=total_equity_usd,
+            selected_vehicle=chosen_v, all_vehicles=scenarios["vehicles"],
+            spread_or_slip_bps=float(real_spread_bps) if real_spread_bps is not None else None,
+            execution_window_note=exec_detail,
+            execution_window_bad=is_opt_vehicle and win_code == "OPEN_WIDE",
+            catalyst_block=cat_block, catalyst_warn=cat_warn, catalyst_note=cat_note,
+            shock_10_pct_equity=spy_stress.get("shock_m10_equity_pct"),
+            asof_date=asof_date,
+            open_heat_usd=float(spy_stress.get("open_journal_heat_usd") or 0.0),
+            max_portfolio_heat_pct=float(prof.max_portfolio_heat_pct),
+            tilt_status=tilt,
+            walk_away_ladder=chosen_v.get("walk_away_ladder"),
+            broker=broker,
+        )
+
+        mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
+        return {
+            "asset_class": "equity",
+            "symbol": ticker,
+            "direction": direction,
+            "account_type": acct,
+            "broker": broker,
+            "commission_per_contract": comm,
+            "spot_px": ref_spot,
+            "ohlcv_spot_px": spot_px,
+            "chain_spot_px": chain_spot,
+            "quote_source": scenarios.get("quote_source"),
+            "quote_as_of": scenarios.get("quote_as_of"),
+            "rv20": rv20,
+            "horizon_days": horizon_days,
+            "risk_usd": rk,
+            "stop_pct": stop_pct,
+            "target_pct": target_pct,
+            "market_win_prob_ref": mkt_prob,
+            "selected_vehicle_id": chosen_v["id"],
+            "steelman_redteam": steel_red,
+            "scenarios": scenarios,
+            "analogues": analogues,
+            "portfolio_stress": spy_stress,
+            "gate": gate,
+            "deep_link": "/desk",
+            "asof_ms": now_ms,
+        }
+
+    def _evaluate_crypto(
+        self,
+        *,
+        coin: str,
+        direction: str,
+        horizon_days: float,
+        risk_usd: Optional[float],
+        stop_pct: float,
+        target_pct: Optional[float],
+        leverage: Optional[float],
+        vehicle_id: Optional[str],
+    ) -> Dict[str, Any]:
+        desk = self._get_crypto_desk()
+        if desk is None:
+            raise DecisionHubError("Crypto desk engine is unavailable.")
+
+        prof = desk.profile()
+        equity_usd = float(desk.last.book_state.equity_usd) if desk.last is not None else float(prof.bankroll_usd)
+        equity_usd = max(100.0, equity_usd)
+        risk_pct = (
+            max(0.25, min(20.0, float(risk_usd) / equity_usd * 100.0))
+            if (risk_usd is not None and risk_usd > 0.0)
+            else float(prof.risk_per_trade_pct)
+        )
+        side = "long" if direction == "bull" else "short"
+        target_r = (target_pct / stop_pct) if (target_pct is not None and stop_pct > 0.0) else 2.0
+
+        try:
+            sim = desk.simulate_trade(
+                coin,
+                side=side,
+                compare_both=True,
+                stop_pct=stop_pct,
+                target_r=target_r,
+                hold_hours=horizon_days * 24.0,
+                risk_pct=risk_pct,
+                leverage=leverage,
+            )
+        except Exception as exc:
+            raise DecisionHubError(str(exc)) from exc
+
+        # Daily OHLC analogues from local crypto_market.db (with real intraday high/low!)
+        now_ms = int(self.clock() * 1000)
+        daily = load_perp_candles(
+            coin, "1d", start_ms=int(now_ms - DAILY_LOOKBACK_DAYS * DAY_MS), db_path=desk.market_db
+        )
+        done = drop_incomplete_bars(daily, now_ms) if not daily.empty else pd.DataFrame()
+        if not done.empty:
+            dates = [
+                dt.datetime.fromtimestamp(int(t) / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+                for t in done["open_time_ms"]
+            ]
+            analogues = find_historical_analogues(
+                done["close"].to_numpy(dtype=float),
+                dates=dates,
+                highs=done["high"].to_numpy(dtype=float),
+                lows=done["low"].to_numpy(dtype=float),
+                horizon_bars=max(1, int(round(horizon_days))),
+                direction=direction,
+                stop_dist_frac=stop_pct,
+                target_dist_frac=target_pct if target_pct is not None else 2.0 * stop_pct,
+                ann_days=365.0,
+            )
+        else:
+            analogues = {"available": False, "reason": "No daily candles cached for analogues.", "n_found": 0, "analogues": []}
+
+        scenarios = build_crypto_scenario_matrix(sim_result=sim)
+        steel_red = build_steelman_redteam_crypto(direction=direction, sim_result=sim, analogues=analogues)
+
+        chosen_id = vehicle_id or scenarios["recommended_id"]
+        chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
+        pl = sim["primary"]["plan"]
+        mc_zero = sim["primary"]["models"]["monte_carlo"]["zero_drift"]
+        slip_bps = float(pl.get("entry_slip_bps") or 0.0) + float(pl.get("exit_slip_bps") or 0.0)
+        orderbook = sim.get("orderbook")
+
+        snap = desk.last
+        macro_posture = snap.macro.posture if snap is not None else "DEPLOY"
+        macro_block = macro_posture == "HEDGED_ONLY"
+        macro_warn = macro_posture == "HALF_SIZE"
+        macro_note = (
+            " ".join(snap.macro.reasons) if snap is not None and snap.macro.reasons
+            else f"Macro posture: {macro_posture.lower()}."
+        )
+
+        shock_m10 = next(
+            (s["combined_equity_pct"] for s in (sim.get("portfolio_stress") or {}).get("shocks", []) if s["btc_shock_pct"] == -0.10),
+            None,
+        )
+
+        open_entries = jmod.list_decisions(status="open", limit=200, db_path=self.journal_db)
+        journal_cr_heat = sum(
+            max(0.0, float(r.get("max_risk_usd") or 0.0))
+            for r in open_entries
+            if str(r.get("asset_class") or "").lower() == "crypto"
+        )
+        desk_heat = float(snap.book_state.open_risk_usd) if snap is not None else 0.0
+        open_heat = max(desk_heat, journal_cr_heat)
+        tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
+
+        gate = evaluate_prebuy_gate(
+            asset_class="crypto", symbol=coin, direction=direction,
+            spot_px=float(pl["entry_px"]), stop_px=float(pl["stop_px"]), target_px=pl.get("target_px"),
+            horizon_days=horizon_days, risk_usd=float(pl["risk_usd"]), equity_usd=equity_usd,
+            selected_vehicle=chosen_v, all_vehicles=scenarios["vehicles"],
+            spread_or_slip_bps=slip_bps,
+            execution_window_note=f"24/7 Hyperliquid book ({pl['slippage_source']}); use post-only Maker ALO limits.",
+            execution_window_bad=False,
+            catalyst_block=macro_block, catalyst_warn=macro_warn, catalyst_note=macro_note,
+            liq_trap=bool(pl.get("liq_trap")) and chosen_v["id"] == "hl_perp",
+            shock_10_pct_equity=float(shock_m10) if shock_m10 is not None else None,
+            asof_date=dt.datetime.fromtimestamp(self.clock(), tz=dt.timezone.utc).date(),
+            open_heat_usd=open_heat,
+            max_portfolio_heat_pct=float(prof.max_portfolio_heat_pct),
+            tilt_status=tilt,
+            orderbook_analysis=orderbook,
+            broker="hyperliquid",
+        )
+
+        return {
+            "asset_class": "crypto",
+            "symbol": coin,
+            "direction": direction,
+            "account_type": "crypto_perp",
+            "broker": "hyperliquid",
+            "spot_px": float(pl["entry_px"]),
+            "rv20": sim.get("rv20"),
+            "horizon_days": horizon_days,
+            "risk_usd": float(pl["risk_usd"]),
+            "risk_pct": float(pl["risk_pct"]),
+            "leverage": float(pl["leverage"]),
+            "stop_pct": stop_pct,
+            "target_pct": pl.get("target_dist_frac"),
+            "market_win_prob_ref": float(mc_zero["p_profit"]),
+            "selected_vehicle_id": chosen_v["id"],
+            "steelman_redteam": steel_red,
+            "scenarios": scenarios,
+            "analogues": analogues,
+            "orderbook": orderbook,
+            "portfolio_stress": sim.get("portfolio_stress"),
+            "gate": gate,
+            "crypto_summary": {
+                "mc_zero_drift": mc_zero,
+                "required_edge": sim["primary"]["required_edge"],
+                "mirror_highlights": (sim.get("mirror_summary") or {}).get("highlights", []),
+                "compass_counts": (sim.get("compass") or {}).get("counts", {}),
+                "btc_beta": (sim.get("portfolio_stress") or {}).get("candidate_btc_beta"),
+                "orderbook": orderbook,
+            },
+            "deep_link": "/crypto#tab=trade",
+            "asof_ms": now_ms,
+        }
+
+    # ── 1-Click Crypto Paper Book Handoff (Desk Book Only; Never Touches Shadow/Call) ──
+
+    def stage_crypto(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Stage a manual crypto perp ticket via `CryptoDesk.stage_manual` without touching shadow/call logs."""
+        desk = self._get_crypto_desk()
+        if desk is None:
+            raise DecisionHubError("Crypto desk engine is unavailable.")
+        coin, _ = _normalize_symbol(str(payload.get("coin") or payload.get("symbol") or ""))
+        dir_norm = _norm_dir(str(payload.get("direction") or payload.get("side") or "bull"))
+        side = "long" if dir_norm == "bull" else "short"
+        raw_stop = payload.get("stop_px")
+        if raw_stop is None or raw_stop == "":
+            raise DecisionHubError("stop_px is required to stage on Crypto Paper Book.")
+        stop_px = float(raw_stop)
+        raw_tgt = payload.get("target_px")
+        target_px = float(raw_tgt) if (raw_tgt is not None and raw_tgt != "") else None
+        hold_hours = float(payload.get("hold_hours") or (float(payload.get("horizon_days") or 3.0) * 24.0))
+        risk_pct = float(payload["risk_pct"]) if payload.get("risk_pct") not in (None, "") else None
+        leverage = float(payload["leverage"]) if payload.get("leverage") not in (None, "") else None
+        order_mode = str(payload.get("order_mode") or "") or None
+        try:
+            ticket = desk.stage_manual(
+                coin,
+                side,
+                stop_px=stop_px,
+                target_px=target_px,
+                hold_hours=hold_hours,
+                risk_pct=risk_pct,
+                leverage=leverage,
+                order_mode=order_mode,
+            )
+        except Exception as exc:
+            raise DecisionHubError(str(exc)) from exc
+        return {"staged": True, "ticket": ticket_payload(ticket)}
+
+    def open_crypto_paper(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Commit a previously staged crypto ticket into the Desk paper book (`BOOK_DESK` only)."""
+        desk = self._get_crypto_desk()
+        if desk is None:
+            raise DecisionHubError("Crypto desk engine is unavailable.")
+        ticket_id = str(payload.get("ticket_id") or "").strip()
+        if not ticket_id:
+            raise DecisionHubError("ticket_id is required.")
+        reason = str(payload.get("reason") or payload.get("override_reason") or "").strip() or None
+        try:
+            pid = desk.open_paper(ticket_id, override_reason=reason)
+        except Exception as exc:
+            raise DecisionHubError(str(exc)) from exc
+        return {"opened": True, "position_id": int(pid)}
+
+    # ── Mode 3: Auto-Marked Open Positions, Action Alerts & Scorecard ─────
+
+    def _collect_open_marks(
+        self,
+        open_rows: List[Dict[str, Any]],
+        *,
+        equity_hub: Optional[DiscoveryHub],
+        crypto_desk: Optional[CryptoDesk],
+    ) -> Tuple[
+        Dict[str, Tuple[float, Optional[str]]],
+        Dict[str, Tuple[float, Optional[str], str]],
+        Dict[str, Optional[int]],
+        Optional[str],
+    ]:
+        eq_marks: Dict[str, Tuple[float, Optional[str]]] = {}
+        cr_marks: Dict[str, Tuple[float, Optional[str], str]] = {}
+        earn_map: Dict[str, Optional[int]] = {}
+        today = dt.datetime.fromtimestamp(self.clock(), tz=dt.timezone.utc).date()
+
+        eq_syms = sorted({str(r["symbol"]).upper() for r in open_rows if str(r.get("asset_class") or "").lower() == "equity"})
+        cr_syms = sorted({str(r["symbol"]).upper() for r in open_rows if str(r.get("asset_class") or "").lower() == "crypto"})
+
+        if eq_syms:
+            hub = equity_hub if equity_hub is not None else self._cached_hub
+            missing_eq: List[str] = []
+            for sym in eq_syms:
+                if hub is not None and sym in hub.ohlcv and len(hub.ohlcv[sym][1]) > 0:
+                    ds, cs, _ = hub.ohlcv[sym]
+                    eq_marks[sym] = (float(cs[-1]), str(ds[-1])[:10] if ds else None)
+                else:
+                    missing_eq.append(sym)
+                earn_map[sym] = load_upcoming_earnings_days(
+                    sym, dolt_db=self.dolt_db, chain_db=self.chain_db or DEFAULT_CHAIN_DB, today=today
+                )
+            if missing_eq and self.ohlcv_db:
+                full_eq = repo_path(self.ohlcv_db)
+                if os.path.exists(full_eq):
+                    try:
+                        con = sqlite3.connect(f"file:{full_eq}?mode=ro", uri=True, timeout=5.0)
+                        try:
+                            for sym in missing_eq:
+                                row = con.execute(
+                                    "SELECT date, close FROM ohlcv WHERE ticker = ? ORDER BY date DESC LIMIT 1",
+                                    (sym,),
+                                ).fetchone()
+                                if row and row[1] is not None and float(row[1]) > 0.0:
+                                    eq_marks[sym] = (float(row[1]), str(row[0])[:10])
+                        finally:
+                            con.close()
+                    except sqlite3.Error:
+                        pass
+
+        macro_posture: Optional[str] = None
+        if cr_syms or crypto_desk is not None:
+            desk = crypto_desk if crypto_desk is not None else self._get_crypto_desk()
+            snap = desk.last if desk is not None else None
+            if snap is not None:
+                macro_posture = str(snap.macro.posture)
+                snap_iso = dt.datetime.fromtimestamp(snap.asof_ms / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+                for sym in cr_syms:
+                    asset = snap.assets.get(sym)
+                    if asset is not None and asset.mark_px > 0.0:
+                        cr_marks[sym] = (float(asset.mark_px), snap_iso, "crypto_live")
+            if desk is not None:
+                for sym in cr_syms:
+                    if sym in cr_marks:
+                        continue
+                    try:
+                        df = load_perp_candles(sym, "1d", limit=2, db_path=desk.market_db)
+                        if not df.empty:
+                            last_c = float(df["close"].iloc[-1])
+                            last_t = int(df["open_time_ms"].iloc[-1])
+                            iso = dt.datetime.fromtimestamp(last_t / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+                            if math.isfinite(last_c) and last_c > 0.0:
+                                cr_marks[sym] = (last_c, iso, "crypto_cached")
+                    except Exception:
+                        continue
+
+        return eq_marks, cr_marks, earn_map, macro_posture
+
+    def open_position_alerts(
+        self,
+        *,
+        equity_hub: Optional[DiscoveryHub] = None,
+        crypto_desk: Optional[CryptoDesk] = None,
+    ) -> List[Dict[str, Any]]:
+        open_rows = jmod.list_decisions(status="open", db_path=self.journal_db)
+        if not open_rows:
+            return []
+        eq_marks, cr_marks, earn_map, macro_posture = self._collect_open_marks(
+            open_rows, equity_hub=equity_hub, crypto_desk=crypto_desk
+        )
+        today = dt.datetime.fromtimestamp(self.clock(), tz=dt.timezone.utc).date()
+        _, alerts = jmod.mark_open_decisions(
+            open_rows,
+            equity_marks=eq_marks,
+            crypto_marks=cr_marks,
+            earnings_days_by_symbol=earn_map,
+            crypto_macro_posture=macro_posture,
+            today=today,
+        )
+        return alerts
+
+    def journal_overview(self) -> Dict[str, Any]:
+        open_rows = jmod.list_decisions(status="open", db_path=self.journal_db)
+        hub = self._get_equity_hub() if any(str(r.get("asset_class") or "").lower() == "equity" for r in open_rows) else self._cached_hub
+        desk = self._get_crypto_desk() if any(str(r.get("asset_class") or "").lower() == "crypto" for r in open_rows) else None
+        eq_marks, cr_marks, earn_map, macro_posture = self._collect_open_marks(
+            open_rows, equity_hub=hub, crypto_desk=desk
+        )
+        now_ts = self.clock()
+        today = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc).date()
+        marked_open, alerts = jmod.mark_open_decisions(
+            open_rows,
+            equity_marks=eq_marks,
+            crypto_marks=cr_marks,
+            earnings_days_by_symbol=earn_map,
+            crypto_macro_posture=macro_posture,
+            today=today,
+        )
+        return {
+            "open": marked_open,
+            "action_alerts": alerts,
+            "closed": jmod.list_decisions(status="closed", db_path=self.journal_db),
+            "scorecard": jmod.compute_scorecard(db_path=self.journal_db, now_ms=int(now_ts * 1000)),
+            "meta": {
+                "sources": list(jmod.VALID_SOURCES),
+                "thesis_tags": list(jmod.VALID_THESIS_TAGS),
+                "vehicles": list(jmod.VALID_VEHICLES),
+            },
+        }
+
+    def notify_open_positions(
+        self,
+        *,
+        dry_run: bool = False,
+        chans: Optional[Dict[str, Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Opt-in open-position alert sender (reuses `src.trade_alerts` Discord/Telegram webhooks)."""
+        alerts = self.open_position_alerts()
+        return send_open_position_alerts(alerts, dry_run=bool(dry_run), chans=chans)
+
+    def log_entry(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        try:
+            row = jmod.log_decision(
+                asset_class=str(payload.get("asset_class") or ""),
+                symbol=str(payload.get("symbol") or ""),
+                direction=str(payload.get("direction") or ""),
+                vehicle=str(payload.get("vehicle") or "other"),
+                source=str(payload.get("source") or "my_idea"),
+                thesis_tag=str(payload.get("thesis_tag") or "other"),
+                conviction=int(payload.get("conviction") or 2),
+                thesis=str(payload.get("thesis") or ""),
+                entry_px=float(payload["entry_px"]),
+                max_risk_usd=float(payload["max_risk_usd"]),
+                stop_px=float(payload["stop_px"]) if payload.get("stop_px") not in (None, "") else None,
+                target_px=float(payload["target_px"]) if payload.get("target_px") not in (None, "") else None,
+                exit_date=str(payload.get("exit_date") or "") or None,
+                mode=str(payload.get("mode") or "paper"),
+                gate_verdict=str(payload.get("gate_verdict") or ""),
+                gate_pass_count=int(payload.get("gate_pass_count") or 0),
+                user_win_prob=float(payload["user_win_prob"]) if payload.get("user_win_prob") not in (None, "") else None,
+                market_win_prob=float(payload["market_win_prob"]) if payload.get("market_win_prob") not in (None, "") else None,
+                now_ms=int(self.clock() * 1000),
+                db_path=self.journal_db,
+            )
+            return {"id": row["id"], "row": row}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DecisionHubError(str(exc)) from exc
+
+    def close_entry(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        try:
+            now_ms = int(self.clock() * 1000)
+            row = jmod.close_decision(
+                int(payload["id"]),
+                pnl_usd=float(payload["pnl_usd"]),
+                exit_px=float(payload["exit_px"]) if payload.get("exit_px") not in (None, "") else None,
+                used_limit=bool(payload.get("used_limit", True)),
+                honored_stop=bool(payload.get("honored_stop", True)),
+                honored_time=bool(payload.get("honored_time", True)),
+                chased_fomo=bool(payload.get("chased_fomo", False)),
+                lesson=str(payload.get("lesson") or ""),
+                now_ms=now_ms,
+                db_path=self.journal_db,
+            )
+            return {"row": row, "scorecard": jmod.compute_scorecard(db_path=self.journal_db, now_ms=now_ms)}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DecisionHubError(str(exc)) from exc
+
+
+__all__ = ["DecisionHub", "DecisionHubError"]

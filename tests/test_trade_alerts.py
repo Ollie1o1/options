@@ -21,11 +21,11 @@ def _db(path: Path, rows):
     for r in rows:
         con.execute("INSERT INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
             "s", r.get("ts", "2026-11-09T19:49:01+00:00"), "TOP PICK", r["key"], r["sym"],
-            r.get("strat", "Bear Call"), r.get("exp", "2026-11-27"), 3.2, r.get("ev", 10.0),
-            None, r.get("gp", 1), json.dumps({"short_strike": 100, "long_strike": 105,
-                                               "short_bid": 2.0, "short_ask": 2.1,
-                                               "long_bid": 0.5, "long_ask": 0.6,
-                                               "spread_width": 5.0})))
+            r.get("strat", "Bull Put"), r.get("exp", "2027-02-05"), 3.2, r.get("ev", 10.0),
+            None, r.get("gp", 1), json.dumps({"short_strike": 500, "long_strike": 475,
+                                               "short_bid": 4.2, "short_ask": 4.4,
+                                               "long_bid": 1.6, "long_ask": 1.8,
+                                               "spread_width": 25.0})))
     con.commit()
     con.close()
 
@@ -35,7 +35,7 @@ class TradeAlertsTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         self.db, self.state = d / "c.db", d / "state.json"
-        self.s = dict(T.DEFAULTS)
+        self.s = {**T.DEFAULTS, "enabled": True}
         self.sent = []
 
     def tearDown(self):
@@ -49,22 +49,30 @@ class TradeAlertsTest(unittest.TestCase):
         finally:
             T.SENDERS.pop("fake")
 
+    def test_defaults_align_with_research_ledger(self):
+        self.assertFalse(T.DEFAULTS["enabled"])
+        self.assertEqual(T.DEFAULTS["strategies"], ["Bull Put"])
+        self.assertEqual(T.DEFAULTS["symbols"], ["SPY"])
+        self.assertEqual(T.DEFAULTS["min_dte"], 60)
+        self.assertEqual(T.DEFAULTS["max_dte"], 120)
+        self.assertNotIn("Bear Call", T.DEFAULTS["strategies"])
+
     def test_filters_and_caps(self):
         _db(self.db, [
             {"key": "SPY|a", "sym": "SPY", "ev": 5},
-            {"key": "SPY|b", "sym": "SPY", "ev": 9},          # same symbol: best EV wins
-            {"key": "QQQ|a", "sym": "QQQ", "ev": 1},
-            {"key": "AAPL|a", "sym": "AAPL", "ev": 99},       # not an ETF
-            {"key": "IWM|a", "sym": "IWM", "strat": "Bull Put"},  # strategy off
-            {"key": "DIA|a", "sym": "DIA", "gp": 0},          # refused by the gate
-            {"key": "XLF|a", "sym": "XLF", "exp": "2026-11-19"},  # 10 DTE < 14 min
-            {"key": "XLE|a", "sym": "XLE", "ts": "2026-11-09T10:00:00+00:00"},  # stale
-            {"key": "XLK|a", "sym": "XLK", "exp": "2027-01-29"},  # 81 DTE > 60 max
+            {"key": "SPY|b", "sym": "SPY", "ev": 9},           # same symbol: best EV wins
+            {"key": "QQQ|a", "sym": "QQQ", "ev": 15},          # non-SPY O1 arm closed
+            {"key": "AAPL|a", "sym": "AAPL", "ev": 99},        # not in symbols
+            {"key": "SPY|bc", "sym": "SPY", "strat": "Bear Call"},  # closed strategy off
+            {"key": "SPY|g0", "sym": "SPY", "gp": 0},          # refused by the gate
+            {"key": "SPY|s1", "sym": "SPY", "exp": "2026-12-18"},  # 39 DTE < 60 min
+            {"key": "SPY|st", "sym": "SPY", "ts": "2026-11-09T10:00:00+00:00"},  # stale
+            {"key": "SPY|l1", "sym": "SPY", "exp": "2027-04-16"},  # 158 DTE > 120 max
         ])
-        self.assertEqual(self._run(), 2)
-        self.assertIn("SPY Bear Call 100/105C", self.sent[0])
-        self.assertIn("QQQ", self.sent[1])
+        self.assertEqual(self._run(), 1)
+        self.assertIn("SPY Bull Put 500/475P", self.sent[0])
         self.assertIn("max loss $", self.sent[0])
+        self.assertIn("O1 lead only", self.sent[0])
 
     def test_dedupe_and_cursor(self):
         _db(self.db, [{"key": "SPY|a", "sym": "SPY"}])
