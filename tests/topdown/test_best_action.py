@@ -259,5 +259,32 @@ class BestActionTests(unittest.TestCase):
             self.assertIn("PAUSE O1", ba_fail.actions[2].headline)
 
 
+class LedgerLabelTest(unittest.TestCase):
+    """The PROVEN / PROMISING labels on the action cards come from the research ledger, not from this module."""
+
+    def _bundle(self, td: str):
+        ev_p = os.path.join(td, "ev.json")
+        _sample_evidence(ev_p)
+        hub = _fake_hub(spy_above_200=True, pullback_rows=[LensRow(ticker="NVDA", sector_etf="XLK", why="pullback")])
+        return build_best_action(hub, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p,
+                                 fills_db=os.path.join(td, "fills.db"), now_et=dt.datetime(2026, 11, 25, 12, 0))
+
+    def test_core_card_label_follows_the_ledger(self) -> None:
+        from src.decision_hub import evidence
+
+        led = json.loads(json.dumps(evidence.load_ledger()))
+        for s in led["studies"]:
+            if s["id"] in ("vol-managed-outlook", "equity-pullbacks"):
+                s["status"] = "CLOSED"
+        with tempfile.TemporaryDirectory() as td:
+            labels = {a.slot: a.evidence_label for a in self._bundle(td).actions}
+            self.assertEqual(labels["TFSA_CORE"], "PROVEN")
+            self.assertEqual(labels["TFSA_STOCK"], "PROMISING")
+            with patch("src.decision_hub.evidence.load_ledger", return_value=led):
+                closed = {a.slot: a.evidence_label for a in self._bundle(td).actions}
+            self.assertEqual(closed["TFSA_CORE"], "CLOSED")
+            self.assertEqual(closed["TFSA_STOCK"], "CLOSED")
+
+
 if __name__ == "__main__":
     unittest.main()

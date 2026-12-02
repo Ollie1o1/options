@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.breakout.refresh import completed_session
+from src.decision_hub.evidence import label_for
 from src.equity_playbooks.rebalance import compute_tfsa_rebalance
 from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_line
 from src.paths import repo_path
@@ -49,7 +50,7 @@ SCAN_ETFS: Tuple[str, ...] = ("SPY", "QQQ", "IWM", "TLT", "XLE", "GLD")
 class ActionCard:
     slot: str                  # "TFSA_CORE" | "TFSA_STOCK" | "TAXABLE_OPTIONS"
     account: str               # "TFSA" | "TAXABLE_ONLY"
-    evidence_label: str        # "PROVEN" | "PROMISING" | "CLOSED" | "WAIT" | "AVOID"
+    evidence_label: str        # "PROVEN" | "PROMISING" | "CLOSED" | "UNPROVEN" | "WAIT" | "AVOID" (ledger-derived)
     headline: str              # One-line face-value action (what to buy / hold / avoid)
     prob_text: str             # Backed-up calibrated P(Win) [95% CI, n] · PF · Tail Risk
     why: str                   # Validated driver & key caveat
@@ -520,7 +521,7 @@ def build_best_action(
         ActionCard(
             slot="TFSA_CORE",
             account="TFSA",
-            evidence_label="PROVEN",
+            evidence_label=label_for("core_sleeve"),
             headline=core_headline,
             prob_text=p3_txt,
             why=(
@@ -613,7 +614,7 @@ def build_best_action(
             ActionCard(
                 slot="TFSA_STOCK",
                 account="TFSA",
-                evidence_label="PROMISING",
+                evidence_label=label_for("equity_pullback"),
                 headline="Strict pullbacks (sector-diversified) · " + ", ".join(r.ticker for r in top_pb),
                 prob_text=pb_txt,
                 why=(
@@ -738,7 +739,7 @@ def build_best_action(
             horizon_tag=f"{top_opt.bucket_label} historical group",
         )
         o1_failed_k = str(o1_verdict.get("verdict") or "") == "FAIL"
-        opt_label = "AVOID" if o1_failed_k else "PROMISING"
+        opt_label = "AVOID" if o1_failed_k else label_for("spy_o1_bull_put")
         quote_context = "No matching quote example"
         if top_opt.ticker and (top_opt.bucket_key != "60_120D" or top_opt.ticker == "SPY"):
             quote_context = top_opt.quote_context
