@@ -217,12 +217,7 @@ class DecisionHub:
         best = self._get_equity_best(hub) if asset_filter in ("all", "equity") else None
         desk = self._get_crypto_desk() if asset_filter in ("all", "crypto") else None
         snap = desk.last if desk is not None else None
-        out = build_opportunity_finder(
-            equity_hub=hub, equity_best=best, crypto_snap=snap, asset_filter=asset_filter
-        )
-        out["asof_ms"] = int(self.clock() * 1000)
-        out["execution_window"] = self._exec_window_fn()
-        out["freshness"] = inspect_local_freshness(
+        fresh = inspect_local_freshness(
             ohlcv_db=self.ohlcv_db,
             chain_db=self.chain_db,
             equity_hub=hub,
@@ -230,6 +225,12 @@ class DecisionHub:
             crypto_refreshing=self._crypto_is_refreshing(),
             now_ts=self.clock(),
         )
+        out = build_opportunity_finder(
+            equity_hub=hub, equity_best=best, crypto_snap=snap, asset_filter=asset_filter, freshness=fresh,
+        )
+        out["asof_ms"] = int(self.clock() * 1000)
+        out["execution_window"] = self._exec_window_fn()
+        out["freshness"] = fresh
         out["action_alerts"] = self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
         return out
 

@@ -724,3 +724,140 @@ def test_guide_page_and_switcher_links(tmp_path: Path) -> None:
 
 
 
+
+
+# ── 11. Trustworthy picks: ledger tiers, tested crypto rule, freshness, reference prices ──
+
+from types import SimpleNamespace  # noqa: E402
+
+import pandas as pd  # noqa: E402
+
+from src.crypto_desk.coin_call import STOP_ATR  # noqa: E402
+from src.crypto_desk.scanners import compute_atr  # noqa: E402
+from src.decision_hub import evidence as ev_mod  # noqa: E402
+
+_DAY = 86_400_000
+_NOW = 1_764_633_600_000 + 6 * 3_600_000          # 2025-12-02 06:00 UTC; bars close on UTC midnights
+
+
+def _aligned_daily(n: int, *, drift: float = 0.004, seed: int = 3) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    first = _NOW - _NOW % _DAY - n * _DAY
+    rows, px = [], 100.0
+    for i in range(n):
+        o = px
+        c = o * math.exp(drift + float(rng.normal(0.0, 0.01)))
+        rows.append({"open_time_ms": first + i * _DAY, "open": o, "high": max(o, c) * 1.01,
+                     "low": min(o, c) * 0.99, "close": c, "volume": 1.0})
+        px = c
+    return pd.DataFrame(rows)
+
+
+def _fake_snap(daily: Dict[str, pd.DataFrame], *, carry: Optional[List[Any]] = None) -> Any:
+    assets = {
+        c: SimpleNamespace(funding_apr_simple=0.05, day_ntl_vlm=1e9, mark_px=float(df["close"].iloc[-1]))
+        for c, df in daily.items()
+    }
+    return SimpleNamespace(
+        high_risk_daily=daily, assets=assets, asof_ms=_NOW, universe=[], divergence=None,
+        bundle=SimpleNamespace(btc_gate=None, funding_carry=list(carry or []), features={}),
+        macro=SimpleNamespace(posture="DEPLOY", reasons=[]),
+    )
+
+
+def _core_best() -> BestActionBundle:
+    return BestActionBundle(
+        as_of="2026-12-01", execution_window="MIDDAY", execution_note="",
+        actions=[ActionCard("TFSA_CORE", "TFSA", "PROVEN", "Hold XLK", "p", "Validated rotation", tickers=("XLK",))],
+    )
+
+
+def _ledger_with(study_id: str, status: str) -> Dict[str, Any]:
+    import copy
+
+    led = copy.deepcopy(ev_mod.load_ledger())
+    for s in led["studies"]:
+        if s["id"] == study_id:
+            s["status"] = status
+    return led
+
+
+def test_finder_never_puts_closed_carry_in_tier1() -> None:
+    opp = SimpleNamespace(auto_exit_triggered=False, capital_adjusted_apr=0.15, spot_venue_tag="HL_NATIVE_SPOT",
+                          coin="HYPE", spot_pair="HYPE/USDC", breakeven_hours=40.0)
+    out = build_opportunity_finder(crypto_snap=_fake_snap({}, carry=[opp]), asset_filter="crypto")
+    assert not any(r["symbol"] == "HYPE" for r in out["tier1_proven"])
+    carry = [r for r in out["tier2_confluence"] if r["symbol"] == "HYPE"]
+    assert carry and "CLOSED" in carry[0]["badge"]
+    assert carry[0]["signal_id"] == "crypto_funding_carry" and carry[0]["evidence"]["proven"] is False
+
+
+def test_finder_crypto_lean_uses_the_tested_rule() -> None:
+    daily = _aligned_daily(130)
+    out = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": daily}), asset_filter="crypto")
+    btc = [r for r in out["tier1_proven"] if r["symbol"] == "BTC"]
+    assert len(btc) == 1 and btc[0]["signal_id"] == "btc_trend_long"
+    mark = float(daily["close"].iloc[-1])
+    atr = compute_atr(daily.tail(100).reset_index(drop=True), 14)
+    assert atr is not None
+    assert btc[0]["evaluate_params"]["stop_pct"] == pytest.approx(STOP_ATR * atr / mark)
+    assert btc[0]["evaluate_params"]["horizon_days"] == 7.0
+
+    gapped = daily.drop(index=len(daily) - 10).reset_index(drop=True)
+    out_gap = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": gapped}), asset_filter="crypto")
+    assert not any(r["symbol"] == "BTC" for r in out_gap["tier1_proven"])
+
+    behind = daily.iloc[:-1].reset_index(drop=True)          # yesterday's bar missing: the history is behind
+    out_behind = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": behind}), asset_filter="crypto")
+    assert not any(r["symbol"] == "BTC" for r in out_behind["tier1_proven"])
+
+
+def test_finder_tier1_requires_a_proven_ledger_entry() -> None:
+    out = build_opportunity_finder(equity_best=_core_best(), asset_filter="equity",
+                                   ledger=_ledger_with("vol-managed-outlook", "CLOSED"))
+    assert not any(r["symbol"] == "XLK" for r in out["tier1_proven"])
+    demoted = [r for r in out["tier2_confluence"] if r["symbol"] == "XLK"]
+    assert demoted and demoted[0]["evidence"]["status"] == "CLOSED" and "CLOSED" in demoted[0]["badge"]
+
+    fine = build_opportunity_finder(equity_best=_core_best(), asset_filter="equity")
+    xlk = [r for r in fine["tier1_proven"] if r["symbol"] == "XLK"]
+    assert xlk and xlk[0]["signal_id"] == "core_sleeve" and xlk[0]["evidence"]["label"] == "PROVEN"
+    assert xlk[0]["evaluate_params"]["signal_id"] == "core_sleeve"
+
+
+def test_finder_stale_data_cannot_make_tier1() -> None:
+    stale = {"equity_ohlcv": {"status": "stale"}, "crypto_snapshot": {"status": "ok"}}
+    out = build_opportunity_finder(equity_best=_core_best(), asset_filter="equity", freshness=stale)
+    assert not out["tier1_proven"]
+    assert any(r["symbol"] == "XLK" and r["badge"] == "REFRESH DATA" for r in out["tier3_on_deck"])
+
+    crypto_stale = {"equity_ohlcv": {"status": "ok"}, "crypto_snapshot": {"status": "stale"}}
+    out_c = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": _aligned_daily(130)}), asset_filter="crypto",
+                                     freshness=crypto_stale)
+    assert not out_c["tier1_proven"]
+    assert any(r["symbol"] == "BTC" and r["badge"] == "REFRESH DATA" for r in out_c["tier3_on_deck"])
+
+
+def test_finder_items_carry_reference_prices() -> None:
+    dates, closes, vols = _synth_equity_series(60)
+    hub = DiscoveryHub(
+        built_at="2026-12-01T15:00Z", macro=MacroSnapshot(vol={}, spy={}),
+        board=SectorBoard(as_of="2026-12-01", rows=[]), lenses=[],
+        ctx=LensContext(ohlcv={}, board=SectorBoard(as_of="2026-12-01", rows=[]), snapshot=None),
+        ohlcv={"XLK": (dates, closes, vols)},
+    )
+    best = BestActionBundle(
+        as_of="2026-12-01", execution_window="MIDDAY", execution_note="",
+        actions=[ActionCard("TFSA_CORE", "TFSA", "PROVEN", "Hold XLK/XLV", "p", "w", tickers=("XLK",)),
+                 ActionCard("TFSA_STOCK", "TFSA", "PROMISING", "Pullback ZZZ", "p", "w", tickers=("ZZZ",))],
+    )
+    out = build_opportunity_finder(equity_hub=hub, equity_best=best, asset_filter="equity")
+    by_sym = {r["symbol"]: r for r in out["tier1_proven"]}
+    assert by_sym["XLK"]["ref_px"] == pytest.approx(float(closes[-1]))
+    assert by_sym["XLK"]["ref_asof"] == dates[-1] and by_sym["XLK"]["ref_source"] == "equity_ohlcv"
+    assert by_sym["ZZZ"]["ref_px"] is None and by_sym["ZZZ"]["signal_id"] == "equity_pullback"
+
+    daily = _aligned_daily(130)
+    out_c = build_opportunity_finder(crypto_snap=_fake_snap({"BTC": daily}), asset_filter="crypto")
+    btc = next(r for r in out_c["tier1_proven"] if r["symbol"] == "BTC")
+    assert btc["ref_px"] == pytest.approx(float(daily["close"].iloc[-1])) and btc["ref_source"] == "hyperliquid_mark"
