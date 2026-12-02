@@ -30,6 +30,7 @@ from src.decision_hub.chain_loader import (
 )
 from src.decision_hub.evidence import check_idea
 from src.decision_hub.finder import build_opportunity_finder
+from src.decision_hub.pick_log import record_picks
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
     build_steelman_redteam_crypto,
@@ -94,6 +95,7 @@ class DecisionHub:
         dolt_db: str = DEFAULT_DOLT_DB,
         journal_db: str = jmod.DEFAULT_JOURNAL_DB_PATH,
         clock: Callable[[], float] = time.time,
+        pick_log_db: Optional[str] = None,
     ) -> None:
         self._equity_hub_loader = equity_hub_loader
         self._equity_best_loader = equity_best_loader
@@ -107,6 +109,7 @@ class DecisionHub:
         self.dolt_db = dolt_db
         self.journal_db = journal_db
         self.clock = clock
+        self.pick_log_db = pick_log_db
         self._cached_hub: Optional[DiscoveryHub] = None
         self._cached_hub_at: float = 0.0
 
@@ -232,6 +235,11 @@ class DecisionHub:
         out["asof_ms"] = int(self.clock() * 1000)
         out["execution_window"] = self._exec_window_fn()
         out["freshness"] = fresh
+        try:
+            # Forward record for docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md; never blocks the page
+            out["pick_log"] = record_picks(out, now_ms=int(out["asof_ms"]), db_path=self.pick_log_db)
+        except Exception as exc:  # noqa: BLE001 - a recording failure must not hide the picks
+            out["pick_log"] = {"error": f"{type(exc).__name__}: {exc}"}
         out["action_alerts"] = self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
         return out
 
