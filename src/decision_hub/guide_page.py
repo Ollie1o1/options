@@ -131,7 +131,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
         </tbody>
       </table></div>
       <p class="muted" style="margin-top:8px">Click <b>Evaluate →</b> on any card to pre-fill Tab 2 with that setup's direction, horizon, stop and source.</p>
-      <p class="muted">Every pick shown is recorded to <code>data/pick_log.db</code> for a locked forward read (<code>docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md</code>; counts only until 2027-06-01). What each pick does and does not prove: <code>docs/PICK_TRUST.md</code>.</p>
+      <p class="muted">Every pick shown is recorded to <code>data/pick_log.db</code>, and the stock picks are also recorded each weekday evening the computer is on, for a locked forward read (<code>docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md</code>; counts only until 2027-06-01). What each pick does and does not prove: <code>docs/PICK_TRUST.md</code>.</p>
     </div>
 
     <div class="c12 box">
