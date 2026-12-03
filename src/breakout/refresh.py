@@ -11,12 +11,13 @@ import hashlib
 import json
 import math
 import sqlite3
+import threading
 import time
 import zlib
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from src.data_quality import holiday_calendar_covers, is_trading_day
@@ -27,6 +28,7 @@ ADJUSTMENT = "Adj Close; High/Low scaled by Adj Close / Close; provider split-ad
 OVERLAP_DAYS = 35
 FULL_REFRESH_DAYS = 30
 PRICE_TOLERANCE = 1e-6
+REQUEST_DEADLINE = 60.0   # seconds; the provider library's own 20 s timeout did not stop a hung call
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS price_fetches (
  id INTEGER PRIMARY KEY, ticker TEXT NOT NULL, requested_start TEXT,
@@ -135,6 +137,54 @@ def _validate(rows: list[dict], start: Optional[str], through: str) -> list[dict
     return sorted(out, key=lambda r: r["date"])
 
 
+def _unfinished_newest(raw: list[dict], through: str) -> Optional[str]:
+    """The completed session's bar when the provider has not given it a price yet.
+
+    At 20:15 ET on 2026-11-30 and 2026-12-01 the provider's newest bar had a volume but no close, high or low.
+    That bar is left out (never filled); the earlier rows still pass the usual checks, and the symbol stays stale
+    so a later run fetches the session again. A priceless bar anywhere else still fails the whole response.
+    """
+    dated = [row for row in raw if row.get("date") == through]
+    if len(dated) != 1 or max(str(row.get("date")) for row in raw) != through:
+        return None
+
+    def priced(value: Any) -> bool:
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+    return None if all(priced(dated[0].get(key)) for key in ("close", "high", "low")) else through
+
+
+def _with_deadline(fetcher: Callable[[str, Optional[str]], list[dict]],
+                   seconds: Optional[float]) -> Callable[[str, Optional[str]], list[dict]]:
+    """Give up on a provider call after `seconds`, even when the library ignores its own timeout.
+
+    On 2026-12-02 one request hung until the scheduled task's 45-minute limit killed the job. The abandoned call
+    runs on in a daemon thread whose answer is discarded, so it can neither write nor keep the process alive.
+    """
+    if not seconds:
+        return fetcher
+
+    def call(ticker: str, start: Optional[str]) -> list[dict]:
+        box: dict = {}
+
+        def work() -> None:
+            try:
+                box["rows"] = fetcher(ticker, start)
+            except BaseException as exc:  # handed back to the caller below
+                box["error"] = exc
+        worker = threading.Thread(target=work, name=f"price-fetch-{ticker}", daemon=True)
+        worker.start()
+        worker.join(seconds)
+        if worker.is_alive():
+            raise TimeoutError(f"Provider did not answer within {seconds:g} s")
+        if "error" in box:
+            raise box["error"]
+        return box["rows"]
+    return call
+
+
 def _different(old: tuple, row: dict) -> bool:
     return any(a is None or not math.isfinite(float(a)) or
                not math.isclose(float(a), row[k], rel_tol=PRICE_TOLERANCE, abs_tol=1e-8)
@@ -144,12 +194,14 @@ def _different(old: tuple, row: dict) -> bool:
 def refresh_universe(db_path: str, tickers: list[str], *,
                      through: Optional[str] = None, now: Optional[datetime] = None,
                      fetcher: Optional[Callable[[str, Optional[str]], list[dict]]] = None,
-                     pause: float = .5, attempts: int = 2) -> dict:
+                     pause: float = .5, attempts: int = 2,
+                     request_deadline: Optional[float] = REQUEST_DEADLINE) -> dict:
     """Per-symbol atomic writes; bounded retries; partial success is incomplete.
 
     A full response must retain every previously stored session. Revisions
     outside a 35-day overlap are checked by the monthly full refresh. Intraday
     and future bars are rejected. Latest dates alone never prove continuity.
+    Each provider call is abandoned after `request_deadline` seconds.
     """
     if attempts < 1:
         raise ValueError("attempts must be positive")
@@ -161,7 +213,8 @@ def refresh_universe(db_path: str, tickers: list[str], *,
     if through is None:
         raise ValueError("Holiday calendar does not cover the completed session")
     date.fromisoformat(through)
-    fetcher = fetcher or (lambda ticker, start: fetch_yahoo(ticker, start, through))
+    fetcher = _with_deadline(fetcher or (lambda ticker, start: fetch_yahoo(ticker, start, through)),
+                             request_deadline)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     results: dict[str, dict] = {}
     consecutive_failed = 0
@@ -187,6 +240,7 @@ def refresh_universe(db_path: str, tickers: list[str], *,
             for request in range(2):  # overlap, then full rebase if needed
                 rows = None
                 fetch_id = None
+                unfinished = None
                 for attempt in range(attempts):
                     payload = None
                     digest = None
@@ -195,7 +249,8 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                         # Archive exactly the normalized provider response before validation.
                         encoded = json.dumps(raw, sort_keys=True, separators=(",", ":"), allow_nan=True).encode()
                         payload, digest = zlib.compress(encoded), hashlib.sha256(encoded).hexdigest()
-                        rows = _validate(raw, start, through)
+                        unfinished = _unfinished_newest(raw, through)
+                        rows = _validate([r for r in raw if r.get("date") != unfinished], start, through)
                         error = None
                     except Exception as exc:
                         rows = None
@@ -216,7 +271,8 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 if rows is None:
                     break
                 incoming = {r["date"]: r for r in rows}
-                required_dates = {d for d in old if start is None or d >= start}
+                # A stored bar for the unfinished session stays as it was: the provider gave nothing to compare.
+                required_dates = {d for d in old if (start is None or d >= start) and d != unfinished}
                 error = None
                 if not required_dates.issubset(incoming):
                     error = "Response omitted previously stored dates; refused partial replacement"
@@ -270,10 +326,12 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 large_moves = [{"date": b, "return": values[b] / values[a] - 1}
                                for a, b in zip(dates, dates[1:])
                                if values[a] > 0 and abs(values[b] / values[a] - 1) > .45]
-                status = ("stale" if max(incoming) < through else
+                status = ("stale" if max(all_dates) < through else
                           "quality_review" if reference - all_dates else "updated")
                 result.update(status=status, error=None,
                               last=max(incoming), full_refresh=full, large_moves=large_moves)
+                if unfinished:
+                    result["unfinished"] = unfinished
                 break
             consecutive_failed = consecutive_failed + 1 if result["status"] == "failed" else 0
             if pause:
