@@ -441,7 +441,7 @@ function chainRankingHtml(cr, selectedId) {
 
   return `<div class="c12 box">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-      <h2 style="margin:0">Best All-in-All Contract &amp; Alternatives</h2>
+      <h2 style="margin:0">Contracts Ranked by Structure Score (untested)</h2>
       <span class="muted" style="font-size:12px">Scanned ${sw.single_scanned || 0} single-leg + ${sw.spreads_scanned || 0} spreads (${sw.min_dte || 21}–${sw.max_dte || 180} DTE, ${num(sw.min_abs_delta||0.2,2)}–${num(sw.max_abs_delta||0.8,2)}Δ) · Click any card to update Payoff Matrix, Gate, Ladder &amp; Ticket</span>
     </div>
     <div class="rcards">${cards}</div>

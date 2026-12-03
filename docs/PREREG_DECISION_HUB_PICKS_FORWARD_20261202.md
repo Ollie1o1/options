@@ -2,7 +2,7 @@
 
 **Registered:** 2026-12-02, before the first recorded pick. No outcome has been computed.
 **Recorder:** `src/decision_hub/pick_log.py` → `data/pick_log.db`, called every time the Opportunity Finder
-(`/decide`, "Find for Me") is built.
+(`/decide`, "Find for Me") is built, and for stocks by the evening research job (amendment 2026-12-03).
 **Report:** `python -m src.decision_hub.pick_log` (counts only until the read date; the code refuses to load a
 price earlier).
 
@@ -63,10 +63,29 @@ pick as a long view of its coin. This grades the finder's direction and timing, 
 | Tier 2 | 97.5% CI lower bound > 0 | Register a dedicated test of the contributing signal on fresh data; nothing is promoted by this read |
 | Tier 2 | 97.5% CI upper bound < 0 | Consider removing the confluence lists from the finder |
 
+## Amendment 2026-12-03 (before the first recorded row)
+
+Written when `data/pick_log.db` did not yet exist: no pick had been recorded and no outcome computed.
+
+- **Evening record.** The evening research job (`src/research_capture.py`, weekdays 20:15 and 21:15 ET, when the
+  computer is on) records the finder's stock picks after it refreshes the daily prices, whether or not anyone
+  opens the finder. It uses the same finder and the same rows; nothing in "What is recorded" changes.
+- **Flag.** A new column `scheduled` is 1 when the evening job saw the pick that ET date. The first sighting keeps
+  its row (time and price); a later evening sighting only sets the flag.
+- **Stocks only.** The evening job does not record crypto picks: they need a live crypto desk refresh, which also
+  grows the desk's own forward logs, and the owner chose (2026-11-30) to let those grow only when the desk is
+  opened. Crypto rows still come from opening the finder.
+- **Context result.** At the read, the same grading on the flagged rows alone (units built from `scheduled = 1`
+  rows) is reported for Tier 1 and Tier 2. It shows whether the days someone chose to look differ from the days
+  the job recorded; it decides nothing. The decision rule above is unchanged.
+- **Stale Tier 1.** From this date a Tier 1 stock pick whose own last saved close is older than the market's
+  (SPY's) moves to Tier 3 ("REFRESH DATA"), as a stale market already did. It is recorded as Tier 3.
+
 ## Known limitations (stated before data)
 
-- Picks are recorded only when someone opens the finder. A day nobody looks is missing, assumed unrelated to
-  outcomes. The unit (first appearance per week) limits how much heavy use on one day can weigh.
+- Picks are recorded when someone opens the finder and, for stocks, by the evening job (amendment above). An
+  evening the computer is off and nobody looks is missing, assumed unrelated to outcomes. The unit (first
+  appearance per week) limits how much heavy use on one day can weigh.
 - The finder's Tier 1 changes when the ledger changes; the row keeps the status at recording time, and the read
   uses the tier as shown.
 - Twenty-six weeks is a small sample for picks that overlap for weeks (the core sleeve holds a month, O1 60–120

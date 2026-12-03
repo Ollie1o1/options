@@ -4,6 +4,8 @@ import hashlib
 import json
 import sqlite3
 import tempfile
+import threading
+import time
 import unittest
 import zlib
 from contextlib import closing
@@ -151,6 +153,54 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(out["complete"])
         self.assertEqual(fetch.call_count, 10)
         self.assertEqual(len(out["symbols"]), 20)
+
+    def test_unfinished_newest_bar_is_not_stored_and_does_not_stop_the_feed(self):
+        # Seen at 20:15 ET on 2026-11-30 and 2026-12-01: the provider's bar for the session just completed had a
+        # volume but no price. All 819 symbols then failed, five in a row stopped the feed, and nothing was saved.
+        def unfinished(sym, start):
+            raw = rows()
+            raw[-1].update(close=float("nan"), high=float("nan"), low=float("nan"), source_close=float("nan"))
+            return raw
+        out = self.refresh([f"S{i}" for i in range(8)], unfinished)
+        self.assertFalse(out["complete"])
+        self.assertEqual({s["status"] for s in out["symbols"].values()}, {"stale"})
+        self.assertEqual({s["unfinished"] for s in out["symbols"].values()}, {DAYS[-1]})
+        self.assertEqual(load_series(self.db, "S7").dates[-1], DAYS[1])
+        self.assertEqual(self.query("SELECT count(*) FROM ohlcv WHERE date=?", (DAYS[-1],)), [(0,)])
+        # The provider's exact answer is still archived, NaN included.
+        self.assertTrue(all(accepted for (accepted,) in self.query("SELECT accepted FROM price_fetches")))
+
+    def test_a_priceless_bar_before_the_completed_session_still_fails(self):
+        raw = rows(DAYS[:2])
+        raw[-1].update(close=float("nan"))
+        out = self.refresh(fetcher=lambda s, start: raw)
+        self.assertEqual(out["symbols"]["SPY"]["status"], "failed")
+        self.assertEqual(self.query("SELECT count(*) FROM ohlcv"), [(0,)])
+
+    def test_unfinished_newest_bar_keeps_the_bar_already_stored(self):
+        self.refresh()
+        before = self.query("SELECT * FROM ohlcv ORDER BY date")
+        raw = rows()
+        raw[-1].update(close=float("nan"), high=float("nan"), low=float("nan"))
+        out = self.refresh(fetcher=lambda s, start: raw)
+        self.assertEqual(out["symbols"]["SPY"]["status"], "updated")
+        self.assertEqual(self.query("SELECT * FROM ohlcv ORDER BY date"), before)
+
+    def test_a_provider_call_that_never_returns_is_abandoned(self):
+        # 2026-12-02: one request hung past the library's own 20 s timeout until the task limit killed the job.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def fetch(sym, start):
+            if sym == "HANG":
+                release.wait(30)
+            return rows()
+        began = time.monotonic()
+        out = refresh_universe(self.db, ["HANG", "SPY"], fetcher=fetch, now=NOW, pause=0, request_deadline=0.2)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(out["symbols"]["HANG"]["status"], "failed")
+        self.assertIn("did not answer", out["symbols"]["HANG"]["error"])
+        self.assertEqual(out["symbols"]["SPY"]["status"], "updated")
 
     def test_latest_date_does_not_hide_an_internal_gap(self):
         out = self.refresh(fetcher=lambda s, start: rows([DAYS[0], DAYS[2]]))

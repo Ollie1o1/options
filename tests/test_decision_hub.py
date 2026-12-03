@@ -841,6 +841,31 @@ def test_finder_stale_data_cannot_make_tier1() -> None:
     assert any(r["symbol"] == "BTC" and r["badge"] == "REFRESH DATA" for r in out_c["tier3_on_deck"])
 
 
+def _xlk_hub(dates: List[str], closes: np.ndarray, vols: np.ndarray) -> DiscoveryHub:
+    board = SectorBoard(as_of=dates[-1], rows=[])
+    return DiscoveryHub(
+        built_at="2026-12-01T15:00Z", macro=MacroSnapshot(vol={}, spy={}), board=board, lenses=[],
+        ctx=LensContext(ohlcv={}, board=board, snapshot=None), ohlcv={"XLK": (dates, closes, vols)},
+    )
+
+
+def test_finder_tier1_needs_the_picks_own_close_to_be_current() -> None:
+    # 2026-12-03: SPY had its 12-02 close but XLE stopped at 11-30, and the core pick still showed as Tier 1.
+    dates, closes, vols = _synth_equity_series(60)
+    fresh = {"equity_ohlcv": {"status": "ok", "last_date": dates[-1]}, "crypto_snapshot": {"status": "ok"}}
+    behind = _xlk_hub(dates[:-2], closes[:-2], vols[:-2])
+    out = build_opportunity_finder(equity_hub=behind, equity_best=_core_best(), asset_filter="equity",
+                                   freshness=fresh)
+    assert not out["tier1_proven"]
+    row = next(r for r in out["tier3_on_deck"] if r["symbol"] == "XLK")
+    assert row["badge"] == "REFRESH DATA"
+    assert dates[-3] in row["trigger_note"] and dates[-1] in row["trigger_note"]
+
+    current = build_opportunity_finder(equity_hub=_xlk_hub(dates, closes, vols), equity_best=_core_best(),
+                                       asset_filter="equity", freshness=fresh)
+    assert [r["symbol"] for r in current["tier1_proven"]] == ["XLK"]
+
+
 def test_finder_items_carry_reference_prices() -> None:
     dates, closes, vols = _synth_equity_series(60)
     hub = DiscoveryHub(

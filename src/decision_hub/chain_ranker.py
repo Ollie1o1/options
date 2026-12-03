@@ -5,7 +5,7 @@ Pure, zero-I/O structuring engine powering `/decide` ("Evaluate My Idea"):
      across expirations (21-180 DTE) and strikes (0.20-0.80 |delta|), rejects illiquid/dead/
      TFSA-banned/over-budget contracts with a transparent Rejection Ledger, scores survivors on
      5 transparent factors (Execution Friction, Payoff Efficiency, IV & Term-Structure Value,
-     SVI Breakeven Odds, Budget & Account Fit), and outputs #1 Best All-in-All + top 2-3 diverse
+     SVI Breakeven Odds, Budget & Account Fit), and outputs the #1 structure score + top 2-3 diverse
      runner-ups with plain-English explanations.
   2. `rank_crypto_structures`: ranks 1x Spot vs Isolated Hyperliquid Perp (checking liq > 3x stop)
      vs Deribit Option (when available for BTC/ETH) with a plain-English "Best Structure & Why"
@@ -830,9 +830,10 @@ def rank_equity_chain(
     ranked_rows: List[Dict[str, Any]] = []
     shortlist_vehicles: List[Dict[str, Any]] = []
     for idx, (fam, veh, sc) in enumerate(shortlist, start=1):
-        role = "#1 Best All-in-All" if idx == 1 else f"Runner-Up #{idx} ({family_labels.get(fam, fam)})"
+        # Named for what the score measures: it has never been tested against outcomes (see honest_note).
+        role = "#1 Structure Score" if idx == 1 else f"Runner-Up #{idx} ({family_labels.get(fam, fam)})"
         if fam == "credit_spread" and veh.get("is_o1_rule"):
-            role = "#1 Best All-in-All (O1 Rule)" if idx == 1 else f"Runner-Up #{idx} (O1 Credit Spread)"
+            role = "#1 Structure Score (O1 Rule)" if idx == 1 else f"Runner-Up #{idx} (O1 Credit Spread)"
         if veh.get("over_budget"):
             role = f"{role} [OVER BUDGET]"
 
@@ -884,7 +885,7 @@ def rank_equity_chain(
         top = ranked_rows[0]
         sb = top["score_breakdown"]
         why_won.append(
-            f"Top overall score ({top['score_total']:.1f}/100) for {symbol} {direction} over {horizon_days:.0f}d "
+            f"Top structure score ({top['score_total']:.1f}/100) for {symbol} {direction} over {horizon_days:.0f}d "
             f"in {account_type.upper()}: {top['name']}."
         )
         why_won.append(f"Execution: {sb['execution_friction']['detail']}")
@@ -956,8 +957,10 @@ def rank_equity_chain(
         "rejections": rejections,
         "honest_note": (
             "Structuring ranker compares real quoted contracts on cost, payoff, vol, and SVI odds. "
-            "A #1 rank means cleanest structure for your thesis — not proven directional alpha (stays PAPER_ONLY "
-            "unless backed by a registered rule in docs/PICK_TRUST.md)."
+            "A #1 rank means the highest structure score for your thesis — not proven directional alpha (stays "
+            "PAPER_ONLY unless backed by a registered rule in docs/PICK_TRUST.md). The score's factors and weights "
+            "have never been tested against outcomes; the last contract score of this kind (quality_score) did worse "
+            "than taking every trade (docs/PROFITABILITY_FINDINGS.md)."
         ),
     }
     return payload, shortlist_vehicles

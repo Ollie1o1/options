@@ -12,8 +12,8 @@ source has actually shown, and the date on which each one's forward record can f
 | C1 | A pick's evidence label is read from `configs/research_ledger.json` every time. Nothing hand-typed says PROVEN. An unreadable ledger shows nothing as tested. | `src/decision_hub/evidence.py` | `tests/test_decision_hub_evidence.py` |
 | C2 | PROCEED needs the exact idea (asset, symbol, side, vehicle) to be a VALIDATED or LEAD rule on a desk that may hold real money. Everything else is **PAPER ONLY**, and its ticket says so. | `evaluate_prebuy_gate` (Tested Edge check) | `test_gate_proceeds_only_with_a_tested_real_money_edge`, `test_evaluate_idea_reports_evidence_for_the_exact_idea` |
 | C3 | The live rule is the tested rule: same parameters, same data requirements. | see the table below | see the table below |
-| C4 | Inputs are real and fresh. A missing price stays missing; no share spread is assumed; stale data moves a Tier 1 pick to Tier 3 ("REFRESH DATA"). | `finder._place_by_evidence`, `engine._evaluate_equity` | `test_finder_stale_data_cannot_make_tier1`, `test_share_spread_is_never_invented` |
-| C5 | Every pick shown is recorded with the price it was shown at, and graded by a preregistered rule that cannot run before its date. | `src/decision_hub/pick_log.py`, `PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md` | `tests/test_pick_log.py` |
+| C4 | Inputs are real and fresh. A missing price stays missing; no share spread is assumed; stale data moves a Tier 1 pick to Tier 3 ("REFRESH DATA"), including a stock whose own last close is older than the market's. A provider bar without a price is never stored or filled. | `finder._place_by_evidence`, `engine._evaluate_equity`, `breakout.refresh` | `test_finder_stale_data_cannot_make_tier1`, `test_finder_tier1_needs_the_picks_own_close_to_be_current`, `test_share_spread_is_never_invented`, `test_unfinished_newest_bar_is_not_stored_and_does_not_stop_the_feed` |
+| C5 | Every pick shown is recorded with the price it was shown at, and graded by a preregistered rule that cannot run before its date. Stock picks are also recorded each weekday evening the computer is on, whether or not anyone looks. | `src/decision_hub/pick_log.py`, `src/research_capture.py`, `PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md` | `tests/test_pick_log.py`, `test_evening_job_records_tonights_stock_picks` |
 | C6 | Not code: whether the picks make money. That arrives on the read dates below and cannot be hurried. | — | — |
 
 ## Each pick source
@@ -29,6 +29,16 @@ source has actually shown, and the date on which each one's forward record can f
 | `equity_lens_confluence` — 2+ Discover lenses agree | Untested (the ensemble study of combined features was NULL) | — | Paper only, by the gate | Pick log 2027-06-01 |
 | `crypto_compass_confluence` — 3+ compass pillars agree | Untested (momentum, washout and squeeze playbooks failed) | — | **No** | Pick log 2027-06-01 |
 | `my_idea` — anything typed into Evaluate | Untested by definition | — | Paper only, by the gate | Your journal (Proof Sprint) |
+
+## The contract ranker in Evaluate
+
+"Contracts Ranked by Structure Score (untested)" scores real quoted contracts on friction, payoff, volatility,
+market-implied (risk-neutral) odds and budget fit (`src/decision_hub/chain_ranker.py`). It chooses how to express
+an idea, never whether the idea is good, and it cannot lift anything past PAPER ONLY: only an exact match to the
+registered O1 spread keeps the tested vehicle id (`bull_put_spread`). Its weights have never been tested against
+outcomes, and the last contract score of this kind (`quality_score`) did worse than taking every trade
+(`docs/PROFITABILITY_FINDINGS.md`). The ranker is a pure function of a quoted chain and a thesis, so a test can
+replay it over `data/chain_archive.db` rather than wait for logged Evaluate clicks; that test is not registered.
 
 ## Access and accounts
 
