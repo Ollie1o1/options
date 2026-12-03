@@ -23,7 +23,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 from src.paths import repo_path
 
 DEFAULT_DB = repo_path(os.path.join("data", "chain_archive.db"))
@@ -155,12 +155,35 @@ def symbols_for_run(config: Dict[str, Any],
     return out
 
 
+def study_expirations(today: str, *, db_path: Optional[str] = None) -> Dict[str, List[str]]:
+    """Expirations the selector study still holds, by symbol, so the archive keeps quoting them.
+
+    The yfinance fallback keeps six expirations nearest to fixed DTE targets, and that choice rotates. On
+    2026-11-25 the study entered bull puts expiring 2026-12-24; the expiration rotated out the next session and
+    the legs were never quoted again (12 marks `missing_leg`, including the 21-DTE exit on 2026-12-03).
+    Read-only; an absent or unreadable study gives nothing.
+    """
+    path = db_path or os.environ.get("OPTIONS_SELECTOR_STUDY_DB") or repo_path(os.path.join("data", "selector_study.db"))
+    if not os.path.isfile(path):
+        return {}
+    held: Dict[str, List[str]] = {}
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            for sym, exp in conn.execute("SELECT DISTINCT symbol, expiration FROM entries WHERE expiration > ? "
+                                         "ORDER BY symbol, expiration", (today,)):
+                held.setdefault(str(sym).upper(), []).append(str(exp)[:10])
+    except sqlite3.Error:
+        return {}
+    return held
+
+
 def fetch_yfinance_chain(
     symbol: str,
     *,
     max_dte: int = 120,
     moneyness_band: float = 0.15,
     max_expirations: int = 6,
+    keep_expirations: Iterable[str] = (),
 ) -> List[Dict[str, Any]]:
     """Fallback chain snapshot via yfinance + Black-Scholes Greeks when CBOE is unavailable.
 
@@ -218,6 +241,11 @@ def fetch_yfinance_chain(
         for tgt in targets:
             best = min(valid_exps, key=lambda x: abs(x[0] - tgt))
             chosen_map[best[1]] = best[0]
+        # Expirations a study holds stay in, while the provider still lists them (never invented).
+        listed = {e: d for d, e in valid_exps}
+        for exp_kept in keep_expirations:
+            if str(exp_kept)[:10] in listed:
+                chosen_map[str(exp_kept)[:10]] = listed[str(exp_kept)[:10]]
         chosen_exps = sorted((d, e) for e, d in chosen_map.items())
     else:
         chosen_exps = valid_exps
@@ -306,6 +334,7 @@ def fetch_chain_with_fallback(
     *,
     max_dte: int = 120,
     moneyness_band: float = 0.15,
+    keep_expirations: Iterable[str] = (),
 ) -> List[Dict[str, Any]]:
     """3-tier chain archiver: CBOE -> Alpaca indicative (when OI populated) -> yfinance + BS Greeks."""
     from src import cboe_client
@@ -329,7 +358,8 @@ def fetch_chain_with_fallback(
                 return apca
     except Exception:
         pass
-    return fetch_yfinance_chain(symbol, max_dte=max_dte, moneyness_band=moneyness_band)
+    return fetch_yfinance_chain(symbol, max_dte=max_dte, moneyness_band=moneyness_band,
+                                keep_expirations=keep_expirations)
 
 
 def _archivable_earnings(today: str, db_path: str) -> Dict[str, str]:
@@ -368,8 +398,11 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
     current_session = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     today = today or current_session
     if fetcher is None:
+        held = study_expirations(today)
+
         def _default_fetch(s: str) -> List[Dict[str, Any]]:
-            return fetch_chain_with_fallback(s, max_dte=max_dte, moneyness_band=moneyness_band)
+            return fetch_chain_with_fallback(s, max_dte=max_dte, moneyness_band=moneyness_band,
+                                             keep_expirations=held.get(s.upper(), ()))
         fetcher = _default_fetch
     scheduled = _archivable_earnings(today, earnings_db) if today == current_session else {}
     calendar_observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
