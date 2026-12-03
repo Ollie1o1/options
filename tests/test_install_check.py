@@ -97,6 +97,18 @@ def test_task_for_this_checkout_is_healthy(quoted: bool, tmp_path: Path) -> None
     assert ic.task_problem(TASK.format(cmd=cmd, cwd=tmp_path)) is None
 
 
+def test_a_windowless_task_is_judged_by_its_venv_like_any_other(tmp_path: Path) -> None:
+    # The installer now runs jobs under pythonw.exe (no console window to close); same venv, same checks.
+    home = tmp_path / "base"
+    home.mkdir()
+    (home / BASE_NAME).write_text("", encoding="utf-8")
+    pyw = _venv(tmp_path, home).with_name("pythonw.exe")
+    pyw.write_text("", encoding="utf-8")
+    assert ic.task_problem(TASK.format(cmd=pyw, cwd=tmp_path)) is None
+    (home / BASE_NAME).unlink()
+    assert "no longer" in (ic.task_problem(TASK.format(cmd=pyw, cwd=tmp_path)) or "")
+
+
 def test_task_run_by_a_venv_whose_base_is_gone_is_reported(tmp_path: Path) -> None:
     py = _venv(tmp_path, tmp_path / "deleted")
     assert "deleted" in (ic.task_problem(TASK.format(cmd=py, cwd=tmp_path)) or "")

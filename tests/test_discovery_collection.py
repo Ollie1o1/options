@@ -187,7 +187,7 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT * FROM ohlcv ORDER BY date"), before)
 
     def test_a_provider_call_that_never_returns_is_abandoned(self):
-        # 2026-12-02: one request hung past the library's own 20 s timeout until the task limit killed the job.
+        # A safeguard: one stuck provider call must not hold the evening job (the job's own limit is 45 minutes).
         release = threading.Event()
         self.addCleanup(release.set)
 
