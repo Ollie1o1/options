@@ -30,6 +30,16 @@ source has actually shown, and the date on which each one's forward record can f
 | `crypto_compass_confluence` — 3+ compass pillars agree | Untested (momentum, washout and squeeze playbooks failed) | — | **No** | Pick log 2027-06-01 |
 | `my_idea` — anything typed into Evaluate | Untested by definition | — | Paper only, by the gate | Your journal (Proof Sprint) |
 
+## The contract ranker in Evaluate
+
+"Contracts Ranked by Structure Score (untested)" scores real quoted contracts on friction, payoff, volatility,
+market-implied (risk-neutral) odds and budget fit (`src/decision_hub/chain_ranker.py`). It chooses how to express
+an idea, never whether the idea is good, and it cannot lift anything past PAPER ONLY: only an exact match to the
+registered O1 spread keeps the tested vehicle id (`bull_put_spread`). Its weights have never been tested against
+outcomes, and the last contract score of this kind (`quality_score`) did worse than taking every trade
+(`docs/PROFITABILITY_FINDINGS.md`). The ranker is a pure function of a quoted chain and a thesis, so a test can
+replay it over `data/chain_archive.db` rather than wait for logged Evaluate clicks; that test is not registered.
+
 ## Access and accounts
 
 - Wealthsimple TFSA: shares and ETFs; no spreads or short positions. The O1 spread is taxable-account only.

@@ -299,6 +299,10 @@ def test_full_chain_ranker_filters_tfsa_taxable_and_renormalizes_without_svi(tmp
     assert {"one_sided_quotes", "dte_out_of_range", "low_oi", "wide_spread", "tfsa_spread_blocked"} <= rej_codes
     assert len(rk_tfsa["why_winner_won"]) >= 3
     assert vehs_tfsa
+    # The score has never been tested against outcomes, so #1 is named for what it measures, not "best".
+    assert rk_tfsa["ranked"][0]["role"].startswith("#1 Structure Score")
+    assert not any("Best" in r["role"] for r in rk_tfsa["ranked"])
+    assert "never been tested" in rk_tfsa["honest_note"] and "PROFITABILITY_FINDINGS" in rk_tfsa["honest_note"]
 
     # Taxable run: single-leg, debit vertical, and credit spread families are all ranked
     scen_tax = build_equity_scenario_matrix(
@@ -541,7 +545,7 @@ def test_crypto_structure_ranker_ranks_spot_perp_deribit_and_why_block() -> None
 def test_decide_html_surfaces_market_odds_and_chain_ranker_panels() -> None:
     for token in (
         "Market-Implied Outcome Distribution (SVI)",
-        "Best All-in-All Contract &amp; Alternatives",
+        "Contracts Ranked by Structure Score (untested)",
         "Best Structure &amp; Why",
         "Why #1 won",
         "Why rejected expiries &amp; strikes were skipped",
