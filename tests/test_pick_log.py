@@ -156,3 +156,69 @@ def test_nonpositive_benchmark_returns_none_and_cli_accepts_report(
     monkeypatch.setenv(pl.DB_PATH_ENV, str(tmp_path / "cli_picks.db"))
     assert pl.main(["--report"]) == 0
     assert '"locked": true' in capsys.readouterr().out
+
+
+def test_the_evening_run_marks_every_pick_it_saw(tmp_path: Path) -> None:
+    # Amendment 2026-12-03: the evening research job records the stock picks whether or not anyone looks.
+    db = str(tmp_path / "picks.db")
+    day = dt.date(2026, 12, 7)
+    pl.record_picks(_finder([_item("XLK", "core_sleeve")], []), now_ms=_ms(day), db_path=db)
+    evening = _finder([_item("XLK", "core_sleeve")], [_item("AAPL", "equity_lens_confluence")])
+    assert pl.record_picks(evening, now_ms=_ms(day, 20), db_path=db, scheduled=True) == {"seen": 2, "new": 1}
+    with sqlite3.connect(db) as con:
+        rows = con.execute("SELECT symbol, scheduled, recorded_ms FROM picks ORDER BY symbol").fetchall()
+    # The first sighting keeps its time; the flag only says the evening run saw it too.
+    assert rows == [("AAPL", 1, _ms(day, 20)), ("XLK", 1, _ms(day))]
+    pl.record_picks(_finder([], [_item("MSFT", "equity_lens_confluence")]), now_ms=_ms(day, 22), db_path=db)
+    counts = pl.forward_report(today=day, db_path=db)["counts"]
+    assert counts["scheduled_rows"] == 2 and counts["scheduled_days"] == 1 and counts["rows"] == 3
+
+
+def test_a_database_from_before_the_amendment_gains_the_flag(tmp_path: Path) -> None:
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as con:
+        con.execute(pl._SCHEMA.replace(",\n    scheduled INTEGER NOT NULL DEFAULT 0", ""))
+        con.execute("INSERT INTO picks VALUES ('2026-12-07',2,'s','equity','AAA','bull','X','UNTESTED',"
+                    "7,0.05,100,'2026-12-07','equity_ohlcv',1)")
+    pl.ensure_db(str(db))
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT scheduled FROM picks").fetchall() == [(0,)]
+
+
+def test_the_schedule_only_result_is_context_after_the_read_date(tmp_path: Path) -> None:
+    db = str(tmp_path / "picks.db")
+    for i, d in enumerate(_mondays(dt.date(2026, 12, 7), 27)):
+        pl.record_picks(_finder([], [_item("AAA", "equity_lens_confluence")]), now_ms=_ms(d), db_path=db,
+                        scheduled=i % 3 == 0)
+    closes = {
+        "AAA": _weekday_closes(dt.date(2026, 12, 1), dt.date(2027, 8, 31), growth=0.01),
+        "SPY": _weekday_closes(dt.date(2026, 12, 1), dt.date(2027, 8, 31), growth=0.0),
+    }
+    rep = pl.forward_report(today=dt.date(2027, 7, 1), db_path=db, closes_fn=lambda _ac, sym: closes[sym])
+    assert rep["results"]["tier2"]["n_weeks"] == 27
+    context = rep["results"]["schedule_only"]
+    assert context["tier2"]["n_weeks"] == 9 and "decides nothing" in context["note"]
+
+
+def test_record_scheduled_runs_the_stock_finder_only(tmp_path: Path) -> None:
+    from src.decision_hub.engine import DecisionHub
+    from src.topdown.best_action import ActionCard, BestActionBundle
+
+    db = str(tmp_path / "picks.db")
+    best = BestActionBundle(
+        as_of="2026-12-01", execution_window="MIDDAY", execution_note="",
+        actions=[ActionCard("TFSA_CORE", "TFSA", "PROVEN", "Hold XLK", "p", "w", tickers=("XLK",))],
+    )
+
+    def no_crypto() -> None:
+        raise AssertionError("the evening run must not build or refresh the crypto desk")
+
+    def hub() -> DecisionHub:
+        return DecisionHub(equity_hub_loader=lambda: None, equity_best_loader=lambda _h: best,
+                           crypto_desk_loader=no_crypto, ohlcv_db=str(tmp_path / "none.db"),
+                           chain_db=str(tmp_path / "none2.db"), journal_db=str(tmp_path / "j.db"),
+                           clock=lambda: _ms(dt.date(2026, 12, 7), 20) / 1000.0, pick_log_db=db)
+    logged = pl.record_scheduled(hub_factory=hub)
+    assert logged["new"] >= 1
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT DISTINCT asset_class, scheduled FROM picks").fetchall() == [("equity", 1)]

@@ -1,5 +1,7 @@
 import datetime as dt
 
+import pytest
+
 from src.chain_archive import archive_symbols
 from src.capture_health import capture_health
 from src.daily_archive import capture_session, receipt, recent_receipts, run
@@ -7,6 +9,12 @@ from src.research_capture import run as run_research
 from src import research_capture
 from src.selector_study import workflow
 from src.topdown import expiry_replay
+
+
+@pytest.fixture(autouse=True)
+def _no_real_pick_record(monkeypatch):
+    """The evening job records tonight's picks; these tests must never build the real finder."""
+    monkeypatch.setattr(research_capture, "record_tonight_picks", lambda: {"seen": 0, "new": 0})
 
 
 def test_scheduler_skips_closed_market_and_outside_capture_window(tmp_path):
@@ -161,3 +169,35 @@ def test_a_failed_study_stays_failed_while_the_archive_is_pending(monkeypatch, t
     monkeypatch.setattr(research_capture, "receipt", lambda _: None)
     result = run_research(dt.datetime(2026, 11, 30, 20, 15))
     assert result["status"] == "failed" and result["selector"] == "waiting_for_archive"
+
+
+def _quiet_evening(monkeypatch, tmp_path):
+    monkeypatch.setattr(research_capture.sector_forward, "PRICES", str(tmp_path / "ohlcv.db"))
+    monkeypatch.setattr(research_capture.sector_forward, "load_protocol", lambda: {"members": {"ABC": "XLK"}})
+    monkeypatch.setattr(research_capture, "refresh_universe", lambda *a, **kw: {"symbols": {}})
+    monkeypatch.setattr(research_capture, "refresh_price_cache", lambda now: "complete")
+    monkeypatch.setattr(research_capture.sector_forward, "record", lambda day, protocol: {"status": "recorded"})
+    monkeypatch.setattr(research_capture, "_selector_study_enabled", lambda: False)
+
+
+def test_evening_job_records_tonights_stock_picks(monkeypatch, tmp_path):
+    _quiet_evening(monkeypatch, tmp_path)
+    order = []
+    monkeypatch.setattr(research_capture, "refresh_price_cache", lambda now: order.append("prices") or "complete")
+    monkeypatch.setattr(research_capture, "record_tonight_picks",
+                        lambda: order.append("picks") or {"seen": 3, "new": 3})
+    result = run_research(dt.datetime(2026, 11, 30, 20, 15))
+    assert order == ["prices", "picks"]                      # picks are built on the refreshed prices
+    assert result["picks"] == {"seen": 3, "new": 3} and result["status"] == "recorded"
+
+
+def test_a_failed_pick_record_is_reported_without_costing_the_studies(monkeypatch, tmp_path):
+    _quiet_evening(monkeypatch, tmp_path)
+
+    def broken():
+        raise RuntimeError("hub unavailable")
+
+    monkeypatch.setattr(research_capture, "record_tonight_picks", broken)
+    result = run_research(dt.datetime(2026, 11, 30, 20, 15))
+    assert result["status"] == "partial" and result["sector"]["status"] == "recorded"
+    assert result["picks"] == "failed" and "pick record" in result["detail"] and "hub unavailable" in result["detail"]

@@ -223,7 +223,12 @@ class DecisionHub:
 
     # ── Mode 1: Find Something For Me ─────────────────────────────────────
 
-    def finder(self, *, asset_filter: str = "all") -> Dict[str, Any]:
+    def finder(self, *, asset_filter: str = "all", scheduled: bool = False) -> Dict[str, Any]:
+        """Build the Opportunity Finder and record what it shows.
+
+        `scheduled` is the evening research job's run (pick-log amendment 2026-12-03): it is flagged in the record
+        and skips the open-position alerts, which are for a person looking at the page.
+        """
         hub = self._get_equity_hub() if asset_filter in ("all", "equity") else None
         best = self._get_equity_best(hub) if asset_filter in ("all", "equity") else None
         desk = self._get_crypto_desk() if asset_filter in ("all", "crypto") else None
@@ -244,10 +249,11 @@ class DecisionHub:
         out["freshness"] = fresh
         try:
             # Forward record for docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md; never blocks the page
-            out["pick_log"] = record_picks(out, now_ms=int(out["asof_ms"]), db_path=self.pick_log_db)
+            out["pick_log"] = record_picks(out, now_ms=int(out["asof_ms"]), db_path=self.pick_log_db,
+                                           scheduled=scheduled)
         except Exception as exc:  # noqa: BLE001 - a recording failure must not hide the picks
             out["pick_log"] = {"error": f"{type(exc).__name__}: {exc}"}
-        out["action_alerts"] = self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
+        out["action_alerts"] = [] if scheduled else self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
         return out
 
     # ── Mode 2: Evaluate My Idea ──────────────────────────────────────────

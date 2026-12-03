@@ -50,9 +50,11 @@ CREATE TABLE IF NOT EXISTS picks (
     symbol TEXT NOT NULL, direction TEXT NOT NULL, badge TEXT, evidence_status TEXT,
     horizon_days REAL, stop_pct REAL, ref_px REAL, ref_asof TEXT, ref_source TEXT,
     recorded_ms INTEGER NOT NULL,
+    scheduled INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (et_date, tier, signal_id, asset_class, symbol, direction)
 );
 """
+_KEY = "et_date=? AND tier=? AND signal_id=? AND asset_class=? AND symbol=? AND direction=?"
 
 
 def _path(db_path: Optional[str]) -> str:
@@ -68,6 +70,9 @@ def ensure_db(db_path: Optional[str] = None) -> str:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with closing(sqlite3.connect(path)) as con:
         con.executescript(_SCHEMA)
+        if "scheduled" not in {row[1] for row in con.execute("PRAGMA table_info(picks)")}:
+            con.execute("ALTER TABLE picks ADD COLUMN scheduled INTEGER NOT NULL DEFAULT 0")
+            con.commit()
     return path
 
 
@@ -83,8 +88,14 @@ def _f(x: Any) -> Optional[float]:
     return v if math.isfinite(v) else None
 
 
-def record_picks(finder_out: Mapping[str, Any], *, now_ms: int, db_path: Optional[str] = None) -> Dict[str, int]:
-    """Store every item the finder showed; a pick repeated on the same ET date is stored once."""
+def record_picks(
+    finder_out: Mapping[str, Any], *, now_ms: int, db_path: Optional[str] = None, scheduled: bool = False,
+) -> Dict[str, int]:
+    """Store every item the finder showed; a pick repeated on the same ET date is stored once.
+
+    `scheduled` marks the evening research job's run, which records whether or not anyone opens the finder
+    (amendment 2026-12-03). The first sighting keeps its row; a later scheduled sighting only sets the flag.
+    """
     path = ensure_db(db_path)
     day = _et_date(int(now_ms)).isoformat()
     seen = new = 0
@@ -94,16 +105,38 @@ def record_picks(finder_out: Mapping[str, Any], *, now_ms: int, db_path: Optiona
                 ep = it.get("evaluate_params") or {}
                 ev = it.get("evidence") or {}
                 seen += 1
+                ident = (day, tier, str(it.get("signal_id") or "unknown"), str(it.get("asset_class") or ""),
+                         str(it.get("symbol") or "").upper(), str(it.get("direction") or ""))
                 cur = con.execute(
-                    "INSERT OR IGNORE INTO picks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (day, tier, str(it.get("signal_id") or "unknown"), str(it.get("asset_class") or ""),
-                     str(it.get("symbol") or "").upper(), str(it.get("direction") or ""), it.get("badge"),
+                    "INSERT OR IGNORE INTO picks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (*ident, it.get("badge"),
                      ev.get("status"), _f(ep.get("horizon_days")), _f(ep.get("stop_pct")), _f(it.get("ref_px")),
-                     it.get("ref_asof"), it.get("ref_source"), int(now_ms)),
+                     it.get("ref_asof"), it.get("ref_source"), int(now_ms), int(scheduled)),
                 )
                 new += int(cur.rowcount or 0)
+                if scheduled and not cur.rowcount:
+                    con.execute(f"UPDATE picks SET scheduled=1 WHERE {_KEY}", ident)
         con.commit()
     return {"seen": seen, "new": new}
+
+
+def record_scheduled(*, hub_factory: Optional[Callable[[], Any]] = None) -> Dict[str, int]:
+    """Record tonight's stock picks from the evening research job, whether or not anyone opens the finder.
+
+    Stocks only: the finder's crypto picks need a live desk refresh, which also grows the crypto desk's own forward
+    logs, and those grow only when the desk is opened (owner's decision, 2026-11-30). Crypto picks are still
+    recorded whenever the finder is opened.
+    """
+    if hub_factory is None:
+        from src.decision_hub.engine import DecisionHub
+
+        def hub_factory() -> Any:
+            return DecisionHub(crypto_desk_loader=lambda: None)
+    out = hub_factory().finder(asset_filter="equity", scheduled=True)
+    logged = out.get("pick_log") or {}
+    if "error" in logged:
+        raise RuntimeError(f"pick record failed: {logged['error']}")
+    return {"seen": int(logged.get("seen") or 0), "new": int(logged.get("new") or 0)}
 
 
 def _rows(path: str) -> List[Dict[str, Any]]:
@@ -139,6 +172,7 @@ def _counts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         by_tier[str(r["tier"])] = by_tier.get(str(r["tier"]), 0) + 1
         by_signal[str(r["signal_id"])] = by_signal.get(str(r["signal_id"]), 0) + 1
     days = sorted({str(r["et_date"]) for r in rows})
+    scheduled = [r for r in rows if r.get("scheduled")]
     return {
         "rows": len(rows),
         "units": len(_units(rows)),
@@ -147,6 +181,8 @@ def _counts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         "last": days[-1] if days else None,
         "by_tier": by_tier,
         "by_signal": by_signal,
+        "scheduled_rows": len(scheduled),
+        "scheduled_days": len({str(r["et_date"]) for r in scheduled}),
     }
 
 
@@ -288,19 +324,30 @@ def forward_report(
     def in_signal(sig: str) -> Callable[[Mapping[str, Any]], bool]:
         return lambda u: u["signal_id"] == sig and int(u["tier"]) in (1, 2)
 
+    # Amendment 2026-12-03: the same grading on the evening job's sightings alone, which do not depend on anyone
+    # choosing to open the finder. Shown for context; it decides nothing.
+    sched = [u for u in _units([r for r in rows if r.get("scheduled")]) if u["signal_id"] not in excluded]
+    sched_out = [pick_outcome(u, cached, today=day) for u in sched]
+
+    def sched_group(tier: int) -> Dict[str, Any]:
+        idx = [i for i, u in enumerate(sched) if int(u["tier"]) == tier]
+        return _summarize([sched[i] for i in idx], {j: sched_out[i] for j, i in enumerate(idx)})
+
     results: Dict[str, Any] = {
         "tier1": group(lambda u: int(u["tier"]) == 1),
         "tier2": group(lambda u: int(u["tier"]) == 2),
         "by_signal": {s: group(in_signal(s))
                       for s in sorted({str(u["signal_id"]) for u in units if int(u["tier"]) in (1, 2)})},
         "excluded_until": excluded,
+        "schedule_only": {"tier1": sched_group(1), "tier2": sched_group(2),
+                          "note": "Evening-job sightings only (stocks); context, decides nothing."},
     }
     return {**base, "locked": False, "results": results}
 
 
 __all__ = [
     "BENCH", "COST", "DB_PATH_ENV", "DEFAULT_DB", "MIN_WEEKS", "PREREG", "READ_NOT_BEFORE", "SIGNAL_READ_NOT_BEFORE",
-    "ensure_db", "forward_report", "pick_outcome", "record_picks",
+    "ensure_db", "forward_report", "pick_outcome", "record_picks", "record_scheduled",
 ]
 
 

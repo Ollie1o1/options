@@ -63,6 +63,14 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
     except Exception as exc:
         result.update(status="failed", sector={"status": "failed"}, detail=f"sector study: {describe(exc)}")
     result["price_cache"] = refresh_price_cache(now)
+    # Pick-log amendment 2026-12-03: record tonight's stock picks on the refreshed prices, whether or not anyone
+    # opens the finder. Like the studies, a failure is reported and never costs the other records.
+    try:
+        result["picks"] = record_tonight_picks()
+    except Exception as exc:
+        note = f"pick record: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), picks="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
@@ -92,6 +100,13 @@ def describe(exc: BaseException) -> str:
     frames = traceback.extract_tb(exc.__traceback__)
     where = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else ""
     return f"{type(exc).__name__}: {exc}{where}"
+
+
+def record_tonight_picks() -> dict[str, int]:
+    """The Decision Hub's stock picks for the session, into the pick log (docs/PREREG_DECISION_HUB_PICKS_FORWARD)."""
+    from src.decision_hub.pick_log import record_scheduled
+
+    return record_scheduled()
 
 
 def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:
