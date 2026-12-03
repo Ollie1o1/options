@@ -30,8 +30,23 @@ VALID_THESIS_TAGS: Tuple[str, ...] = (
     "trend", "pullback", "catalyst", "carry", "skew_vol", "mean_reversion", "hedge", "value", "other",
 )
 VALID_VEHICLES: Tuple[str, ...] = (
-    "shares", "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "spot_1x", "hl_perp", "deribit_option", "other",
+    "shares", "long_option", "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread",
+    "spot_1x", "hl_perp", "deribit_option", "other",
 )
+
+
+def normalize_journal_vehicle(vehicle: str) -> str:
+    """Map static or dynamic ranked option vehicle IDs to canonical journal vehicle categories."""
+    veh = str(vehicle or "other").strip().lower()
+    if veh in VALID_VEHICLES:
+        return veh
+    if veh.startswith("rank_long_"):
+        return "long_option"
+    if veh.startswith("rank_debit_"):
+        return "debit_vertical"
+    if veh.startswith("rank_credit_"):
+        return "credit_spread"
+    return "other"
 CALIBRATION_MIN_N: int = 15
 PROOF_SPRINT_TARGET_TRADES: int = 30
 PROOF_SPRINT_TARGET_PROCESS_PCT: float = 80.0
@@ -160,9 +175,7 @@ def log_decision(
     d = "bull" if d_raw in ("bull", "long", "up", "buy") else "bear" if d_raw in ("bear", "short", "down", "sell") else ""
     if d not in VALID_DIRECTIONS:
         raise ValueError("direction must be bull/long or bear/short.")
-    veh = str(vehicle or "other").strip().lower()
-    if veh not in VALID_VEHICLES:
-        veh = "other"
+    veh = normalize_journal_vehicle(vehicle)
     src = str(source or "my_idea").strip().lower()
     if src not in VALID_SOURCES:
         raise ValueError(f"source must be one of {', '.join(VALID_SOURCES)}.")
