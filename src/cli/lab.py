@@ -10,7 +10,7 @@ from typing import Any, TextIO
 import click
 from rich.table import Table
 
-from src.fill_experiment import fill_rate_summary, log_real_fill
+from src.fill_experiment import fill_rate_summary, log_fill_markout, log_real_fill
 from src.paths import repo_path
 from src.radar.playbooks import list_playbooks
 from .render import TIER_STYLE, make_console
@@ -518,6 +518,18 @@ def lab_fills(ctx: click.Context, as_json: bool) -> None:
     console = make_console(no_color=no_color)
     console.print(f"[bold]{o1_progress_line(o1)}[/bold]")
     console.print(f"[dim]{o1['reason']} · rule: {o1['prereg']} · log with a structure starting 'O1'[/dim]")
+    mo = o1.get("markout") or {}
+    if mo.get("filled_n") or mo.get("unfilled_n"):
+        parts: list[str] = []
+        if mo.get("filled_n"):
+            ek = f"{mo['filled_mean_effective_k']:.2f}" if mo.get("filled_mean_effective_k") is not None else "—"
+            ak = f"{mo['adverse_selection_k']:+.2f}" if mo.get("adverse_selection_k") is not None else "—"
+            parts.append(f"filled n={mo['filled_n']} eff_k={ek} (adverse {ak} half-spreads)")
+        if mo.get("unfilled_n"):
+            um = f"{mo['unfilled_mean_markout']:+.2f}" if mo.get("unfilled_mean_markout") is not None else "—"
+            parts.append(f"unfilled n={mo['unfilled_n']} missed_markout={um}")
+        flag = " · ⚠ effective k > 0.35 after markout" if mo.get("adverse_selection_flag") else ""
+        console.print(f"[dim]O1 markout (diagnostic): {' · '.join(parts)}{flag}[/dim]")
     console.print(f"[bold]Real-Fill Experiment (all structures):[/bold] {summary['total_filled']}/{summary['total_attempts']} filled")
     if summary["groups"]:
         tbl = Table(pad_edge=False)
@@ -543,6 +555,8 @@ def lab_fills(ctx: click.Context, as_json: bool) -> None:
 @click.option("--filled/--unfilled", default=True)
 @click.option("--fill-price", type=float, default=None)
 @click.option("--wait-s", type=int, default=None)
+@click.option("--mark-after", type=float, default=None, help="Combo mid observed a few minutes after fill/cancel.")
+@click.option("--mark-mins", type=float, default=None, help="Minutes elapsed before observing --mark-after.")
 @click.option("--note", default="")
 @click.pass_context
 def lab_log_fill(
@@ -557,6 +571,8 @@ def lab_log_fill(
     filled: bool,
     fill_price: float,
     wait_s: int,
+    mark_after: float | None,
+    mark_mins: float | None,
     note: str,
 ) -> None:
     """Log one real broker limit-order fill attempt into data/fills.db."""
@@ -572,10 +588,30 @@ def lab_log_fill(
         filled=filled,
         fill_price=fill_price,
         wait_seconds=wait_s,
+        mark_after_mid=mark_after,
+        mark_after_minutes=mark_mins,
         notes=note,
         db_path=fills_db,
     )
     click.echo(f"✓ Logged fill attempt #{fid} ({broker} {ticker.upper()} {structure}, filled={filled})")
+
+
+@lab_group.command("log-markout")
+@click.argument("fill_id", type=int)
+@click.option("--mark", "mark_after", type=float, required=True, help="Combo mid observed after fill or cancel.")
+@click.option("--mins", "mark_mins", type=float, default=5.0, show_default=True, help="Minutes after fill/cancel.")
+@click.pass_context
+def lab_log_markout(ctx: click.Context, fill_id: int, mark_after: float, mark_mins: float) -> None:
+    """Attach a post-fill or post-cancel combo mid to a logged attempt to measure adverse selection."""
+    fills_db = (ctx.obj or {}).get("fills_db", "data/fills.db")
+    try:
+        row = log_fill_markout(fill_id, mark_after_mid=mark_after, mark_after_minutes=mark_mins, db_path=fills_db)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(
+        f"✓ Saved markout for attempt #{fill_id} ({row['ticker']} {row['structure']}, "
+        f"filled={bool(row['filled'])}, mark={mark_after:.2f} @ {mark_mins:g}m)"
+    )
 
 
 CLOSED_STUDY_ARTIFACTS = (

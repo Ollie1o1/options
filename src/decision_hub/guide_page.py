@@ -125,12 +125,13 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
       <div class="scroll"><table>
         <thead><tr><th>Tier</th><th>What it means</th></tr></thead>
         <tbody>
-          <tr><td><span class="badge b-green">Tier 1 — Proven</span></td><td>Only rules with <b>VALIDATED</b> or documented <b>LEAD</b> status in <code>RESEARCH_LEDGER.md</code> (core sleeve, SPY O1 bull put, BTC/ETH pre-2020 trend leads).</td></tr>
-          <tr><td><span class="badge b-amber">Tier 2 — Confluence</span></td><td>Multiple independent live lenses agree with zero AVOID flags. <b>Unproven combination</b>—always run the Pre-Buy Gate and size small.</td></tr>
+          <tr><td><span class="badge b-green">Tier 1 — Tested</span></td><td>Only sources whose registered test is <b>VALIDATED</b> or <b>LEAD</b> in <code>configs/research_ledger.json</code>, read by the code each time (core sleeve, SPY O1 bull put, BTC/ETH long trend leads), on fresh data. The crypto lean is the tested rule itself: 100 complete daily bars and a 2&times;ATR stop. A source whose test failed (spot-perp carry) drops to Tier 2 with its <b>CLOSED</b> label; stale data moves a pick to Tier 3 as <b>REFRESH DATA</b>.</td></tr>
+          <tr><td><span class="badge b-amber">Tier 2 — Unproven</span></td><td>Multiple live lenses or pillars agree with zero AVOID flags, or a source whose registered test failed. <b>No measured edge</b>: the Pre-Buy Gate marks these <b>PAPER ONLY</b>.</td></tr>
           <tr><td><span class="badge b-blue">Tier 3 — On Deck</span></td><td>One trigger away (e.g., near 100d SMA flip, timing window, or liquidity threshold). Wait instead of forcing entry.</td></tr>
         </tbody>
       </table></div>
-      <p class="muted" style="margin-top:8px">Click <b>Evaluate →</b> on any card to pre-fill Tab 2 with that setup's direction, horizon, and stop.</p>
+      <p class="muted" style="margin-top:8px">Click <b>Evaluate →</b> on any card to pre-fill Tab 2 with that setup's direction, horizon, stop and source.</p>
+      <p class="muted">Every pick shown is recorded to <code>data/pick_log.db</code> for a locked forward read (<code>docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md</code>; counts only until 2027-06-01). What each pick does and does not prove: <code>docs/PICK_TRUST.md</code>.</p>
     </div>
 
     <div class="c12 box">
@@ -138,7 +139,8 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
       <div class="scroll"><table>
         <thead><tr><th>Component</th><th>How to read the numbers</th></tr></thead>
         <tbody>
-          <tr><td><b>4-Check Pre-Buy Gate</b></td><td>Verdicts: <span class="badge b-green">PROCEED</span> (4/4 green), <span class="badge b-amber">WAIT</span> / <span class="badge b-amber">RESIZE OR SWITCH</span> (amber friction/timing/size), <span class="badge b-red">PASS</span> (hard blocker: TFSA-banned, liq trap, earnings, heat breach, or extreme spread).</td></tr>
+          <tr><td><b>Pre-Buy Gate (4 survival checks + Tested Edge)</b></td><td>Verdicts: <span class="badge b-green">PROCEED</span> (a tested edge on a real-money desk and no red survival check), <span class="badge b-amber">PAPER ONLY</span> (no registered test backs this exact symbol, side and vehicle, or the desk is paper only — the ticket is marked PAPER), <span class="badge b-amber">WAIT</span> / <span class="badge b-amber">RESIZE OR SWITCH</span> (timing/size), <span class="badge b-red">PASS</span> (hard blocker: TFSA-banned, liq trap, earnings, heat breach, or extreme spread).</td></tr>
+          <tr><td><b>Tested Edge check</b></td><td>Green only when the idea is a VALIDATED or LEAD rule exactly as tested (asset, symbol, side and vehicle) and its desk may hold real money. Your own ideas, Tier 2 picks, a BTC short, or SPY shares under the O1 bull-put lead are not the tested rule. The count of green checks covers the four survival checks only.</td></tr>
           <tr><td><b>Check 1–4 Details</b></td><td><b>1. Thesis &amp; Catalysts:</b> earnings &amp; avoid flags. <b>2. Execution:</b> live/archived spread bps, options time window, or crypto L2 wall hazards. <b>3. Structure:</b> historical intraday stop-wick rate &amp; TFSA rules. <b>4. Portfolio Heat &amp; Tilt:</b> SPY/BTC -10% shock, total open heat vs cap, and Tilt Cooldown breaker.</td></tr>
           <tr><td><b>3-Step Walk-Away Ladder</b></td><td>Uses <code>calibrated k</code> (max fraction of the half-spread to concede). <b>Step 1:</b> passive mid / Maker ALO. <b>Step 2:</b> small concession if unfilled. <b>Hard Abort:</b> cancel and walk away—never chase market orders.</td></tr>
           <tr><td><b>Broker Order Ticket</b></td><td>Pre-formatted order spec (strike/expiry or perp notional/leverage, ladder prices, stop, exit date) for Wealthsimple, IBKR, or Hyperliquid. Click <b>Copy ticket</b> to paste into your broker, or <b>Stage on Crypto Paper Book</b> for 1-click paper staging.</td></tr>
@@ -239,6 +241,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
     <div class="c12 box">
       <h2>How to use [B] Crypto — Hyperliquid &amp; Deribit Desk (<a href="/crypto">/crypto</a>)</h2>
       <p>The <b>Crypto Desk</b> is a read-only research &amp; paper-execution cockpit for Hyperliquid perpetuals and Deribit options. It cannot place live orders or accept private keys—it exists to stop you from stepping into liquidation traps, funding drains, thin books, or spoofed walls.</p>
+      <p class="muted"><b>Access:</b> Hyperliquid's terms are reported to exclude residents of Ontario and the United States. Check its current terms before using any real account; this desk stays paper only.</p>
     </div>
 
     <div class="c6 box">

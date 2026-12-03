@@ -28,7 +28,9 @@ from src.decision_hub.chain_loader import (
     load_upcoming_earnings_days,
     option_commission_per_contract,
 )
-from src.decision_hub.finder import build_opportunity_finder
+from src.decision_hub.evidence import check_idea
+from src.decision_hub.finder import SLOT_SIGNAL, build_opportunity_finder
+from src.decision_hub.pick_log import record_picks
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
     build_steelman_redteam_crypto,
@@ -93,6 +95,7 @@ class DecisionHub:
         dolt_db: str = DEFAULT_DOLT_DB,
         journal_db: str = jmod.DEFAULT_JOURNAL_DB_PATH,
         clock: Callable[[], float] = time.time,
+        pick_log_db: Optional[str] = None,
     ) -> None:
         self._equity_hub_loader = equity_hub_loader
         self._equity_best_loader = equity_best_loader
@@ -106,6 +109,7 @@ class DecisionHub:
         self.dolt_db = dolt_db
         self.journal_db = journal_db
         self.clock = clock
+        self.pick_log_db = pick_log_db
         self._cached_hub: Optional[DiscoveryHub] = None
         self._cached_hub_at: float = 0.0
 
@@ -217,12 +221,7 @@ class DecisionHub:
         best = self._get_equity_best(hub) if asset_filter in ("all", "equity") else None
         desk = self._get_crypto_desk() if asset_filter in ("all", "crypto") else None
         snap = desk.last if desk is not None else None
-        out = build_opportunity_finder(
-            equity_hub=hub, equity_best=best, crypto_snap=snap, asset_filter=asset_filter
-        )
-        out["asof_ms"] = int(self.clock() * 1000)
-        out["execution_window"] = self._exec_window_fn()
-        out["freshness"] = inspect_local_freshness(
+        fresh = inspect_local_freshness(
             ohlcv_db=self.ohlcv_db,
             chain_db=self.chain_db,
             equity_hub=hub,
@@ -230,6 +229,17 @@ class DecisionHub:
             crypto_refreshing=self._crypto_is_refreshing(),
             now_ts=self.clock(),
         )
+        out = build_opportunity_finder(
+            equity_hub=hub, equity_best=best, crypto_snap=snap, asset_filter=asset_filter, freshness=fresh,
+        )
+        out["asof_ms"] = int(self.clock() * 1000)
+        out["execution_window"] = self._exec_window_fn()
+        out["freshness"] = fresh
+        try:
+            # Forward record for docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md; never blocks the page
+            out["pick_log"] = record_picks(out, now_ms=int(out["asof_ms"]), db_path=self.pick_log_db)
+        except Exception as exc:  # noqa: BLE001 - a recording failure must not hide the picks
+            out["pick_log"] = {"error": f"{type(exc).__name__}: {exc}"}
         out["action_alerts"] = self.open_position_alerts(equity_hub=hub, crypto_desk=desk)
         return out
 
@@ -264,7 +274,10 @@ class DecisionHub:
         account_type: Optional[str] = None,
         vehicle_id: Optional[str] = None,
         refresh_live_quotes: bool = False,
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Evaluate one idea. `signal_id` names the finder source it came from (None: your own idea); the gate
+        checks that this exact idea is the tested rule before it will say PROCEED."""
         sym, hint = _normalize_symbol(symbol)
         dir_norm = _norm_dir(direction)
         ac = self._resolve_asset_class(sym, asset_class, hint)
@@ -285,12 +298,28 @@ class DecisionHub:
         if ac == "crypto":
             return self._evaluate_crypto(
                 coin=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
-                stop_pct=sp, target_pct=tp, leverage=leverage, vehicle_id=vehicle_id,
+                stop_pct=sp, target_pct=tp, leverage=leverage, vehicle_id=vehicle_id, signal_id=signal_id,
             )
         return self._evaluate_equity(
             ticker=sym, direction=dir_norm, horizon_days=h_days, risk_usd=risk_usd,
             stop_pct=sp, target_pct=tp, account_type=account_type, vehicle_id=vehicle_id,
-            refresh_live_quotes=bool(refresh_live_quotes),
+            refresh_live_quotes=bool(refresh_live_quotes), signal_id=signal_id,
+        )
+
+    def _current_equity_picks(
+        self, hub: Optional[DiscoveryHub], signal_id: Optional[str], *, stale: bool = False,
+    ) -> Optional[Tuple[str, ...]]:
+        """Symbols a stock Tier 1 source shows right now; None for other sources (nothing to confirm)."""
+        sid = str(signal_id or "").strip().lower()
+        if sid not in SLOT_SIGNAL.values():
+            return None
+        if stale:
+            return ()
+        best = self._get_equity_best(hub)
+        return tuple(
+            t for a in (best.actions if best is not None else [])
+            if SLOT_SIGNAL.get(a.slot) == sid and a.evidence_label in ("PROVEN", "PROMISING")
+            for t in a.tickers
         )
 
     def _evaluate_equity(
@@ -305,6 +334,7 @@ class DecisionHub:
         account_type: Optional[str],
         vehicle_id: Optional[str],
         refresh_live_quotes: bool = False,
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         hub = self._get_equity_hub()
         prof = self._profile_loader()
@@ -392,6 +422,7 @@ class DecisionHub:
             broker=broker, commission_per_contract=comm,
             option_quote_long=chain_bundle.get("long_option"),
             option_quote_spread=chain_bundle.get("debit_vertical"),
+            option_quote_bull_put=chain_bundle.get("bull_put_spread"),
         )
 
         win_info = self._exec_window_fn()
@@ -404,9 +435,35 @@ class DecisionHub:
             execution_window=win_code, earnings_days=earnings_days,
         )
 
-        chosen_id = vehicle_id or scenarios["recommended_id"]
+        sid_norm = str(signal_id or "").strip().lower()
+        has_bp = any(v["id"] == "bull_put_spread" for v in scenarios["vehicles"])
+        default_vid = "bull_put_spread" if (sid_norm == "spy_o1_bull_put" and has_bp) else scenarios["recommended_id"]
+        chosen_id = vehicle_id or default_vid
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
+        stale_equity = False
+        try:
+            stale_equity = (asof_date - dt.date.fromisoformat(str(dates[-1])[:10])).days > 4
+        except ValueError:
+            stale_equity = False
+        if not stale_equity and "SPY" in hub.ohlcv and hub.ohlcv["SPY"][0]:
+            try:
+                stale_equity = (asof_date - dt.date.fromisoformat(str(hub.ohlcv["SPY"][0][-1])[:10])).days > 4
+            except ValueError:
+                pass
+        if not stale_equity and sid_norm == "spy_o1_bull_put":
+            snap_d = chain_bundle.get("snap_date")
+            if not snap_d:
+                stale_equity = True
+            else:
+                try:
+                    stale_equity = (asof_date - dt.date.fromisoformat(str(snap_d)[:10])).days > 4
+                except ValueError:
+                    stale_equity = True
+        evidence = check_idea(
+            signal_id, asset_class="equity", symbol=ticker, direction=direction, vehicle_id=chosen_v["id"],
+            current_symbols=self._current_equity_picks(hub, signal_id, stale=stale_equity),
+        )
         ref_spot = float(chosen_v.get("chain_spot") or spot_px) if is_opt_vehicle else spot_px
         sign = 1.0 if direction == "bull" else -1.0
         stop_px = ref_spot * (1.0 - sign * stop_pct)
@@ -443,8 +500,9 @@ class DecisionHub:
             else "No earnings or FOMC blackout flagged."
         )
 
-        # Real quoted spread bps for options (None only when theoretical BS!)
-        real_spread_bps = chosen_v.get("spread_bps") if is_opt_vehicle else 6.0
+        # Quoted option spread when a real quote exists. No share quote is read here, so a share spread is
+        # unavailable, never an assumed number.
+        real_spread_bps = chosen_v.get("spread_bps") if is_opt_vehicle else None
         q_lbl = str(chosen_v.get("quote_source") or "theoretical_bs").replace("_", " ")
         exec_detail = (
             f"{win_note} · Quote source: {q_lbl}"
@@ -468,6 +526,7 @@ class DecisionHub:
             tilt_status=tilt,
             walk_away_ladder=chosen_v.get("walk_away_ladder"),
             broker=broker,
+            evidence=evidence,
         )
 
         mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
@@ -489,12 +548,17 @@ class DecisionHub:
             "stop_pct": stop_pct,
             "target_pct": target_pct,
             "market_win_prob_ref": mkt_prob,
+            "market_win_prob_note": (
+                "Uncalibrated reference: how often similar past setups in this same symbol reached the target "
+                "first. Not a tested forecast."
+            ),
             "selected_vehicle_id": chosen_v["id"],
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
             "analogues": analogues,
             "portfolio_stress": spy_stress,
             "gate": gate,
+            "evidence": evidence,
             "deep_link": "/desk",
             "asof_ms": now_ms,
         }
@@ -510,6 +574,7 @@ class DecisionHub:
         target_pct: Optional[float],
         leverage: Optional[float],
         vehicle_id: Optional[str],
+        signal_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         desk = self._get_crypto_desk()
         if desk is None:
@@ -570,6 +635,7 @@ class DecisionHub:
 
         chosen_id = vehicle_id or scenarios["recommended_id"]
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
+        evidence = check_idea(signal_id, asset_class="crypto", symbol=coin, direction=direction, vehicle_id=chosen_v["id"])
         pl = sim["primary"]["plan"]
         mc_zero = sim["primary"]["models"]["monte_carlo"]["zero_drift"]
         slip_bps = float(pl.get("entry_slip_bps") or 0.0) + float(pl.get("exit_slip_bps") or 0.0)
@@ -616,6 +682,7 @@ class DecisionHub:
             tilt_status=tilt,
             orderbook_analysis=orderbook,
             broker="hyperliquid",
+            evidence=evidence,
         )
 
         return {
@@ -633,6 +700,7 @@ class DecisionHub:
             "stop_pct": stop_pct,
             "target_pct": pl.get("target_dist_frac"),
             "market_win_prob_ref": float(mc_zero["p_profit"]),
+            "market_win_prob_note": "Uncalibrated reference: a zero-drift simulation that assumes no edge. Not a forecast.",
             "selected_vehicle_id": chosen_v["id"],
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
@@ -640,6 +708,7 @@ class DecisionHub:
             "orderbook": orderbook,
             "portfolio_stress": sim.get("portfolio_stress"),
             "gate": gate,
+            "evidence": evidence,
             "crypto_summary": {
                 "mc_zero_drift": mc_zero,
                 "required_edge": sim["primary"]["required_edge"],

@@ -212,6 +212,13 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-06-01",
-     "finding": "Counts only until the read date and 30 closed trades over 12 entry weeks per playbook."}
+     "finding": "Counts only until the read date and 30 closed trades over 12 entry weeks per playbook."},
+    {"id": "decision-hub-picks-forward",
+     "question": "Do the Decision Hub's Tier 1 and Tier 2 picks earn over their benchmarks going forward?",
+     "prereg": "PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Counts only until 26 recorded weeks; BTC/ETH trend picks stay out until 2028-01-03."}
   ]
 }

@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.breakout.refresh import completed_session
+from src.decision_hub.evidence import label_for
 from src.equity_playbooks.rebalance import compute_tfsa_rebalance
 from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_line
 from src.paths import repo_path
@@ -38,7 +39,9 @@ DTE_BUCKETS: Tuple[Dict[str, Any], ...] = (
     {"key": "1_7D", "label": "1–7d", "dte_lo": 1, "dte_hi": 7, "target_dte": 4, "wing_pct": 0.02, "target_delta": 0.25, "horizon": "Weekly"},
     {"key": "8_30D", "label": "8–30d", "dte_lo": 8, "dte_hi": 30, "target_dte": 21, "wing_pct": 0.03, "target_delta": 0.25, "horizon": "2–4 weeks"},
     {"key": "31_60D", "label": "31–60d", "dte_lo": 31, "dte_hi": 60, "target_dte": 45, "wing_pct": 0.05, "target_delta": 0.25, "horizon": "1–2 months"},
-    {"key": "60_120D", "label": "60–120d (O1)", "dte_lo": 60, "dte_hi": 120, "target_dte": 90, "wing_pct": 0.05, "target_delta": 0.25, "horizon": "2–4 months (Test O1)"},
+    # O1 is the registered rule (PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124): short put within 0.08 of -0.25 delta,
+    # and a day without a delta is dropped rather than approximated.
+    {"key": "60_120D", "label": "60–120d (O1)", "dte_lo": 60, "dte_hi": 120, "target_dte": 90, "wing_pct": 0.05, "target_delta": 0.25, "horizon": "2–4 months (Test O1)", "delta_tol": 0.08, "require_delta": True},
     {"key": "120_240D", "label": "120–240d", "dte_lo": 120, "dte_hi": 240, "target_dte": 180, "wing_pct": 0.05, "target_delta": 0.25, "horizon": "4–8 months"},
 )
 
@@ -49,7 +52,7 @@ SCAN_ETFS: Tuple[str, ...] = ("SPY", "QQQ", "IWM", "TLT", "XLE", "GLD")
 class ActionCard:
     slot: str                  # "TFSA_CORE" | "TFSA_STOCK" | "TAXABLE_OPTIONS"
     account: str               # "TFSA" | "TAXABLE_ONLY"
-    evidence_label: str        # "PROVEN" | "PROMISING" | "CLOSED" | "WAIT" | "AVOID"
+    evidence_label: str        # "PROVEN" | "PROMISING" | "CLOSED" | "UNPROVEN" | "WAIT" | "AVOID" (ledger-derived)
     headline: str              # One-line face-value action (what to buy / hold / avoid)
     prob_text: str             # Backed-up calibrated P(Win) [95% CI, n] · PF · Tail Risk
     why: str                   # Validated driver & key caveat
@@ -253,9 +256,9 @@ def _best_archived_spread_for_bucket(
                         continue
                     if dl is not None and math.isfinite(float(dl)):
                         gap = abs(abs(float(dl)) - tgt_delta)
-                        if gap <= 0.12:
+                        if gap <= float(bucket.get("delta_tol", 0.12)):
                             short_cands.append((gap, kf, bf, af))
-                    else:
+                    elif not bucket.get("require_delta"):
                         otm = 1.0 - kf / spot
                         tgt_otm = max(0.01, wing_pct * 0.8)
                         short_cands.append((abs(otm - tgt_otm) + 0.05, kf, bf, af))
@@ -342,7 +345,7 @@ def _best_live_spread_for_bucket(
         if not elig:
             continue
         sl = min(elig, key=lambda s: abs(int(s.dte) - tgt_dte))
-        sp = sl.match_by_delta("put", tgt_delta, min_bid=0.05)
+        sp = sl.match_by_delta("put", tgt_delta, min_bid=0.05, max_delta_diff=float(bucket.get("delta_tol", 0.12)))
         if sp is None:
             continue
         lp = sl.match_contract("put", sp.strike - max(1.0, spot * wing_pct), max_rel_dist=0.06, min_bid=0.02)
@@ -520,7 +523,7 @@ def build_best_action(
         ActionCard(
             slot="TFSA_CORE",
             account="TFSA",
-            evidence_label="PROVEN",
+            evidence_label=label_for("core_sleeve"),
             headline=core_headline,
             prob_text=p3_txt,
             why=(
@@ -613,7 +616,7 @@ def build_best_action(
             ActionCard(
                 slot="TFSA_STOCK",
                 account="TFSA",
-                evidence_label="PROMISING",
+                evidence_label=label_for("equity_pullback"),
                 headline="Strict pullbacks (sector-diversified) · " + ", ".join(r.ticker for r in top_pb),
                 prob_text=pb_txt,
                 why=(
@@ -738,7 +741,7 @@ def build_best_action(
             horizon_tag=f"{top_opt.bucket_label} historical group",
         )
         o1_failed_k = str(o1_verdict.get("verdict") or "") == "FAIL"
-        opt_label = "AVOID" if o1_failed_k else "PROMISING"
+        opt_label = "AVOID" if o1_failed_k else label_for("spy_o1_bull_put")
         quote_context = "No matching quote example"
         if top_opt.ticker and (top_opt.bucket_key != "60_120D" or top_opt.ticker == "SPY"):
             quote_context = top_opt.quote_context

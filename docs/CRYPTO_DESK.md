@@ -4,6 +4,10 @@ A separate desk for Hyperliquid perps, funding carry and Deribit options. It sha
 the TFSA desk. It cannot place, change or cancel an order: it reads public data, tracks a paper book, and can watch a
 wallet by its public address.
 
+**Access.** Hyperliquid's terms are reported to exclude residents of Ontario and the United States. Check its current
+terms before using any real account. This desk is paper only either way, and the Decision Hub marks every crypto idea
+PAPER ONLY (see `docs/PICK_TRUST.md`).
+
 ## Open it
 
 | Where | How |

@@ -138,6 +138,7 @@ class DecisionWebApp:
                 account_type=str(d.get("account_type") or "") or None,
                 vehicle_id=str(d.get("vehicle_id") or "") or None,
                 refresh_live_quotes=bool(d.get("refresh_live_quotes", False)),
+                signal_id=str(d.get("signal_id") or "") or None,
             ))
         if path == "/decide/api/refresh":
             return _json(self.hub.refresh_data(target=str(d.get("target") or "all")))

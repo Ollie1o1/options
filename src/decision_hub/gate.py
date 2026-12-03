@@ -4,7 +4,7 @@ Turns raw live market data from either Option A (stocks/options) or Option B (cr
   1. Top facts FOR your direction vs Top facts AGAINST your direction (including Crypto L2 walls).
   2. Four Green/Amber/Red survival checks (Cost Wall, Execution/Liquidity, Catalyst/Regime, Risk Budget)
      with total portfolio heat, SPY/BTC-beta -10% shock, and Tilt / Cooldown Circuit Breaker.
-  3. One honest action verdict (`PROCEED`, `WAIT`, `RESIZE_OR_SWITCH`, `PASS`), 3-step Walk-Away Limit
+  3. One honest action verdict (`PROCEED`, `PAPER_ONLY`, `WAIT`, `RESIZE_OR_SWITCH`, `PASS`), 3-step Walk-Away Limit
      Ladder (`src/structure/execution_plan.py`), and copyable Broker Order Ticket.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from src.structure.execution_plan import build_walk_away_ladder, calibrated_limi
 
 SPY_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
 OPTION_VEHICLE_IDS: frozenset[str] = frozenset({
-    "long_option_90d", "debit_vertical", "credit_spread", "deribit_option",
+    "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "deribit_option",
 })
 
 
@@ -578,6 +578,25 @@ def build_broker_order_ticket(
         fields.update({"expiration": exp, "long_strike": kl, "short_strike": ks, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
         lines.append(f"Spread:     BUY {n_c}x {symbol} {exp} {sp_txt} {ot} DEBIT VERTICAL [TAXABLE_ONLY]")
         lines.append(f"Quote Src:  {qsrc.upper()}")
+    elif veh_id == "bull_put_spread":
+        exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 90)} DTE")
+        ks = selected_vehicle.get("short_strike")
+        kl = selected_vehicle.get("long_strike")
+        n_c = int(selected_vehicle.get("contracts") or 1)
+        qsrc = str(selected_vehicle.get("quote_source") or "archived_chain")
+        b_v, m_v = selected_vehicle.get("credit_cross"), selected_vehicle.get("credit_mid")
+        sp_txt = (
+            f"{float(ks):g}/{float(kl):g}P"
+            if isinstance(ks, (int, float)) and isinstance(kl, (int, float))
+            else "OTM/WING"
+        )
+        fields.update({"expiration": exp, "short_strike": ks, "long_strike": kl, "opt_type": "PUT", "contracts": n_c, "quote_source": qsrc})
+        lines.append(f"Spread:     SELL {n_c}x {symbol} {exp} {sp_txt} BULL PUT CREDIT [TAXABLE_ONLY]")
+        lines.append(
+            f"Quote Src:  {qsrc.upper()}"
+            + (f" (Natural Credit ${float(b_v):.2f} / Mid ${float(m_v):.2f})" if isinstance(b_v, (int, float)) and isinstance(m_v, (int, float)) else "")
+        )
+        lines.append("Manage:     TP50 or 21 DTE exit · Log attempt + 5m markout via `opt lab log-fill` / `opt lab log-markout`")
     else:
         qty_sh = selected_vehicle.get("shares_qty")
         cap = float(selected_vehicle.get("capital_required_usd") or 0.0)
@@ -627,8 +646,15 @@ def evaluate_prebuy_gate(
     walk_away_ladder: Optional[Mapping[str, Any]] = None,
     orderbook_analysis: Optional[Mapping[str, Any]] = None,
     broker: str = "wealthsimple_usd",
+    evidence: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Run the 4-check Pre-Buy Survival Gate and return verdict, Walk-Away Ladder & Order Ticket."""
+    """Run the 4-check Pre-Buy Survival Gate plus the Tested Edge check; return verdict, Walk-Away Ladder & Ticket.
+
+    `evidence` is `src.decision_hub.evidence.check_idea(...)` for this exact idea. PROCEED needs it green: a
+    VALIDATED or LEAD rule matching the asset, symbol, side and vehicle, on a desk that may hold real money.
+    Anything less is PAPER_ONLY. `None` means no registered test covers the idea. `pass_count` and
+    `total_checks` count the four survival checks only (the journal's Process Score is defined over them).
+    """
     checks: List[Dict[str, Any]] = []
     veh_id = str(selected_vehicle.get("id") or "")
     is_option = veh_id in OPTION_VEHICLE_IDS
@@ -662,6 +688,14 @@ def evaluate_prebuy_gate(
             if is_option
             else "Live spread / order book unavailable"
         )
+    elif veh_id == "bull_put_spread" and selected_vehicle.get("friction_pct") is not None:
+        fric_pct = float(selected_vehicle["friction_pct"]) * 100.0
+        if fric_pct <= 12.0:
+            e_st, e_head = "green", f"Tight credit-spread friction ({fric_pct:.1f}% of credit)"
+        elif fric_pct <= 25.0:
+            e_st, e_head = "amber", f"Moderate credit-spread friction ({fric_pct:.1f}% of credit — use k<=0.35 ladder)"
+        else:
+            e_st, e_head = "red", f"Wide credit-spread friction ({fric_pct:.1f}% of credit > 25% cap)"
     elif is_option:
         sp_pct = spread_or_slip_bps / 100.0
         if spread_or_slip_bps <= 200.0:
@@ -777,7 +811,26 @@ def evaluate_prebuy_gate(
     })
 
     pass_count = sum(1 for c in checks if c["status"] == "green")
+    total_survival = len(checks)
     reds = {c["id"] for c in checks if c["status"] == "red"}
+
+    # 5. Tested Edge: is this exact idea a rule that passed a registered test, on a real-money desk?
+    ev = dict(evidence) if evidence is not None else None
+    if ev is not None and ev.get("ok_for_real_money"):
+        ev_st, ev_head = "green", f"Tested edge: {ev.get('title', 'rule')} ({ev.get('status', '')})"
+    elif ev is not None and ev.get("proven") and ev.get("matches"):
+        ev_st, ev_head = "amber", f"Tested lead on a paper-only desk ({ev.get('status', '')})"
+    else:
+        ev_st, ev_head = "red", "No tested edge for this exact idea"
+    ev_check = {
+        "id": "evidence",
+        "label": "Tested Edge",
+        "status": ev_st,
+        "headline": ev_head,
+        "detail": str((ev or {}).get("reason") or "No registered test covers this idea."),
+        "verdict_gate": True,
+    }
+    checks.append(ev_check)
     better = next(
         (
             v for v in all_vehicles
@@ -804,6 +857,14 @@ def evaluate_prebuy_gate(
             "Cooldown active — pause real-money entries and practice on paper until discipline resets."
             if (tilt_triggered and int((tilt_status or {}).get("trigger_count") or 0) >= 2)
             else "Pass for now — risk or cost wall fails hard discipline."
+        )
+    elif ev_st != "green":
+        verdict = "PAPER_ONLY"
+        headline = (
+            "Paper only — a tested lead, but this desk trades paper only."
+            if ev_st == "amber"
+            else "Paper only — no registered test backs this exact idea. Practice it on paper; "
+            "nothing measured says it earns."
         )
     elif "execution_liquidity" in reds or "catalyst_regime" in reds:
         verdict = "WAIT"
@@ -840,12 +901,22 @@ def evaluate_prebuy_gate(
         exit_date=exit_date,
         max_loss_usd=max_loss,
     )
+    ticket["mode"] = "REAL" if verdict == "PROCEED" else ("PAPER" if verdict == "PAPER_ONLY" else "HOLD")
+    if verdict == "PAPER_ONLY":
+        banner = (
+            "=== PAPER ONLY — not for real money: paper-only desk ==="
+            if ev_st == "amber"
+            else "=== PAPER ONLY — not for real money: no tested edge ==="
+        )
+        ticket["plain_text"] = banner + "\n" + str(ticket.get("plain_text") or "")
 
     return {
         "verdict": verdict,
         "headline": headline,
         "pass_count": pass_count,
-        "total_checks": len(checks),
+        "total_checks": total_survival,
+        "evidence_check": ev_check,
+        "evidence": ev,
         "checks": checks,
         "suggested_vehicle_id": better["id"] if verdict == "RESIZE_OR_SWITCH" and better is not None else selected_vehicle["id"],
         "tilt_status": dict(tilt_status) if tilt_status is not None else None,

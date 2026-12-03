@@ -118,6 +118,10 @@ def main(argv: list[str]) -> int:
     os.environ.setdefault(
         "OPTIONS_SELECTOR_STUDY_DB",
         os.path.join(tempfile.gettempdir(), "options_test_selector_study.db"))
+    # Same for the Decision Hub pick log (src/decision_hub/pick_log.py), which the finder records.
+    os.environ.setdefault(
+        "OPTIONS_PICK_LOG_DB",
+        os.path.join(tempfile.gettempdir(), "options_test_pick_log.db"))
 
     pattern = argv[1] if len(argv) > 1 else ""
     paths = sorted(

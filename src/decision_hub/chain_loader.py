@@ -289,6 +289,98 @@ def _select_debit_vertical(
     return candidates[0][2]
 
 
+def _select_bull_put_spread(
+    by_exp_puts: Mapping[str, List[Dict[str, Any]]],
+    *,
+    spot: float,
+) -> Optional[Dict[str, Any]]:
+    """Select the cleanest 60–120 DTE 5%-wide Bull Put Credit Spread matching the registered O1 rule.
+
+    Requires finite delta within ±0.08 of -0.25 on the short put (no moneyness fallback), a liquid two-sided
+    long put ~5% of spot below the short strike, positive natural credit, and round-trip friction <= 25%.
+    """
+    d_lo, d_hi, tgt_dte = 60, 120, 90
+    tgt_delta, delta_tol, wing_pct, max_fric = 0.25, 0.08, 0.05, 0.25
+
+    candidates: List[Tuple[int, float, Dict[str, Any]]] = []
+    for _exp, puts in by_exp_puts.items():
+        if len(puts) < 2:
+            continue
+        dte = int(puts[0]["dte"])
+        if not (d_lo <= dte <= d_hi):
+            continue
+        short_pool = [
+            c for c in puts
+            if float(c["strike"]) <= spot
+            and float(c["bid"]) >= 0.05
+            and c.get("delta") is not None
+            and math.isfinite(float(c["delta"]))
+            and abs(abs(float(c["delta"])) - tgt_delta) <= delta_tol
+        ]
+        if not short_pool:
+            continue
+        short_leg = min(short_pool, key=lambda c: abs(abs(float(c["delta"])) - tgt_delta))
+        ks = float(short_leg["strike"])
+        tgt_kl = ks - max(1.0, spot * wing_pct)
+        long_pool = [
+            c for c in puts
+            if float(c["strike"]) < ks
+            and float(c["bid"]) >= 0.02
+            and tgt_kl > 0.0
+            and abs(float(c["strike"]) - tgt_kl) / tgt_kl <= 0.06
+        ]
+        if not long_pool:
+            continue
+        long_leg = min(long_pool, key=lambda c: abs(float(c["strike"]) - tgt_kl))
+        kl = float(long_leg["strike"])
+        width = ks - kl
+        cr_mid = float(short_leg["mid"]) - float(long_leg["mid"])
+        cr_cross = float(short_leg["bid"]) - float(long_leg["ask"])
+        cr_ask = float(short_leg["ask"]) - float(long_leg["bid"])
+        if width <= 0.0 or cr_mid <= 0.05 or cr_cross <= 0.0 or cr_mid >= width:
+            continue
+        rt = (float(short_leg["ask"]) - float(short_leg["bid"])) + (float(long_leg["ask"]) - float(long_leg["bid"]))
+        fric = rt / cr_cross
+        if fric > max_fric:
+            continue
+        half_sp = max(0.005, 0.5 * rt)
+        spread_bps = (rt / cr_mid) * 10_000.0
+        iv_vals = [x for x in (short_leg.get("iv"), long_leg.get("iv")) if x is not None]
+        iv_avg = sum(float(x) for x in iv_vals) / len(iv_vals) if iv_vals else None
+        candidates.append((
+            abs(dte - tgt_dte),
+            fric,
+            {
+                "type": "put",
+                "expiration": short_leg["expiration"],
+                "dte": dte,
+                "short_leg": short_leg,
+                "long_leg": long_leg,
+                "short_strike": ks,
+                "long_strike": kl,
+                "width": width,
+                "credit_mid": cr_mid,
+                "credit_cross": cr_cross,
+                "credit_ask": cr_ask,
+                "half_spread": half_sp,
+                "spread_bps": spread_bps,
+                "friction_pct": fric,
+                "short_delta": float(short_leg["delta"]),
+                "iv": iv_avg,
+                "open_interest": min(int(short_leg["open_interest"]), int(long_leg["open_interest"])),
+                "chain_spot": spot,
+                "snap_date": short_leg["snap_date"],
+                "quote_as_of": short_leg["quote_as_of"],
+                "quote_source": short_leg["quote_source"],
+                "provider_source": short_leg["provider_source"],
+            },
+        ))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], x[1]))
+    return candidates[0][2]
+
+
 def _load_archive_rows(
     symbol: str,
     *,
@@ -401,12 +493,22 @@ def load_equity_option_quotes(
             "chain_spot": None,
             "long_option": None,
             "debit_vertical": None,
+            "bull_put_spread": None,
         }
 
     ref_date = dt.date.fromisoformat(snap_date) if quote_source == "archived_chain" else ref_today
     by_exp, chain_spot, latest_ts = _normalize_chain_rows(
         raw_rows, opt_type=opt_type, ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
     )
+    by_exp_puts: Dict[str, List[Dict[str, Any]]] = {}
+    if is_bull:
+        by_exp_puts, put_spot, put_ts = _normalize_chain_rows(
+            raw_rows, opt_type="put", ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
+        )
+        if chain_spot is None and put_spot is not None:
+            chain_spot = put_spot
+        if put_ts and (latest_ts is None or put_ts > latest_ts):
+            latest_ts = put_ts
 
     # Guard against comparing split/dividend-adjusted closes against raw option strikes:
     # always prefer `chain_spot` from chain_snapshots/CBOE. Also reject stale archived snapshots
@@ -420,14 +522,14 @@ def load_equity_option_quotes(
         and abs(eff_spot / float(fallback_spot) - 1.0) > 0.35
     ):
         eff_spot = None
-    elif eff_spot is None and fallback_spot is not None and fallback_spot > 0.0 and by_exp:
-        all_k = [float(c["strike"]) for cs in by_exp.values() for c in cs]
+    elif eff_spot is None and fallback_spot is not None and fallback_spot > 0.0 and (by_exp or by_exp_puts):
+        all_k = [float(c["strike"]) for cs in list(by_exp.values()) + list(by_exp_puts.values()) for c in cs]
         if all_k:
             k_min, k_max = min(all_k), max(all_k)
             if k_min <= fallback_spot <= k_max:
                 eff_spot = float(fallback_spot)
 
-    if eff_spot is None or eff_spot <= 0.0 or not by_exp:
+    if eff_spot is None or eff_spot <= 0.0 or (not by_exp and not by_exp_puts):
         return {
             "available": False,
             "quote_source": "theoretical_bs",
@@ -436,20 +538,28 @@ def load_equity_option_quotes(
             "chain_spot": chain_spot,
             "long_option": None,
             "debit_vertical": None,
+            "bull_put_spread": None,
         }
 
-    long_opt = _select_long_option(by_exp, spot=eff_spot, horizon_days=horizon_days)
-    vert_opt = _select_debit_vertical(
-        by_exp, spot=eff_spot, is_bull=is_bull, horizon_days=horizon_days, target_dist_frac=target_dist_frac
+    long_opt = _select_long_option(by_exp, spot=eff_spot, horizon_days=horizon_days) if by_exp else None
+    vert_opt = (
+        _select_debit_vertical(
+            by_exp, spot=eff_spot, is_bull=is_bull, horizon_days=horizon_days, target_dist_frac=target_dist_frac
+        )
+        if by_exp
+        else None
     )
+    bull_put = _select_bull_put_spread(by_exp_puts, spot=eff_spot) if (is_bull and by_exp_puts) else None
+    any_real = long_opt is not None or vert_opt is not None or bull_put is not None
     return {
-        "available": long_opt is not None or vert_opt is not None,
-        "quote_source": quote_source if (long_opt is not None or vert_opt is not None) else "theoretical_bs",
+        "available": any_real,
+        "quote_source": quote_source if any_real else "theoretical_bs",
         "snap_date": snap_date,
         "quote_as_of": latest_ts or snap_date,
         "chain_spot": eff_spot,
         "long_option": long_opt,
         "debit_vertical": vert_opt,
+        "bull_put_spread": bull_put,
     }
 
 

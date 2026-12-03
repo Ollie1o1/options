@@ -30,7 +30,7 @@ VALID_THESIS_TAGS: Tuple[str, ...] = (
     "trend", "pullback", "catalyst", "carry", "skew_vol", "mean_reversion", "hedge", "value", "other",
 )
 VALID_VEHICLES: Tuple[str, ...] = (
-    "shares", "long_option_90d", "debit_vertical", "credit_spread", "spot_1x", "hl_perp", "deribit_option", "other",
+    "shares", "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "spot_1x", "hl_perp", "deribit_option", "other",
 )
 CALIBRATION_MIN_N: int = 15
 PROOF_SPRINT_TARGET_TRADES: int = 30

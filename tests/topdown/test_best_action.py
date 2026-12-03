@@ -259,5 +259,87 @@ class BestActionTests(unittest.TestCase):
             self.assertIn("PAUSE O1", ba_fail.actions[2].headline)
 
 
+class LedgerLabelTest(unittest.TestCase):
+    """The PROVEN / PROMISING labels on the action cards come from the research ledger, not from this module."""
+
+    def _bundle(self, td: str):
+        ev_p = os.path.join(td, "ev.json")
+        _sample_evidence(ev_p)
+        hub = _fake_hub(spy_above_200=True, pullback_rows=[LensRow(ticker="NVDA", sector_etf="XLK", why="pullback")])
+        return build_best_action(hub, chain_db=os.path.join(td, "missing.db"), evidence_path=ev_p,
+                                 fills_db=os.path.join(td, "fills.db"), now_et=dt.datetime(2026, 11, 25, 12, 0))
+
+    def test_core_card_label_follows_the_ledger(self) -> None:
+        from src.decision_hub import evidence
+
+        led = json.loads(json.dumps(evidence.load_ledger()))
+        for s in led["studies"]:
+            if s["id"] in ("vol-managed-outlook", "equity-pullbacks"):
+                s["status"] = "CLOSED"
+        with tempfile.TemporaryDirectory() as td:
+            labels = {a.slot: a.evidence_label for a in self._bundle(td).actions}
+            self.assertEqual(labels["TFSA_CORE"], "PROVEN")
+            self.assertEqual(labels["TFSA_STOCK"], "PROMISING")
+            with patch("src.decision_hub.evidence.load_ledger", return_value=led):
+                closed = {a.slot: a.evidence_label for a in self._bundle(td).actions}
+            self.assertEqual(closed["TFSA_CORE"], "CLOSED")
+            self.assertEqual(closed["TFSA_STOCK"], "CLOSED")
+
+
+
+class O1RuleParityTest(unittest.TestCase):
+    """The live O1 candidate is the registered O1 spread: short put within 0.08 of -0.25 delta (PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124)."""
+
+    def _slice(self, short_delta: float):
+        from src.structure.chain_data import ChainContract, ChainSlice
+
+        puts = [
+            ChainContract(strike=570.0, opt_type="put", bid=8.0, ask=8.2, mid=8.1, delta=short_delta),
+            ChainContract(strike=540.0, opt_type="put", bid=4.0, ask=4.2, mid=4.1, delta=-0.15),
+        ]
+        return ChainSlice(symbol="SPY", expiration="2027-03-19", dte=90, snap_date="2026-12-02", source="live",
+                          puts=puts, spot=600.0)
+
+    def test_o1_short_put_respects_the_registered_delta_tolerance(self) -> None:
+        from src.topdown.best_action import DTE_BUCKETS, _best_live_spread_for_bucket
+
+        o1 = next(b for b in DTE_BUCKETS if b["key"] == "60_120D")
+        near = _best_live_spread_for_bucket(o1, slices_by_sym={"SPY": [self._slice(-0.30)]}, spot_map={"SPY": 600.0},
+                                            exec_flag=None)
+        self.assertIsNotNone(near)
+        far = _best_live_spread_for_bucket(o1, slices_by_sym={"SPY": [self._slice(-0.35)]}, spot_map={"SPY": 600.0},
+                                           exec_flag=None)
+        self.assertIsNone(far)
+
+
+    def _archive(self, td: str, short_delta):
+        from src.chain_archive import ensure_db
+
+        db = os.path.join(td, f"chain_{short_delta}.db")
+        ensure_db(db)
+        rows = [
+            ("SPY", "2026-12-02", "SPY270302P00570000", "put", 570.0, "2027-03-02", 8.0, 8.2, 50, 50, 0.2, short_delta,
+             0.01, -0.1, 0.5, 0.1, 1000, 100, "2026-12-02", 600.0, "2026-12-02T19:00:00Z", "cboe"),
+            ("SPY", "2026-12-02", "SPY270302P00540000", "put", 540.0, "2027-03-02", 4.0, 4.2, 50, 50, 0.2, -0.15,
+             0.01, -0.1, 0.5, 0.1, 1000, 100, "2026-12-02", 600.0, "2026-12-02T19:00:00Z", "cboe"),
+        ]
+        with closing(sqlite3.connect(db)) as con:
+            con.executemany(
+                "INSERT INTO chain_snapshots (symbol, snap_date, contract, type, strike, expiration, bid, ask, bid_size, "
+                "ask_size, iv, delta, gamma, theta, vega, rho, open_interest, volume, last_trade_time, spot, snapshot_ts, "
+                "source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            con.commit()
+        return db
+
+    def test_archived_o1_respects_the_tolerance_and_drops_a_missing_delta(self) -> None:
+        from src.topdown.best_action import DTE_BUCKETS, _best_archived_spread_for_bucket
+
+        o1 = next(b for b in DTE_BUCKETS if b["key"] == "60_120D")
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNotNone(_best_archived_spread_for_bucket(o1, chain_db=self._archive(td, -0.30), exec_flag=None))
+            self.assertIsNone(_best_archived_spread_for_bucket(o1, chain_db=self._archive(td, -0.35), exec_flag=None))
+            self.assertIsNone(_best_archived_spread_for_bucket(o1, chain_db=self._archive(td, None), exec_flag=None))
+
+
 if __name__ == "__main__":
     unittest.main()

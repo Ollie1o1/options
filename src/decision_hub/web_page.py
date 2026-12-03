@@ -77,6 +77,7 @@ p { margin:0 0 8px; max-width:82ch; }
 .vbanner { padding:12px 15px; border-radius:4px; border-left:4px solid var(--line); background:var(--panel); display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
 .vbanner.PROCEED { border-left-color:var(--good); } .vbanner.WAIT { border-left-color:var(--warn); }
 .vbanner.RESIZE_OR_SWITCH { border-left-color:var(--amber); } .vbanner.PASS { border-left-color:var(--bad); }
+.vbanner.PAPER_ONLY { border-left-color:var(--amber); border-left-style:dashed; }
 .vtabs { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px 14px; margin:10px 0 14px; }
 .vcard { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:9px 11px; cursor:pointer; }
 .vcard:hover { border-color:var(--amber); }
@@ -165,7 +166,7 @@ const S = {
   freshness: null,
   actionAlerts: [],
   refreshingData: false,
-  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', refresh_live_quotes:false },
+  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', signal_id:null, refresh_live_quotes:false },
   evalRes: null,
   evalBusy: false,
   evalErr: '',
@@ -258,7 +259,7 @@ function renderActionBanner() {
 function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
   const ep = it.evaluate_params || {};
-  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence'].join('|');
+  const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence', ep.signal_id||it.signal_id||'', ep.account_type||'', ep.vehicle_id||''].join('|');
   return `<div class="item ${tierCls}">
     <div class="top">
       <b style="color:var(--strong)">${esc(it.symbol)}</b>
@@ -285,8 +286,8 @@ function renderFinder() {
   if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
   $('tab-finder').innerHTML = filtBar + `<div class="grid">
-    ${sec('Tier 1 — Proven & scheduled actions', 'Only rules with positive registered evidence or documented conditional leads.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
-    ${sec('Tier 2 — Multi-lens confluence', 'Names where multiple independent live engines agree with zero AVOID flags. Unproven combination — always run the Pre-Buy Gate and size small.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
+    ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
+    ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>
   </div>`;
@@ -392,7 +393,7 @@ function paintEvalResult() {
   const ticketHtml = (tkt && tkt.plain_text)
     ? `<div style="margin-top:10px">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <b style="color:var(--strong)">Copyable Broker Order Ticket (${esc(tkt.venue || '')})</b>
+          <b style="color:var(--strong)">${tkt.mode === 'PAPER' ? 'Paper Ticket — not for real money' : 'Copyable Broker Order Ticket'} (${esc(tkt.venue || '')})</b>
           <button type="button" class="btn" id="b-copy-ticket">Copy ticket</button>
           <span id="copy-msg" class="muted" role="status"></span>
         </div>
@@ -542,7 +543,8 @@ async function runEvaluate() {
       leverage: r.leverage ? +r.leverage : null,
       account_type: r.account_type,
       vehicle_id: r.vehicle_id,
-      refresh_live_quotes: !!r.refresh_live_quotes
+      refresh_live_quotes: !!r.refresh_live_quotes,
+      signal_id: r.signal_id || null
     });
     if (seq !== S.evalSeq) return;
     S.evalRes = res; S.evalBusy = false; S.evalErr = '';
@@ -680,7 +682,7 @@ function openLogModal() {
         <label class="f">Thesis tag<select name="thesis_tag"><option value="trend">Trend</option><option value="pullback">Pullback</option><option value="catalyst">Catalyst</option><option value="carry">Carry</option><option value="skew_vol">Skew / Vol</option><option value="mean_reversion">Mean reversion</option><option value="value">Value</option><option value="hedge">Hedge</option><option value="other">Other</option></select></label>
         <label class="f">Conviction<select name="conviction"><option value="1">1 — Exploratory</option><option value="2" selected>2 — Solid setup</option><option value="3">3 — High conviction</option></select></label>
         <label class="f">Mode<select name="mode"><option value="paper">Paper</option><option value="live">Live</option></select></label>
-        <label class="f">Your win prob % (optional, for Brier score)<input name="user_win_pct" type="number" min="1" max="99" step="1" placeholder="${ok(d.market_win_prob_ref)?Math.round(d.market_win_prob_ref*100):'50'}"/></label>
+        <label class="f">Your win prob % (optional, for Brier score)<input name="user_win_pct" type="number" min="1" max="99" step="1" placeholder="${ok(d.market_win_prob_ref)?Math.round(d.market_win_prob_ref*100):'50'}" title="${esc(d.market_win_prob_note||'')}"/><span class="muted" style="font-size:11px">${esc(d.market_win_prob_note||'')}</span></label>
         <label class="f">Max risk ($)<input name="max_risk_usd" type="number" step="any" required value="${num(wp.max_loss_usd,2)}"/></label>
       </div>
       <div style="margin-top:14px"><button class="btn go">Commit to journal</button></div>
@@ -794,11 +796,11 @@ document.addEventListener('click', async e => {
   else if (ds.dref) triggerDataRefresh(ds.dref);
   else if (ds.af) { S.assetFilter = ds.af; S.finder = null; renderFinder(); loadFinder(); }
   else if (ds.eval) {
-    const [sym, ac, dir, hd, sp, src] = ds.eval.split('|');
-    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, vehicle_id:null, source:src||'tier2_confluence'};
+    const [sym, ac, dir, hd, sp, src, sig, acct, vid] = ds.eval.split('|');
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, account_type:acct||S.evalReq.account_type, vehicle_id:vid||null, source:src||'tier2_confluence', signal_id:sig||null};
     show('evaluate'); runEvaluate();
   }
-  else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea'}; syncEvalForm(); runEvaluate(); }
+  else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea', signal_id:null}; syncEvalForm(); runEvaluate(); }
   else if (ds.veh) { S.evalReq.vehicle_id = ds.veh; runEvaluate(); }
   else if (t.id === 'b-log-decision') openLogModal();
   else if (t.id === 'b-stage-crypto') stageCryptoFromEval();
@@ -827,7 +829,9 @@ document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id === 'ev-form') {
     const fd = new FormData(f), v = Object.fromEntries(fd);
-    S.evalReq = {...S.evalReq, symbol:v.symbol.trim().toUpperCase(), asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||14, risk_usd:+v.risk_usd||150, stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null};
+    const sym = v.symbol.trim().toUpperCase();
+    const changedIdea = sym !== S.evalReq.symbol || v.asset_class !== S.evalReq.asset_class || v.direction !== S.evalReq.direction;
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||14, risk_usd:+v.risk_usd||150, stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null, ...(changedIdea ? {signal_id:null, source:'my_idea'} : {})};
     runEvaluate();
   } else if (f.id === 'f-jlog') {
     const d = S.evalRes; if (!d) return;

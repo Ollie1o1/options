@@ -67,6 +67,31 @@ class TestFillExperiment(unittest.TestCase):
             self.assertAlmostEqual(grp["mean_realized_k"], 0.2)
             self.assertEqual(grp["median_wait_s"], 45)
 
+    def test_legacy_fills_db_migrates_markout_columns(self) -> None:
+        import sqlite3
+        from src.fill_experiment import log_fill_markout
+
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "legacy_fills.db")
+            con = sqlite3.connect(db)
+            con.execute(
+                "CREATE TABLE real_fills (fill_id INTEGER PRIMARY KEY AUTOINCREMENT, ts_utc TEXT NOT NULL, "
+                "broker TEXT NOT NULL, ticker TEXT NOT NULL, structure TEXT NOT NULL, legs_json TEXT NOT NULL, "
+                "side TEXT NOT NULL, bid REAL NOT NULL, ask REAL NOT NULL, mid REAL NOT NULL, "
+                "limit_posted REAL NOT NULL, concession_pct REAL NOT NULL, filled INTEGER NOT NULL, "
+                "fill_price REAL, wait_seconds INTEGER, notes TEXT DEFAULT '')"
+            )
+            con.execute(
+                "INSERT INTO real_fills VALUES (1,'2026-12-01T15:00:00Z','ibkr','SPY','O1 Bull Put','[]','SELL',"
+                "4.0,5.0,4.5,4.4,0.2,1,4.4,30,'')"
+            )
+            con.commit()
+            con.close()
+
+            updated = log_fill_markout(1, mark_after_mid=4.65, mark_after_minutes=5.0, db_path=db)
+            self.assertAlmostEqual(updated["mark_after_mid"], 4.65)
+            self.assertAlmostEqual(updated["mark_after_minutes"], 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

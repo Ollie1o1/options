@@ -35,6 +35,7 @@ opt today                             # 10-second Morning Action Brief (Market M
 
 > **CRA TFSA Guard:** Multi-leg spreads (`etf_wide_spread`, `etf_bear_call`, debit verticals) are fenced as `[TAXABLE_ONLY]` and are never recommended when your account is set to `tfsa`.
 > **Evidence Honesty:** Only the Core ETF sector rotation (`VM_OUTLOOK_TOP3`) is labelled `PROVEN`. Phase 3 lenses (`opt_skew`, `edgar_events`, `macro`) carry explicit `WATCHLIST` or `CONTEXT` badges and source provenance. See [`docs/DISCOVER.md`](docs/DISCOVER.md) and [`docs/COMMANDS.md`](docs/COMMANDS.md).
+> **Can I trust a pick?** The Decision Hub (`/decide`) reads every evidence label from the research ledger, says PROCEED only for a tested rule on a real-money desk (everything else is PAPER ONLY), and records every pick for a locked forward read. See [`docs/PICK_TRUST.md`](docs/PICK_TRUST.md).
 
 Legacy `python run.py` flags (`-ds/-sps/-ics/-ss`, `--auto-log`, `--enforce-exits`) and LaunchAgents remain 100% unchanged; `python run.py` puts `[G] GUIDE` and `[D] DESK` at the top of the interactive menu and auto-loads `.env`.
 

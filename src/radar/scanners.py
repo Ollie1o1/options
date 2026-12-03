@@ -19,6 +19,7 @@ import numpy as np
 
 from src.equity_playbooks.backtest import load_equity_ohlcv
 from src.equity_playbooks.indicators import (
+    bad_jump_mask,
     mom_12_1_series,
     sma,
     trailing_median_dollar_vol,
@@ -588,12 +589,15 @@ def scan_equity_pullbacks(
         spot = float(cs[-1])
         if spot < 10.0:
             continue
+        # Match PREREG_EQUITY_PULLBACKS_20261124 data integrity guard: drop trailing 20-bar >45% bad ticks/splits
+        if bool(np.any(bad_jump_mask(cs, max_abs_daily_ret=0.45)[-21:])):
+            continue
         s200 = float(sma(cs, 200)[-1])
         s5 = float(sma(cs, 5)[-1])
         m12_1 = float(mom_12_1_series(cs)[-1])
         rsi2 = float(wilder_rsi(cs, 2)[-1])
         dv20 = float(trailing_median_dollar_vol(cs, vs, 20)[-1])
-        if not (np.isfinite(s200) and np.isfinite(m12_1) and np.isfinite(rsi2)):
+        if not (np.isfinite(s200) and np.isfinite(m12_1) and np.isfinite(rsi2) and np.isfinite(dv20)):
             continue
         ret3 = float(cs[-1] / cs[-4] - 1.0)
         ret1 = float(cs[-1] / cs[-2] - 1.0)
@@ -604,7 +608,7 @@ def scan_equity_pullbacks(
             and m12_1 > 0.0
             and rsi2 < 10.0
             and ret3 <= -0.03
-            and dv20 >= 50_000_000.0
+            and dv20 >= 20_000_000.0
         )
         near_hit = (
             include_near_setups
@@ -613,7 +617,7 @@ def scan_equity_pullbacks(
             and m12_1 > 0.05
             and rsi2 < 20.0
             and ret3 <= -0.015
-            and dv20 >= 50_000_000.0
+            and dv20 >= 20_000_000.0
         )
         if not (strict_hit or near_hit):
             continue
@@ -632,7 +636,7 @@ def scan_equity_pullbacks(
         risk_flags: List[str] = []
         if regime_posture == "RISK_OFF":
             risk_flags.append("BEAR_REGIME")
-        if sym in earnings_map and earnings_map[sym] <= 7:
+        if sym in earnings_map and earnings_map[sym] <= 10:
             risk_flags.append(f"EARN:{earnings_map[sym]}d")
         if sym in crash_flags:
             risk_flags.append(crash_flags[sym])

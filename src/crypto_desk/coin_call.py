@@ -6,7 +6,7 @@ odds shown next to it are market prices (risk-neutral), not a forecast either. M
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -102,6 +102,27 @@ def _completed(daily: pd.DataFrame, now_ms: int) -> Optional[pd.DataFrame]:
     return None if bool(got[["open", "high", "low", "close"]].isna().to_numpy().any()) else got.reset_index()
 
 
+def rule_lean(daily: pd.DataFrame, now_ms: int, price: float) -> Tuple[Lean, Optional[float]]:
+    """The registered lean and its stop distance as a fraction of `price`, exactly as `build_call` derives them.
+
+    Uses the last 100 completed daily bars (no lean when any is missing or the history is behind) and a stop
+    STOP_ATR x ATR(14) away. Without an ATR or a usable price there is no lean, as in `build_call`; the 28-day and
+    100-day readings are still returned whenever the 100 bars are complete, and the stop is then None.
+    """
+    bars = _completed(daily, now_ms)
+    if bars is None:
+        return Lean(None), None
+    got = lean(bars["close"].to_numpy(dtype=float))
+    atr = compute_atr(bars, 14)
+    usable = (
+        math.isfinite(price) and price > 0.0 and atr is not None and math.isfinite(atr) and atr > 0.0
+        and (got.side != "long" or STOP_ATR * atr < price)
+    )
+    if got.side is None or not usable or atr is None:
+        return replace(got, side=None), None
+    return got, STOP_ATR * atr / price
+
+
 def _flip_price(closes: np.ndarray, side: str) -> float:
     """The next daily close beyond which the lean goes away."""
     a, b = float(closes[-RET_DAYS]), float(closes[-(SMA_DAYS - 1):].mean())
@@ -195,4 +216,7 @@ def build_call(
     )
 
 
-__all__ = ["COINS", "CoinCall", "HOLD_DAYS", "Lean", "Odds", "READ_DATE", "build_call", "lean", "log_week"]
+__all__ = [
+    "COINS", "CoinCall", "HOLD_DAYS", "Lean", "Odds", "READ_DATE", "STOP_ATR", "build_call", "lean", "log_week",
+    "rule_lean",
+]

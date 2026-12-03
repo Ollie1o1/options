@@ -1,0 +1,73 @@
+# Preregistration — Decision Hub picks, forward record
+
+**Registered:** 2026-12-02, before the first recorded pick. No outcome has been computed.
+**Recorder:** `src/decision_hub/pick_log.py` → `data/pick_log.db`, called every time the Opportunity Finder
+(`/decide`, "Find for Me") is built.
+**Report:** `python -m src.decision_hub.pick_log` (counts only until the read date; the code refuses to load a
+price earlier).
+
+## Why
+
+The finder sorts picks into Tier 1 (a source whose registered test is VALIDATED or LEAD), Tier 2 (unproven:
+multi-lens or multi-pillar confluence, or a source whose test failed) and Tier 3 (waiting on a condition). The
+tiers are a claim: Tier 1 is supposed to be the trustworthy list. Nothing yet measures whether the picks a person
+is shown, in the form they are shown, earn anything. This registers the record and the rule for reading it before
+any of it exists.
+
+## What is recorded (frozen)
+
+One row per (ET date, tier, signal, asset class, symbol, direction), `INSERT OR IGNORE`: the first time a pick is
+shown on an ET date. Each row keeps the badge, the ledger status of its signal at the time, horizon, stop, and the
+reference price it was shown with (`ref_px`, `ref_asof`, `ref_source`; empty when no price was available).
+Tier 3 rows are recorded and counted but not graded.
+
+Signals at registration (`src/decision_hub/evidence.py`): `core_sleeve`, `equity_pullback`, `spy_o1_bull_put`,
+`btc_trend_long`, `eth_trend_long` (Tier 1 sources), `crypto_funding_carry` (CLOSED, shown in Tier 2),
+`equity_lens_confluence`, `crypto_compass_confluence` (untested, Tier 2).
+
+## Outcome (frozen)
+
+- **Unit:** the first appearance of a (tier, signal, asset class, symbol, direction) in an ET ISO week. Rows are not
+  observations: the same name is shown on most days of a week.
+- **Entry:** shares — the close of the first session strictly after the ET date the pick was recorded; coins — the
+  close of the first daily bar opening on a UTC date after the recording's UTC date.
+- **Exit:** H closes after entry, H = round(horizon days × 252 / 365) sessions for shares and round(horizon days)
+  daily bars for coins (minimum 1). Prices: `data/equity_ohlcv.db` closes (adjusted, entry and exit read together at
+  grading time) and `data/crypto_market.db` daily candles.
+- **Excess:** direction-signed log return of the pick minus the log return of its benchmark over the same window
+  (SPY for shares, BTC for coins; none when the pick is the benchmark), minus a round-trip cost of 10 bps (shares)
+  or 20 bps (coins). A short (bear) pick is the negative of the excess.
+- **Observation:** the tier-week (or signal-week) mean of its units' excess. A unit with any missing price, or an
+  exit after the read day, is unresolved and reported as such.
+
+The excess is measured on the underlying, not the vehicle: an O1 pick is graded as a SPY bull view, and a carry
+pick as a long view of its coin. This grades the finder's direction and timing, not the structure.
+
+## Read rule (frozen)
+
+- **No read before 2027-06-01 and 26 recorded ET weeks.** Before that the report prints counts only.
+- **Later locks win.** `btc_trend_long` and `eth_trend_long` picks are the weekly coin-call lean, whose own forward
+  log is locked until 2028-01-03 (`crypto-coin-call`). Their prices are not loaded and they are left out of every
+  result until 2028-01-03.
+- **Statistic:** mean of the weekly observations; CI by moving-block bootstrap over weeks, block length
+  `ceil(median horizon days / 7) + 1`, 10,000 draws, seed 20261202.
+- **Multiplicity:** decisions are made on two groups (Tier 1, Tier 2), so they use the Bonferroni 97.5% CI; the 95%
+  CI and the per-signal results are shown for context and decide nothing.
+
+## What a read can change (proposed to a human, never automatic)
+
+| Group | Evidence at read | Proposed action |
+|---|---|---|
+| Tier 1 | 97.5% CI upper bound < 0 | Drift: review each Tier 1 source's ledger entry; no source is demoted by this read alone |
+| Tier 1 | otherwise | Monitored; Tier 1 status still comes only from each source's own registered test |
+| Tier 2 | 97.5% CI lower bound > 0 | Register a dedicated test of the contributing signal on fresh data; nothing is promoted by this read |
+| Tier 2 | 97.5% CI upper bound < 0 | Consider removing the confluence lists from the finder |
+
+## Known limitations (stated before data)
+
+- Picks are recorded only when someone opens the finder. A day nobody looks is missing, assumed unrelated to
+  outcomes. The unit (first appearance per week) limits how much heavy use on one day can weigh.
+- The finder's Tier 1 changes when the ledger changes; the row keeps the status at recording time, and the read
+  uses the tier as shown.
+- Twenty-six weeks is a small sample for picks that overlap for weeks (the core sleeve holds a month, O1 60–120
+  days). An unreadable CI at the read date means "keep recording", not a result.
