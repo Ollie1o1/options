@@ -451,6 +451,25 @@ def _fresh(freshness: Optional[Mapping[str, Any]], asset_class: str, *, signal_i
     return True
 
 
+def _behind_market(row: Mapping[str, Any], freshness: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """Why a stock pick's own close is not current, or None when it is (or there is no market date to compare).
+
+    The equity status above is SPY's age alone. On 2026-12-03 SPY had its 12-02 close while XLE stopped at 11-30,
+    and the core pick still showed as Tier 1 on a three-day-old price.
+    """
+    if freshness is None or row.get("asset_class") != "equity":
+        return None
+    market = str((freshness.get(FRESHNESS_KEY["equity"]) or {}).get("last_date") or "")[:10]
+    if not market:
+        return None
+    own = str(row.get("ref_asof") or "")[:10]
+    if not own:
+        return f"{row['symbol']} has no saved close; the market's last close is {market}."
+    if own < market:
+        return f"{row['symbol']}'s last saved close is {own}, older than the market's {market}."
+    return None
+
+
 def _place_by_evidence(
     t1: List[Dict[str, Any]],
     t2: List[Dict[str, Any]],
@@ -471,10 +490,12 @@ def _place_by_evidence(
             row["evaluate_params"]["source"] = "tier2_confluence"
             row["friction_note"] = f"{row['friction_note']} Research ledger: {ev['status']} — {ev['finding']}".strip()
             t2.append(row)
-        elif not _fresh(freshness, row["asset_class"], signal_id=row["signal_id"]):
+        elif not _fresh(freshness, row["asset_class"], signal_id=row["signal_id"]) or _behind_market(row, freshness):
+            behind = _behind_market(row, freshness)
             row["tier"] = 3
             row["badge"] = "REFRESH DATA"
-            row["trigger_note"] = "The data behind this pick is stale. Refresh, then re-check before acting."
+            row["trigger_note"] = (f"{behind} " if behind else "The data behind this pick is stale. ") + \
+                "Refresh, then re-check before acting."
             row["evaluate_params"]["signal_id"] = None
             row["evaluate_params"]["source"] = "my_idea"
             t3.append(row)
