@@ -70,51 +70,67 @@ def _clean_iv(val: Any) -> Optional[float]:
     return f if 0.02 <= f <= 4.0 else None
 
 
-def _normalize_chain_rows(
+def _normalize_full_chain(
     raw_rows: Sequence[Mapping[str, Any]],
     *,
-    opt_type: str,
     ref_date: dt.date,
     quote_source: str,
     snap_date: str,
-) -> Tuple[Dict[str, List[Dict[str, Any]]], Optional[float], Optional[str]]:
-    """Filter raw CBOE / archive rows to two-sided quotes of `opt_type` grouped by expiration."""
-    by_exp: Dict[str, List[Dict[str, Any]]] = {}
+) -> Tuple[
+    Dict[str, List[Dict[str, Any]]],
+    Dict[str, List[Dict[str, Any]]],
+    Optional[float],
+    Optional[str],
+    Dict[str, int],
+]:
+    """Filter raw CBOE / archive rows into two-sided calls & puts grouped by expiration with drop stats."""
+    by_exp_calls: Dict[str, List[Dict[str, Any]]] = {}
+    by_exp_puts: Dict[str, List[Dict[str, Any]]] = {}
     spots: List[float] = []
     latest_ts: Optional[str] = None
+    raw_count = 0
+    two_sided_count = 0
+    dropped_one_sided = 0
+    dropped_expired = 0
 
     for r in raw_rows:
         t_raw = str(r.get("type") or "").strip().lower()
         ot = "call" if t_raw.startswith("c") else "put" if t_raw.startswith("p") else ""
-        if ot != opt_type:
+        if not ot:
             continue
+        raw_count += 1
         sp = _opt_float(r.get("spot"))
         if sp is not None and sp > 0.0:
             spots.append(sp)
         exp = str(r.get("expiration") or "")[:10]
         if len(exp) != 10:
+            dropped_expired += 1
             continue
         try:
             dte = (dt.date.fromisoformat(exp) - ref_date).days
         except ValueError:
+            dropped_expired += 1
             continue
         if dte <= 0:
+            dropped_expired += 1
             continue
         k = _opt_float(r.get("strike"))
         bid = _opt_float(r.get("bid"))
         ask = _opt_float(r.get("ask"))
         # Strict two-sided quote requirement: never invent missing bids/asks
         if k is None or bid is None or ask is None or k <= 0.0 or bid <= 0.0 or ask < bid:
+            dropped_one_sided += 1
             continue
         mid = 0.5 * (bid + ask)
         if mid <= 0.0:
+            dropped_one_sided += 1
             continue
         half_sp = max(0.0, 0.5 * (ask - bid))
         spread_bps = ((ask - bid) / mid) * 10_000.0
         snap_ts = str(r.get("snapshot_ts") or "") or None
         if snap_ts and (latest_ts is None or snap_ts > latest_ts):
             latest_ts = snap_ts
-        by_exp.setdefault(exp, []).append({
+        item: Dict[str, Any] = {
             "contract": str(r.get("contract") or ""),
             "type": ot,
             "strike": k,
@@ -135,11 +151,42 @@ def _normalize_chain_rows(
             "quote_as_of": snap_ts or snap_date,
             "quote_source": quote_source,
             "provider_source": str(r.get("source") or quote_source),
-        })
+        }
+        if ot == "call":
+            by_exp_calls.setdefault(exp, []).append(item)
+        else:
+            by_exp_puts.setdefault(exp, []).append(item)
+        two_sided_count += 1
 
-    for exp in by_exp:
-        by_exp[exp].sort(key=lambda c: float(c["strike"]))
+    for exp in by_exp_calls:
+        by_exp_calls[exp].sort(key=lambda c: float(c["strike"]))
+    for exp in by_exp_puts:
+        by_exp_puts[exp].sort(key=lambda c: float(c["strike"]))
     chain_spot = float(median(spots)) if spots else None
+    all_exps = set(by_exp_calls.keys()) | set(by_exp_puts.keys())
+    stats = {
+        "raw_rows": raw_count,
+        "two_sided_rows": two_sided_count,
+        "dropped_one_sided": dropped_one_sided,
+        "dropped_expired": dropped_expired,
+        "expirations": len(all_exps),
+    }
+    return by_exp_calls, by_exp_puts, chain_spot, latest_ts, stats
+
+
+def _normalize_chain_rows(
+    raw_rows: Sequence[Mapping[str, Any]],
+    *,
+    opt_type: str,
+    ref_date: dt.date,
+    quote_source: str,
+    snap_date: str,
+) -> Tuple[Dict[str, List[Dict[str, Any]]], Optional[float], Optional[str]]:
+    """Filter raw CBOE / archive rows to two-sided quotes of `opt_type` grouped by expiration."""
+    calls, puts, chain_spot, latest_ts, _stats = _normalize_full_chain(
+        raw_rows, ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
+    )
+    by_exp = calls if opt_type == "call" else puts
     return by_exp, chain_spot, latest_ts
 
 
@@ -494,21 +541,22 @@ def load_equity_option_quotes(
             "long_option": None,
             "debit_vertical": None,
             "bull_put_spread": None,
+            "by_exp_calls": {},
+            "by_exp_puts": {},
+            "chain_stats": {
+                "raw_rows": 0,
+                "two_sided_rows": 0,
+                "dropped_one_sided": 0,
+                "dropped_expired": 0,
+                "expirations": 0,
+            },
         }
 
     ref_date = dt.date.fromisoformat(snap_date) if quote_source == "archived_chain" else ref_today
-    by_exp, chain_spot, latest_ts = _normalize_chain_rows(
-        raw_rows, opt_type=opt_type, ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
+    by_exp_calls, by_exp_puts, chain_spot, latest_ts, chain_stats = _normalize_full_chain(
+        raw_rows, ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
     )
-    by_exp_puts: Dict[str, List[Dict[str, Any]]] = {}
-    if is_bull:
-        by_exp_puts, put_spot, put_ts = _normalize_chain_rows(
-            raw_rows, opt_type="put", ref_date=ref_date, quote_source=quote_source, snap_date=snap_date
-        )
-        if chain_spot is None and put_spot is not None:
-            chain_spot = put_spot
-        if put_ts and (latest_ts is None or put_ts > latest_ts):
-            latest_ts = put_ts
+    by_exp = by_exp_calls if opt_type == "call" else by_exp_puts
 
     # Guard against comparing split/dividend-adjusted closes against raw option strikes:
     # always prefer `chain_spot` from chain_snapshots/CBOE. Also reject stale archived snapshots
@@ -522,14 +570,14 @@ def load_equity_option_quotes(
         and abs(eff_spot / float(fallback_spot) - 1.0) > 0.35
     ):
         eff_spot = None
-    elif eff_spot is None and fallback_spot is not None and fallback_spot > 0.0 and (by_exp or by_exp_puts):
-        all_k = [float(c["strike"]) for cs in list(by_exp.values()) + list(by_exp_puts.values()) for c in cs]
+    elif eff_spot is None and fallback_spot is not None and fallback_spot > 0.0 and (by_exp_calls or by_exp_puts):
+        all_k = [float(c["strike"]) for cs in list(by_exp_calls.values()) + list(by_exp_puts.values()) for c in cs]
         if all_k:
             k_min, k_max = min(all_k), max(all_k)
             if k_min <= fallback_spot <= k_max:
                 eff_spot = float(fallback_spot)
 
-    if eff_spot is None or eff_spot <= 0.0 or (not by_exp and not by_exp_puts):
+    if eff_spot is None or eff_spot <= 0.0 or (not by_exp_calls and not by_exp_puts):
         return {
             "available": False,
             "quote_source": "theoretical_bs",
@@ -539,6 +587,9 @@ def load_equity_option_quotes(
             "long_option": None,
             "debit_vertical": None,
             "bull_put_spread": None,
+            "by_exp_calls": {},
+            "by_exp_puts": {},
+            "chain_stats": chain_stats,
         }
 
     long_opt = _select_long_option(by_exp, spot=eff_spot, horizon_days=horizon_days) if by_exp else None
@@ -560,6 +611,9 @@ def load_equity_option_quotes(
         "long_option": long_opt,
         "debit_vertical": vert_opt,
         "bull_put_spread": bull_put,
+        "by_exp_calls": by_exp_calls,
+        "by_exp_puts": by_exp_puts,
+        "chain_stats": chain_stats,
     }
 
 

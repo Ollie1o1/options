@@ -5,10 +5,12 @@ __all__ = [
     "alerts",
     "analogues",
     "chain_loader",
+    "chain_ranker",
     "engine",
     "finder",
     "gate",
     "journal",
+    "market_odds",
     "scenarios",
     "web",
 ]

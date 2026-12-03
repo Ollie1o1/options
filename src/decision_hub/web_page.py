@@ -83,6 +83,19 @@ p { margin:0 0 8px; max-width:82ch; }
 .vcard:hover { border-color:var(--amber); }
 .vcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); }
 .vcard.blk { opacity:.68; }
+.rcards { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:12px 14px; margin:10px 0 12px; }
+.rcard { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:5px; }
+.rcard:hover { border-color:var(--amber); }
+.rcard.rank1 { border-left-color:var(--good); }
+.rcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); }
+.rcard.unavail { opacity:.62; cursor:default; }
+.rcard.unavail:hover { border-color:var(--line); }
+.score-pill { margin-left:auto; padding:1px 7px; border-radius:2px; font-size:11px; font-weight:700; background:var(--panel); border:1px solid var(--line); color:var(--strong); }
+.score-line { font-size:11px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 9px; }
+.why-box { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:10px 12px; }
+.why-box ul { margin:4px 0 0; padding-left:18px; }
+.why-box li { margin:3px 0; }
+.honest-bar { padding:7px 11px; background:var(--panel); border-left:3px solid var(--blue); border-radius:3px; font-size:12px; margin-bottom:10px; }
 .scroll { overflow-x:auto; }
 table { width:100%; border-collapse:collapse; }
 th { text-align:left; color:var(--muted); font-weight:400; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
@@ -312,6 +325,176 @@ function quoteBadge(src) {
   return '';
 }
 
+function marketOddsHtml(mo) {
+  if (!mo) return '';
+  const iv = mo.iv_surface || {};
+  const exps = mo.expirations || [];
+  const expTbl = exps.length
+    ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Expiry</th><th class="n">DTE</th><th class="n">ATM IV</th><th class="n">25Δ Skew</th><th class="n">Med Spread</th><th>SVI Fit</th><th>Event / Earnings</th></tr></thead><tbody>
+      ${exps.map(r => {
+        const isTgt = mo.target_expiration && r.expiration === mo.target_expiration;
+        const evCell = r.earnings_inflated
+          ? `<span class="badge b-amber">INFLATED</span> <span class="muted" style="font-size:11px">${esc(r.inflation_reason || '')}</span>`
+          : (r.contains_earnings ? '<span class="muted">Post-earnings</span>' : '<span class="muted">clean</span>');
+        const sviCell = r.svi_available
+          ? `<span class="good">SVI ${ok(r.svi_fit_quality) ? num(r.svi_fit_quality,2) : ''}</span>`
+          : '<span class="muted">unavail</span>';
+        return `<tr${isTgt ? ' style="background:color-mix(in srgb,var(--amber) 9%,transparent)"' : ''}>
+          <td><b>${esc(r.expiration)}</b>${isTgt ? ' <span class="badge b-blue">horizon</span>' : ''}</td>
+          <td class="n">${r.dte}d</td>
+          <td class="n">${ok(r.atm_iv) ? pct(r.atm_iv,1) : na}</td>
+          <td class="n">${ok(r.skew_25d_vp) ? (r.skew_25d_vp >= 0 ? '+' : '') + num(r.skew_25d_vp,1) + ' vp' : na}</td>
+          <td class="n">${ok(r.median_spread_bps) ? num(r.median_spread_bps,0) + ' bps' : na}</td>
+          <td>${sviCell}</td>
+          <td>${evCell}</td>
+        </tr>`;
+      }).join('')}
+      </tbody></table></div>`
+    : '';
+
+  if (!mo.available) {
+    return `<div class="c12 box">
+      <h2>Market-Implied Outcome Distribution (SVI) <span class="badge b-muted">UNAVAILABLE</span></h2>
+      <div class="honest-bar">${esc(mo.honest_label || '')}</div>
+      <p class="warn">${esc(mo.unavailable_reason || 'Real two-sided quotes do not support SVI fitting (never fabricated).')}</p>
+      ${iv.term_structure_read ? `<p class="muted">${esc(iv.term_structure_read)}</p>` : ''}
+      ${expTbl}
+    </div>`;
+  }
+
+  const od = mo.odds || {};
+  const ivCls = iv.iv_regime === 'RICH' ? 'b-amber' : iv.iv_regime === 'CHEAP' ? 'b-green' : 'b-blue';
+  const r50 = Array.isArray(mo.range_50) ? `${px(mo.range_50[0])} – ${px(mo.range_50[1])}` : na;
+  const c1s = Array.isArray(mo.cone_1sigma) ? `${px(mo.cone_1sigma[0])} – ${px(mo.cone_1sigma[1])}` : na;
+  const skewTxt = ok(iv.skew_25d_vp) ? `${iv.skew_25d_vp >= 0 ? '+' : ''}${num(iv.skew_25d_vp,1)} vp` : na;
+  const ivRvTxt = ok(iv.atm_iv) && ok(iv.rv20) ? `${pct(iv.atm_iv,1)} / ${pct(iv.rv20,1)} (${ok(iv.iv_rv_ratio) ? num(iv.iv_rv_ratio,2) + 'x' : na})` : na;
+  return `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 style="margin:0">Market-Implied Outcome Distribution (SVI)</h2>
+      <span class="badge b-blue">${esc(mo.target_expiration)} (${mo.target_dte} DTE)</span>
+      <span class="badge ${ivCls}">IV ${esc(iv.iv_regime || 'N/A')}</span>
+      <span class="muted" style="margin-left:auto;font-size:12px">SVI fit ${ok(mo.fit_quality) ? num(mo.fit_quality,2) : na} · ${mo.smile_strikes_used || 0} OTM strikes · ${esc(words(mo.quote_source || ''))}</span>
+    </div>
+    <div class="honest-bar"><b>Honest label:</b> ${esc(mo.honest_label || '')}</div>
+    <div class="kpis">
+      <div class="kpi"><span>Most probable price (mode)</span><b>${px(mo.mode_px)}</b></div>
+      <div class="kpi"><span>Median implied price</span><b>${px(mo.median_px)}</b></div>
+      <div class="kpi"><span>50% probability range</span><b>${esc(r50)}</b></div>
+      <div class="kpi"><span>1σ cone (68% range)</span><b>${esc(c1s)}</b></div>
+      <div class="kpi"><span>Breakeven odds (SVI)</span><b class="${ok(od.p_breakeven) && od.p_breakeven >= 0.45 ? 'good' : 'amber'}">${pct(od.p_breakeven,1)}</b></div>
+      <div class="kpi"><span>Target / Stop odds (exp)</span><b>${ok(od.p_target) ? pct(od.p_target,1) : na} / ${ok(od.p_stop) ? pct(od.p_stop,1) : na}</b></div>
+      <div class="kpi"><span>IV vs RV20</span><b>${esc(ivRvTxt)}</b></div>
+      <div class="kpi"><span>25Δ Put−Call Skew</span><b>${esc(skewTxt)}</b></div>
+    </div>
+    <div class="muted" style="font-size:12px;display:grid;gap:3px">
+      ${mo.horizon_match_note ? `<div>• ${esc(mo.horizon_match_note)}</div>` : ''}
+      ${iv.iv_read ? `<div>• <b>IV vs RV20:</b> ${esc(iv.iv_read)}</div>` : ''}
+      ${iv.skew_read ? `<div>• <b>Skew:</b> ${esc(iv.skew_read)}</div>` : ''}
+      ${iv.term_structure_read ? `<div>• <b>Term structure:</b> ${esc(iv.term_structure_read)}</div>` : ''}
+      ${od.stop_note ? `<div>• ${esc(od.stop_note)}</div>` : ''}
+    </div>
+    ${expTbl}
+  </div>`;
+}
+
+function chainRankingHtml(cr, selectedId) {
+  if (!cr || !cr.available) return '';
+  const sw = cr.scan_window || {};
+  const cards = (cr.ranked || []).map(r => {
+    const on = r.vehicle_id === selectedId;
+    const isTop = r.rank === 1;
+    const sb = r.score_breakdown || {};
+    const sviP = sb.svi_breakeven_odds && ok(sb.svi_breakeven_odds.points)
+      ? `${num(sb.svi_breakeven_odds.points,1)}/20`
+      : 'n/a (re-norm)';
+    const metaParts = [];
+    if (ok(r.delta)) metaParts.push(`Δ ${num(r.delta,2)}`);
+    if (ok(r.spread_bps)) metaParts.push(`spread ${num(r.spread_bps,0)} bps`);
+    if (ok(r.open_interest)) metaParts.push(`OI ${Math.round(r.open_interest).toLocaleString('en-US')}`);
+    if (ok(r.svi_breakeven_prob)) metaParts.push(`SVI BE ${pct(r.svi_breakeven_prob,1)}`);
+    const warnTag = r.over_budget ? '<span class="badge b-red">OVER BUDGET</span> ' : r.earnings_inflated ? '<span class="badge b-amber">EVENT IV</span> ' : '';
+    return `<div class="rcard ${isTop ? 'rank1' : ''} ${on ? 'on' : ''}" data-veh="${esc(r.vehicle_id)}">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <span class="badge ${isTop ? 'b-green' : 'b-blue'}">${esc(r.role)}</span>
+        ${warnTag}${quoteBadge(r.quote_source)}
+        <span class="score-pill">${num(r.score_total,1)} / 100</span>
+      </div>
+      <div><b style="color:var(--strong)">${esc(r.name)}</b></div>
+      <div class="muted" style="font-size:12px">Max loss ${usd(r.max_loss_usd,0)} · Drag ${num(r.cost_drag_pct,1)}% · Chop ${susd(r.chop_loss_usd,0)} · +1σ/Tgt ${susd(r.target_or_1sd_pnl_usd,0)} · BE ${px(r.breakeven_px)}</div>
+      ${metaParts.length ? `<div class="muted" style="font-size:11px">${esc(metaParts.join(' · '))}</div>` : ''}
+      <div class="score-line">
+        <span>Exec ${sb.execution_friction ? num(sb.execution_friction.points,1) : na}/25</span>
+        <span>Payoff ${sb.payoff_efficiency ? num(sb.payoff_efficiency.points,1) : na}/25</span>
+        <span>IV ${sb.iv_term_value ? num(sb.iv_term_value.points,1) : na}/20</span>
+        <span>SVI ${esc(sviP)}</span>
+        <span>Fit ${sb.budget_account_fit ? num(sb.budget_account_fit.points,1) : na}/10</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  const whyHtml = (cr.why_winner_won || []).length
+    ? `<div class="why-box"><b style="color:var(--strong)">Why #1 won</b><ul>${cr.why_winner_won.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`
+    : '';
+  const rejHtml = (cr.rejections || []).length
+    ? `<div class="why-box"><b style="color:var(--strong)">Why rejected expiries &amp; strikes were skipped</b><ul>${cr.rejections.map(r => `<li><b>${esc(r.label)} (${r.count}):</b> ${esc(r.detail)}</li>`).join('')}</ul></div>`
+    : '<div class="why-box"><b style="color:var(--strong)">Rejections</b><p class="muted" style="margin-top:4px">No contracts rejected.</p></div>';
+
+  return `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">Best All-in-All Contract &amp; Alternatives</h2>
+      <span class="muted" style="font-size:12px">Scanned ${sw.single_scanned || 0} single-leg + ${sw.spreads_scanned || 0} spreads (${sw.min_dte || 21}–${sw.max_dte || 180} DTE, ${num(sw.min_abs_delta||0.2,2)}–${num(sw.max_abs_delta||0.8,2)}Δ) · Click any card to update Payoff Matrix, Gate, Ladder &amp; Ticket</span>
+    </div>
+    <div class="rcards">${cards}</div>
+    <div class="two">${whyHtml}${rejHtml}</div>
+    <p class="muted" style="margin-top:8px;font-size:12px">${esc(cr.honest_note || '')}</p>
+  </div>`;
+}
+
+function cryptoRankingHtml(crk, selectedId) {
+  if (!crk || !crk.ranked) return '';
+  const why = crk.best_structure_why || {};
+  const cards = (crk.ranked || []).map(r => {
+    const on = r.available && r.vehicle_id === selectedId;
+    const isTop = r.rank === 1;
+    const cls = !r.available ? 'unavail' : (isTop ? 'rank1' : '');
+    const badge = !r.available
+      ? '<span class="badge b-muted">UNAVAILABLE</span>'
+      : (isTop ? '<span class="badge b-green">#1 BEST STRUCTURE</span>' : `<span class="badge b-blue">RANK #${r.rank}</span>`);
+    const body = !r.available
+      ? `<div class="muted" style="font-size:12px">${esc(r.unavailable_reason || 'Unavailable.')}</div>`
+      : `<div class="muted" style="font-size:12px">Capital ${usd(r.capital_required_usd,0)} · Max loss ${usd(r.max_loss_usd,0)} · BE ${px(r.breakeven_px)} (${spct(r.breakeven_move_frac,2)})</div>
+         ${r.vehicle_id === 'hl_perp' ? `<div class="muted" style="font-size:11px">Liq ${ok(r.liq_px) ? px(r.liq_px) : 'none'} (${ok(r.stop_to_liq_ratio) ? num(r.stop_to_liq_ratio,1) + 'x stop' : na}) · Funding ${r.funding_is_tailwind ? 'earns +' : 'costs -'}${usd(Math.abs(r.funding_usd || 0),2)}</div>` : ''}
+         ${(r.pros || []).slice(0,2).map(p => `<div class="good" style="font-size:11px">+ ${esc(p)}</div>`).join('')}
+         ${(r.cons || []).slice(0,1).map(c => `<div class="warn" style="font-size:11px">− ${esc(c)}</div>`).join('')}`;
+    return `<div class="rcard ${cls} ${on ? 'on' : ''}" ${r.available ? `data-veh="${esc(r.vehicle_id)}"` : ''}>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        ${badge}
+        ${ok(r.score_total) ? `<span class="score-pill">${num(r.score_total,1)} / 100</span>` : ''}
+      </div>
+      <div><b style="color:var(--strong)">${esc(r.name)}</b></div>
+      ${body}
+    </div>`;
+  }).join('');
+
+  return `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">Best Structure &amp; Why (${esc(crk.venue || 'Hyperliquid')} · Paper-Only)</h2>
+      <span class="muted" style="font-size:12px">Click any available structure card to switch the Payoff Matrix, Gate &amp; Ticket</span>
+    </div>
+    <div class="rcards">${cards}</div>
+    <div class="why-box">
+      <b style="color:var(--strong)">${esc(why.headline || 'Best Structure & Why')}</b>
+      <ul>
+        <li><b>Maker ALO limit placement:</b> ${esc(why.maker_alo_placement || '')}</li>
+        <li><b>L2 wall / stop-sweep clearance:</b> ${esc(why.l2_clearance || '')}</li>
+        <li><b>Funding drag (exact hold window):</b> ${esc(why.funding_drag || '')}</li>
+        <li><b>Exact breakeven move hurdle:</b> ${esc(why.breakeven_hurdle || '')}</li>
+      </ul>
+    </div>
+    <p class="muted" style="margin-top:8px;font-size:12px">${esc(crk.paper_only_note || '')}</p>
+  </div>`;
+}
+
 function scenarioMatrixHtml(sc, selectedId) {
   const v = (sc.vehicles || []).find(x => x.id === selectedId) || (sc.vehicles || [])[0];
   if (!v) return '<p class="muted">No vehicles available.</p>';
@@ -486,7 +669,9 @@ function paintEvalResult() {
       <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade Lab →</a></p></div>`;
   }
 
-  el.innerHTML = `<div class="grid">${gateHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
+  const moHtml = d.asset_class === 'equity' ? marketOddsHtml(d.market_odds) : '';
+  const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
+  el.innerHTML = `<div class="grid">${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
 
 function renderEvaluate() {
@@ -496,7 +681,7 @@ function renderEvaluate() {
       <div class="box" style="margin-bottom:18px">
         <div style="display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:10px">
           <b style="color:var(--strong)">Evaluate My Idea</b>
-          ${['SPY','QQQ','NVDA','BTC','ETH','SOL'].map(s => `<button type="button" class="btn" data-qsym="${s}">${s}</button>`).join('')}
+          ${['SPY','QQQ','NVDA','AMD','BTC','ETH','SOL','HYPE'].map(s => `<button type="button" class="btn" data-qsym="${s}">${s}</button>`).join('')}
           <span id="ev-status" class="muted" style="margin-left:auto" role="status"></span>
         </div>
         <form id="ev-form" class="form-row">
@@ -790,7 +975,7 @@ function show(tab) {
 }
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button,a,.vcard'); if (!t) return;
+  const t = e.target.closest('button,a,.vcard,.rcard'); if (!t) return;
   const ds = t.dataset;
   if (ds.tab) show(ds.tab);
   else if (ds.dref) triggerDataRefresh(ds.dref);

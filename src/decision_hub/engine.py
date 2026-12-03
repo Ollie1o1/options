@@ -28,8 +28,14 @@ from src.decision_hub.chain_loader import (
     load_upcoming_earnings_days,
     option_commission_per_contract,
 )
+from src.decision_hub.chain_ranker import rank_crypto_structures, rank_equity_chain
 from src.decision_hub.evidence import check_idea
 from src.decision_hub.finder import SLOT_SIGNAL, build_opportunity_finder
+from src.decision_hub.market_odds import (
+    analyze_equity_market_odds,
+    fit_chain_svi_densities,
+    summarize_expiry_surface,
+)
 from src.decision_hub.pick_log import record_picks
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
@@ -37,6 +43,7 @@ from src.decision_hub.gate import (
     build_steelman_redteam_equity,
     compute_equity_spy_stress,
     evaluate_prebuy_gate,
+    is_option_vehicle_id,
 )
 from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix
 from src.paths import repo_path
@@ -413,7 +420,11 @@ class DecisionHub:
             today=asof_date,
         )
         chain_spot = chain_bundle.get("chain_spot")
-        # If chain_spot is live/real and differs negligibly or reflects raw spot, use chain_spot for option pricing
+        by_exp_calls = chain_bundle.get("by_exp_calls") or {}
+        by_exp_puts = chain_bundle.get("by_exp_puts") or {}
+        chain_stats = chain_bundle.get("chain_stats") or {}
+
+        # Base scenario matrix (Shares + ~90D option + debit vertical + O1 bull put)
         scenarios = build_equity_scenario_matrix(
             symbol=ticker, direction=direction, spot_px=spot_px, sigma_annual=rv20,
             horizon_days=horizon_days, risk_budget_usd=rk, max_capital_usd=equity_usd,
@@ -425,6 +436,68 @@ class DecisionHub:
             option_quote_bull_put=chain_bundle.get("bull_put_spread"),
         )
 
+        # Fit SVI Risk-Neutral Densities once per expiry and run Full-Chain Contract Ranker
+        svi_spot = float(chain_spot) if (chain_spot is not None and float(chain_spot) > 0.0) else spot_px
+        svi_fits = (
+            fit_chain_svi_densities(by_exp_calls=by_exp_calls, by_exp_puts=by_exp_puts, spot_px=svi_spot)
+            if (by_exp_calls or by_exp_puts)
+            else {}
+        )
+        expiry_surface = summarize_expiry_surface(
+            by_exp_calls=by_exp_calls,
+            by_exp_puts=by_exp_puts,
+            spot_px=svi_spot,
+            earnings_days=earnings_days,
+            svi_fits=svi_fits,
+        )
+        shares_v = next((v for v in scenarios["vehicles"] if v["id"] == "shares"), scenarios["vehicles"][0])
+        chain_ranking, shortlist_vehicles = rank_equity_chain(
+            symbol=ticker,
+            direction=direction,
+            spot_px=spot_px,
+            chain_spot=float(chain_spot) if chain_spot is not None else None,
+            rv20=rv20,
+            horizon_days=horizon_days,
+            risk_budget_usd=rk,
+            max_capital_usd=equity_usd,
+            target_dist_frac=target_pct,
+            account_type=acct,
+            broker=broker,
+            comm=comm,
+            cols=scenarios["columns"],
+            ckpts=scenarios["checkpoints"],
+            shares_vehicle=shares_v,
+            by_exp_calls=by_exp_calls,
+            by_exp_puts=by_exp_puts,
+            svi_fits=svi_fits,
+            expiry_surface=expiry_surface,
+            chain_stats=chain_stats,
+            legacy_long_quote=chain_bundle.get("long_option"),
+            legacy_debit_quote=chain_bundle.get("debit_vertical"),
+            legacy_bull_put_quote=chain_bundle.get("bull_put_spread"),
+            limit_k=float(scenarios.get("calibrated_limit_k") or 0.35),
+        )
+        if shortlist_vehicles:
+            seen_vids = {str(v["id"]) for v in scenarios["vehicles"]}
+            for sv in shortlist_vehicles:
+                sv_id = str(sv.get("id") or "")
+                if sv_id and sv_id not in seen_vids:
+                    scenarios["vehicles"].append(sv)
+                    seen_vids.add(sv_id)
+
+        sid_norm = str(signal_id or "").strip().lower()
+        has_bp = any(v["id"] == "bull_put_spread" for v in scenarios["vehicles"])
+        ranked_best_id = chain_ranking.get("best_vehicle_id")
+        if (
+            ranked_best_id
+            and any(
+                v["id"] == ranked_best_id and v.get("available") and not v.get("tfsa_blocked") and not v.get("over_budget")
+                for v in scenarios["vehicles"]
+            )
+            and sid_norm not in ("core_sleeve", "equity_pullback", "spy_o1_bull_put")
+        ):
+            scenarios["recommended_id"] = str(ranked_best_id)
+
         win_info = self._exec_window_fn()
         win_code = str(win_info.get("window") or "")
         win_note = str(win_info.get("note") or "")
@@ -435,12 +508,15 @@ class DecisionHub:
             execution_window=win_code, earnings_days=earnings_days,
         )
 
-        sid_norm = str(signal_id or "").strip().lower()
-        has_bp = any(v["id"] == "bull_put_spread" for v in scenarios["vehicles"])
-        default_vid = "bull_put_spread" if (sid_norm == "spy_o1_bull_put" and has_bp) else scenarios["recommended_id"]
+        if sid_norm == "spy_o1_bull_put" and has_bp:
+            default_vid = "bull_put_spread"
+        elif sid_norm in ("core_sleeve", "equity_pullback"):
+            default_vid = "shares"
+        else:
+            default_vid = str(scenarios["recommended_id"])
         chosen_id = vehicle_id or default_vid
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
-        is_opt_vehicle = chosen_v["id"] in OPTION_VEHICLE_IDS
+        is_opt_vehicle = is_option_vehicle_id(str(chosen_v["id"]))
         stale_equity = False
         try:
             stale_equity = (asof_date - dt.date.fromisoformat(str(dates[-1])[:10])).days > 4
@@ -468,6 +544,25 @@ class DecisionHub:
         sign = 1.0 if direction == "bull" else -1.0
         stop_px = ref_spot * (1.0 - sign * stop_pct)
         target_px = ref_spot * (1.0 + sign * target_pct) if target_pct is not None else None
+
+        # Market-Implied Outcome Distribution (SVI RND) with breakeven odds synced to `chosen_v`
+        market_odds = analyze_equity_market_odds(
+            symbol=ticker,
+            spot_px=svi_spot,
+            rv20=rv20,
+            direction=direction,
+            horizon_days=horizon_days,
+            stop_px=svi_spot * (1.0 - sign * stop_pct),
+            target_px=(svi_spot * (1.0 + sign * target_pct)) if target_pct is not None else None,
+            breakeven_px=float(chosen_v["breakeven_px"]) if chosen_v.get("breakeven_px") is not None else None,
+            by_exp_calls=by_exp_calls,
+            by_exp_puts=by_exp_puts,
+            earnings_days=earnings_days,
+            quote_source=str(chain_bundle.get("quote_source") or "theoretical_bs"),
+            quote_as_of=chain_bundle.get("quote_as_of"),
+            svi_fits=svi_fits,
+            selected_vehicle=chosen_v,
+        )
 
         # Real Equity SPY-Beta Portfolio Stress + Open Journal Heat + Tilt Circuit Breaker
         open_entries = jmod.list_decisions(status="open", limit=200, db_path=self.journal_db)
@@ -553,6 +648,8 @@ class DecisionHub:
                 "first. Not a tested forecast."
             ),
             "selected_vehicle_id": chosen_v["id"],
+            "market_odds": market_odds,
+            "chain_ranking": chain_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
             "analogues": analogues,
@@ -631,9 +728,12 @@ class DecisionHub:
             analogues = {"available": False, "reason": "No daily candles cached for analogues.", "n_found": 0, "analogues": []}
 
         scenarios = build_crypto_scenario_matrix(sim_result=sim)
+        crypto_ranking = rank_crypto_structures(sim_result=sim, scenarios=scenarios, direction=direction)
+        if crypto_ranking.get("best_vehicle_id"):
+            scenarios["recommended_id"] = str(crypto_ranking["best_vehicle_id"])
         steel_red = build_steelman_redteam_crypto(direction=direction, sim_result=sim, analogues=analogues)
 
-        chosen_id = vehicle_id or scenarios["recommended_id"]
+        chosen_id = vehicle_id or str(scenarios["recommended_id"])
         chosen_v = next((v for v in scenarios["vehicles"] if v["id"] == chosen_id), scenarios["vehicles"][0])
         evidence = check_idea(signal_id, asset_class="crypto", symbol=coin, direction=direction, vehicle_id=chosen_v["id"])
         pl = sim["primary"]["plan"]
@@ -702,6 +802,7 @@ class DecisionHub:
             "market_win_prob_ref": float(mc_zero["p_profit"]),
             "market_win_prob_note": "Uncalibrated reference: a zero-drift simulation that assumes no edge. Not a forecast.",
             "selected_vehicle_id": chosen_v["id"],
+            "crypto_structure_ranking": crypto_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
             "analogues": analogues,

@@ -22,6 +22,13 @@ SPY_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
 OPTION_VEHICLE_IDS: frozenset[str] = frozenset({
     "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "deribit_option",
 })
+RANKED_OPTION_PREFIXES: Tuple[str, ...] = ("rank_long_", "rank_debit_", "rank_credit_")
+
+
+def is_option_vehicle_id(vehicle_id: str) -> bool:
+    """Return True for static or dynamically ranked equity/crypto option vehicle IDs."""
+    vid = str(vehicle_id or "").strip().lower()
+    return vid in OPTION_VEHICLE_IDS or vid.startswith(RANKED_OPTION_PREFIXES)
 
 
 def _fact(text: str, source: str, tag: str = "market_context", weight: int = 2) -> Dict[str, Any]:
@@ -157,7 +164,7 @@ def compute_equity_spy_stress(
     cand_beta = betas.get(sym)
     cand_cap = max(0.0, float(candidate_max_loss_usd))
     cand_ntl = max(0.0, float(candidate_notional_usd))
-    is_opt = candidate_vehicle_id in OPTION_VEHICLE_IDS
+    is_opt = is_option_vehicle_id(candidate_vehicle_id)
 
     shocks: List[Dict[str, Any]] = []
     shock_m10_pct: Optional[float] = None
@@ -458,13 +465,13 @@ def _build_gate_ladder(
         }
 
     # Equity shares or theoretical option fallback
-    if veh_id in OPTION_VEHICLE_IDS:
+    if is_option_vehicle_id(veh_id):
         mid_opt = float(selected_vehicle.get("mid") or 0.0)
         if mid_opt > 0.0:
             est_cross = mid_opt + 0.05
             lad = build_walk_away_ladder(
                 structure=f"{symbol} {selected_vehicle.get('name') or veh_id}",
-                is_credit=False,
+                is_credit=bool(selected_vehicle.get("is_credit")),
                 p_mid=mid_opt,
                 p_cross=est_cross,
                 max_concession_k=k_val,
@@ -548,7 +555,7 @@ def build_broker_order_ticket(
         lines.append(f"Asset:      {symbol}-PERP ({side_word}) · {lev:.1f}x ISOLATED" if veh_id == "hl_perp" else f"Asset:      {symbol} ({selected_vehicle.get('name')})")
         lines.append(f"Size:       Notional ${ntl:,.0f} (Margin ${margin:,.0f}" + (f", Qty {float(qty):.4g})" if qty else ")"))
         lines.append(f"Order Type: {mode} (Post-Only Limit)")
-    elif veh_id == "long_option_90d":
+    elif veh_id == "long_option_90d" or veh_id.startswith("rank_long_"):
         exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 90)} DTE")
         strike = selected_vehicle.get("strike")
         ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
@@ -563,13 +570,14 @@ def build_broker_order_ticket(
             f"Quote Src:  {qsrc.upper()}"
             + (f" (Bid ${float(b_v):.2f} / Ask ${float(a_v):.2f})" if isinstance(b_v, (int, float)) and isinstance(a_v, (int, float)) else "")
         )
-    elif veh_id == "debit_vertical":
+    elif veh_id == "debit_vertical" or veh_id.startswith("rank_debit_"):
         exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 45)} DTE")
         kl = selected_vehicle.get("long_strike")
         ks = selected_vehicle.get("short_strike")
         ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
         n_c = int(selected_vehicle.get("contracts") or 1)
         qsrc = str(selected_vehicle.get("quote_source") or "theoretical_bs")
+        m_v, a_v = selected_vehicle.get("mid"), selected_vehicle.get("ask")
         sp_txt = (
             f"{float(kl):g}/{float(ks):g}"
             if isinstance(kl, (int, float)) and isinstance(ks, (int, float))
@@ -577,26 +585,33 @@ def build_broker_order_ticket(
         )
         fields.update({"expiration": exp, "long_strike": kl, "short_strike": ks, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
         lines.append(f"Spread:     BUY {n_c}x {symbol} {exp} {sp_txt} {ot} DEBIT VERTICAL [TAXABLE_ONLY]")
-        lines.append(f"Quote Src:  {qsrc.upper()}")
-    elif veh_id == "bull_put_spread":
+        lines.append(
+            f"Quote Src:  {qsrc.upper()}"
+            + (f" (Mid ${float(m_v):.2f} / Natural ${float(a_v):.2f})" if isinstance(m_v, (int, float)) and isinstance(a_v, (int, float)) else "")
+        )
+    elif veh_id == "bull_put_spread" or veh_id.startswith("rank_credit_"):
         exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 90)} DTE")
         ks = selected_vehicle.get("short_strike")
         kl = selected_vehicle.get("long_strike")
+        ot = str(selected_vehicle.get("opt_type") or "put").upper()
+        ot_ch = "P" if ot.startswith("P") else "C"
+        spread_lbl = "BULL PUT CREDIT" if ot_ch == "P" else "BEAR CALL CREDIT"
         n_c = int(selected_vehicle.get("contracts") or 1)
         qsrc = str(selected_vehicle.get("quote_source") or "archived_chain")
         b_v, m_v = selected_vehicle.get("credit_cross"), selected_vehicle.get("credit_mid")
         sp_txt = (
-            f"{float(ks):g}/{float(kl):g}P"
+            f"{float(ks):g}/{float(kl):g}{ot_ch}"
             if isinstance(ks, (int, float)) and isinstance(kl, (int, float))
             else "OTM/WING"
         )
-        fields.update({"expiration": exp, "short_strike": ks, "long_strike": kl, "opt_type": "PUT", "contracts": n_c, "quote_source": qsrc})
-        lines.append(f"Spread:     SELL {n_c}x {symbol} {exp} {sp_txt} BULL PUT CREDIT [TAXABLE_ONLY]")
+        fields.update({"expiration": exp, "short_strike": ks, "long_strike": kl, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
+        lines.append(f"Spread:     SELL {n_c}x {symbol} {exp} {sp_txt} {spread_lbl} [TAXABLE_ONLY]")
         lines.append(
             f"Quote Src:  {qsrc.upper()}"
             + (f" (Natural Credit ${float(b_v):.2f} / Mid ${float(m_v):.2f})" if isinstance(b_v, (int, float)) and isinstance(m_v, (int, float)) else "")
         )
-        lines.append("Manage:     TP50 or 21 DTE exit · Log attempt + 5m markout via `opt lab log-fill` / `opt lab log-markout`")
+        if veh_id == "bull_put_spread" or selected_vehicle.get("is_o1_rule"):
+            lines.append("Manage:     TP50 or 21 DTE exit · Log attempt + 5m markout via `opt lab log-fill` / `opt lab log-markout`")
     else:
         qty_sh = selected_vehicle.get("shares_qty")
         cap = float(selected_vehicle.get("capital_required_usd") or 0.0)
@@ -657,7 +672,7 @@ def evaluate_prebuy_gate(
     """
     checks: List[Dict[str, Any]] = []
     veh_id = str(selected_vehicle.get("id") or "")
-    is_option = veh_id in OPTION_VEHICLE_IDS
+    is_option = is_option_vehicle_id(veh_id)
 
     # 1. Cost Wall
     drag = float(selected_vehicle.get("cost_drag_pct") or 0.0)
@@ -688,7 +703,7 @@ def evaluate_prebuy_gate(
             if is_option
             else "Live spread / order book unavailable"
         )
-    elif veh_id == "bull_put_spread" and selected_vehicle.get("friction_pct") is not None:
+    elif (veh_id == "bull_put_spread" or bool(selected_vehicle.get("is_credit"))) and selected_vehicle.get("friction_pct") is not None:
         fric_pct = float(selected_vehicle["friction_pct"]) * 100.0
         if fric_pct <= 12.0:
             e_st, e_head = "green", f"Tight credit-spread friction ({fric_pct:.1f}% of credit)"
@@ -947,6 +962,7 @@ def evaluate_prebuy_gate(
 
 __all__ = [
     "OPTION_VEHICLE_IDS",
+    "RANKED_OPTION_PREFIXES",
     "SPY_SHOCK_GRID",
     "build_broker_order_ticket",
     "build_steelman_redteam_crypto",
@@ -954,4 +970,5 @@ __all__ = [
     "compute_equity_spy_stress",
     "estimate_spy_beta",
     "evaluate_prebuy_gate",
+    "is_option_vehicle_id",
 ]
