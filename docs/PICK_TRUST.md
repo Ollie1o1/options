@@ -30,6 +30,11 @@ source has actually shown, and the date on which each one's forward record can f
 | `crypto_compass_confluence` — 3+ compass pillars agree | Untested (momentum, washout and squeeze playbooks failed) | — | **No** | Pick log 2027-06-01 |
 | `my_idea` — anything typed into Evaluate | Untested by definition | — | Paper only, by the gate | Your journal (Proof Sprint) |
 
+## Stop rules for the core sleeve
+
+Written before the first forward session: REVIEW past the worst backtest drawdown (17.33%), PAUSE past 1.5× it.
+`python -m src.outlook.sleeve_guard` reports the state only, never a return (`docs/CORE_SLEEVE_STOP_RULES.md`).
+
 ## The contract ranker in Evaluate
 
 "Contracts Ranked by Structure Score (untested)" scores real quoted contracts on friction, payoff, volatility,
