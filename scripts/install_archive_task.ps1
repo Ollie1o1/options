@@ -59,8 +59,18 @@ if ($Check) {
     return
 }
 
-$argLine = if ($Notify) { "-X utf8 -m $module notify --check" } else { "-X utf8 -m $module" }
-$action = New-ScheduledTaskAction -Execute $python -Argument $argLine -WorkingDirectory $repoRoot
+$jobArgs = if ($Notify) { "$module notify --check" } else { $module }
+# python.exe opens a console window, and closing it stops the job (0xC000013A on 2026-12-02 and 2026-12-03).
+# pythonw.exe has no window; src.scheduled_run keeps the job's output in logs\scheduled\ instead.
+$windowless = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
+if (Test-Path -LiteralPath $windowless -PathType Leaf) {
+    $program = $windowless
+    $argLine = "-X utf8 -m src.scheduled_run $jobArgs"
+} else {
+    $program = $python
+    $argLine = "-X utf8 -m $jobArgs"
+}
+$action = New-ScheduledTaskAction -Execute $program -Argument $argLine -WorkingDirectory $repoRoot
 $times = if ($Research) { @('20:15','21:15') } elseif ($Notify) { @('10:05','14:35') } else { @('18:15','18:45','19:15','19:40') }
 $limit = if ($Research) { 45 } elseif ($Notify) { 10 } else { 24 }
 $triggers = foreach ($time in $times) {

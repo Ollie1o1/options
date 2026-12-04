@@ -28,7 +28,7 @@ ADJUSTMENT = "Adj Close; High/Low scaled by Adj Close / Close; provider split-ad
 OVERLAP_DAYS = 35
 FULL_REFRESH_DAYS = 30
 PRICE_TOLERANCE = 1e-6
-REQUEST_DEADLINE = 60.0   # seconds; the provider library's own 20 s timeout did not stop a hung call
+REQUEST_DEADLINE = 60.0   # seconds; a safeguard so one stuck provider call cannot hold the evening job
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS price_fetches (
  id INTEGER PRIMARY KEY, ticker TEXT NOT NULL, requested_start TEXT,
@@ -158,9 +158,10 @@ def _unfinished_newest(raw: list[dict], through: str) -> Optional[str]:
 
 def _with_deadline(fetcher: Callable[[str, Optional[str]], list[dict]],
                    seconds: Optional[float]) -> Callable[[str, Optional[str]], list[dict]]:
-    """Give up on a provider call after `seconds`, even when the library ignores its own timeout.
+    """Give up on a provider call after `seconds`, even if the library's own timeout does not fire.
 
-    On 2026-12-02 one request hung until the scheduled task's 45-minute limit killed the job. The abandoned call
+    A safeguard, not the cause of a known failure: the 2026-12-02 research run that stopped after 40 s ended with
+    0xC000013A, the code of a closed console window (see src/scheduled_run.py), not a timeout. The abandoned call
     runs on in a daemon thread whose answer is discarded, so it can neither write nor keep the process alive.
     """
     if not seconds:
