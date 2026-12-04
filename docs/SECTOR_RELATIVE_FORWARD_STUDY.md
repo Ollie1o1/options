@@ -23,6 +23,7 @@ Written before any observation of the affected weeks exists and without reading 
   requirements and the same frozen rates. Nothing after that session is read, so the observation is identical to a
   same-session snapshot of the same cached closes (pinned by
   `test_a_missed_first_session_is_caught_up_that_week_from_its_own_closes`).
+- **Also.** From 2026-12-04 the job also runs at 22:30 ET, when the day's bar is usually complete.
 - **Record.** `sector_weeks.recorded_on` is the session whose run recorded it; empty means same-session.
 - **Scope.** Weeks from 2026-12-07. The 2026-11-30 week stays missed unless the owner decides otherwise.
 - **Unchanged.** Outcome, settlement, the read rule, the read date and the minimum counts.

@@ -81,6 +81,11 @@ Written when `data/pick_log.db` did not yet exist: no pick had been recorded and
 - **Stale Tier 1.** From this date a Tier 1 stock pick whose own last saved close is older than the market's
   (SPY's) moves to Tier 3 ("REFRESH DATA"), as a stale market already did. It is recorded as Tier 3.
 
+**Note 2026-12-03, after the first 9 rows (all scheduled, 2026-12-03) and with no outcome read:** the evening
+job also runs at 22:30 ET from 2026-12-04, because the day's bar was often unfinished at 20:15 and 21:15. The
+recording rule is unchanged: one row per (ET date, tier, signal, asset class, symbol, direction), first sighting
+kept.
+
 ## Known limitations (stated before data)
 
 - Picks are recorded when someone opens the finder and, for stocks, by the evening job (amendment above). An
