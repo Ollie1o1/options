@@ -127,6 +127,7 @@ All Phase 3 lenses are free public feeds labelled `WATCHLIST` or `CONTEXT` (neve
 | `opt lab cleanup --confirm` | Actually reclaim disk space from `CLOSED` research studies |
 | `opt lab study run` | Paper study: capture every archived session, build the generic bull-put selector and its matched liquidity-first baseline, record later marks, print the readout ([prereg](PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md)) |
 | `opt lab capture-health` | Read recent exchange-session receipts, chain coverage, price coverage, and paper marks; separate skipped jobs, provider failures, missing stock prices and unusable exit quotes by date |
+| `python -m src.outlook.sleeve_guard` | Core sleeve stop rules: OK, REVIEW, PAUSE, WAITING or UNAVAILABLE, never a return (`docs/CORE_SLEEVE_STOP_RULES.md`) |
 | `opt lab study call-comparison --out audit.json` | Run the [historical OPRA call comparison](PAPER_CALL_COMPARISON.md) and export the matched and missing cases |
 | `opt lab study expiry-comparison --out audit.json` | Run the [earlier vs later expiration comparison](RESULT_LATER_EXPIRY_20261128.md) and export every case |
 | `opt lab study pullback-peers --out audit.json` | Run the [pullback rule vs same-sector peers comparison](RESULT_PULLBACK_PEERS_20261128.md) and export every signal |

@@ -15,6 +15,9 @@
   `opt web`. Guide: `docs/CRYPTO_DESK.md`. Never show shadow-book results before 2027-06-01; counts only.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.
+- Scheduled jobs run windowless (`pythonw -m src.scheduled_run <job>`); their output is in
+  `logs/scheduled/<job>_<date>.log`. Re-register tasks with `scripts/install_archive_task.ps1 [-Research]`.
+- Core sleeve stop rules: `python -m src.outlook.sleeve_guard` (state only; never print the sleeve's forward returns).
 
 ## Research rules
 - Start at `docs/RESEARCH_LEDGER.md`. Register a study in `configs/research_ledger.json` and commit its
