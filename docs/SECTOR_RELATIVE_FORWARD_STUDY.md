@@ -10,3 +10,19 @@
 
 The separate research job refreshes the fixed study's symbols, records fresh observations and settles
 matured outcomes. It also advances the existing selector study and preserves that study's original rules.
+
+## Amendment 2026-12-03: catching up a missed first session (weeks from 2026-12-07)
+
+Written before any observation of the affected weeks exists and without reading any outcome.
+
+- **Why.** The evening job runs at 20:15 and 21:15 ET. On 2026-11-30, 12-01 and 12-03 the price provider's bar for
+  the session just completed had no close at those times, and it was complete later in the evening or the next day.
+  A first session whose SPY bar is unfinished at both runs records nothing, and the week is lost.
+- **Rule.** When a week's first exchange session has no snapshot, a later session's evening run in the same week
+  records it, using closes through that first session only: the same calendar, the same 100- and 21-close
+  requirements and the same frozen rates. Nothing after that session is read, so the observation is identical to a
+  same-session snapshot of the same cached closes (pinned by
+  `test_a_missed_first_session_is_caught_up_that_week_from_its_own_closes`).
+- **Record.** `sector_weeks.recorded_on` is the session whose run recorded it; empty means same-session.
+- **Scope.** Weeks from 2026-12-07. The 2026-11-30 week stays missed unless the owner decides otherwise.
+- **Unchanged.** Outcome, settlement, the read rule, the read date and the minimum counts.
