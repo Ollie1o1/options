@@ -45,6 +45,21 @@ outcomes, and the last contract score of this kind (`quality_score`) did worse t
 (`docs/PROFITABILITY_FINDINGS.md`). The ranker is a pure function of a quoted chain and a thesis, so a test can
 replay it over `data/chain_archive.db` rather than wait for logged Evaluate clicks; that test is not registered.
 
+## Every probability, checked or not
+
+Each probability the desks show is listed in `configs/probability_labels.json` with whether it has been checked against
+what happened: CHECKED, FAILED CHECK, UNCHECKED or DESCRIPTIVE. A status tied to a study is read from the research
+ledger each time. `opt odds labels` lists them; the Decision Hub's Evaluate page shows them under "How far to trust these
+numbers", and the screener prints its PoP line's label under every report.
+
+- **Checked:** the crypto Odds (BTC, ETH) and the ETF Odds (`docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md`,
+  `docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md`).
+- **Failed:** the single-stock Odds at one week (narrowly), the Crypto Trade Lab's fat-tail paths, and the Decision Hub's
+  20-day-volatility scenarios.
+- **Unchecked prices, not forecasts:** the screener's PoP/PoT, the Decision Hub market odds and the coin call's option
+  odds. Options priced about 1.1x (BTC) to 1.3x (SPY) the moves that happened. The screener's odds get a forward check
+  read on 2027-06-01 (`docs/PREREG_SCREENER_POP_FORWARD_20261204.md`).
+
 ## Access and accounts
 
 - Wealthsimple TFSA: shares and ETFs; no spreads or short positions. The O1 spread is taxable-account only.

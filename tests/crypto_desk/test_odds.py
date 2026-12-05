@@ -188,3 +188,21 @@ def test_the_page_has_the_odds_tab():
     from src.crypto_desk.web_page import CRYPTO_HTML
 
     assert 'id="tab-odds"' in CRYPTO_HTML and 'data-tab="odds"' in CRYPTO_HTML and "data-odds=" in CRYPTO_HTML
+
+
+def test_weather_route_gives_one_line_per_major(env):  # noqa: F811
+    import json as _json
+
+    from src.crypto_desk import web as web_mod
+    from src.crypto_desk.web import CryptoWebApp
+
+    web_mod._weather_cache.clear()
+    desk = env["desk"]
+    desk.odds_history_fetch = lambda pair, s, e: _history_until(e)
+    app = CryptoWebApp(desk, run_async=lambda fn: fn())
+    r = app.handle("GET", "/crypto/api/weather", headers={"Host": "127.0.0.1:8000"})
+    d = _json.loads(r.body.decode())
+    assert r.status == 200 and [ln.split(":")[0] for ln in d["lines"]] == ["BTC", "ETH"]
+    desk.odds_history_fetch = lambda pair, s, e: (_ for _ in ()).throw(RuntimeError("offline"))
+    again = _json.loads(app.handle("GET", "/crypto/api/weather", headers={"Host": "127.0.0.1:8000"}).body.decode())
+    assert again == d                                   # cached for an hour

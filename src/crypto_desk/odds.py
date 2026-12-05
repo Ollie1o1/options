@@ -64,6 +64,20 @@ def _often(p: float) -> str:
     return f"{_pct(p)} of the time"
 
 
+def mood(calmer_than: float) -> str:
+    """How today's volatility ranks among the last four years, in words."""
+    c = float(calmer_than)
+    if c >= 0.99:
+        return "calmer than any day in the last four years"
+    if c >= 0.6:
+        return f"calmer than {_pct(c)} of days in the last four years"
+    if c <= 0.01:
+        return "wilder than any day in the last four years"
+    if c <= 0.4:
+        return f"wilder than {_pct(1 - c)} of days in the last four years"
+    return "about usual for the last four years"
+
+
 def evidence(coin: str, horizon_days: int, ledger: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """What the calibration check says about these numbers, read from the research ledger each time."""
     led: Mapping[str, Any]

@@ -14,6 +14,7 @@ from .discover import card_cmd, discover_cmd
 from .express import express_cmd
 from .guide import guide_cmd, refresh_cmd
 from .lab import lab_group
+from .odds import odds_group
 from .morning_ritual import morning_ritual_cmd
 from .notify import notify_cmd
 from .profile import profile_cmd
@@ -286,6 +287,7 @@ cli.add_command(alpha_group)
 cli.add_command(lab_group)
 cli.add_command(notify_cmd)
 cli.add_command(crypto_group)
+cli.add_command(odds_group)
 
 
 if __name__ == "__main__":
