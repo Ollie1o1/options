@@ -315,6 +315,63 @@ def call_panel(c: Mapping[str, Any]) -> RenderableType:
     return Group(*parts)
 
 
+def odds_panel(o: Mapping[str, Any]) -> RenderableType:
+    """The Odds screen: what the numbers mean first, then the numbers."""
+    ev = o["evidence"]
+    style = {"checked": GOOD, "descriptive": WARN}.get(str(ev["label"]), CRIMSON)
+    days = int(o["horizon_days"])
+    parts: List[RenderableType] = [
+        Text.assemble((f"{o['coin']} odds, next {days} day{'s' if days != 1 else ''}", "bold"), (f"   {px(o['price'])}", MUTED),
+                      (f"   {ev['label']}", f"bold {style}")),
+    ]
+    for line in o["lines"]:
+        warn = line.startswith("Warning")
+        parts.append(Text(f"• {line}", style=CRIMSON if warn else ""))
+    t = Table(title="Where the price ends", show_header=True, box=None, padding=(0, 1), expand=False, title_justify="left")
+    t.add_column("Range", style=MUTED)
+    t.add_column("Low", justify="right")
+    t.add_column("High", justify="right")
+    for k, label in (("50", "1 in 2"), ("80", "4 in 5"), ("95", "19 in 20")):
+        lo, hi = o["range"]["bands"][k]
+        t.add_row(label, px(lo), px(hi))
+    parts.append(t)
+    for tbl in o["leverage"]:
+        lt = Table(title=f"Liquidation chance, {tbl['side']}", show_header=True, box=None, padding=(0, 1), expand=False,
+                   title_justify="left")
+        lt.add_column("Leverage", style=MUTED)
+        lt.add_column("Liquidated if it moves", justify="right")
+        lt.add_column("Chance", justify="right")
+        for r in tbl["rows"]:
+            lt.add_row(f"{r['leverage']:g}x", "never" if r["liq_dist"] is None else pct(r["liq_dist"], 1),
+                       Text(pct(r["p_liq"], 1), style=CRIMSON if r["p_liq"] > tbl["limit"] else GOOD))
+        parts.append(lt)
+    tr = o.get("trade")
+    if tr:
+        rows = [("Stop touched", pct(tr["p_stop_touched"], 0)), ("Liquidated", pct(tr["p_liq"], 1))]
+        if tr["target_px"] is not None:
+            rows += [("Target first", pct(tr["p_win_first"], 0)), ("Stop first", pct(tr["p_loss_first"], 0)),
+                     ("Neither", pct(tr["p_neither"], 0))]
+        rows += [("Costs", f"{pct(tr['cost_on_margin'], 1)} of margin"),
+                 ("Average result, no edge", f"{pct(tr['ev_on_margin'], 1)} of margin"),
+                 ("Worst 1 in 20", f"{pct(tr['worst_5pct_on_margin'], 0)} of margin")]
+        tt = Table(title="Your trade", show_header=False, box=None, padding=(0, 1), expand=False, title_justify="left")
+        tt.add_column(style=MUTED)
+        tt.add_column(justify="right")
+        for a, b in rows:
+            tt.add_row(a, b)
+        parts.append(tt)
+    if ev["reliability"]:
+        rt = Table(title="When it said X, how often it happened (2020-2026)", show_header=True, box=None, padding=(0, 1),
+                   expand=False, title_justify="left")
+        rt.add_column("Said", style=MUTED)
+        rt.add_column("Happened", justify="right")
+        for r in ev["reliability"]:
+            rt.add_row(r["said"], pct(r["happened"], 0))
+        parts.append(rt)
+    parts.append(Text(f"Paper only. Result: {ev['result_doc']}", style=MUTED))
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)

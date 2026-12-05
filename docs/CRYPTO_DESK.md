@@ -85,6 +85,42 @@ Open **2 Trade Lab** in the `/crypto` web cockpit (press `2`, or click **Trade L
 - **Survival frontier, vehicle switch, and BTC shock.** Clickable stop-distance × hold-time heatmap, risk-matched Perp vs. Long Option vs. Debit Vertical Spread comparison (BTC/ETH), and a 30-day BTC-beta stress test across your existing open positions plus the proposed trade.
 - **Stage this plan.** Sends the exact simulated setup straight into the live-book gated manual ticket flow.
 
+**Checked against history (2026-12-04).** The Trade Lab's fat-tail model holds the last 20 days' volatility constant.
+On 312 weeks of BTC and ETH from 2020 to 2026, its 95% range held only 90% to 91% of weeks, and its touch odds were no
+better than counting how often the same thing happened in the last four years. Read its tail numbers as too small and
+use **7 Odds** for stop and liquidation odds (`docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md`).
+
+## Odds: how far and how fast, never which way
+
+Open **7 Odds** in the web cockpit (press `7`, or click **Odds** on BTC, ETH or SOL), or run
+`opt crypto odds BTC --side long --leverage 5 --stop 42000 --target 50000` (all trade options are optional).
+
+It answers questions that are hard to get anywhere else, in plain sentences first and tables after:
+
+- **Range.** Where the price ends in 1 week out of 2, 4 out of 5 and 19 out of 20.
+- **How wild it is now.** A typical day's move now against the usual, and how that ranks in the last four years. Big
+  moves cluster, then fade, and the ranges widen and narrow with them.
+- **Stops.** How far away a stop must be before ordinary swings hit it only 1 time in 5, and the chance your own stop is
+  touched. A stop touched half the time is inside normal noise.
+- **Leverage.** The chance of liquidation at 2x, 3x, 5x, 10x and 20x (Hyperliquid's own liquidation prices), and the
+  highest leverage that keeps it under 1 in 20. It warns when liquidation would come before your stop.
+- **Target against stop.** How often the target comes first, the stop comes first, or neither in time, next to the share
+  that the distances alone imply. With no edge the average result is minus the fees and funding, and the screen says so.
+- **The options market.** Whether Deribit prices a bigger or smaller week than the model, and its chance of touching your
+  stop. Options usually price about 1.1x the model's range; much more means the market is unusually nervous.
+
+**Direction is never forecast.** The paths have no drift, so the chance of an up week stays near 50%. The Coin call shows
+the one tested lean.
+
+**Why the numbers can be trusted, and how far.** The model is fixed in `docs/PREREG_CRYPTO_ODDS_CALIBRATION_20261204.md`:
+four years of Bitstamp daily prices, a GARCH(1,1) volatility filter, and 20,000 paths built from the real past daily moves
+scaled to today's volatility, with each day's high and low included. It was checked once, on 312 weeks of BTC and ETH from
+2020 to 2026: the ranges held the share of weeks they claimed (50% band 52%, 80% band 81% and 80%, 95% band 95% and 93%),
+and the touch odds beat counting history, by a small margin. When it said 30% to 40%, the touch happened 32% of the
+time. Rare big moves happened a little more often than said. SOL was not part of the check. Only the 7-day horizon was
+checked; other horizons use the same model, unchecked. A forward re-check on weeks from 2026-12-07 may be run on
+2027-06-01.
+
 ## What is clear to trade
 
 The web Desk tab answers it in one place: longs, shorts and no trade, ranked by tier and then by expected

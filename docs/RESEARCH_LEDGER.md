@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**2 validated · 4 lead · 8 locked · 5 inconclusive · 9 null · 22 closed · 3 recorded** across 53 questions.
+**3 validated · 4 lead · 8 locked · 5 inconclusive · 9 null · 22 closed · 3 recorded** across 54 questions.
 
 ## Status meanings
 
@@ -18,6 +18,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 
 | Status | Question | Finding | Interval (MDE at 80% power) | Registration | Results |
 |---|---|---|---|---|---|
+| VALIDATED | Do the crypto Odds screen's 7-day range and touch probabilities come true, and beat counting recent history? | Passed for BTC and ETH on 312 weeks each: 7-day ranges held 52/81/95% and 52/80/93% of weeks; touch odds beat history counting narrowly (Brier skill +2.6% and +1.7%). Move size only, no direction. The Trade Lab's 20-day volatility understated big moves. | — | [PREREG_CRYPTO_ODDS_CALIBRATION_20261204](PREREG_CRYPTO_ODDS_CALIBRATION_20261204.md) | [RESULT_CRYPTO_ODDS_CALIBRATION_20261204](RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md) |
 | VALIDATED | Are option spreads wider early in the session? | 09:45 ET spreads are much wider; 12:00 and 15:45 ET are the most liquid. | — | [PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127](PREREG_H4_INTRADAY_OPTIONS_EXEC_20261127.md) | [RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127](RESULT_H4_INTRADAY_OPTIONS_EXEC_20261127.md) |
 | VALIDATED | Volatility-managed sector rotation for the core sleeve | Passed; the dashboard labels it the validated core allocation (VM_OUTLOOK_TOP3). | — | [PREREG_VOL_MANAGED_OUTLOOK_20261124](PREREG_VOL_MANAGED_OUTLOOK_20261124.md) | [RESULT_VOL_MANAGED_OUTLOOK_20261124](RESULT_VOL_MANAGED_OUTLOOK_20261124.md) |
 | LEAD | Does the coin-call trend lean show timing skill on Bitcoin 2014 to 2019? | Passed its rule (t 2.58, timing p 0.020). Longs carried it; shorts lost slightly and are unsupported. Pre-2020 only; paper tracking. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | [RESULT_CRYPTO_BTC_TREND_20261130](RESULT_CRYPTO_BTC_TREND_20261130.md) |
@@ -83,6 +84,7 @@ A historical sample answers one registered question. Reusing it for the next ide
 - **Binance USDT perps, daily, entries 2020-03-01..2023-04-26 (data/crypto_archive.db)** — read by crypto-ideas. Spent for trend, funding-fade, new-listing and blow-off rules. Holdout 2023-06-01..2024-04-26 is unread.
 - **Bitstamp BTC/USD daily, 2014-01-05..2019-12-31** — read by crypto-btc-trend. Spent for Bitcoin trend rules.
 - **Bitfinex ETH/USD daily, 2016-06-19..2019-12-31** — read by crypto-eth-trend. Spent for ETH trend rules.
+- **Bitstamp BTC/ETH/SOL daily weeks 2020-01-06..2026-11-29 (holdout 2023-06-01..2024-04-26 not tallied), with Deribit DVOL from 2021-03-24 (data/odds_study)** — read by crypto-odds-calibration. Spent for 7-day move-size and touch calibration. Weeks from 2026-12-07 are fresh for the forward re-check.
 - **Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)** — read by stock-perp-carry. Spent for stock-perp carry rules.
 - **Hyperliquid perp candles and funding, 2023-08-01..2024-06-12, with Bybit OI (data/micro_study)** — read by crypto-microstructure. Spent for carry and funding-crowding rules.
 

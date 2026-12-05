@@ -166,6 +166,35 @@ def call_cmd(ctx: click.Context, coin: Optional[str], do_open: bool, reason: Opt
     _show(ctx, calls if name is None else calls[0], *[r.call_panel(c) for c in calls])
 
 
+@crypto_group.command("odds")
+@click.argument("coin")
+@click.option("--days", type=click.IntRange(1, 30), default=7, show_default=True, help="Horizon. Only 7 days was checked.")
+@click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Your trade's side.")
+@click.option("--leverage", type=float, default=None, help="Your leverage (1x if not given).")
+@click.option("--stop", "stop_px", type=float, default=None, help="Your stop price (needs --side).")
+@click.option("--target", "target_px", type=float, default=None, help="Your target price.")
+@click.pass_context
+def odds_cmd(ctx: click.Context, coin: str, days: int, side: Optional[str], leverage: Optional[float],
+             stop_px: Optional[float], target_px: Optional[float]) -> None:
+    """How far and how fast BTC, ETH or SOL may move, and what it means for a trade.
+
+    e.g. `opt crypto odds BTC --side long --leverage 5 --stop 42000 --target 50000`. No direction is forecast.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    if stop_px is not None and side is None:
+        _fail("Give --side with --stop.")
+    try:
+        o = _desk().coin_odds(coin.upper(), horizon_days=days, side=side, leverage=leverage, stop_px=stop_px,
+                              target_px=target_px)
+    except DeskError as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.odds_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
@@ -450,6 +479,62 @@ def validate_call_cmd(coin: str, do_run: bool) -> None:
         return
     out = study.evaluate(df, study.FIRST if coin == "BTC" else study.ETH_FIRST)
     path = Path(repo_path(f"reports/{stem}_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
+@crypto_group.command("validate-odds")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_odds_cmd(do_run: bool) -> None:
+    """Odds calibration check on 2020 to 2026 weeks: download and audit the dates, or with --run read it once."""
+    from pathlib import Path
+
+    import pandas as pd
+
+    from src.crypto_desk import odds_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_odds_calibration_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md.")
+    folder = Path(repo_path("data/odds_study"))
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = sorted(folder.glob("cutoff_*.txt"))
+    if saved:
+        cutoff = int(saved[-1].read_text(encoding="utf-8").strip())
+    else:
+        cutoff = int(time.time() * 1000) // study.DAY_MS * study.DAY_MS     # today's UTC bar is unfinished
+    data: Dict[str, Any] = {}
+    dvol: Dict[str, Any] = {}
+    for coin, pair in study.PAIRS.items():
+        path = folder / f"{pair}_daily.csv"
+        if path.exists():
+            data[coin] = pd.read_csv(path)
+        else:
+            data[coin] = study.download_daily(pair, study.DATA_START[coin], cutoff)
+            data[coin].to_csv(path, index=False)
+    for coin in study.PRIMARY:
+        path = folder / f"dvol_{coin.lower()}.csv"
+        if path.exists():
+            dvol[coin] = pd.read_csv(path)
+        else:
+            dvol[coin] = study.download_dvol(coin, study.DVOL_START, cutoff)
+            dvol[coin].to_csv(path, index=False)
+    if not saved:
+        (folder / f"cutoff_{study._date(cutoff)}.txt").write_text(str(cutoff), encoding="utf-8")
+    click.echo(f"Data through {study._date(cutoff - study.DAY_MS)} (cutoff {study._date(cutoff)}), saved in {folder}.")
+    for coin, df in data.items():
+        days = (pd.to_numeric(df["open_time_ms"]) // study.DAY_MS).astype(int)
+        span = int(days.max() - days.min() + 1) if len(days) else 0
+        o = study.origins(df, cutoff_ms=cutoff)
+        click.echo(f"{coin}: {len(df)} of {span} days have trading from {study._date(int(days.min()) * study.DAY_MS)}; "
+                   f"origins {len(o['evaluated'])} evaluable, {len(o['holdout'])} held out, {len(o['missing_bar'])} with a missing bar.")
+    for coin, df in dvol.items():
+        click.echo(f"DVOL {coin}: {len(df)} days from {study._date(int(df['open_time_ms'].min())) if len(df) else '-'}.")
+    if not do_run:
+        return
+    out = study.evaluate(data, cutoff_ms=cutoff, dvol=dvol)
+    path = Path(repo_path(f"reports/crypto_odds_calibration_{time.strftime('%Y%m%dT%H%M%S')}.json"))
     path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     click.echo(json.dumps(out, indent=2))
     click.echo(f"Report: {path}")

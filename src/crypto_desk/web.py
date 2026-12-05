@@ -237,6 +237,13 @@ class CryptoWebApp:
                 view_drift_pct=0.0 if v_drift is None else v_drift,
                 view_vol_mult=1.0 if v_vol is None else v_vol,
             ))
+        if path == "/crypto/api/odds":
+            days = _opt_float(d, "days")
+            lev = _opt_float(d, "leverage")
+            return _json(clean(self.desk.coin_odds(
+                str(d.get("coin") or ""), horizon_days=7 if days is None else int(days), side=d.get("side") or None,
+                leverage=lev, stop_px=_opt_float(d, "stop_px"), target_px=_opt_float(d, "target_px"),
+            )))
         if path == "/crypto/api/paper/open":
             pid = self.desk.open_paper(str(d.get("ticket_id") or ""), override_reason=str(d.get("reason") or "") or None)
             return _json({"position_id": pid})

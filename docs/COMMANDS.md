@@ -223,6 +223,8 @@ The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto`
 | `opt crypto stage COIN --playbook squeeze [--risk 1 --leverage 2 --taker] [--open --reason "..."]` | Order ticket for a current signal: post-only ladder, stop, clock exit, liquidation, every gate |
 | `opt crypto plan BTC long --stop 58000 [--target 66000 --hold 72]` | Size and gate your own idea |
 | `opt crypto call [BTC\|ETH\|SOL] [--open --reason "..." --taker]` | Coin call: lean, evidence, size, stop and options odds. Without a coin, all three |
+| `opt crypto odds BTC [--days 7 --side long --leverage 5 --stop 42000 --target 50000]` | Odds of how far and how fast: range, stop and liquidation chance by leverage, target before stop, options market. Never direction. Checked at 7 days |
+| `opt crypto validate-odds [--run]` | Audit the 2020 to 2026 Bitstamp weeks for the odds check. The registered `--run` is done (passed for BTC and ETH) and a second is refused |
 | `opt crypto validate-call [--coin ETH] [--run]` | Audit the Bitcoin 2014 to 2019 or ETH 2016 to 2019 history. Both registered `--run`s are done and a second is refused |
 | `opt crypto validate-stock-carry [--download] [--run]` | Audit the stock-perp carry data. The one registered `--run` is done (failed) and a second is refused |
 | `opt crypto high-risk [COIN --side long --open]` | Volatile longs and shorts as fixed $100 paper bets, at most three open, closed after 72 hours. Directions are unproven |
