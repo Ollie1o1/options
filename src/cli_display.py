@@ -2305,11 +2305,15 @@ def print_report(df_picks: pd.DataFrame, underlying_price: float, rfr: float, nu
             else:
                 print("")  # Newline
 
-    # Whether the PoP/PoT shown were ever checked against outcomes (configs/probability_labels.json)
+    # Whether the PoP/PoT and score modifiers shown were ever checked against outcomes (configs/probability_labels.json)
     try:
         from src.odds.labels import footnote
 
         print(f"  {footnote('screener_pop')}")
+        print(
+            "  [UNCHECKED] Screener score inputs (short-interest bonus, 48h macro penalty, "
+            "VIX multipliers, GEX score): locked until selector study reads 2027-03-01 (`opt odds labels`)."
+        )
     except Exception:
         pass
 

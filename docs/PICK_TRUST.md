@@ -59,6 +59,10 @@ numbers", and the screener prints its PoP line's label under every report.
 - **Unchecked prices, not forecasts:** the screener's PoP/PoT, the Decision Hub market odds and the coin call's option
   odds. Options priced about 1.1x (BTC) to 1.3x (SPY) the moves that happened. The screener's odds get a forward check
   read on 2027-06-01 (`docs/PREREG_SCREENER_POP_FORWARD_20261204.md`).
+- **Unchecked screener score inputs (locked until 2027-03-01):** the short-interest bonus, 48-hour macro event penalty,
+  VIX regime multipliers, and GEX score inside `options_screener.py` are labelled `UNCHECKED` in `opt odds labels` and
+  the Decision Hub trust box. Changing them now would contaminate the locked selector study, so each is tested on fresh
+  data or set to zero only after `2027-03-01`.
 
 ## Access and accounts
 

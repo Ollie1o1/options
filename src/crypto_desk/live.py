@@ -954,13 +954,27 @@ class CryptoDesk:
             )
         fees = FeeSchedule.for_profile(self.profile())
         try:
-            return od.build_odds(
+            out = od.build_odds(
                 coin, daily, price=price, now_ms=now_ms, horizon_days=int(horizon_days), side=side, leverage=leverage,
                 stop_px=stop_px, target_px=target_px, max_leverage=int(asset.max_leverage),
                 funding_hourly=float(asset.funding_hourly), fee_round_trip=fees.perp_round_trip("taker"), market=market,
             )
         except od.OddsError as exc:
             raise DeskError(str(exc)) from exc
+        try:
+            import datetime as _dt
+            from src.crypto_desk.odds_context import build_crypto_odds_context
+
+            asof_utc = _dt.datetime.fromtimestamp(now_ms / 1000, tz=_dt.timezone.utc).date()
+            ctx = build_crypto_odds_context(coin, asof=asof_utc, horizon_days=int(horizon_days))
+            out["context_flags"] = ctx["flags"]
+            out["crowding"] = ctx["crowding"]
+            out["macro_events"] = ctx["macro_events"]
+            if ctx["lines"] and isinstance(out.get("lines"), list) and out["lines"]:
+                out["lines"] = [*out["lines"][:-1], *ctx["lines"], out["lines"][-1]]
+        except Exception:  # noqa: BLE001 - context overlay must never break core Odds
+            out.setdefault("context_flags", [])
+        return out
 
     def stage_call(
         self, coin: str, *, risk_pct: Optional[float] = None, leverage: Optional[float] = None, order_mode: Optional[str] = None

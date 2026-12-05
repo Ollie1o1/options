@@ -64,11 +64,15 @@ class DecisionHubError(RuntimeError):
 
 
 def _probability_labels() -> List[Dict[str, Any]]:
-    """How far each probability on the Evaluate page was checked (configs/probability_labels.json)."""
+    """How far each probability and score input on the Evaluate page was checked (configs/probability_labels.json)."""
     try:
         from src.odds.labels import label
 
-        return [label(i) for i in ("equity_odds_etf", "equity_odds_stock", "market_odds", "decision_hub_rv20", "analogues")]
+        return [label(i) for i in (
+            "equity_odds_etf", "equity_odds_stock", "market_odds", "decision_hub_rv20", "analogues",
+            "screener_short_interest_bonus", "screener_macro_penalty_48h", "screener_vix_multipliers",
+            "screener_gex_score",
+        )]
     except Exception:
         return []
 

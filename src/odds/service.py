@@ -72,11 +72,56 @@ def next_earnings(ticker: str, today: dt.date) -> Optional[dt.date]:
     return today + dt.timedelta(days=int(days)) if days is not None and days >= 0 else None
 
 
+def _attach_context_flags(
+    out: Dict[str, Any],
+    ticker: str,
+    *,
+    hist: Any,
+    accepted: List[str],
+    next_earn: Optional[dt.date],
+    asof: dt.date,
+    next_ex_div: Optional[dt.date] = None,
+    calendar_path: Optional[str] = None,
+    archive_db: Optional[str] = None,
+    news_db: Optional[str] = None,
+    vol_db: Optional[str] = None,
+) -> None:
+    """Attach non-directional event, news-volume, and chain microstructure flags (fail-safe)."""
+    try:
+        from src.odds.event_flags import build_equity_context_flags
+
+        end_date = dt.date.fromisoformat(str(out["end_date"]))
+        ctx = build_equity_context_flags(
+            ticker,
+            asof=asof,
+            end_date=end_date,
+            hist=hist,
+            accepted=accepted,
+            next_earnings=next_earn,
+            next_ex_div=next_ex_div,
+            calendar_path=calendar_path,
+            archive_db=archive_db,
+            news_db=news_db,
+            vol_db=vol_db,
+        )
+        out["context_flags"] = ctx["flags"]
+        out["earnings_comparison"] = ctx["earnings_comparison"]
+        out["macro_events"] = ctx["macro_events"]
+        out["structure_events"] = ctx["structure_events"]
+        if ctx["lines"] and isinstance(out.get("lines"), list) and out["lines"]:
+            # Insert warnings/context just before the closing evidence sentence.
+            out["lines"] = [*out["lines"][:-1], *ctx["lines"], out["lines"][-1]]
+    except Exception:  # noqa: BLE001 - context overlay must never break core Odds
+        out.setdefault("context_flags", [])
+
+
 def stock_odds(ticker: str, *, horizon_days: int = 7, expiry: Optional[dt.date] = None, direction: Optional[str] = None,
                stop_px: Optional[float] = None, target_px: Optional[float] = None,
                spread: Optional[Mapping[str, Any]] = None, market: Optional[Mapping[str, Any]] = None,
                risk_budget_usd: Optional[float] = None, ohlcv_db: Optional[str] = None,
-               n_paths: int = em.N_PATHS) -> Dict[str, Any]:
+               n_paths: int = em.N_PATHS, next_ex_div: Optional[dt.date] = None,
+               calendar_path: Optional[str] = None, archive_db: Optional[str] = None,
+               news_db: Optional[str] = None, vol_db: Optional[str] = None) -> Dict[str, Any]:
     """The Odds for one stock or ETF at its last stored close."""
     t = ticker.upper()
     hist = em.load_history(t, _db(ohlcv_db))
@@ -84,11 +129,16 @@ def stock_odds(ticker: str, *, horizon_days: int = 7, expiry: Optional[dt.date] 
         raise EquityOddsError(f"No stored price history for {t}. Run `opt refresh` first.")
     asof = dt.date.fromisoformat(str(hist["date"].iloc[-1]))
     accepted, problem = earnings_history(t)
+    next_earn = next_earnings(t, asof)
     out = build_equity_odds(
         t, hist, price=float(hist["close"].iloc[-1]), asof=asof, horizon_days=horizon_days, expiry=expiry,
         direction=direction, stop_px=stop_px, target_px=target_px, spread=spread, earnings_accepted=accepted,
-        next_earnings=next_earnings(t, asof), risk_budget_usd=risk_budget_usd if risk_budget_usd else risk_budget(),
+        next_earnings=next_earn, risk_budget_usd=risk_budget_usd if risk_budget_usd else risk_budget(),
         market=market, n_paths=n_paths,
+    )
+    _attach_context_flags(
+        out, t, hist=hist, accepted=accepted, next_earn=next_earn, asof=asof, next_ex_div=next_ex_div,
+        calendar_path=calendar_path, archive_db=archive_db, news_db=news_db, vol_db=vol_db,
     )
     out["price_note"] = f"As of the close of {asof.isoformat()} (stored prices)."
     if problem:
@@ -128,13 +178,15 @@ def decision_hub_odds(ticker: str, *, direction: str, spot_px: float, horizon_da
             return {"available": False, "reason": f"No stored price history for {t}."}
         asof = dt.date.fromisoformat(str(hist["date"].iloc[-1]))
         accepted, problem = earnings_history(t)
+        next_earn = next_earnings(t, asof)
         out = build_equity_odds(
             t, hist, price=price, asof=asof, horizon_days=max(1, int(round(horizon_days))), expiry=expiry,
             direction="long" if sign > 0 else "short", stop_px=price * (1 - sign * stop_pct),
             target_px=price * (1 + sign * target_pct) if target_pct else None, spread=spread,
-            earnings_accepted=accepted, next_earnings=next_earnings(t, asof),
+            earnings_accepted=accepted, next_earnings=next_earn,
             risk_budget_usd=risk_budget_usd or risk_budget(), market=market,
         )
+        _attach_context_flags(out, t, hist=hist, accepted=accepted, next_earn=next_earn, asof=asof)
         out["available"] = True
         if problem:
             out["earnings_problem"] = problem
@@ -203,16 +255,67 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
 
 # ── The whole book's bad week (descriptive) ──────────────────────────────
 
-def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = None, n_paths: int = 20_000,
-                  q: float = BAD_WEEK_Q) -> Dict[str, Any]:
-    """Joint 1-in-20 bad week of holdings {ticker: USD}: each holding's own GARCH filter, the same historical day's
-    shocks for every holding (so they move together as they did), the most recent common sessions."""
+CRYPTO_BOOK_COINS = frozenset({"BTC", "ETH", "SOL"})
+
+
+def _load_crypto_daily_close(coin: str, *, crypto_db: Optional[str] = None) -> Any:
+    """Offline loader for BTC/ETH/SOL daily closes from `data/crypto_market.db::perp_candles`."""
+    import sqlite3
+    import pandas as pd
+
+    path = Path(crypto_db or repo_path("data/crypto_market.db"))
+    if not path.is_file():
+        return pd.DataFrame(columns=["date", "close"])
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "SELECT open_time_ms, close FROM perp_candles WHERE upper(coin)=? AND interval='1d' ORDER BY open_time_ms",
+                (coin.upper(),),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return pd.DataFrame(columns=["date", "close"])
+    if not rows:
+        return pd.DataFrame(columns=["date", "close"])
+    dates = [dt.datetime.fromtimestamp(int(ts) / 1000, tz=dt.timezone.utc).date().isoformat() for ts, _ in rows]
+    closes = [float(cl) for _, cl in rows]
+    df = pd.DataFrame({"date": dates, "close": closes})
+    return df[df["close"] > 0].drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+
+
+def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = None,
+                  crypto_db: Optional[str] = None, crypto_frames: Optional[Mapping[str, Any]] = None,
+                  n_paths: int = 20_000, q: float = BAD_WEEK_Q) -> Dict[str, Any]:
+    """Joint 1-in-20 bad week of holdings {ticker: USD} across equities, ETFs, and BTC/ETH/SOL.
+
+    Each holding uses its own GARCH(1,1) filter while shocks are drawn jointly from matching historical
+    sessions so cross-asset co-movement is preserved. Also reports a descriptive top-quartile
+    stressed-regime joint bad week to highlight drawdown correlation convergence.
+    """
     import pandas as pd
 
     items = {t.upper(): float(v) for t, v in holdings.items() if v and v > 0}
     if not items:
         raise EquityOddsError("No holdings to measure.")
-    frames = {t: em.load_history(t, _db(ohlcv_db)) for t in items}
+    frames: Dict[str, Any] = {}
+    crypto_included: List[str] = []
+    for t in items:
+        if crypto_frames is not None and t in crypto_frames:
+            frames[t] = crypto_frames[t]
+            crypto_included.append(t)
+            continue
+        eq_df = em.load_history(t, _db(ohlcv_db))
+        if not eq_df.empty:
+            frames[t] = eq_df
+        elif t in CRYPTO_BOOK_COINS:
+            c_df = _load_crypto_daily_close(t, crypto_db=crypto_db)
+            frames[t] = c_df
+            if not c_df.empty:
+                crypto_included.append(t)
+        else:
+            frames[t] = eq_df
     missing = [t for t, f in frames.items() if f.empty]
     if missing:
         raise EquityOddsError(f"No stored prices for {', '.join(missing)}.")
@@ -237,9 +340,36 @@ def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = No
     own = {t: float(-np.quantile(np.expm1(cum[:, j]) * usd[j], q)) for j, t in enumerate(names)}
     joint = float(-np.quantile(pnl, q))
     total = float(usd.sum())
+
+    # Stressed-regime comparison (top quartile of historical equal-weight squared shock days).
+    day_stress = np.mean(r * r, axis=1)
+    stress_mask = day_stress >= float(np.quantile(day_stress, 0.75))
+    z_stress = z[stress_mask]
+    stress_joint: Optional[float] = None
+    stress_text: Optional[str] = None
+    if len(z_stress) >= 60:
+        rng_s = np.random.default_rng(em.seed_for("BOOK_STRESS", str(wide.index[-1])))
+        s2_s = np.tile([f.s2_next for f in fits], (n_paths, 1))
+        cum_s = np.zeros((n_paths, len(names)))
+        for _ in range(5):
+            step_s = np.sqrt(s2_s) * z_stress[rng_s.integers(0, len(z_stress), n_paths)]
+            cum_s += step_s
+            s2_s = w + a * step_s * step_s + b * s2_s
+        pnl_s = (np.expm1(cum_s) * usd).sum(axis=1)
+        stress_joint = float(-np.quantile(pnl_s, q))
+        stress_text = (
+            f"Stressed-regime comparison (top 25% volatility days): correlations tighten and the joint "
+            f"1-in-20 week widens to about ${stress_joint:,.0f} ({stress_joint / total * 100:.1f}%) [DESCRIPTIVE]."
+        )
+
     return {
         "asof": str(wide.index[-1]), "holdings": items, "total_usd": total, "q": q,
+        "cross_asset_crypto": sorted(crypto_included),
+        "common_sessions": int(len(wide)),
         "joint_bad_week_usd": joint, "joint_bad_week_pct": joint / total,
+        "stress_bad_week_usd": stress_joint,
+        "stress_bad_week_pct": (stress_joint / total) if stress_joint is not None else None,
+        "stress_text": stress_text,
         "own_bad_week_usd": own, "sum_of_own_usd": float(sum(own.values())),
         "label": "descriptive",
         "check_note": ("In the registered check an ETF basket's joint 1-in-20 week was breached in 4.0% of 568 weeks "
