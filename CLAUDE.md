@@ -13,6 +13,8 @@
 - Dashboard: `streamlit run src/dashboard.py`. CLI: `opt ...` (see `docs/COMMANDS.md`).
 - Crypto desk (Option B, ring-fenced in `src/crypto_desk/`): `opt crypto`, `opt crypto tui`, or `/crypto` under
   `opt web`. Guide: `docs/CRYPTO_DESK.md`. Never show shadow-book results before 2027-06-01; counts only.
+- Odds (move size, never direction): `opt odds stock SPY`, `opt crypto odds BTC`, `opt odds labels`. Guide `docs/ODDS.md`.
+  Labels live in `configs/probability_labels.json`; a new probability on any screen gets an entry there.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.
 - Scheduled jobs run windowless (`pythonw -m src.scheduled_run <job>`); their output is in

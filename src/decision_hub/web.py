@@ -15,6 +15,25 @@ from typing import Any, Dict, Mapping, Optional
 from src.crypto_desk.payload import clean
 from src.decision_hub.engine import DecisionHub, DecisionHubError
 
+
+_WEATHER_TTL_S = 3600.0
+_weather_cache: Dict[str, Any] = {}
+
+
+def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
+    """A weather line, rebuilt at most hourly; a failure shows as unavailable, never as a made-up line."""
+    import time as _t
+
+    hit = _weather_cache.get(key)
+    if hit is not None and _t.time() - hit[0] < _WEATHER_TTL_S:
+        return dict(hit[1])
+    try:
+        val = build()
+    except Exception as exc:          # noqa: BLE001
+        val = {"lines": [], "error": str(exc) or type(exc).__name__}
+    _weather_cache[key] = (_t.time(), val)
+    return dict(val)
+
 logger = logging.getLogger("decision_hub_web")
 
 WRITE_HEADER = "x-decision-hub"
@@ -120,7 +139,30 @@ class DecisionWebApp:
             return _json(self.hub.journal_overview())
         if path == "/decide/api/freshness":
             return _json(self.hub.freshness())
+        if path == "/decide/api/weather":
+            return _json(_cached_weather("decide", self._weather))
         return _error("Not found.", 404)
+
+    def _weather(self) -> Dict[str, Any]:
+        """How wild stocks and Bitcoin are now, one line each (src/odds/service.py, src/crypto_desk/odds.py)."""
+        from src.odds.service import stock_weather
+
+        lines = []
+        try:
+            lines.append(stock_weather(ohlcv_db=self.hub.ohlcv_db)["text"])
+        except Exception:             # noqa: BLE001
+            pass
+        try:
+            from src.crypto_desk.odds import mood as _mood
+
+            desk = self.hub._get_crypto_desk()
+            if desk is not None:
+                r = desk.coin_odds("BTC")["regime"]
+                lines.append(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
+                             f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(r['calmer_than'])}.")
+        except Exception:             # noqa: BLE001
+            pass
+        return {"lines": lines}
 
     def _post(self, path: str, d: Dict[str, Any]) -> Reply:
         if path == "/decide/api/evaluate":

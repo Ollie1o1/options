@@ -29,3 +29,5 @@ os.environ.setdefault(
 os.environ.setdefault(
     "OPTIONS_PICK_LOG_DB",
     os.path.join(tempfile.gettempdir(), "options_test_pick_log.db"))
+# The stock-side Odds fetch SEC earnings dates and VIX; tests never call out (src/odds/service.py).
+os.environ.setdefault("OPTIONS_ODDS_OFFLINE", "1")

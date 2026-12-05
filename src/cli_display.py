@@ -2305,6 +2305,14 @@ def print_report(df_picks: pd.DataFrame, underlying_price: float, rfr: float, nu
             else:
                 print("")  # Newline
 
+    # Whether the PoP/PoT shown were ever checked against outcomes (configs/probability_labels.json)
+    try:
+        from src.odds.labels import footnote
+
+        print(f"  {footnote('screener_pop')}")
+    except Exception:
+        pass
+
     # 3D risk surface for single-stock top pick
     if show_surface and HAS_RISK_SURFACE and not is_multi and not df_picks.empty:
         top_row = df_picks.iloc[0]
