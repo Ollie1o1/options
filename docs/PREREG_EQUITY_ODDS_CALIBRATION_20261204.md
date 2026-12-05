@@ -106,3 +106,19 @@ descriptive re-check, never used to tune the model.
 
 **Estimator:** `src/odds/equity_study.py` (`opt odds validate`).
 **Result:** `docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md`.
+
+## Pre-run data note (2026-12-04, committed before the estimator ran)
+
+Dates, ticker selection, filing counts and coverage only; no return, range or touch was computed.
+
+- Stored sessions through 2026-12-02. VIX from FRED: 9,331 days.
+- Universe A: 29 ETFs; 16,472 weekly and 3,277 monthly origins before skips.
+- Universe B by the registered rule: AAPL, AMZN, NFLX, MSFT, GOOGL, GOOG, BAC, TSLA, GE, GILD, BKNG, INTC, XOM, JPM, C,
+  DIS, BIDU, BIIB, WFC, JNJ, CMCSA, MU, QCOM, V, PFE, CSCO, CVX, PG, ORCL, SLB, BRK-B, WMT, BA, MCD, HAL, AAL, HD, MRK, T,
+  DAL, GS, KO, AMGN, IBM, UNP, GM, REGN, UNH, VZ, AXP, MA, EBAY, RTX, CAT, AIG, SBUX, DD, CVS, MDT, UAL. 27,840 weekly
+  and 5,580 monthly origins before skips. GOOGL and GOOG are two share classes of one company; the rule admits both and
+  they are kept.
+- SEC 8-K item 2.02 filings from 2013: median 57 per stock. BIDU (a foreign filer) and XOM have fewer than 8, so their
+  earnings sessions are neither dropped nor drawn as jumps; they are counted as stocks without earnings data. Nothing
+  was changed.
+- The estimator was first run only on synthetic prices (tests), not on this data.
