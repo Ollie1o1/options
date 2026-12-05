@@ -83,6 +83,7 @@ from src.crypto_desk.staging import (
     build_leverage_ticket,
 )
 from src.crypto_desk import coin_call as cc
+from src.crypto_desk.odds_study import download_daily
 from src.crypto_desk import trade_lab as tl
 from src.crypto_desk.high_risk import HighRiskBet, build_bet, find_bets
 from src.crypto_desk.sync import DAY_MS, sync_candles, sync_funding
@@ -294,6 +295,7 @@ class CryptoDesk:
         self.clock = clock
         self.record_shadow = record_shadow
         self.evidence_path = evidence_path
+        self.odds_history_fetch: Callable[[str, int, int], pd.DataFrame] = download_daily
         self._lock = threading.RLock()
         self._last: Optional[DeskSnapshot] = None
         self._tickets: Dict[str, Ticket] = {}
@@ -905,6 +907,60 @@ class CryptoDesk:
             coin, daily, asset, now_ms=now_ms, surface=self._call_surface(coin, asset.oracle_px, now_ms),
             held=[(e.coin, e.side) for e in state.exposures], bankroll_usd=max(1.0, float(state.equity_usd)),
         )
+
+    # ── Odds ──────────────────────────────────────────────────────────────
+
+    def _odds_history(self, coin: str, now_ms: int) -> pd.DataFrame:
+        """Bitstamp daily bars for the Odds model (the registered source), cached for an hour, an older copy if offline."""
+        from src.crypto_desk import odds_model as om
+        from src.crypto_desk import odds_study as ost
+        from src.crypto_desk.db import cache_get, cache_put
+
+        pair = ost.PAIRS[coin]
+        cols = ["open_time_ms", "open", "high", "low", "close", "volume"]
+        now_s = int(now_ms // 1000)
+        fresh = cache_get("odds_daily", pair, ttl_override=3600, now_ts=now_s, db_path=self.market_db)
+        if isinstance(fresh, list) and fresh:
+            return pd.DataFrame(fresh, columns=cols)
+        today = now_ms // om.DAY_MS * om.DAY_MS
+        try:
+            df = self.odds_history_fetch(pair, today - (om.WINDOW_DAYS + 7) * om.DAY_MS, today)
+        except Exception as exc:
+            stale = cache_get("odds_daily", pair, ttl_override=3 * 86_400, now_ts=now_s, db_path=self.market_db)
+            if isinstance(stale, list) and stale:
+                return pd.DataFrame(stale, columns=cols)
+            raise DeskError(f"No daily history for {coin} from Bitstamp: {exc}") from exc
+        cache_put("odds_daily", pair, df[cols].values.tolist(), ttl_sec=3600, now_ts=now_s, db_path=self.market_db)
+        return df
+
+    def coin_odds(
+        self, coin: str, *, horizon_days: int = 7, side: Optional[str] = None, leverage: Optional[float] = None,
+        stop_px: Optional[float] = None, target_px: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """How far and how fast BTC, ETH or SOL may move, and what that means for a trade, at the live price."""
+        from src.crypto_desk import odds as od
+
+        coin = str(coin).upper()
+        if coin not in cc.COINS:
+            raise DeskError(f"Odds cover {', '.join(cc.COINS)} only.")
+        now_ms = int(self.clock() * 1000)
+        asset = self._fresh_asset(coin)
+        daily = self._odds_history(coin, now_ms)
+        price = float(asset.mark_px)
+        market = None
+        if int(horizon_days) == cc.HOLD_DAYS:
+            market = od.market_from_call_odds(
+                cc._odds(self._call_surface(coin, asset.oracle_px, now_ms), price, stop_px if side else None)
+            )
+        fees = FeeSchedule.for_profile(self.profile())
+        try:
+            return od.build_odds(
+                coin, daily, price=price, now_ms=now_ms, horizon_days=int(horizon_days), side=side, leverage=leverage,
+                stop_px=stop_px, target_px=target_px, max_leverage=int(asset.max_leverage),
+                funding_hourly=float(asset.funding_hourly), fee_round_trip=fees.perp_round_trip("taker"), market=market,
+            )
+        except od.OddsError as exc:
+            raise DeskError(str(exc)) from exc
 
     def stage_call(
         self, coin: str, *, risk_pct: Optional[float] = None, leverage: Optional[float] = None, order_mode: Optional[str] = None

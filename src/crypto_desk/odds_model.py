@@ -144,6 +144,13 @@ def fit_garch(returns: np.ndarray) -> GarchFit:
     return GarchFit(a, b, (1.0 - a - b) * var_mean, var_mean, float(s2[-1]), z, fallback, len(r))
 
 
+def conditional_variance(returns: np.ndarray, fit: GarchFit) -> np.ndarray:
+    """The fitted daily variance on each day of the history (excluding the one-day-ahead forecast)."""
+    r = np.asarray(returns, dtype=float)
+    r = r[np.isfinite(r)]
+    return _variance_path(r, fit.a, fit.b, fit.var_mean)[:-1]
+
+
 def simulate(fit: GarchFit, horizon_days: int, *, n_paths: int = N_PATHS, seed: int) -> Paths:
     """Driftless filtered-historical-simulation paths with Brownian-bridge daily highs and lows."""
     h = int(horizon_days)
@@ -223,6 +230,7 @@ def first_touch(paths: Paths, up_log: float, down_log: float, *, seed: int,
 
 __all__ = [
     "DAY_MS", "FALLBACK_A", "FALLBACK_B", "GarchFit", "MIN_RETURNS", "N_PATHS", "Paths", "WINDOW_DAYS", "band",
+    "conditional_variance",
     "daily_log_returns", "first_touch", "fit_garch", "forecast", "history_returns", "prob_close_above", "prob_touch",
     "seed_for", "simulate",
 ]

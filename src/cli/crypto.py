@@ -166,6 +166,35 @@ def call_cmd(ctx: click.Context, coin: Optional[str], do_open: bool, reason: Opt
     _show(ctx, calls if name is None else calls[0], *[r.call_panel(c) for c in calls])
 
 
+@crypto_group.command("odds")
+@click.argument("coin")
+@click.option("--days", type=click.IntRange(1, 30), default=7, show_default=True, help="Horizon. Only 7 days was checked.")
+@click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Your trade's side.")
+@click.option("--leverage", type=float, default=None, help="Your leverage (1x if not given).")
+@click.option("--stop", "stop_px", type=float, default=None, help="Your stop price (needs --side).")
+@click.option("--target", "target_px", type=float, default=None, help="Your target price.")
+@click.pass_context
+def odds_cmd(ctx: click.Context, coin: str, days: int, side: Optional[str], leverage: Optional[float],
+             stop_px: Optional[float], target_px: Optional[float]) -> None:
+    """How far and how fast BTC, ETH or SOL may move, and what it means for a trade.
+
+    e.g. `opt crypto odds BTC --side long --leverage 5 --stop 42000 --target 50000`. No direction is forecast.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    if stop_px is not None and side is None:
+        _fail("Give --side with --stop.")
+    try:
+        o = _desk().coin_odds(coin.upper(), horizon_days=days, side=side, leverage=leverage, stop_px=stop_px,
+                              target_px=target_px)
+    except DeskError as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.odds_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")

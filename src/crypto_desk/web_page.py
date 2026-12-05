@@ -142,7 +142,7 @@ input[type=range] { accent-color:var(--amber); padding:0; }
   <nav role="tablist" id="tabs">
     <button role="tab" data-tab="desk">1 Desk</button><button role="tab" data-tab="trade">2 Trade Lab</button>
     <button role="tab" data-tab="signals">3 Signals</button><button role="tab" data-tab="carry">4 Carry and options</button>
-    <button role="tab" data-tab="book">5 Book</button><button role="tab" data-tab="lab">6 Lab</button>
+    <button role="tab" data-tab="book">5 Book</button><button role="tab" data-tab="lab">6 Lab</button><button role="tab" data-tab="odds">7 Odds</button>
   </nav>
 </header>
 <main>
@@ -153,6 +153,7 @@ input[type=range] { accent-color:var(--amber); padding:0; }
   <section id="tab-carry" class="tab" role="tabpanel"></section>
   <section id="tab-book" class="tab" role="tabpanel"></section>
   <section id="tab-lab" class="tab" role="tabpanel"></section>
+  <section id="tab-odds" class="tab" role="tabpanel"></section>
 </main>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
 <div id="tip"></div>
@@ -162,7 +163,8 @@ const $ = id => document.getElementById(id);
 const S = {
   data:null, tab:'desk', ticket:null, coin:null, seq:0,
   sim:{ coin:'BTC', side:'long', compare_both:true, stop_pct:5, target_r:2, leverage:'', risk_pct:null, hold_hours:72,
-        order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 }
+        order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 },
+  odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 }
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -327,7 +329,7 @@ function renderDesk(s) {
     const row = (s.coins || []).find(q => q.coin === sym);
     return `<div class="box"><div class="pos" style="padding:0"><div class="top"><span class="name">${esc(sym)}</span>
       ${row ? `<span>${px(row.px)}</span><span class="${sgn(row.ret)}">${spct(row.ret)}</span><span class="muted">funding ${spct(row.funding_apr,0)}/yr</span>` : '<span class="muted">not in universe</span>'}
-      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-coin="${sym}">Coin call</button></span></div></div></div>`;
+      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-coin="${sym}">Coin call</button></span></div></div></div>`;
   }).join('');
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8"><h2>Your risk right now</h2>
@@ -616,7 +618,7 @@ function modelsTableHtml(m, viewTilted) {
   if (viewTilted) rows += row('Fat-tail Student-t MC (your view)', `drift ${spct(mc.user_view.drift_horizon_pct, 1)} · vol ${pct(mc.sigma_view, 0)}`, mc.user_view, false);
   rows += row('Deribit SVI options (Market Q)', der.available ? `risk-neutral · ${der.interpolation_mode}` : 'options surface', der.available ? {...der.market_q, available:true} : der, true);
   if (der.available && viewTilted) rows += row('Deribit SVI options (your view)', 'view-tilted density', {...der.view_p, available:true}, true);
-  return `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">Target 1st</th><th class="n">Stop 1st</th><th class="n">Liquidated</th><th class="n">Time exit</th><th class="n">P(profit)</th><th class="n">Net EV</th><th class="n">p05 / CVaR 5%</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table><thead><tr><th>Model</th><th class="n">Target 1st</th><th class="n">Stop 1st</th><th class="n">Liquidated</th><th class="n">Time exit</th><th class="n">P(profit)</th><th class="n">Net EV</th><th class="n">p05 / CVaR 5%</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted">Checked on 2020 to 2026 weeks: the fat-tail model, which holds the last 20 days' volatility constant, understated big moves (its 95% range held 90% to 91% of weeks). For stop and liquidation odds that passed their check, use <button class="link" data-tab="odds">7 Odds</button>.</p>`;
 }
 
 function orderbookHtml(ob) {
@@ -841,7 +843,59 @@ function renderTrade(s) {
   else paintSimOutput();
 }
 
-const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab};
+/* ── Odds: how far and how fast, never which way ──────────────────────── */
+function oddsOut(o) {
+  if (o.loading) return '<p class="muted" role="status">Fitting four years of daily prices and running 20,000 paths…</p>';
+  if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
+  const r = o.result; if (!r) return '<p class="muted">Choose a coin, or enter a trade, and press Show odds.</p>';
+  const ev = r.evidence, badge = ev.label==='checked' ? 'good' : ev.label==='descriptive' ? 'warn' : 'liq';
+  const bands = [['50','1 in 2'],['80','4 in 5'],['95','19 in 20']].map(([k,l]) => { const b = r.range.bands[k]; return `<tr class="row"><td>${l}</td><td class="n">${px(b[0])}</td><td class="n">${px(b[1])}</td><td class="n muted">${spct(b[0]/r.price-1,0)} / ${spct(b[1]/r.price-1,0)}</td></tr>`; }).join('');
+  const lev = r.leverage.map(tb => `<h3 style="margin:6px 0;font-size:13px">Liquidation chance, ${esc(tb.side)}</h3><div class="scroll"><table><thead><tr><th>Leverage</th><th class="n">Liquidated after a move of</th><th class="n">Chance</th></tr></thead><tbody>${tb.rows.map(q => `<tr class="row"><td>${num(q.leverage,0)}x</td><td class="n">${ok(q.liq_dist)?pct(q.liq_dist,1):'never'}</td><td class="n ${q.p_liq>tb.limit?'liq':'good'}">${pct(q.p_liq,1)}</td></tr>`).join('')}</tbody></table></div><p class="muted">Highest leverage under 1 in 20: <b>${ok(tb.max_safe_leverage)?num(tb.max_safe_leverage,1)+'x':'none'}</b></p>`).join('');
+  const t = r.trade;
+  const trade = !t ? '<p class="muted">Enter a side and a stop to see your trade’s odds.</p>' : `<div class="scroll"><table><tbody>
+    <tr class="row"><td>Stop touched</td><td class="n ${t.p_stop_touched>=0.4?'liq':''}">${pct(t.p_stop_touched,0)}</td></tr>
+    <tr class="row"><td>Liquidated${t.liq_before_stop?' <span class="liq">before the stop</span>':''}</td><td class="n ${t.p_liq>0.05?'liq':''}">${pct(t.p_liq,1)}</td></tr>
+    ${ok(t.target_px)?`<tr class="row"><td>Target first</td><td class="n">${pct(t.p_win_first,0)}</td></tr><tr class="row"><td>Stop first</td><td class="n">${pct(t.p_loss_first,0)}</td></tr><tr class="row"><td>Neither in time</td><td class="n">${pct(t.p_neither,0)}</td></tr><tr class="row"><td>Fair share with no edge</td><td class="n muted">${pct(t.fair_win_rate,0)}</td></tr>`:''}
+    <tr class="row"><td>Fees and funding</td><td class="n">${pct(t.cost_on_margin,1)} of margin</td></tr>
+    <tr class="row"><td>Average result, no edge</td><td class="n liq">${pct(t.ev_on_margin,1)} of margin</td></tr>
+    <tr class="row"><td>Worst 1 in 20</td><td class="n">${pct(t.worst_5pct_on_margin,0)} of margin</td></tr></tbody></table></div>`;
+  const rel = ev.reliability.length ? `<details><summary>When it said X, how often it happened (2020 to 2026)</summary><div class="scroll"><table><thead><tr><th>Said</th><th class="n">Happened</th></tr></thead><tbody>${ev.reliability.map(q => `<tr class="row"><td>${esc(q.said)}</td><td class="n">${pct(q.happened,0)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  return `<div class="grid">
+    <div class="c12"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· next ${r.horizon_days} day${r.horizon_days===1?'':'s'}</span> <span class="${badge}">${esc(ev.label)}</span></h2>
+      <h3 style="margin:6px 0;font-size:13px">What this means</h3><ul style="margin:0;padding-left:18px">${r.lines.map(l => `<li class="${l.startsWith('Warning')?'liq':''}" style="margin-bottom:6px">${esc(l)}</li>`).join('')}</ul></div>
+    <div class="c4"><h2>Where the price ends</h2><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Low</th><th class="n">High</th><th class="n">Move</th></tr></thead><tbody>${bands}</tbody></table></div>
+      <p class="muted">Chance of finishing higher: ${pct(r.range.p_up,0)}. A typical day now moves ${pct(r.regime.vol_daily,1)}; usually ${pct(r.regime.vol_daily_usual,1)}.</p></div>
+    <div class="c4"><h2>Leverage</h2>${lev}</div>
+    <div class="c4"><h2>Your trade</h2>${trade}</div>
+    <div class="c12">${rel}<p class="muted">Paper only. The model and its check: ${esc(ev.result_doc)}.</p></div></div>`;
+}
+function renderOdds() {
+  const o = S.odds, sel = (v, cur) => v===String(cur) ? 'selected' : '';
+  $('tab-odds').innerHTML = `<div class="grid"><div class="c12"><h2>Odds: how far and how fast, never which way</h2>
+    <p class="muted">Chances of how big the move is, from four years of daily prices and today’s volatility. Nothing here forecasts direction. Enter a trade to see its stop, liquidation and target odds.</p>
+    <form id="f-odds" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+      <label class="f">Coin<select name="coin">${['BTC','ETH','SOL'].map(c => `<option ${sel(c,o.coin)}>${c}</option>`).join('')}</select></label>
+      <label class="f">Days<select name="days">${[1,3,7,14,30].map(d => `<option value="${d}" ${sel(String(d),o.days)}>${d}${d===7?' (checked)':''}</option>`).join('')}</select></label>
+      <label class="f">Side<select name="side"><option value="" ${sel('',o.side)}>No trade</option><option value="long" ${sel('long',o.side)}>Long</option><option value="short" ${sel('short',o.side)}>Short</option></select></label>
+      <label class="f">Leverage<input name="leverage" type="number" step="any" min="1" placeholder="1" value="${esc(o.leverage)}"/></label>
+      <label class="f">Stop price<input name="stop_px" type="number" step="any" value="${esc(o.stop_px)}"/></label>
+      <label class="f">Target price<input name="target_px" type="number" step="any" value="${esc(o.target_px)}"/></label>
+      <label class="f"><button class="btn go">Show odds</button></label>
+    </form></div></div><div id="odds-out" style="margin-top:14px">${oddsOut(o)}</div>`;
+}
+async function runOdds() {
+  const o = S.odds, seq = ++o.seq;
+  const out = () => { const el = $('odds-out'); if (S.tab==='odds' && el) el.innerHTML = oddsOut(o); };
+  o.loading = true; o.error = ''; out();
+  const n = v => v===''||v===null||v===undefined ? null : +v;
+  try {
+    const res = await api('odds', {coin:o.coin, days:+o.days, side:o.side||null, leverage:n(o.leverage), stop_px:o.side?n(o.stop_px):null, target_px:o.side?n(o.target_px):null});
+    if (seq !== o.seq) return; o.result = res;
+  } catch (err) { if (seq !== o.seq) return; o.result = null; o.error = err.message; }
+  o.loading = false; out();
+}
+
+const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab, odds:renderOdds};
 function show(tab) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id==='tab-'+tab));
@@ -851,10 +905,11 @@ function show(tab) {
 }
 function paint(force) {
   if (!S.data) return; head(S.data);
-  const s = S.data.snapshot; if (!s) return;
   const pane = $('tab-'+S.tab);
   /* Do not redraw under someone who is typing or choosing */
   if (!force && pane.contains(document.activeElement) && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (S.tab==='odds') { renderOdds(); return; }     /* needs no market scan */
+  const s = S.data.snapshot; if (!s) return;
   RENDER[S.tab](s);
 }
 let timer = null;
@@ -929,6 +984,7 @@ document.addEventListener('click', async e => {
   const ds = t.dataset;
   if (ds.tab) show(ds.tab);
   else if (ds.sim) { const [c, sd, sp] = ds.sim.split('|'); openTradeLab(c, sd, sp); }
+  else if (ds.odds) { Object.assign(S.odds, {coin:ds.odds, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); }
   else if (ds.tlMode) {
     if (ds.tlMode === 'both') S.sim.compare_both = true;
     else { S.sim.compare_both = false; S.sim.side = ds.tlMode; }
@@ -988,15 +1044,19 @@ document.addEventListener('input', e => {
   if (t.form && t.form.id === 'tl-form' && t.type === 'range') { readTradeInput(t, false); return; }
   if (t.id==='rk') $('rk-v').textContent = num(+t.value)+'%';
 });
+document.addEventListener('input', e => {
+  const f = e.target.form; if (f && f.id==='f-odds' && e.target.name) S.odds[e.target.name] = e.target.value;
+});
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id==='tl-form') { runSim(); return; }
+  if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
 document.addEventListener('keydown', e => {
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open) return;
-  const tabs = ['desk','trade','signals','carry','book','lab'];
+  const tabs = ['desk','trade','signals','carry','book','lab','odds'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='a') location.href = '/desk';
   else if (e.key==='s') scan();
@@ -1010,7 +1070,9 @@ addEventListener('resize', () => paint());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 let first = 'desk'; try { first = localStorage.getItem('crypto-desk-tab') || 'desk'; } catch {}
 const hash = new URLSearchParams(location.hash.slice(1)); if (hash.get('tab')) first = hash.get('tab');
-show(RENDER[first] ? first : 'desk'); load(); if (hash.get('coin')) coinPanel(hash.get('coin'));
+show(RENDER[first] ? first : 'desk'); load();
+if (S.tab==='odds') { const c = (hash.get('coin')||'').toUpperCase(); if (['BTC','ETH','SOL'].includes(c)) S.odds.coin = c; runOdds(); }
+else if (hash.get('coin')) coinPanel(hash.get('coin'));
 </script>
 </body>
 </html>
