@@ -153,8 +153,11 @@ def build_equity_odds(
     if fc is None:
         raise EquityOddsError(f"{t} needs {em.MIN_RETURNS} sessions of stored history.")
     paths = fc.paths
-    week = paths if h == 5 else em.forecast(df, origin, 5, seed=seed + 1000, n_paths=n_paths, reaction_idx=reacts,
-                                             future_reaction=fut if (fut is not None and fut < 5) else None).paths
+    week = paths
+    if h != 5:
+        wk = em.forecast(df, origin, 5, seed=seed + 1000, n_paths=n_paths, reaction_idx=reacts,
+                         future_reaction=fut if (fut is not None and fut < 5) else None)
+        week = wk.paths if wk is not None else paths
     hist_var = core.conditional_variance(fc.fit_returns, fc.fit)
     end = paths.close[:, -1]
     out: Dict[str, Any] = {
@@ -250,12 +253,12 @@ def _spread(paths: core.Paths, price: float, sp: Mapping[str, Any]) -> Dict[str,
 def plain_lines(o: Mapping[str, Any]) -> List[str]:
     """What the numbers mean, in sentences, built only from the payload."""
     t, price, h = o["ticker"], float(o["price"]), int(o["sessions"])
-    span = "over the next week" if h == 5 else f"by {o['end_date']} ({h} trading sessions)"
+    span = "over the next week" if h == 5 else f"by {o['end_date']}"
     lo, hi = o["range"]["80"]
     lines = [
         f"Direction: this model does not call it. It gives {t} a {_pct(o['p_up'])} chance of being higher {span}.",
-        f"Range: in 4 cases out of 5, {t} ends {span} between {_money(lo)} and {_money(hi)} "
-        f"({_pct(lo / price - 1, 1)} to +{_pct(hi / price - 1, 1)}).",
+        f"Range: in 4 cases out of 5, {t} ends {span}{'' if h == 5 else f' ({h} trading sessions)'} between "
+        f"{_money(lo)} and {_money(hi)} ({_pct(lo / price - 1, 1)} to +{_pct(hi / price - 1, 1)}).",
     ]
     r = o["regime"]
     calm = float(r["calmer_than"])

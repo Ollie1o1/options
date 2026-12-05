@@ -325,6 +325,26 @@ function quoteBadge(src) {
   return '';
 }
 
+function historyOddsHtml(ho) {
+  if (!ho) return '';
+  if (!ho.available) return `<div class="c12 box"><h2>History odds <span class="badge b-muted">UNAVAILABLE</span></h2><p class="muted">${esc(ho.reason || '')}</p></div>`;
+  const ev = ho.evidence || {}, b = ev.label === 'checked' ? 'b-green' : ev.label === 'failed' ? 'b-amber' : 'b-muted';
+  const rows = [['1 in 2', ho.range['50']], ['4 in 5', ho.range['80']], ['19 in 20', ho.range['95']]]
+    .map(([l, r]) => `<tr><td>${l}</td><td class="n">${px(r[0])}</td><td class="n">${px(r[1])}</td></tr>`).join('');
+  const sp = ho.spread, tr = ho.trade;
+  const kp = [];
+  if (tr) kp.push(['Stop touched', pct(tr.p_stop_touched,0)], ['Target first', ok(tr.p_target_first) ? pct(tr.p_target_first,0) : na]);
+  if (sp) kp.push(['Short strike touched', pct(sp.p_touch_short,0)], ['Spread loses (past breakeven)', ok(sp.p_loss) ? pct(sp.p_loss,0) : na], ['Maximum loss', pct(sp.p_max_loss,1)]);
+  kp.push(['1-in-20 bad week', pct(ho.bad_week.long,1)]);
+  if (ho.sizing && ok(ho.sizing.max_position_usd)) kp.push(['Position for your budget', usd(ho.sizing.max_position_usd)]);
+  return `<div class="c12 box">
+    <h2>History odds: how far and how fast <span class="badge ${b}">${esc((ev.label || '').toUpperCase())}</span></h2>
+    <div class="honest-bar">From this symbol's own past moves and today's volatility, never its direction. ${esc(ho.price_note || ('As of the close of ' + ho.asof + '.'))}</div>
+    <div class="kpis">${kp.map(([k, v]) => `<div class="kpi"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div>
+    <ul style="margin:8px 0;padding-left:18px">${(ho.lines || []).map(l => `<li style="margin-bottom:5px">${esc(l)}</li>`).join('')}</ul>
+    <div class="scroll"><table><thead><tr><th>Ends ${esc(ho.end_date)}</th><th class="n">Low</th><th class="n">High</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="muted">Paper only. ${esc(ev.result_doc || '')}${ho.earnings_problem ? ' · ' + esc(ho.earnings_problem) : ''}</p></div>`;
+}
 function marketOddsHtml(mo) {
   if (!mo) return '';
   const iv = mo.iv_surface || {};
@@ -669,7 +689,7 @@ function paintEvalResult() {
       <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade Lab →</a></p></div>`;
   }
 
-  const moHtml = d.asset_class === 'equity' ? marketOddsHtml(d.market_odds) : '';
+  const moHtml = d.asset_class === 'equity' ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) : '';
   const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
   el.innerHTML = `<div class="grid">${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }

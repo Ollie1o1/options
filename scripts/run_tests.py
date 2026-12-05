@@ -122,6 +122,7 @@ def main(argv: list[str]) -> int:
     os.environ.setdefault(
         "OPTIONS_PICK_LOG_DB",
         os.path.join(tempfile.gettempdir(), "options_test_pick_log.db"))
+    os.environ.setdefault("OPTIONS_ODDS_OFFLINE", "1")
 
     pattern = argv[1] if len(argv) > 1 else ""
     paths = sorted(

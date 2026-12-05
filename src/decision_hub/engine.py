@@ -570,6 +570,15 @@ class DecisionHub:
             selected_vehicle=chosen_v,
         )
 
+        # History odds: the registered move-size model (docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md)
+        from src.odds.service import decision_hub_odds
+
+        history_odds = decision_hub_odds(
+            ticker, direction=direction, spot_px=spot_px, horizon_days=horizon_days, stop_pct=stop_pct,
+            target_pct=target_pct, vehicle=chosen_v, market_odds=market_odds, risk_budget_usd=rk,
+            ohlcv_db=self.ohlcv_db,
+        )
+
         # Real Equity SPY-Beta Portfolio Stress + Open Journal Heat + Tilt Circuit Breaker
         open_entries = jmod.list_decisions(status="open", limit=200, db_path=self.journal_db)
         open_eq_entries = [r for r in open_entries if str(r.get("asset_class") or "").lower() == "equity"]
@@ -655,6 +664,7 @@ class DecisionHub:
             ),
             "selected_vehicle_id": chosen_v["id"],
             "market_odds": market_odds,
+            "history_odds": history_odds,
             "chain_ranking": chain_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
