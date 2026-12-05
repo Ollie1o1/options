@@ -214,12 +214,14 @@ class CryptoWebApp:
         return _error("Not found.", 404)
 
     def _weather(self) -> Dict[str, Any]:
+        from src.crypto_desk.odds import mood as _mood
+
         lines = []
         for coin in ("BTC", "ETH"):
             r = self.desk.coin_odds(coin)["regime"]
             calm = float(r["calmer_than"])
             lines.append(f"{coin}: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
-                         f"{r['vol_daily_usual'] * 100:.1f}%); calmer than {calm * 100:.0f}% of days in four years.")
+                         f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(calm)}.")
         return {"lines": lines}
 
     def _post(self, path: str, d: Dict[str, Any]) -> Reply:

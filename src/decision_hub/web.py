@@ -153,12 +153,13 @@ class DecisionWebApp:
         except Exception:             # noqa: BLE001
             pass
         try:
+            from src.crypto_desk.odds import mood as _mood
+
             desk = self.hub._get_crypto_desk()
             if desk is not None:
                 r = desk.coin_odds("BTC")["regime"]
                 lines.append(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
-                             f"{r['vol_daily_usual'] * 100:.1f}%); calmer than {r['calmer_than'] * 100:.0f}% of days in "
-                             "four years.")
+                             f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(r['calmer_than'])}.")
         except Exception:             # noqa: BLE001
             pass
         return {"lines": lines}

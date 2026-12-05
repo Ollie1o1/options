@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from src.crypto_desk import odds_model as core
+from src.crypto_desk.odds import mood
 from src.odds import equity_model as em
 from src.odds.earnings import reaction_indices
 from src.paths import repo_path
@@ -261,14 +262,8 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
         f"{_money(lo)} and {_money(hi)} ({_pct(lo / price - 1, 1)} to +{_pct(hi / price - 1, 1)}).",
     ]
     r = o["regime"]
-    calm = float(r["calmer_than"])
-    mood = ("calmer than any day in the last four years" if calm >= 0.99 else
-            f"calmer than {_pct(calm)} of days in the last four years" if calm >= 0.6 else
-            "wilder than any day in the last four years" if calm <= 0.01 else
-            f"wilder than {_pct(1 - calm)} of days in the last four years" if calm <= 0.4 else
-            "about usual for the last four years")
     lines.append(f"Volatility: a typical day now moves about {_pct(r['vol_daily'], 1)} either way, against "
-                 f"{_pct(r['vol_daily_usual'], 1)} usually; {mood}.")
+                 f"{_pct(r['vol_daily_usual'], 1)} usually; {mood(r['calmer_than'])}.")
     ns = o["noise_stop"]
     lines.append(f"Stops: a stop {_pct(ns['long'], 1)} below (long) or {_pct(ns['short'], 1)} above (short) gets hit by "
                  f"ordinary swings about 1 time in 5 {span}. Closer than that, you are mostly paying to be shaken out.")
@@ -322,4 +317,4 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
     return lines
 
 
-__all__ = ["CHECKED_HORIZONS", "ETFS", "EquityOddsError", "VERDICTS", "build_equity_odds", "evidence", "plain_lines"]
+__all__ = ["CHECKED_HORIZONS", "ETFS", "EquityOddsError", "VERDICTS", "build_equity_odds", "evidence", "mood", "plain_lines"]

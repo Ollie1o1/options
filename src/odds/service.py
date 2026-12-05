@@ -21,7 +21,7 @@ from src.paths import repo_path
 CACHE = "data/odds_cache"
 EARNINGS_MAX_AGE_DAYS = 7.0
 VIX_MAX_AGE_S = 12 * 3600
-TYPICAL_VIX_RATIO = 1.31          # the check's median VIX range width over the model's (SPY, 1 week)
+TYPICAL_VIX_RATIO = 1.29          # the check's median VIX range width over the model's (SPY, 21 sessions)
 BAD_WEEK_Q = 0.05
 
 
@@ -172,28 +172,30 @@ def latest_vix() -> Optional[Tuple[str, float]]:
 def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, float]] = None,
                   n_paths: int = 10_000) -> Dict[str, Any]:
     """One line on how wild the stock market is now, for the top of each desk."""
+    from src.odds.equity_odds import mood
+
     o = stock_odds("SPY", horizon_days=7, ohlcv_db=ohlcv_db, n_paths=n_paths, risk_budget_usd=None)
     r = o["regime"]
     lo, hi = o["range"]["80"]
     calm = float(r["calmer_than"])
-    mood = ("calmer than usual" if calm >= 0.6 else "wilder than usual" if calm <= 0.4 else "about usual")
     text = (f"SPY: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually {r['vol_daily_usual'] * 100:.1f}%), "
-            f"{mood}; calmer than {calm * 100:.0f}% of days in four years. 4 weeks in 5 it ends the week between "
-            f"${lo:,.0f} and ${hi:,.0f}.")
+            f"{mood(calm)}. 4 weeks in 5 it ends the week between ${lo:,.0f} and ${hi:,.0f}.")
     ratio = None
     v = vix if vix is not None else latest_vix()
     if v is not None and v[1] > 0:
-        model_w = math.log(hi / lo)
-        vix_w = 2 * 1.2815515655446004 * v[1] / 100 * math.sqrt(5 / 252)
+        month = stock_odds("SPY", horizon_days=30, ohlcv_db=ohlcv_db, n_paths=n_paths, risk_budget_usd=None)
+        mlo, mhi = month["range"]["80"]
+        model_w = math.log(mhi / mlo)
+        vix_w = 2 * 1.2815515655446004 * v[1] / 100 * math.sqrt(month["sessions"] / 252)
         ratio = vix_w / model_w if model_w > 0 else None
         if ratio is not None:
             if ratio >= 1.6:
                 note = "more nervous than usual"
-            elif ratio <= 1.1:
-                note = "unusually calm: options are cheap against history"
+            elif ratio <= 1.05:
+                note = "less than usual: options are pricing about what history suggests, not more"
             else:
                 note = "about the usual premium"
-            text += (f" Options (VIX {v[1]:.1f}) price a week about {ratio:.1f}x as wide as history suggests "
+            text += (f" Options (VIX {v[1]:.1f}) price the next month about {ratio:.1f}x as wide as history suggests "
                      f"(usually about {TYPICAL_VIX_RATIO:.1f}x): {note}.")
     return {"text": text, "asof": o["asof"], "vix": v, "vix_ratio": ratio, "calmer_than": calm,
             "vol_daily": r["vol_daily"], "vol_daily_usual": r["vol_daily_usual"], "evidence": o["evidence"]["label"]}
