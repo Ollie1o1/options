@@ -48,9 +48,9 @@ NewsFetcher = Callable[[str], Sequence[Any]]
 
 
 def _default_fetcher(symbol: str) -> Sequence[Any]:
-    from src.news_fetcher import fetch_news
+    from src.news_fetcher import fetch_news_and_events
 
-    data = fetch_news(symbol, max_items=30)
+    data = fetch_news_and_events(symbol, max_age_hours=36, max_headlines=30)
     return list(getattr(data, "items", ()) or ())
 
 

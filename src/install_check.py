@@ -21,7 +21,8 @@ from urllib.request import url2pathname
 
 TASK_NAMES = (
     "OptionsDesk_ChainArchive", "OptionsDesk_ResearchSnapshot", "OptionsDesk_LocalAlerts",
-    "OptionsDesk_CryptoRecorder", "OptionsDesk_MorningDispatch", "OptionsDesk_PostCloseRefresh",
+    "OptionsDesk_CryptoRecorder", "OptionsDesk_CryptoCrowdingDaily", "OptionsDesk_MorningDispatch",
+    "OptionsDesk_PostCloseRefresh",
 )
 _BASE_NAMES = ("python.exe", "python3.exe") if os.name == "nt" else ("python3", "python")
 

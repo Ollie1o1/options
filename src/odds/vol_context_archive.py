@@ -161,12 +161,14 @@ def _fetch_kalshi_uncertainty() -> Dict[str, Any]:
 
         for key, series in (("fomc", "KXFEDDECISION"), ("cpi", "KXCPI")):
             quotes = _kalshi.fetch_series(series)
-            # Group by event ticker and pick the nearest upcoming event with >= 2 clean brackets.
+            # Group by event prefix (e.g. KXFEDDECISION-26DEC) and pick the nearest event with >= 2 clean brackets.
             by_ev: Dict[str, List[float]] = {}
             for q in quotes:
                 mid = q.mid(max_spread=MAX_PRED_SPREAD)
                 if mid is not None and 0.0 < mid < 1.0:
-                    by_ev.setdefault(q.event_ticker, []).append(float(mid))
+                    parts = str(q.ticker).split("-")
+                    ev_key = "-".join(parts[:2]) if len(parts) >= 2 else str(q.close_time or q.ticker)[:10]
+                    by_ev.setdefault(ev_key, []).append(float(mid))
             best_ev = next((ev for ev in sorted(by_ev) if len(by_ev[ev]) >= 2), None)
             if best_ev:
                 ent, mx = event_uncertainty_metrics(by_ev[best_ev])
