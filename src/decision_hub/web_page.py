@@ -160,6 +160,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
     <button role="tab" data-tab="scorecard">3 My Scorecard</button>
   </nav>
   <div class="freshbar" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
+  <div class="freshbar muted" id="weather-bar" title="How wild markets are now against four years (history odds, never direction)"></div>
 </header>
 <main>
   <div id="action-banner"></div>
@@ -689,7 +690,9 @@ function paintEvalResult() {
       <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade Lab →</a></p></div>`;
   }
 
-  const moHtml = d.asset_class === 'equity' ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) : '';
+  const trustHtml = d.asset_class === 'equity' && (d.labels || []).length ? `<div class="c12 box"><h2>How far to trust these numbers</h2>
+    <div class="scroll"><table><thead><tr><th>Number</th><th>Status</th><th>Why</th></tr></thead><tbody>${d.labels.map(l => `<tr><td>${esc(l.name)}</td><td><span class="badge ${l.status==='checked'?'b-green':l.status==='failed'?'b-amber':'b-muted'}">${esc(l.badge)}</span></td><td class="muted">${esc(l.text)}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+  const moHtml = d.asset_class === 'equity' ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) + trustHtml : '';
   const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
   el.innerHTML = `<div class="grid">${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
@@ -1087,6 +1090,7 @@ function theme() { const r = document.documentElement, n = THEMES[(THEMES.indexO
 try { const t = localStorage.getItem('decision-hub-theme'); if (THEMES.includes(t)) document.documentElement.dataset.theme = t; } catch {}
 $('b-theme').onclick = theme;
 loadFreshness();
+(async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').innerHTML = w.lines.map(esc).join('<br/>'); } catch {} })();
 let first = 'finder'; try { first = localStorage.getItem('decision-hub-tab') || 'finder'; } catch {}
 show(['finder','evaluate','scorecard'].includes(first) ? first : 'finder');
 </script>

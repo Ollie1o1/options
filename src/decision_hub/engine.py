@@ -63,6 +63,16 @@ class DecisionHubError(RuntimeError):
     """User-safe error returned as HTTP 400 by `DecisionWebApp`."""
 
 
+def _probability_labels() -> List[Dict[str, Any]]:
+    """How far each probability on the Evaluate page was checked (configs/probability_labels.json)."""
+    try:
+        from src.odds.labels import label
+
+        return [label(i) for i in ("equity_odds_etf", "equity_odds_stock", "market_odds", "decision_hub_rv20", "analogues")]
+    except Exception:
+        return []
+
+
 def _normalize_symbol(raw: str) -> Tuple[str, Optional[str]]:
     s = str(raw or "").strip().upper()
     if not s:
@@ -665,6 +675,7 @@ class DecisionHub:
             "selected_vehicle_id": chosen_v["id"],
             "market_odds": market_odds,
             "history_odds": history_odds,
+            "labels": _probability_labels(),
             "chain_ranking": chain_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,

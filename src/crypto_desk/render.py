@@ -304,7 +304,8 @@ def call_panel(c: Mapping[str, Any]) -> RenderableType:
     o = c["odds"]
     rows.append(("Options", "unavailable" if o is None else
                  f"{pct(o['p_below'], 0)} chance of finishing lower in a week, normal move {pct(o['sd_frac'], 1)} either way"
-                 + (f", {pct(o['p_touch_stop'], 0)} chance of touching the stop" if o["p_touch_stop"] is not None else "")))
+                 + (f", {pct(o['p_touch_stop'], 0)} chance of touching the stop" if o["p_touch_stop"] is not None else "")
+                 + " (a price, not a checked forecast; see opt crypto odds)"))
     rows += [("For", x) for x in c["reasons_for"]] + [("Against", x) for x in c["reasons_against"]]
     t = Table(show_header=False, box=None, padding=(0, 1), expand=False)
     t.add_column(style=MUTED, no_wrap=True)

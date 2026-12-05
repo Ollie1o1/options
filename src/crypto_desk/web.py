@@ -19,6 +19,25 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from src.crypto_desk import paper_book as pb
 from src.crypto_desk.live import CryptoDesk, DeskError
 from src.crypto_desk.payload import call_payload, clean, profile_payload, snapshot_payload, ticket_payload
+
+
+_WEATHER_TTL_S = 3600.0
+_weather_cache: Dict[str, Any] = {}
+
+
+def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
+    """A weather line, rebuilt at most hourly; a failure shows as unavailable, never as a made-up line."""
+    import time as _t
+
+    hit = _weather_cache.get(key)
+    if hit is not None and _t.time() - hit[0] < _WEATHER_TTL_S:
+        return dict(hit[1])
+    try:
+        val = build()
+    except Exception as exc:          # noqa: BLE001
+        val = {"lines": [], "error": str(exc) or type(exc).__name__}
+    _weather_cache[key] = (_t.time(), val)
+    return dict(val)
 from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
 
 logger = logging.getLogger("crypto_web")
@@ -177,6 +196,8 @@ class CryptoWebApp:
         if path.startswith("/crypto/api/call/"):
             call = self.desk.coin_call(urllib.parse.unquote(path.rsplit("/", 1)[1]))
             return _json(call_payload(call, logged=pb.call_log_count(db_path=self.desk.paper_db)))
+        if path == "/crypto/api/weather":
+            return _json(_cached_weather("crypto", self._weather))
         if path == "/crypto/api/profile":
             return _json(profile_payload(self.desk.profile()))
         if path == "/crypto/api/paper/export":
@@ -191,6 +212,15 @@ class CryptoWebApp:
             return Reply(200, data, "text/csv; charset=utf-8",
                          {"Content-Disposition": 'attachment; filename="crypto_paper_trades.csv"'})
         return _error("Not found.", 404)
+
+    def _weather(self) -> Dict[str, Any]:
+        lines = []
+        for coin in ("BTC", "ETH"):
+            r = self.desk.coin_odds(coin)["regime"]
+            calm = float(r["calmer_than"])
+            lines.append(f"{coin}: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
+                         f"{r['vol_daily_usual'] * 100:.1f}%); calmer than {calm * 100:.0f}% of days in four years.")
+        return {"lines": lines}
 
     def _post(self, path: str, d: Dict[str, Any]) -> Reply:
         if path == "/crypto/api/refresh":

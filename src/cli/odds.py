@@ -222,4 +222,17 @@ def book_cmd(holdings: Any) -> None:
                 [("Holdings", rows)])
 
 
+@odds_group.command("labels")
+def labels_cmd() -> None:
+    """Every probability the system shows, and whether it was checked against what happened."""
+    from src.odds.labels import all_labels
+
+    rows = all_labels()
+    order = {"checked": 0, "descriptive": 1, "failed": 2, "unchecked": 3}
+    for lab in sorted(rows, key=lambda r: (order.get(r["status"], 9), str(r["name"]))):
+        colour = {"checked": "green", "failed": "red", "descriptive": "yellow"}.get(lab["status"])
+        click.echo(click.style(f"[{lab['badge']}]", fg=colour, bold=True) + f" {lab['name']}  ({lab['where']})")
+        click.echo(f"    {lab['text']}" + (f"  [{lab['doc']}]" if lab.get("doc") else ""))
+
+
 __all__ = ["odds_group"]
