@@ -219,8 +219,11 @@ def book_cmd(holdings: Any) -> None:
     except EquityOddsError as exc:
         _fail(str(exc))
     rows = [(t, f"${v:,.0f} held, own bad week ${b['own_bad_week_usd'][t]:,.0f}") for t, v in b["holdings"].items()]
-    _echo_lines(f"Book bad week, ${b['total_usd']:,.0f} as of {b['asof']} · descriptive", [b["text"], b["check_note"]],
-                [("Holdings", rows)])
+    lines = [b["text"]]
+    if b.get("stress_text"):
+        lines.append(b["stress_text"])
+    lines.append(b["check_note"])
+    _echo_lines(f"Book bad week, ${b['total_usd']:,.0f} as of {b['asof']} · descriptive", lines, [("Holdings", rows)])
 
 
 @odds_group.command("labels")

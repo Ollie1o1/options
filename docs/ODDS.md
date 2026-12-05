@@ -34,8 +34,14 @@ says whether it was checked against what happened.
 - **The options market.** Where a chain is available, what options charge for the same move. Options usually price more
   movement than happens (about 1.3x for SPY, 1.1x for BTC in the checks): a lower number here is what option sellers are
   paid for, and whether that survives costs and fills is what the O1 fill test measures.
-- **Whole book.** The joint 1-in-20 week of your holdings, with each one's shocks drawn from the same past days so they
-  move together as they did. Adding up each holding's own bad week overstates a diversified book.
+- **Whole book.** The joint 1-in-20 week of your holdings (equities, ETFs, and `BTC`/`ETH`/`SOL`), with each one's
+  shocks drawn from the same past days so they move together as they did, plus a stressed-regime comparison using the
+  top quartile of volatile days. Adding up each holding's own bad week overstates a diversified book.
+- **Event & microstructure warnings.** Display-only flags for macro releases (FOMC/CPI/NFP — tested on 1994–2015
+  SPY/QQQ/IWM in `docs/RESULT_MACRO_DAYS_ODDS_20261205.md`, not promoted to range scaling), earnings implied vs. past
+  moves, unusual headline volume, ex-dividend/PDUFA/material SEC 8-K filings, sector bellwether earnings, chain-derived
+  IV term inversion / implied borrow / dealer GEX, and crypto crowding / thin-book / Deribit surface / stablecoin-peg
+  alerts. Every untested warning is labelled `UNCHECKED` or `CONTEXT` in `opt odds labels`.
 
 ## How far to trust them
 

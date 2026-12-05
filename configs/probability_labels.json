@@ -77,6 +77,10 @@
      "checked_text": "Checked on forward BTC/ETH/SOL weeks: extreme crowding preceded wider moves outside Crypto Odds ranges.",
      "failed_text": "Failed its forward check: extreme crowding did not increase Crypto Odds range breaches.",
      "text": "Unchecked crowding, thin-book, and Deribit surface warning. Forward study starts 2026-12-07 and reads 2027-06-01.",
-     "doc": "docs/PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205.md"}
+     "doc": "docs/PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205.md"},
+    {"id": "macro_day_flag", "name": "Macro release calendar flag (FOMC, CPI, NFP)",
+     "where": "opt odds stock; opt crypto odds; Decision Hub History odds", "status": "descriptive",
+     "text": "Display-only event flag. On 1994-2015 SPY/QQQ/IWM, macro days moved ~1.08x ordinary sessions, baseline GARCH already held on macro windows, and an event multiplier failed touch-skill promotion (+0.11% [-0.03%, +0.25%]).",
+     "doc": "docs/RESULT_MACRO_DAYS_ODDS_20261205.md"}
   ]
 }

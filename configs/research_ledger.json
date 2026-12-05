@@ -39,7 +39,9 @@
     {"grid": "Hyperliquid xyz stock perps with Alpaca stock prices, 2025-12-22..2026-11-23 (data/stock_perp_study)",
      "read_by": ["stock-perp-carry"], "status": "Spent for stock-perp carry rules."},
     {"grid": "Hyperliquid perp candles and funding, 2023-08-01..2024-06-12, with Bybit OI (data/micro_study)",
-     "read_by": ["crypto-microstructure"], "status": "Spent for carry and funding-crowding rules."}
+     "read_by": ["crypto-microstructure"], "status": "Spent for carry and funding-crowding rules."},
+    {"grid": "data/equity_ohlcv.db pre-2016 weekly windows: SPY (1993-2015), QQQ (1999-2015), IWM (2000-2015) with 1994-2015 FOMC/CPI/NFP calendar",
+     "read_by": ["macro-days-odds-equity"], "status": "Spent for macro-day move-size calibration. Non-index ETFs (TLT/GLD/XLE) pre-2016 remain unread."}
   ],
   "studies": [
     {"id": "optionsdx-h1", "question": "Does term structure predict short-premium outcomes (OptionsDX history)?",
@@ -259,8 +261,15 @@
     {"id": "macro-days-odds-equity",
      "question": "Do FOMC, CPI, and NFP release days move SPY, QQQ and IWM (1994-2015) more than the baseline Odds model allows, and does a walk-forward variance multiplier fix calibration?",
      "prereg": "PREREG_MACRO_DAYS_ODDS_20261205.md",
+     "results": ["RESULT_MACRO_DAYS_ODDS_20261205.md"],
+     "status": "CLOSED",
+     "finding": "Failed promotion rule: macro days moved ~1.08x typical sessions, baseline GARCH already held 49/81/96% on 1,380 macro windows, and adjusted touch Brier skill +0.11% [-0.03%, +0.25%] crossed zero. Shipped as display-only flag.",
+     "interval": {"mean": 0.114, "low": -0.027, "high": 0.250, "unit": "% touch Brier skill on macro windows"}},
+    {"id": "odds-v2-wicks-gjr-equity",
+     "question": "Does Odds Engine v2 (asymmetric GJR-GARCH + empirical OHLC wick replay) hold 5-session bands and beat baseline GARCH(1,1) on touch Brier skill across 10 unread pre-2016 ETFs?",
+     "prereg": "PREREG_ODDS_V2_WICKS_GJR_20261205.md",
      "results": [],
      "status": "LOCKED",
-     "finding": "Registered before running estimator src/odds/macro_study.py on unread pre-2016 SPY/QQQ/IWM history."}
+     "finding": "Registered before running estimator src/odds/v2_study.py on 10 unread pre-2016 non-index ETFs (TLT/GLD/XLE/XLF/XLK/XLV/EEM/VNQ/SMH/XBI)."}
   ]
 }
