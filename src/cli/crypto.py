@@ -455,6 +455,62 @@ def validate_call_cmd(coin: str, do_run: bool) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-odds")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+def validate_odds_cmd(do_run: bool) -> None:
+    """Odds calibration check on 2020 to 2026 weeks: download and audit the dates, or with --run read it once."""
+    from pathlib import Path
+
+    import pandas as pd
+
+    from src.crypto_desk import odds_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_odds_calibration_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md.")
+    folder = Path(repo_path("data/odds_study"))
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = sorted(folder.glob("cutoff_*.txt"))
+    if saved:
+        cutoff = int(saved[-1].read_text(encoding="utf-8").strip())
+    else:
+        cutoff = int(time.time() * 1000) // study.DAY_MS * study.DAY_MS     # today's UTC bar is unfinished
+    data: Dict[str, Any] = {}
+    dvol: Dict[str, Any] = {}
+    for coin, pair in study.PAIRS.items():
+        path = folder / f"{pair}_daily.csv"
+        if path.exists():
+            data[coin] = pd.read_csv(path)
+        else:
+            data[coin] = study.download_daily(pair, study.DATA_START[coin], cutoff)
+            data[coin].to_csv(path, index=False)
+    for coin in study.PRIMARY:
+        path = folder / f"dvol_{coin.lower()}.csv"
+        if path.exists():
+            dvol[coin] = pd.read_csv(path)
+        else:
+            dvol[coin] = study.download_dvol(coin, study.DVOL_START, cutoff)
+            dvol[coin].to_csv(path, index=False)
+    if not saved:
+        (folder / f"cutoff_{study._date(cutoff)}.txt").write_text(str(cutoff), encoding="utf-8")
+    click.echo(f"Data through {study._date(cutoff - study.DAY_MS)} (cutoff {study._date(cutoff)}), saved in {folder}.")
+    for coin, df in data.items():
+        days = (pd.to_numeric(df["open_time_ms"]) // study.DAY_MS).astype(int)
+        span = int(days.max() - days.min() + 1) if len(days) else 0
+        o = study.origins(df, cutoff_ms=cutoff)
+        click.echo(f"{coin}: {len(df)} of {span} days have trading from {study._date(int(days.min()) * study.DAY_MS)}; "
+                   f"origins {len(o['evaluated'])} evaluable, {len(o['holdout'])} held out, {len(o['missing_bar'])} with a missing bar.")
+    for coin, df in dvol.items():
+        click.echo(f"DVOL {coin}: {len(df)} days from {study._date(int(df['open_time_ms'].min())) if len(df) else '-'}.")
+    if not do_run:
+        return
+    out = study.evaluate(data, cutoff_ms=cutoff, dvol=dvol)
+    path = Path(repo_path(f"reports/crypto_odds_calibration_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("validate-stock-carry")
 @click.option("--download", is_flag=True, help="Fetch the registered data first. Finished files are kept, so it can resume.")
 @click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
