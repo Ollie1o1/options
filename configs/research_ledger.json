@@ -207,7 +207,7 @@
      "finding": "ETFs passed at 1 week and 1 month (ranges 49/79/95%, touch skill +6.3%). Single stocks failed at 1 week, ranges slightly narrow (47/77/94%), though they beat history counting (+5.1%) and passed at 1 month. Move size only, no direction. The Decision Hub's 20-day volatility did worse."},
     {"id": "screener-pop-forward", "question": "Are the screener's market-implied odds of a 25-delta put finishing in the money calibrated, against the history odds?",
      "prereg": "PREREG_SCREENER_POP_FORWARD_20261204.md", "results": [], "status": "LOCKED", "read_date": "2027-06-01",
-     "finding": "Forward, from the nightly chain archive; counts only until the read date. Descriptive: it can relabel the odds, never promote anything."},
+     "finding": "Forward, from the nightly chain archive; the research job logs the stated odds (src/odds/pop_forward.py; estimator note appended 2026-12-05). Counts only until the read date. Descriptive: it can relabel the odds, never promote anything."},
     {"id": "crypto-coin-call", "question": "Do weekly BTC, ETH and SOL coin calls point the right way?",
      "prereg": "PREREG_CRYPTO_BTC_TREND_20261130.md", "results": [], "status": "LOCKED", "read_date": "2028-01-03",
      "finding": "Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate."},
