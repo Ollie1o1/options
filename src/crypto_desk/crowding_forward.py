@@ -99,10 +99,11 @@ def read_log(path: Optional[str] = None) -> List[Dict[str, Any]]:
 
 
 def _default_bars(coin: str) -> pd.DataFrame:
-    from src.crypto_desk.live import CryptoDeskEngine
+    from src.crypto_desk.live import CryptoDesk
 
-    eng = CryptoDeskEngine()
-    return eng._bitstamp_daily(coin)
+    desk = CryptoDesk()
+    now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+    return desk._odds_history(coin.upper(), now_ms)
 
 
 def record(

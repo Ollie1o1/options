@@ -17,6 +17,7 @@ from typing import Iterable, Optional, Tuple
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
+from scipy.signal import lfilter
 
 from src.crypto_desk.odds_model import MAX_PERSISTENCE, MIN_RETURNS, Paths
 
@@ -45,17 +46,17 @@ class GjrFit:
 
 
 def _gjr_variance_path(r: np.ndarray, a: float, g: float, b: float, var_mean: float, p_neg: float) -> np.ndarray:
-    """Conditional variance path s2[0..n], where s2[n] is the one-step-ahead forecast."""
+    """Conditional variance path s2[0..n], where s2[n] is the one-step-ahead forecast (C lfilter)."""
     n = len(r)
     s2: np.ndarray = np.empty(n + 1, dtype=float)
+    s2[0] = var_mean
+    if n == 0:
+        return s2
     w = max((1.0 - a - p_neg * g - b) * var_mean, 1e-12)
-    cur = var_mean
-    s2[0] = cur
-    for i in range(n):
-        ri = r[i]
-        coeff = a + (g if ri < 0.0 else 0.0)
-        cur = w + coeff * ri * ri + b * cur
-        s2[i + 1] = cur
+    r2 = r * r
+    u = w + (a + g * (r < 0.0)) * r2
+    y, _ = lfilter([1.0], [1.0, -b], u, zi=np.array([b * var_mean], dtype=float))
+    s2[1:] = y
     return s2
 
 

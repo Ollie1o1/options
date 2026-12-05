@@ -37,6 +37,15 @@ def test_gjr_ohlc_extract_fit_and_simulate_invariants():
     assert np.all(paths.low <= paths.close + 1e-12)
     assert np.all(paths.high >= paths.close - 1e-12)
 
+    # lfilter variance path must match scalar recurrence to floating-point precision
+    s2_vec = mv2._gjr_variance_path(rr, fit.a, fit.g, fit.b, fit.var_mean, fit.p_neg)
+    s2_ref = np.empty_like(s2_vec)
+    s2_ref[0] = fit.var_mean
+    w_ref = max((1.0 - fit.a - fit.p_neg * fit.g - fit.b) * fit.var_mean, 1e-12)
+    for i, ri in enumerate(rr):
+        s2_ref[i + 1] = w_ref + (fit.a + (fit.g if ri < 0.0 else 0.0)) * ri * ri + fit.b * s2_ref[i]
+    assert np.allclose(s2_vec, s2_ref, rtol=1e-13, atol=1e-15)
+
 
 def test_weekend_vol_scale_bounds():
     dates = [(dt.date(2025, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(200)]
