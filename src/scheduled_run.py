@@ -19,7 +19,7 @@ from typing import Optional, Sequence
 
 from src.paths import repo_path
 
-JOBS = frozenset({"src.daily_archive", "src.research_capture", "src.cli.main"})
+JOBS = frozenset({"src.daily_archive", "src.research_capture", "src.cli.main", "src.crypto_desk.crowding_forward"})
 LOG_DIR = "logs/scheduled"
 KEEP_DAYS = 60
 

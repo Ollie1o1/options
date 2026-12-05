@@ -79,6 +79,34 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         note = f"pop forward: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), pop_forward="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Earnings implied vs. historical move forward study (locked until 2027-06-01).
+    try:
+        result["earnings_move_forward"] = record_earnings_move_forward(local.date())
+    except Exception as exc:
+        note = f"earnings move forward: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), earnings_move_forward="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Nightly headline archiver + news-volume forward study (locked until 2027-06-01).
+    try:
+        result["news_volume_forward"] = record_news_volume_forward(local.date())
+    except Exception as exc:
+        note = f"news volume forward: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), news_volume_forward="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Nightly equity vol-structure, credit-stress, Kalshi uncertainty & chain-structure archive.
+    try:
+        result["vol_context"] = record_vol_context(day)
+    except Exception as exc:
+        note = f"vol context: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), vol_context="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Nightly crypto crowding, L2 depth, Deribit surface & ETF flow forward logger (locked until 2027-06-01).
+    try:
+        result["crypto_crowding"] = record_crypto_crowding(now.astimezone(dt.timezone.utc).date())
+    except Exception as exc:
+        note = f"crypto crowding: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), crypto_crowding="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
@@ -122,6 +150,34 @@ def record_pop_forward(today: dt.date) -> dict[str, int]:
     from src.odds.pop_forward import record
 
     return record(today)
+
+
+def record_earnings_move_forward(today: dt.date) -> dict[str, int]:
+    """Pre-earnings implied-vs-historical move forward log (locked until 2027-06-01)."""
+    from src.odds.earnings_move_forward import record
+
+    return record(today)
+
+
+def record_news_volume_forward(today: dt.date) -> dict[str, int]:
+    """Nightly headline archiver and news-volume Odds forward log (locked until 2027-06-01)."""
+    from src.odds.news_volume_forward import record
+
+    return record(today)
+
+
+def record_vol_context(snap_date: str) -> dict[str, Any]:
+    """Nightly CBOE VIX curve, FRED credit spreads, Kalshi uncertainty & chain-structure archive."""
+    from src.odds.vol_context_archive import record
+
+    return record(snap_date)
+
+
+def record_crypto_crowding(today_utc: dt.date) -> dict[str, Any]:
+    """Nightly BTC/ETH/SOL crowding, L2 depth, Deribit surface & ETF flow forward log."""
+    from src.crypto_desk.crowding_forward import record
+
+    return record(today_utc)
 
 
 def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:

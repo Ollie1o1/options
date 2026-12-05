@@ -2,14 +2,16 @@ param(
     [string]$PythonPath,
     [switch]$Research,
     [switch]$Notify,
+    [switch]$CryptoCrowding,
     [switch]$Check,
     [switch]$Remove
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Research -and $Notify) { throw 'Choose at most one of -Research or -Notify.' }
-$taskName = if ($Research) { 'OptionsDesk_ResearchSnapshot' } elseif ($Notify) { 'OptionsDesk_LocalAlerts' } else { 'OptionsDesk_ChainArchive' }
-$module = if ($Research) { 'src.research_capture' } elseif ($Notify) { 'src.cli.main' } else { 'src.daily_archive' }
+$selectedModes = @($Research, $Notify, $CryptoCrowding) | Where-Object { $_ }
+if ($selectedModes.Count -gt 1) { throw 'Choose at most one of -Research, -Notify, or -CryptoCrowding.' }
+$taskName = if ($Research) { 'OptionsDesk_ResearchSnapshot' } elseif ($Notify) { 'OptionsDesk_LocalAlerts' } elseif ($CryptoCrowding) { 'OptionsDesk_CryptoCrowdingDaily' } else { 'OptionsDesk_ChainArchive' }
+$module = if ($Research) { 'src.research_capture' } elseif ($Notify) { 'src.cli.main' } elseif ($CryptoCrowding) { 'src.crypto_desk.crowding_forward' } else { 'src.daily_archive' }
 if ($Remove) {
     if ($Check) { throw 'Choose either -Check or -Remove.' }
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
@@ -36,7 +38,7 @@ try {
         $resolved = (Resolve-Path -LiteralPath $candidate).Path
         $ErrorActionPreference = 'Continue'
         try {
-            $checkArgs = if ($Notify) { @('-X', 'utf8', '-m', $module, 'notify', '--check', '--dry-run') } else { @('-X', 'utf8', '-m', $module, '--check') }
+            $checkArgs = if ($Notify) { @('-X', 'utf8', '-m', $module, 'notify', '--check', '--dry-run') } elseif ($CryptoCrowding) { @('-X', 'utf8', '-m', $module, 'counts') } else { @('-X', 'utf8', '-m', $module, '--check') }
             $diagnostic = & $resolved @checkArgs 2>&1
             if ($LASTEXITCODE -eq 0) {
                 $python = $resolved
@@ -59,7 +61,7 @@ if ($Check) {
     return
 }
 
-$jobArgs = if ($Notify) { "$module notify --check" } else { $module }
+$jobArgs = if ($Notify) { "$module notify --check" } elseif ($CryptoCrowding) { "$module record" } else { $module }
 # python.exe opens a console window, and closing it stops the job (0xC000013A on 2026-12-02 and 2026-12-03).
 # pythonw.exe has no window; src.scheduled_run keeps the job's output in logs\scheduled\ instead.
 $windowless = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
@@ -72,10 +74,14 @@ if (Test-Path -LiteralPath $windowless -PathType Leaf) {
 }
 $action = New-ScheduledTaskAction -Execute $program -Argument $argLine -WorkingDirectory $repoRoot
 # 22:30: the provider's bar for the day had no close at 20:15 and 21:15 on 3 of 4 evenings (2026-11-30..12-03).
-$times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('10:05','14:35') } else { @('18:15','18:45','19:15','19:40') }
-$limit = if ($Research) { 45 } elseif ($Notify) { 10 } else { 24 }
+$times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('10:05','14:35') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
+$limit = if ($Research) { 45 } elseif ($Notify -or $CryptoCrowding) { 10 } else { 24 }
 $triggers = foreach ($time in $times) {
-    New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At ([datetime]::ParseExact($time,'HH:mm',$null))
+    if ($CryptoCrowding) {
+        New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($time,'HH:mm',$null))
+    } else {
+        New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At ([datetime]::ParseExact($time,'HH:mm',$null))
+    }
 }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -83,6 +89,8 @@ $description = if ($Research) {
     'Collect local research observations and settle matured paper studies.'
 } elseif ($Notify) {
     'Run action-only Options Desk exit & pipe health alerts (Windows Toast / Discord).'
+} elseif ($CryptoCrowding) {
+    'Capture daily UTC crypto crowding, L2 depth, Deribit surface and ETF flow snapshots (7 days/week).'
 } else {
     'Capture configured option chains within the Eastern evening window.'
 }

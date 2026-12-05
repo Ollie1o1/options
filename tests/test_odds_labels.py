@@ -28,5 +28,13 @@ def test_current_labels_match_the_results():
     assert by["crypto_odds"] == "checked" and by["equity_odds_etf"] == "checked"
     assert by["equity_odds_stock"] == "failed" and by["trade_lab_fat_tail"] == "failed"
     assert by["screener_pop"] == "unchecked" and by["book_bad_week"] == "descriptive"
+    for score_id in (
+        "screener_short_interest_bonus",
+        "screener_macro_penalty_48h",
+        "screener_vix_multipliers",
+        "screener_gex_score",
+    ):
+        assert by[score_id] == "unchecked"
+        assert lb.footnote(score_id).startswith("[UNCHECKED]")
     assert lb.label("nope")["status"] == "unchecked"
     assert lb.footnote("screener_pop").startswith("[UNCHECKED]")
