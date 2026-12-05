@@ -90,3 +90,18 @@ coin) as a descriptive re-check, never used to tune the model.
 
 **Estimator:** `src/crypto_desk/odds_study.py` (`opt crypto validate-odds`).
 **Result:** `docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md`.
+
+## Pre-run data note (2026-12-04, committed before the estimator ran)
+
+Dates, volumes and bar consistency only; no return, range or touch was computed. Downloaded 2026-12-05 UTC; the last
+complete bar is 2026-12-04, so the last origin is 2026-11-23.
+
+- BTC: 4,718 of 4,721 days from 2014-01-01; 2015-01-06 to 2015-01-08 missing (the known exchange outage), outside every
+  fit window used here. 312 origins evaluable, 48 held out.
+- ETH: 3,398 of 3,398 days from 2017-08-16. 312 origins evaluable, 48 held out.
+- SOL: 1,565 of 1,570 days from 2022-08-18; 2022-08-19 to 2022-08-23 missing. Origins before its data count as missing
+  bars; those with under 730 days of history give no forecast. Descriptive only, as registered.
+- DVOL BTC and ETH: 2,082 days from 2021-03-24, no gaps.
+- No bar has a high below its open or close, or a low above them. Nothing was changed.
+- The estimator was first run on synthetic GARCH prices only (not this data), to check the rule can be passed: a model
+  matching the process passed it in three of three runs.
