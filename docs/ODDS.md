@@ -45,7 +45,7 @@ says whether it was checked against what happened.
 | ETF Odds, 1 week and 1 month | CHECKED | 29 ETFs, 2016-2026 (`docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md`) |
 | Single-stock Odds | FAILED CHECK, narrowly | At 1 week the ranges held 47/77/94% against 50/80/95%; they still beat history counting and the old 20-day volatility method, and passed at 1 month. Rare moves come a little more often than shown. |
 | Whole-book bad week | DESCRIPTIVE | An ETF basket's joint bad week was breached 4.0% of weeks (5% claimed) |
-| Screener PoP/PoT, market odds, coin-call option odds | UNCHECKED | Prices, not forecasts. A forward check of the screener's odds is read on 2027-06-01 |
+| Screener PoP/PoT, market odds, coin-call option odds | UNCHECKED | Prices, not forecasts. A forward check of the screener's odds is read on 2027-06-01; the nightly research job logs its odds, `python -m src.odds.pop_forward counts` shows how many |
 | Crypto Trade Lab paths, Decision Hub 20-day-volatility scenarios | FAILED CHECK | They understate big moves (95% ranges held 90-93%) |
 
 Only the horizons in the checks (7 days for crypto; 5 and 21 sessions for stocks) were checked; other horizons use the

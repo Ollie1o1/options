@@ -15,6 +15,7 @@ from src.topdown import expiry_replay
 def _no_real_pick_record(monkeypatch):
     """The evening job records tonight's picks; these tests must never build the real finder."""
     monkeypatch.setattr(research_capture, "record_tonight_picks", lambda: {"seen": 0, "new": 0})
+    monkeypatch.setattr(research_capture, "record_pop_forward", lambda today: {"logged": 0})
 
 
 def test_scheduler_skips_closed_market_and_outside_capture_window(tmp_path):
@@ -201,3 +202,19 @@ def test_a_failed_pick_record_is_reported_without_costing_the_studies(monkeypatc
     result = run_research(dt.datetime(2026, 11, 30, 20, 15))
     assert result["status"] == "partial" and result["sector"]["status"] == "recorded"
     assert result["picks"] == "failed" and "pick record" in result["detail"] and "hub unavailable" in result["detail"]
+
+
+def test_evening_job_logs_pop_forward_odds_and_survives_its_failure(monkeypatch, tmp_path):
+    _quiet_evening(monkeypatch, tmp_path)
+    seen = []
+    monkeypatch.setattr(research_capture, "record_pop_forward", lambda today: seen.append(today) or {"logged": 2})
+    result = run_research(dt.datetime(2026, 12, 8, 20, 15))
+    assert seen == [dt.date(2026, 12, 8)] and result["pop_forward"] == {"logged": 2}
+
+    def broken(today):
+        raise RuntimeError("archive locked")
+
+    monkeypatch.setattr(research_capture, "record_pop_forward", broken)
+    result = run_research(dt.datetime(2026, 12, 8, 20, 15))
+    assert result["status"] == "partial" and result["sector"]["status"] == "recorded"
+    assert result["pop_forward"] == "failed" and "archive locked" in result["detail"]

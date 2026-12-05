@@ -71,6 +71,14 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         note = f"pick record: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), picks="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Screener PoP forward study (docs/PREREG_SCREENER_POP_FORWARD_20261204.md): log the stated odds of each week's
+    # origin once its session is complete. Counts only; no outcome is read.
+    try:
+        result["pop_forward"] = record_pop_forward(local.date())
+    except Exception as exc:
+        note = f"pop forward: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), pop_forward="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
@@ -107,6 +115,13 @@ def record_tonight_picks() -> dict[str, int]:
     from src.decision_hub.pick_log import record_scheduled
 
     return record_scheduled()
+
+
+def record_pop_forward(today: dt.date) -> dict[str, int]:
+    """The screener PoP forward study's nightly log (stated odds only)."""
+    from src.odds.pop_forward import record
+
+    return record(today)
 
 
 def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:
