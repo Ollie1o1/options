@@ -13,18 +13,24 @@ CRYPTO_HTML = r"""<!doctype html>
 <title>Crypto desk</title>
 <style>
 :root, [data-theme="crimson"] {
-  --bg:#130907; --surface:#1c0f0c; --panel:#271510; --line:#4a271d; --ink:#ecd5bd; --strong:#fff1e0; --muted:#b08f7b;
+  --bg:#120907; --surface:#1b0f0c; --panel:#261510; --line:#4a271d; --ink:#ecd5bd; --strong:#fff2e2; --muted:#b08f7b;
   --amber:#ffb03b; --on-amber:#1c0f0c; --crimson:#ff5a5f; --crimson-fill:#7d1f24; --good:#6ccf98; --warn:#e0b04f;
   --long:#c98500; --short:#3987e5; --risk:rgba(255,176,59,.22);
+  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
+  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
 }
 [data-theme="paper"] {
   --bg:#fbf7f1; --surface:#f6efe6; --panel:#ece1d3; --line:#cdbba6; --ink:#33251d; --strong:#180f0a; --muted:#75604f;
   --amber:#8f5a00; --on-amber:#fff8ee; --crimson:#a81e27; --crimson-fill:#e9b4b2; --good:#1c6b40; --warn:#85600a;
   --long:#b06f00; --short:#2a78d6; --risk:rgba(176,111,0,.18);
+  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
+  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
 }
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.5 "Cascadia Mono","SF Mono",Consolas,Menlo,monospace; font-variant-numeric:tabular-nums; }
-button, input, select, textarea { font:inherit; color:inherit; }
+body { margin:0; background:var(--bg); color:var(--ink); font:13.5px/1.55 var(--font-ui); }
+table, .kpi b, .tier, .tag, .ctx-pill, .mono, input, select, svg text, dd { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
+button, input, select, textarea { font-size:13px; color:inherit; }
+button { font-family:var(--font-ui); }
 a { color:var(--amber); }
 :focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
 header { position:sticky; top:0; z-index:20; background:var(--panel); border-bottom:2px solid var(--crimson-fill); }
@@ -128,6 +134,22 @@ input[type=range] { accent-color:var(--amber); padding:0; }
 .kpi b { font-size:14px; color:var(--strong); }
 .tl-bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:14px; }
 .tl-ctrl { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px 14px; align-items:end; }
+.ctx-strip { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
+.ctx-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--line); background:var(--panel); cursor:help; }
+.ctx-pill.warning { color:var(--crimson); border-color:color-mix(in srgb,var(--crimson) 70%,var(--line)); background:color-mix(in srgb,var(--crimson-fill) 40%,var(--surface)); }
+.ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
+.fan-wrap { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 10px 6px; margin:10px 0; }
+.fan-wrap svg { display:block; width:100%; height:auto; }
+.fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
+.fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:4px; font-size:12px; }
+.slider-row input[type=range] { flex:1 1 140px; accent-color:var(--amber); cursor:pointer; }
+.cmd-dlg { width:min(540px,94vw); border-radius:8px; overflow:hidden; }
+.cmd-input { width:100%; padding:13px 16px; border:0; border-bottom:1px solid var(--line); background:var(--bg); color:var(--strong); font-size:14px; outline:none; }
+.cmd-list { max-height:300px; overflow-y:auto; padding:6px; }
+.cmd-item { width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:8px 11px; display:flex; justify-content:space-between; gap:10px; cursor:pointer; color:var(--ink); }
+.cmd-item:hover, .cmd-item:focus { background:var(--panel); border-color:var(--amber); color:var(--strong); outline:none; }
+.kbd { display:inline-block; padding:1px 5px; border:1px solid var(--line); border-radius:3px; background:var(--bg); color:var(--muted); font:11px var(--font-mono); }
 @media (prefers-reduced-motion:no-preference){ .scanning { animation:pulse 1.4s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
@@ -137,7 +159,7 @@ input[type=range] { accent-color:var(--amber); padding:0; }
     <span class="brand">Crypto desk</span>
     <span class="switch" aria-label="Desk switcher"><a href="/decide" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] Decide</a><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span><a href="/guide#crypto" title="Platform Guide for Decide, Stocks & Crypto">[?] Guide</a></span>
     <span class="stat" id="h-btc"></span><span class="stat" id="h-macro"></span><span class="stat" id="h-heat"></span><span class="stat" id="h-day"></span>
-    <span class="right"><span id="h-age" class="muted" role="status"></span><button class="btn go" id="b-scan">Scan now</button><button class="btn" id="b-theme">Theme</button></span>
+    <span class="right"><span id="h-age" class="muted" role="status"></span><button class="btn" id="b-cmd" title="Quick jump (Ctrl+K or /)">⌘K Jump</button><button class="btn go" id="b-scan">Scan now</button><button class="btn" id="b-theme">Theme</button></span>
   </div>
   <nav role="tablist" id="tabs">
     <button role="tab" data-tab="desk">1 Desk</button><button role="tab" data-tab="trade">2 Trade Lab</button>
@@ -157,6 +179,7 @@ input[type=range] { accent-color:var(--amber); padding:0; }
   <section id="tab-odds" class="tab" role="tabpanel"></section>
 </main>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<dialog id="cmd-dlg" class="cmd-dlg" aria-label="Quick jump palette"></dialog>
 <div id="tip"></div>
 <script>
 'use strict';
@@ -845,6 +868,122 @@ function renderTrade(s) {
 }
 
 /* ── Odds: how far and how fast, never which way ──────────────────────── */
+function cryptoFlagLabel(fl) {
+  const id = String(fl.id || '');
+  if (id === 'crypto_crowding') return 'CROWDING ELEVATED';
+  if (id === 'thin_book') return 'THIN BOOK (±2%)';
+  if (id === 'deribit_backwardation') return `DERIBIT INVERTED +${ok(fl.term_slope) ? (fl.term_slope*100).toFixed(1) : ''}vp`;
+  if (id === 'deribit_put_skew') return `PUT SKEW ${ok(fl.rr_25d) ? (fl.rr_25d*100).toFixed(1) : ''}vp`;
+  if (id === 'etf_flow_shock') return `ETF FLOW ${ok(fl.etf_net_flow_usd_m) ? (fl.etf_net_flow_usd_m>=0?'+':'-')+'$'+Math.abs(fl.etf_net_flow_usd_m).toFixed(0)+'M' : ''}`;
+  if (id === 'coinbase_basis') return `CB BASIS ${ok(fl.coinbase_premium_bps) ? (fl.coinbase_premium_bps>=0?'+':'')+fl.coinbase_premium_bps.toFixed(0)+'bp' : ''}`;
+  if (id === 'stablecoin_depeg') return `${fl.symbol || 'STABLE'} DEPEG ${ok(fl.depeg_bps) ? fl.depeg_bps.toFixed(0)+'bp' : ''}`;
+  if (id === 'chain_congestion') return 'CHAIN CONGESTED';
+  if (id === 'crypto_macro_event') return (fl.events || []).map(e => `${e.kind} ${String(e.date).slice(5)}`).join(' · ') || 'MACRO';
+  if (id === 'deribit_expiry') return (fl.events || []).map(e => e.kind.replace('DERIBIT_','DERIBIT ')).join(' · ') || 'DERIBIT EXP';
+  return words(id).toUpperCase();
+}
+
+function cryptoContextPills(flags) {
+  if (!Array.isArray(flags) || !flags.length) return '';
+  return `<div class="ctx-strip">${flags.map(fl => {
+    const cls = fl.severity === 'warning' ? 'warning' : 'info';
+    return `<span class="ctx-pill ${cls}" title="${esc(fl.text || '')}">${cls === 'warning' ? '▲ ' : '● '}${esc(cryptoFlagLabel(fl))}</span>`;
+  }).join('')}</div>`;
+}
+
+function cryptoFanSvg(r) {
+  const tape = Array.isArray(r.tape) ? r.tape : [];
+  const fan = Array.isArray(r.fan) ? r.fan : [];
+  if (fan.length < 2) return '';
+  const W = 720, H = 240, padL = 62, padR = 82, padT = 22, padB = 26;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const histN = Math.max(0, tape.length - 1);
+  const totalSlots = Math.max(2, histN + (fan.length - 1));
+  const splitX = padL + (histN / totalSlots) * plotW;
+  const xHist = i => padL + (i / totalSlots) * plotW;
+  const xFan = i => padL + ((histN + i) / totalSlots) * plotW;
+
+  const t = r.trade || null;
+  const vals = [...tape.map(p => p.close), ...fan.flatMap(f => [f.p025, f.p975]), r.price];
+  if (t && ok(t.stop_px)) vals.push(t.stop_px);
+  if (t && ok(t.target_px)) vals.push(t.target_px);
+  if (t && ok(t.liq_px) && t.liq_px > 0) vals.push(t.liq_px);
+  const loRaw = Math.min(...vals), hiRaw = Math.max(...vals);
+  const pad = Math.max((hiRaw - loRaw) * 0.08, r.price * 0.01);
+  const yMin = Math.max(0.0001, loRaw - pad), yMax = hiRaw + pad;
+  const yOf = v => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+
+  const poly = (loK, hiK) => {
+    const top = fan.map((f, i) => `${xFan(i).toFixed(1)},${yOf(f[hiK]).toFixed(1)}`);
+    const bot = fan.slice().reverse().map((f, ri) => `${xFan(fan.length - 1 - ri).toFixed(1)},${yOf(f[loK]).toFixed(1)}`);
+    return `${top.join(' ')} ${bot.join(' ')}`;
+  };
+  const histPath = tape.map((p, i) => `${i === 0 ? 'M' : 'L'}${xHist(i).toFixed(1)},${yOf(p.close).toFixed(1)}`).join(' ');
+  const medPath = fan.map((f, i) => `${i === 0 ? 'M' : 'L'}${xFan(i).toFixed(1)},${yOf(f.p50).toFixed(1)}`).join(' ');
+
+  const grid = [0, 0.25, 0.5, 0.75, 1].map(frac => {
+    const v = yMin + frac * (yMax - yMin), y = yOf(v);
+    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-opacity="0.4" stroke-dasharray="2,3"/>` +
+           `<text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(px(v))}</text>`;
+  }).join('');
+
+  // Macro & Deribit expiry ticks inside future window
+  const fanStartMs = Date.parse(fan[0].date + 'T00:00:00Z'), fanEndMs = Date.parse(fan[fan.length - 1].date + 'T00:00:00Z');
+  const evSvg = (r.macro_events || []).map((ev, idx) => {
+    const ms = Date.parse(ev.date + 'T00:00:00Z');
+    if (!isFinite(ms) || ms <= fanStartMs || ms > fanEndMs || fanEndMs <= fanStartMs) return '';
+    const x = splitX + ((ms - fanStartMs) / (fanEndMs - fanStartMs)) * (W - padR - splitX);
+    return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="var(--amber)" stroke-dasharray="3,3" stroke-opacity="0.7"/>` +
+           `<text x="${x.toFixed(1)}" y="${padT - 5 - (idx % 2) * 9}" text-anchor="middle" fill="var(--amber)" font-size="9.5">${esc(ev.kind)}</text>`;
+  }).join('');
+
+  let levels = '';
+  const hLine = (val, label, color, dash) => {
+    const y = yOf(val);
+    return `<line x1="${splitX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1.4" ${dash ? `stroke-dasharray="${dash}"` : ''}/>` +
+           `<text x="${W - padR + 5}" y="${(y + 3.5).toFixed(1)}" fill="${color}" font-size="10">${esc(label)}</text>`;
+  };
+  if (t && ok(t.liq_px) && t.liq_px > 0) {
+    const yL = yOf(t.liq_px);
+    const rY = t.side === 'long' ? yL : padT;
+    const rH = t.side === 'long' ? Math.max(0, (H - padB) - yL) : Math.max(0, yL - padT);
+    levels += `<rect x="${splitX.toFixed(1)}" y="${rY.toFixed(1)}" width="${(W - padR - splitX).toFixed(1)}" height="${rH.toFixed(1)}" fill="var(--crimson)" fill-opacity="0.16"/>`;
+    levels += hLine(t.liq_px, `LIQ ${px(t.liq_px)}`, 'var(--crimson)', '');
+  }
+  if (t && ok(t.stop_px)) levels += hLine(t.stop_px, `STOP ${px(t.stop_px)}`, 'var(--warn)', '4,3');
+  if (t && ok(t.target_px)) levels += hLine(t.target_px, `TGT ${px(t.target_px)}`, 'var(--good)', '4,3');
+
+  const lastFan = fan[fan.length - 1];
+  const endLbl = `<text x="${W - padR + 5}" y="${(yOf(lastFan.p90) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p90))}</text>` +
+                 `<text x="${W - padR + 5}" y="${(yOf(lastFan.p10) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p10))}</text>`;
+
+  return `<div class="fan-wrap">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.coin)} price history and GARCH probability cone">
+      ${grid}
+      <polygon points="${poly('p025', 'p975')}" fill="var(--amber)" fill-opacity="0.12"/>
+      <polygon points="${poly('p10', 'p90')}" fill="var(--amber)" fill-opacity="0.22"/>
+      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.22"/>
+      ${evSvg}
+      <line x1="${splitX.toFixed(1)}" y1="${padT}" x2="${splitX.toFixed(1)}" y2="${H - padB}" stroke="var(--line)" stroke-width="1.2"/>
+      ${histPath ? `<path d="${histPath}" fill="none" stroke="var(--long)" stroke-width="1.9"/>` : ''}
+      <path d="${medPath}" fill="none" stroke="var(--strong)" stroke-width="1.3" stroke-dasharray="4,3"/>
+      ${levels}
+      ${endLbl}
+      <circle cx="${splitX.toFixed(1)}" cy="${yOf(r.price).toFixed(1)}" r="3.8" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.4"/>
+      <text x="${padL}" y="${H - 6}" font-size="10">${esc(tape.length ? tape[0].date : '')}</text>
+      <text x="${splitX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--strong)" font-size="10">NOW ${esc(px(r.price))}</text>
+      <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10">${esc(lastFan.date)}</text>
+    </svg>
+    <div class="fan-leg">
+      <span><i style="background:var(--long);height:2px"></i>Last ${tape.length}d close</span>
+      <span><i style="background:rgba(108,207,152,.42)"></i>50% core</span>
+      <span><i style="background:rgba(255,176,59,.36)"></i>80% range</span>
+      <span><i style="background:rgba(255,176,59,.18)"></i>95% outer tail</span>
+      <span><i style="background:rgba(255,90,95,.32)"></i>Liquidation zone</span>
+    </div>
+  </div>`;
+}
+
 function oddsOut(o) {
   if (o.loading) return '<p class="muted" role="status">Fitting four years of daily prices and running 20,000 paths…</p>';
   if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
@@ -860,14 +999,25 @@ function oddsOut(o) {
     <tr class="row"><td>Fees and funding</td><td class="n">${pct(t.cost_on_margin,1)} of margin</td></tr>
     <tr class="row"><td>Average result, no edge</td><td class="n liq">${pct(t.ev_on_margin,1)} of margin</td></tr>
     <tr class="row"><td>Worst 1 in 20</td><td class="n">${pct(t.worst_5pct_on_margin,0)} of margin</td></tr></tbody></table></div>`;
+  const levSlider = t ? `<div class="slider-row">
+    <span class="muted">What-if leverage:</span>
+    <input type="range" id="odds-lev-slider" min="1" max="20" step="1" value="${esc(Math.round(t.leverage || 1))}"/>
+    <b class="mono" id="odds-lev-val">${num(t.leverage || 1, 0)}x</b>
+    <span class="muted" style="font-size:11px">(liq ${ok(t.liq_px) ? px(t.liq_px) : 'none'})</span>
+  </div>` : '';
   const rel = ev.reliability.length ? `<details><summary>When it said X, how often it happened (2020 to 2026)</summary><div class="scroll"><table><thead><tr><th>Said</th><th class="n">Happened</th></tr></thead><tbody>${ev.reliability.map(q => `<tr class="row"><td>${esc(q.said)}</td><td class="n">${pct(q.happened,0)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   return `<div class="grid">
-    <div class="c12"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· next ${r.horizon_days} day${r.horizon_days===1?'':'s'}</span> <span class="${badge}">${esc(ev.label)}</span></h2>
-      <h3 style="margin:6px 0;font-size:13px">What this means</h3><ul style="margin:0;padding-left:18px">${r.lines.map(l => `<li class="${l.startsWith('Warning')?'liq':''}" style="margin-bottom:6px">${esc(l)}</li>`).join('')}</ul></div>
-    <div class="c4"><h2>Where the price ends</h2><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Low</th><th class="n">High</th><th class="n">Move</th></tr></thead><tbody>${bands}</tbody></table></div>
-      <p class="muted">Chance of finishing higher: ${pct(r.range.p_up,0)}. A typical day now moves ${pct(r.regime.vol_daily,1)}; usually ${pct(r.regime.vol_daily_usual,1)}.</p></div>
-    <div class="c4"><h2>Leverage</h2>${lev}</div>
-    <div class="c4"><h2>Your trade</h2>${trade}</div>
+    <div class="c12 box"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· next ${r.horizon_days} day${r.horizon_days===1?'':'s'}</span> <span class="${badge}">${esc(ev.label)}</span></h2>
+      ${cryptoContextPills(r.context_flags)}
+      ${cryptoFanSvg(r)}
+      ${levSlider}
+      <details open style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:12px">What this means (${r.lines.length} notes)</summary>
+        <ul style="margin:6px 0 0;padding-left:18px">${r.lines.map(l => `<li class="${l.startsWith('Warning')?'liq':''}" style="margin-bottom:5px">${esc(l)}</li>`).join('')}</ul>
+      </details></div>
+    <div class="c4 box"><h2>Where the price ends</h2><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Low</th><th class="n">High</th><th class="n">Move</th></tr></thead><tbody>${bands}</tbody></table></div>
+      <p class="muted" style="margin-top:6px">Chance of finishing higher: ${pct(r.range.p_up,0)}. A typical day now moves ${pct(r.regime.vol_daily,1)}; usually ${pct(r.regime.vol_daily_usual,1)}.</p></div>
+    <div class="c4 box"><h2>Leverage</h2>${lev}</div>
+    <div class="c4 box"><h2>Your trade</h2>${trade}</div>
     <div class="c12">${rel}<p class="muted">Paper only. The model and its check: ${esc(ev.result_doc)}.</p></div></div>`;
 }
 function renderOdds() {
@@ -1015,6 +1165,8 @@ document.addEventListener('click', async e => {
     openDlg(dlgHead(`Close ${esc(row.coin)} ${esc(row.side)}`)+`<p>Closes at what the live order book pays for this size, with taker fees.</p><label class="f">Why<select id="cl-tag"><option value="">Choose…</option>${S.data.close_tags.map(x=>`<option value="${esc(x)}">${words(x)}</option>`).join('')}</select></label><label class="f">Note<input id="cl-note" maxlength="200"/></label><button class="btn go" data-doclose="${row.id}">Close on paper</button><p class="err" id="tk-err" role="alert"></p>`);
   }
   else if (ds.doclose) { t.disabled = true; try { await api('paper/close', {id:+ds.doclose, tag:$('cl-tag').value, note:$('cl-note').value}); $('dlg').close(); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
+  else if (t.id === 'b-cmd') openCryptoCmd();
+  else if (ds.cmdrun) { $('cmd-dlg').close(); runCryptoCmd(ds.cmdrun); }
   else if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); t.textContent='Copied'; } catch { t.textContent='Copy failed'; } }
 });
 function readTradeInput(t, immediate) {
@@ -1035,6 +1187,7 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.form && t.form.id === 'tl-form') { readTradeInput(t, t.tagName === 'SELECT'); return; }
   if (t.dataset && t.dataset.tag && t.value) { try { await api('paper/tag', {id:+t.dataset.tag, tag:t.value}); } catch (err) { alert(err.message); } t.blur(); load(true); }
+  if (t.id==='odds-lev-slider') { S.odds.leverage = String(t.value); const f = $('f-odds'); if (f && f.leverage) f.leverage.value = String(t.value); runOdds(); return; }
   if (!S.ticket) return;
   if (t.id==='rk') { S.ticket.risk_pct = +t.value; stage(); }
   if (t.id==='lv') { S.ticket.leverage = +t.value || undefined; stage(); }
@@ -1044,6 +1197,8 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.form && t.form.id === 'tl-form' && t.type === 'range') { readTradeInput(t, false); return; }
   if (t.id==='rk') $('rk-v').textContent = num(+t.value)+'%';
+  if (t.id==='odds-lev-slider') { const el = $('odds-lev-val'); if (el) el.textContent = num(+t.value, 0)+'x'; }
+  if (t.id==='cmd-input') paintCryptoCmd(t.value);
 });
 document.addEventListener('input', e => {
   const f = e.target.form; if (f && f.id==='f-odds' && e.target.name) S.odds[e.target.name] = e.target.value;
@@ -1055,8 +1210,54 @@ document.addEventListener('submit', async e => {
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
+const CRYPTO_CMDS = [
+  {q:'odds BTC', desc:'BTC 7-day calibrated odds & fan cone'},
+  {q:'odds ETH', desc:'ETH 7-day calibrated odds & fan cone'},
+  {q:'odds SOL', desc:'SOL 7-day odds & crowding flags'},
+  {q:'trade BTC', desc:'Open BTC in Trade Lab simulator'},
+  {q:'trade ETH', desc:'Open ETH in Trade Lab simulator'},
+  {q:'decide', desc:'Switch to [★] Unified Decision Hub'},
+  {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
+  {q:'scan', desc:'Trigger a fresh market scan'},
+  {q:'theme', desc:'Toggle Crimson Dark / Warm Paper theme'},
+];
+function paintCryptoCmd(raw) {
+  const box = $('cmd-list'); if (!box) return;
+  const q = String(raw || '').trim(), ql = q.toLowerCase();
+  const rows = [];
+  if (q && !['decide','desk','scan','theme'].includes(ql)) rows.push({q, desc:`Run "${q}"`});
+  for (const c of CRYPTO_CMDS) { if (!ql || c.q.toLowerCase().includes(ql) || c.desc.toLowerCase().includes(ql)) rows.push(c); }
+  box.innerHTML = rows.slice(0, 9).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
+}
+function openCryptoCmd() {
+  const d = $('cmd-dlg'); if (!d) return;
+  d.innerHTML = `<input id="cmd-input" class="cmd-input" placeholder="Type odds BTC, trade ETH, SOL, decide, desk, scan…" autocomplete="off"/><div id="cmd-list" class="cmd-list"></div><div style="padding:6px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;gap:12px" class="muted"><span><span class="kbd">Enter</span> run</span><span><span class="kbd">Esc</span> close</span></div>`;
+  paintCryptoCmd(''); d.showModal();
+  const inp = $('cmd-input');
+  if (inp) { inp.focus(); inp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); d.close(); runCryptoCmd(inp.value); } }; }
+}
+function runCryptoCmd(raw) {
+  const txt = String(raw || '').trim(), low = txt.toLowerCase();
+  if (!txt) return;
+  if (low === 'decide') { location.href = '/decide'; return; }
+  if (low === 'desk') { location.href = '/desk'; return; }
+  if (low === 'scan') { scan(); return; }
+  if (low === 'theme') { theme(); return; }
+  const parts = txt.split(/\s+/);
+  if (parts[0].toLowerCase() === 'odds' && parts[1]) {
+    Object.assign(S.odds, {coin:parts[1].toUpperCase(), side:'', stop_px:'', target_px:'', result:null});
+    show('odds'); runOdds(); return;
+  }
+  if (parts[0].toLowerCase() === 'trade' && parts[1]) { openTradeLab(parts[1].toUpperCase()); return; }
+  const sym = parts[0].toUpperCase();
+  if (['BTC','ETH','SOL'].includes(sym)) { Object.assign(S.odds, {coin:sym, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); return; }
+  coinPanel(sym);
+}
+
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCryptoCmd(); return; }
+  if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
+  if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
   const tabs = ['desk','trade','signals','carry','book','lab','odds'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='a') location.href = '/desk';

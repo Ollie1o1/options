@@ -161,10 +161,43 @@ def build_equity_odds(
         week = wk.paths if wk is not None else paths
     hist_var = core.conditional_variance(fc.fit_returns, fc.fit)
     end = paths.close[:, -1]
+
+    # Compact 45-session historical tape (rescaled to live/chain spot) + per-step GARCH fan cone for SVG visuals.
+    tape_df = df.iloc[max(0, origin - 44): origin + 1]
+    last_stored = float(df["close"].iloc[origin])
+    scale = (price / last_stored) if last_stored > 0 else 1.0
+    tape = [
+        {"date": str(d), "close": round(float(c) * scale, 4)}
+        for d, c in zip(tape_df["date"].tolist(), tape_df["close"].tolist())
+        if math.isfinite(float(c)) and float(c) > 0
+    ]
+    step_idx = list(range(h)) if h <= 20 else sorted({int(round(k * (h - 1) / 19.0)) for k in range(20)})
+    qs = (0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975)
+    fan: List[Dict[str, Any]] = [{
+        "date": asof.isoformat(), "step": 0,
+        "p025": round(price, 4), "p10": round(price, 4), "p25": round(price, 4), "p50": round(price, 4),
+        "p75": round(price, 4), "p90": round(price, 4), "p975": round(price, 4),
+    }]
+    for s_i in step_idx:
+        qv = np.quantile(paths.close[:, s_i], qs)
+        fan.append({
+            "date": sessions[s_i].isoformat(),
+            "step": s_i + 1,
+            "p025": round(price * math.exp(float(qv[0])), 4),
+            "p10": round(price * math.exp(float(qv[1])), 4),
+            "p25": round(price * math.exp(float(qv[2])), 4),
+            "p50": round(price * math.exp(float(qv[3])), 4),
+            "p75": round(price * math.exp(float(qv[4])), 4),
+            "p90": round(price * math.exp(float(qv[5])), 4),
+            "p975": round(price * math.exp(float(qv[6])), 4),
+        })
+
     out: Dict[str, Any] = {
         "ticker": t, "price": price, "asof": asof.isoformat(), "end_date": end_date.isoformat(), "sessions": h,
         "range": {k: (price * math.exp(lo), price * math.exp(hi)) for k, (lo, hi) in
                   (("50", core.band(paths, 0.5)), ("80", core.band(paths, 0.8)), ("95", core.band(paths, 0.95)))},
+        "tape": tape,
+        "fan": fan,
         "p_up": float(np.mean(end > 0)),
         "regime": {"vol_daily": fc.fit.daily_vol_next, "vol_daily_usual": fc.fit.daily_vol_long_run,
                    "calmer_than": float(np.mean(hist_var > fc.fit.s2_next)), "fit_fallback": fc.fit.fallback},

@@ -226,10 +226,49 @@ def build_odds(
     end = paths.close[:, -1]
     typical = float(np.std(np.exp(end) - 1.0))
     usual = math.sqrt(fit.var_mean * days)
+
+    # Compact 45-day tape + daily GARCH fan cone for SVG probability cone rendering.
+    import datetime as _dt
+    asof_d = _dt.datetime.fromtimestamp(int(now_ms) / 1000.0, tz=_dt.timezone.utc).date()
+    day_floor = (int(now_ms) // om.DAY_MS) * om.DAY_MS
+    recent_df = daily[daily["open_time_ms"] < day_floor].sort_values("open_time_ms").tail(45)
+    tape: List[Dict[str, Any]] = []
+    if not recent_df.empty:
+        last_cl = float(recent_df["close"].iloc[-1])
+        sc = (price / last_cl) if last_cl > 0 else 1.0
+        for ts, cl in zip(recent_df["open_time_ms"].tolist(), recent_df["close"].tolist()):
+            if math.isfinite(float(cl)) and float(cl) > 0:
+                d_s = _dt.datetime.fromtimestamp(int(ts) / 1000.0, tz=_dt.timezone.utc).date().isoformat()
+                tape.append({"date": d_s, "close": round(float(cl) * sc, 4)})
+    if not tape or tape[-1]["date"] != asof_d.isoformat():
+        tape.append({"date": asof_d.isoformat(), "close": round(price, 4)})
+    qs = (0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975)
+    fan: List[Dict[str, Any]] = [{
+        "date": asof_d.isoformat(), "step": 0,
+        "p025": round(price, 4), "p10": round(price, 4), "p25": round(price, 4), "p50": round(price, 4),
+        "p75": round(price, 4), "p90": round(price, 4), "p975": round(price, 4),
+    }]
+    step_idx = list(range(days)) if days <= 20 else sorted({int(round(k * (days - 1) / 19.0)) for k in range(20)})
+    for d_i in step_idx:
+        qv = np.quantile(paths.close[:, d_i], qs)
+        fan.append({
+            "date": (asof_d + _dt.timedelta(days=d_i + 1)).isoformat(),
+            "step": d_i + 1,
+            "p025": round(price * math.exp(float(qv[0])), 4),
+            "p10": round(price * math.exp(float(qv[1])), 4),
+            "p25": round(price * math.exp(float(qv[2])), 4),
+            "p50": round(price * math.exp(float(qv[3])), 4),
+            "p75": round(price * math.exp(float(qv[4])), 4),
+            "p90": round(price * math.exp(float(qv[5])), 4),
+            "p975": round(price * math.exp(float(qv[6])), 4),
+        })
+
     out: Dict[str, Any] = {
         "coin": coin, "price": price, "asof_ms": int(now_ms), "horizon_days": days,
         "range": {"bands": _band_px(paths, price), "p_up": float(np.mean(end > 0.0)), "typical_move": typical,
                   "usual_move": usual},
+        "tape": tape,
+        "fan": fan,
         "regime": {"vol_daily": fit.daily_vol_next, "vol_daily_usual": fit.daily_vol_long_run,
                    "vol_annual": math.sqrt(fit.s2_next * 365.0), "vol_annual_usual": math.sqrt(fit.var_mean * 365.0),
                    "calmer_than": calmer_than, "fit_fallback": fit.fallback},
