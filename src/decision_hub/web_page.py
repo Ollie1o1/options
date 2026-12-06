@@ -7,6 +7,8 @@ Three calm, focused tabs built over Option A (`/desk`) and Option B (`/crypto`):
 """
 from __future__ import annotations
 
+from src.ui_fan_chart import FAN_CSS, FAN_JS
+
 DECIDE_HTML = r"""<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -151,8 +153,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
 .ctx-pill.warning { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 70%,var(--line)); background:color-mix(in srgb,var(--bad-fill) 38%,var(--surface)); }
 .ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
 .ctx-pill.muted { color:var(--muted); }
-.fan-wrap { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 10px 6px; margin:10px 0; }
-.fan-wrap svg { display:block; width:100%; height:auto; }
+/*FAN_CSS*/
 .fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
 .fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
 .eval-strip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:9px 14px; border-radius:6px; background:linear-gradient(90deg,color-mix(in srgb,var(--amber) 11%,var(--panel)),var(--surface)); border:1px solid var(--line); margin-bottom:14px; }
@@ -238,6 +239,7 @@ const na = 'n/a';
 const usd = (x,d=0) => ok(x) ? (x<0?'-':'')+'$'+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}) : na;
 const susd = (x,d=0) => ok(x) ? (x>=0?'+':'')+usd(x,d) : na;
 const px = x => !ok(x) ? na : '$'+(x>=1000 ? x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : Number(x.toPrecision(5)).toString());
+/*FAN_JS*/
 const pct = (x,d=1) => ok(x) ? (x*100).toFixed(d)+'%' : na;
 const spct = (x,d=1) => ok(x) ? (x>=0?'+':'')+pct(x,d) : na;
 const num = (x,d=2) => ok(x) ? x.toFixed(d) : na;
@@ -497,101 +499,21 @@ function contextPillsHtml(flags) {
 }
 
 function renderFanChartSvg(ho) {
-  const tape = Array.isArray(ho.tape) ? ho.tape : [];
-  const fan = Array.isArray(ho.fan) ? ho.fan : [];
-  if (fan.length < 2) return '';
-  const W = 640, H = 236, padL = 56, padR = 72, padT = 22, padB = 26;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  const histN = Math.max(0, tape.length - 1);
-  const totalSlots = Math.max(2, histN + (fan.length - 1));
-  const splitX = padL + (histN / totalSlots) * plotW;
-  const xHist = i => padL + (i / totalSlots) * plotW;
-  const xFan = i => padL + ((histN + i) / totalSlots) * plotW;
-
-  const vals = [...tape.map(t => t.close), ...fan.flatMap(f => [f.p025, f.p975]), ho.price];
   const tr = ho.trade || null, sp = ho.spread || null;
-  if (tr && ok(tr.stop_px)) vals.push(tr.stop_px);
-  if (tr && ok(tr.target_px)) vals.push(tr.target_px);
-  if (sp && ok(sp.short)) vals.push(sp.short, sp.long);
-  const loRaw = Math.min(...vals), hiRaw = Math.max(...vals);
-  const margin = Math.max((hiRaw - loRaw) * 0.08, ho.price * 0.01);
-  const yMin = loRaw - margin, yMax = hiRaw + margin;
-  const yOf = v => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
-
-  const poly = (loK, hiK) => {
-    const top = fan.map((f, i) => `${xFan(i).toFixed(1)},${yOf(f[hiK]).toFixed(1)}`);
-    const bot = fan.slice().reverse().map((f, ri) => `${xFan(fan.length - 1 - ri).toFixed(1)},${yOf(f[loK]).toFixed(1)}`);
-    return `${top.join(' ')} ${bot.join(' ')}`;
-  };
-  const histPath = tape.map((t, i) => `${i === 0 ? 'M' : 'L'}${xHist(i).toFixed(1)},${yOf(t.close).toFixed(1)}`).join(' ');
-  const medPath = fan.map((f, i) => `${i === 0 ? 'M' : 'L'}${xFan(i).toFixed(1)},${yOf(f.p50).toFixed(1)}`).join(' ');
-
-  // Horizontal grid + y-axis labels
-  const gridTicks = [0, 0.25, 0.5, 0.75, 1].map(frac => {
-    const v = yMin + frac * (yMax - yMin), y = yOf(v);
-    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-opacity="0.38" stroke-dasharray="2,3"/>` +
-           `<text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(px(v))}</text>`;
-  }).join('');
-
-  // Event vertical ticks inside future horizon (macro + earnings)
-  const evDates = [];
-  for (const me of (ho.macro_events || [])) evDates.push({date: me.date, label: me.kind, color: 'var(--amber)'});
-  if (ho.earnings && ho.earnings.date) evDates.push({date: ho.earnings.date, label: 'EARN', color: 'var(--bad)'});
-  const fanStartMs = Date.parse(fan[0].date + 'T00:00:00Z'), fanEndMs = Date.parse(fan[fan.length - 1].date + 'T00:00:00Z');
-  const evSvg = evDates.map((ev, idx) => {
-    const ms = Date.parse(ev.date + 'T00:00:00Z');
-    if (!isFinite(ms) || ms <= fanStartMs || ms > fanEndMs || fanEndMs <= fanStartMs) return '';
-    const x = splitX + ((ms - fanStartMs) / (fanEndMs - fanStartMs)) * (W - padR - splitX);
-    return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="${ev.color}" stroke-dasharray="3,3" stroke-opacity="0.75"/>` +
-           `<text x="${x.toFixed(1)}" y="${padT - 5 - (idx % 2) * 9}" text-anchor="middle" fill="${ev.color}" font-size="9.5">${esc(ev.label)}</text>`;
-  }).join('');
-
-  // Spread max-loss shading + stop/target/short lines
-  let levelsSvg = '';
-  const hLine = (val, label, color, dash) => {
-    const y = yOf(val);
-    return `<line x1="${splitX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1.3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>` +
-           `<text x="${W - padR + 5}" y="${(y + 3.5).toFixed(1)}" fill="${color}" font-size="10">${esc(label)}</text>`;
-  };
+  const events = (ho.macro_events || []).map(me => ({date: me.date, label: me.kind, color: 'var(--amber)'}));
+  if (ho.earnings && ho.earnings.date) events.push({date: ho.earnings.date, label: 'EARN', color: 'var(--bad)'});
+  const levels = [];
+  let zone = null;
   if (sp && ok(sp.short) && ok(sp.long)) {
-    const yS = yOf(sp.short), yL = yOf(sp.long);
-    const rectY = sp.kind === 'bull_put' ? yL : padT;
-    const rectH = sp.kind === 'bull_put' ? Math.max(0, (H - padB) - yL) : Math.max(0, yL - padT);
-    levelsSvg += `<rect x="${splitX.toFixed(1)}" y="${rectY.toFixed(1)}" width="${(W - padR - splitX).toFixed(1)}" height="${rectH.toFixed(1)}" fill="var(--bad)" fill-opacity="0.11"/>`;
-    levelsSvg += hLine(sp.short, `SHORT ${sp.short}`, 'var(--amber)', '4,3');
-    levelsSvg += hLine(sp.long, `LONG ${sp.long}`, 'var(--bad)', '2,2');
+    levels.push({val: sp.short, label: 'SHORT', color: 'var(--amber)', dash: '4,3'});
+    zone = {val: sp.long, side: sp.kind === 'bull_put' ? 'long' : 'short', color: 'var(--bad)', label: 'Spread max-loss zone', tag: 'LONG'};
   }
-  if (tr && ok(tr.stop_px)) levelsSvg += hLine(tr.stop_px, `STOP ${px(tr.stop_px)}`, 'var(--bad)', '4,3');
-  if (tr && ok(tr.target_px)) levelsSvg += hLine(tr.target_px, `TGT ${px(tr.target_px)}`, 'var(--good)', '4,3');
-
-  const lastFan = fan[fan.length - 1];
-  const endLabels = `<text x="${W - padR + 5}" y="${(yOf(lastFan.p90) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p90))}</text>` +
-                    `<text x="${W - padR + 5}" y="${(yOf(lastFan.p10) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p10))}</text>`;
-
-  return `<div class="fan-wrap">
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Historical price tape flowing into GARCH probability cone">
-      ${gridTicks}
-      <polygon points="${poly('p025', 'p975')}" fill="var(--amber)" fill-opacity="0.11"/>
-      <polygon points="${poly('p10', 'p90')}" fill="var(--amber)" fill-opacity="0.20"/>
-      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.22"/>
-      ${evSvg}
-      <line x1="${splitX.toFixed(1)}" y1="${padT}" x2="${splitX.toFixed(1)}" y2="${H - padB}" stroke="var(--line)" stroke-width="1.2"/>
-      ${histPath ? `<path d="${histPath}" fill="none" stroke="var(--blue)" stroke-width="1.8"/>` : ''}
-      <path d="${medPath}" fill="none" stroke="var(--strong)" stroke-width="1.3" stroke-dasharray="4,3"/>
-      ${levelsSvg}
-      ${endLabels}
-      <circle cx="${splitX.toFixed(1)}" cy="${yOf(ho.price).toFixed(1)}" r="3.6" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.3"/>
-      <text x="${padL}" y="${H - 6}" font-size="10">${esc(tape.length ? tape[0].date : '')}</text>
-      <text x="${splitX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--strong)" font-size="10">TODAY ${esc(px(ho.price))}</text>
-      <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10">${esc(ho.end_date)}</text>
-    </svg>
-    <div class="fan-leg">
-      <span><i style="background:var(--blue);height:2px"></i>Last ${tape.length}d price</span>
-      <span><i style="background:rgba(108,207,152,.42)"></i>50% core</span>
-      <span><i style="background:rgba(255,176,59,.36)"></i>80% range</span>
-      <span><i style="background:rgba(255,176,59,.18)"></i>95% outer tail</span>
-    </div>
-  </div>`;
+  if (tr && ok(tr.stop_px)) levels.push({val: tr.stop_px, label: 'STOP', color: 'var(--bad)', dash: '4,3'});
+  if (tr && ok(tr.target_px)) levels.push({val: tr.target_px, label: 'TGT', color: 'var(--good)', dash: '4,3'});
+  const tapeN = Array.isArray(ho.tape) ? ho.tape.length : 0;
+  return fanChart({tape: ho.tape, fan: ho.fan, price: ho.price, nowLabel: 'TODAY', endDate: ho.end_date,
+    lineColor: 'var(--blue)', lineLabel: `Last ${tapeN}d price`, events, levels, zone,
+    aria: 'Historical price tape flowing into GARCH probability cone'});
 }
 
 function renderIvTermSvg(exps) {
@@ -1531,6 +1453,6 @@ show(['finder','evaluate','scorecard'].includes(first) ? first : 'finder');
 </script>
 </body>
 </html>
-"""
+""".replace("/*FAN_CSS*/", FAN_CSS).replace("/*FAN_JS*/", FAN_JS)
 
 __all__ = ["DECIDE_HTML"]

@@ -103,7 +103,7 @@ def test_decide_calendar_and_book_risk_endpoints(tmp_path: Path):
 
 def test_decide_and_crypto_html_visual_components_and_js_syntax(tmp_path: Path):
     for name, html, tokens in (
-        ("decide", DECIDE_HTML, ("renderFanChartSvg", "renderIvTermSvg", "bookRiskCardHtml", "contextPillsHtml", "openCmdPalette", "cal-bar")),
+        ("decide", DECIDE_HTML, ("renderFanChartSvg", "fanChart(", "renderIvTermSvg", "bookRiskCardHtml", "contextPillsHtml", "openCmdPalette", "cal-bar")),
         ("crypto", CRYPTO_HTML, ("cryptoFanSvg", "cryptoContextPills", "openCryptoCmd", "odds-lev-slider")),
     ):
         assert not re.findall(r"""(?:src|href)=["']https?://""", html), f"External URL found in {name}"

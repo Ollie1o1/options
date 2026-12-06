@@ -2327,8 +2327,22 @@ async function loadAll(refresh = false) {
     return;
   }
   const s = STATE.snapshot || {};
-  document.getElementById('tb-spy').textContent = `SPY $${Number(s.spy_last||0).toFixed(2)} (${s.spy_chg_1d_pct>=0?'+':''}${Number(s.spy_chg_1d_pct||0).toFixed(1)}%)`;
-  document.getElementById('tb-vix').textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${s.vix_term||''}`;
+  // The header comes from the last saved radar scan; say which session its numbers are from, and flag it when the
+  // price database already holds a newer session than the scan used.
+  const latestBar = STATE.health?.pipes?.ohlcv?.as_of || '';
+  const asOfTag = (d) => d ? ` · ${String(d).slice(5)}` : '';
+  const spyEl = document.getElementById('tb-spy');
+  spyEl.textContent = s.spy_last != null
+    ? `SPY $${Number(s.spy_last).toFixed(2)} (${s.spy_chg_1d_pct>=0?'+':''}${Number(s.spy_chg_1d_pct||0).toFixed(1)}%)${asOfTag(s.ohlcv_as_of)}`
+    : 'SPY —';
+  const spyStale = !!(s.ohlcv_as_of && latestBar && s.ohlcv_as_of < latestBar);
+  spyEl.classList.toggle('warn', spyStale);
+  spyEl.title = spyStale ? `From the last saved scan (${s.ohlcv_as_of}); prices through ${latestBar} are on disk. Click REFRESH to rescan.` : `Close of ${s.ohlcv_as_of || 'unknown session'}`;
+  const vixEl = document.getElementById('tb-vix');
+  vixEl.textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${s.vix_term||''}${asOfTag(s.vix_as_of)}`;
+  const vixStale = !!(s.vix_as_of && latestBar && s.vix_as_of < latestBar);
+  vixEl.classList.toggle('warn', vixStale);
+  vixEl.title = vixStale ? `VIX reading from ${s.vix_as_of}; newer prices are on disk.` : `VIX as of ${s.vix_as_of || 'unknown'}`;
   const reg = document.getElementById('tb-regime');
   reg.textContent = s.regime_posture || '—';
   reg.className = 'pill ' + (s.regime_posture === 'RISK_ON' ? 'good' : s.regime_posture === 'RISK_OFF' ? 'bad' : 'warn');
