@@ -1,9 +1,10 @@
-"""Shared fan-chart (price tape flowing into a probability cone) for the Decide and Crypto pages.
+"""Shared interactive fan-chart (price tape flowing into a probability cone) for the Decide and Crypto pages.
 
 Both pages paste FAN_JS into their <script> block. The chart is drawn at its container's real pixel width, so text
 stays the same size on a wide crypto page and in a half-width Decide column, and it redraws when the window resizes.
 Margins are measured from the labels they hold; right-hand labels and event labels that would overlap are moved
-apart. The page must define `esc` and `ok` before this script runs.
+apart. Hovering scrubs across both the historical tape and the future probability cone via a vertical crosshair and
+floating HUD tooltip. The page must define `esc` and `ok` before this script runs.
 """
 from __future__ import annotations
 
@@ -25,12 +26,63 @@ function fanChart(spec) {
   const tapeN = Array.isArray(spec.tape) ? spec.tape.length : 0;
   const legend = [
     `<span><i style="background:${spec.lineColor};height:2px"></i>${esc(spec.lineLabel || `Last ${tapeN}d close`)}</span>`,
-    '<span><i style="background:rgba(108,207,152,.42)"></i>50% core</span>',
-    '<span><i style="background:rgba(255,176,59,.36)"></i>80% range</span>',
-    '<span><i style="background:rgba(255,176,59,.18)"></i>95% outer tail</span>',
+    '<span><i style="background:color-mix(in srgb,var(--good) 45%,transparent)"></i>50% core</span>',
+    '<span><i style="background:color-mix(in srgb,var(--amber) 40%,transparent)"></i>80% range</span>',
+    '<span><i style="background:color-mix(in srgb,var(--amber) 22%,transparent)"></i>95% outer tail</span>',
     spec.zone ? `<span><i style="background:${spec.zone.color};opacity:.45"></i>${esc(spec.zone.label)}</span>` : '',
+    '<span class="muted" style="margin-left:auto">Hover to inspect bands</span>',
   ].join('');
   return `<div class="fan-wrap"><div class="fan-svg" id="${id}">${fanSvg(spec, 640)}</div><div class="fan-leg">${legend}</div></div>`;
+}
+
+function wireFanHover(el, spec, W) {
+  if (!el || typeof el.querySelector !== 'function') return;
+  const svg = el.querySelector('svg');
+  if (!svg) return;
+  const xh = svg.querySelector('.fan-xh');
+  const dot = svg.querySelector('.fan-dot');
+  const d0 = svg.dataset;
+  const x0 = parseFloat(d0.x0), plotW = parseFloat(d0.pw), histN = parseInt(d0.hn, 10) || 0, slots = parseInt(d0.sl, 10) || 1;
+  const yTop = parseFloat(d0.yt), plotH = parseFloat(d0.ph), yMin = parseFloat(d0.ymin), yMax = parseFloat(d0.ymax);
+  const tape = Array.isArray(spec.tape) ? spec.tape : [];
+  const fan = spec.fan || [];
+  const yOf = v => yTop + (1 - (v - yMin) / Math.max(yMax - yMin, 1e-9)) * plotH;
+  const showTip = (ev, html) => {
+    if (typeof hudTip === 'function') hudTip(ev, html);
+    else if (typeof tip === 'function') tip(ev, html);
+  };
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect();
+    if (!(r.width > 0)) return;
+    const mx = (ev.clientX - r.left) * (W / r.width);
+    const idx = Math.max(0, Math.min(slots, Math.round(((mx - x0) / Math.max(plotW, 1)) * slots)));
+    const cx = x0 + (idx / slots) * plotW;
+    if (xh) { xh.setAttribute('x1', cx.toFixed(1)); xh.setAttribute('x2', cx.toFixed(1)); xh.setAttribute('visibility', 'visible'); }
+    if (idx <= histN && tape.length) {
+      const pt = tape[Math.min(idx, tape.length - 1)];
+      if (dot && pt && ok(pt.close)) { dot.setAttribute('cx', cx.toFixed(1)); dot.setAttribute('cy', yOf(pt.close).toFixed(1)); dot.setAttribute('visibility', 'visible'); }
+      const chg = ok(spec.price) && spec.price > 0 ? ((pt.close / spec.price - 1) * 100) : null;
+      const chgStr = chg !== null ? ` (${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% vs now)` : '';
+      showTip(ev, `<b>${esc(pt.date || '')}</b><br/>Close: <b>${fpx(pt.close)}</b>${esc(chgStr)}`);
+    } else {
+      const fi = Math.max(0, Math.min(fan.length - 1, idx - histN));
+      const fp = fan[fi];
+      if (!fp) return;
+      if (dot && ok(fp.p50)) { dot.setAttribute('cx', cx.toFixed(1)); dot.setAttribute('cy', yOf(fp.p50).toFixed(1)); dot.setAttribute('visibility', 'visible'); }
+      showTip(ev,
+        `<b>${esc(fp.date || '')}</b>${fi > 0 ? ` <span class="muted">(step +${fi})</span>` : ' <span class="muted">(now)</span>'}<br/>` +
+        `Median: <b>${fpx(fp.p50)}</b><br/>` +
+        `<span style="color:var(--good)">50% core:</span> ${fpx(fp.p25)} – ${fpx(fp.p75)}<br/>` +
+        `<span style="color:var(--amber)">80% range:</span> ${fpx(fp.p10)} – ${fpx(fp.p90)}<br/>` +
+        `<span class="muted">95% tail:</span> ${fpx(fp.p025)} – ${fpx(fp.p975)}`
+      );
+    }
+  };
+  svg.onmouseleave = () => {
+    if (xh) xh.setAttribute('visibility', 'hidden');
+    if (dot) dot.setAttribute('visibility', 'hidden');
+    showTip(null, '');
+  };
 }
 
 function fitFans() {
@@ -38,9 +90,15 @@ function fitFans() {
     const el = document.getElementById(id);
     if (!el) { FAN_SRC.delete(id); continue; }
     const w = Math.round(el.clientWidth);
-    if (w < 160 || Math.abs(w - (el._fanW || 0)) < 4) continue;
-    el._fanW = w;
-    el.innerHTML = fanSvg(spec, w);
+    if (w < 160) continue;
+    if (Math.abs(w - (el._fanW || 0)) >= 4) {
+      el._fanW = w;
+      el.innerHTML = fanSvg(spec, w);
+      wireFanHover(el, spec, w);
+    } else if (!el._fanWired) {
+      el._fanWired = true;
+      wireFanHover(el, spec, el._fanW || 640);
+    }
   }
 }
 window.addEventListener('resize', () => requestAnimationFrame(fitFans));
@@ -104,6 +162,9 @@ function fanSvg(spec, W) {
     return `${top.join(' ')} ${bot.join(' ')}`;
   };
   const histPath = tape.map((t, i) => `${i ? 'L' : 'M'}${xHist(i).toFixed(1)},${yOf(t.close).toFixed(1)}`).join(' ');
+  const histArea = tape.length >= 2
+    ? `M${xHist(0).toFixed(1)},${yBot.toFixed(1)} ${tape.map((t, i) => `L${xHist(i).toFixed(1)},${yOf(t.close).toFixed(1)}`).join(' ')} L${xHist(tape.length - 1).toFixed(1)},${yBot.toFixed(1)} Z`
+    : '';
   const medPath = fan.map((f, i) => `${i ? 'L' : 'M'}${xFan(i).toFixed(1)},${yOf(f.p50).toFixed(1)}`).join(' ');
 
   const grid = ticks.map(v => {
@@ -158,18 +219,24 @@ function fanSvg(spec, W) {
     `<text x="${nowX.toFixed(1)}" y="${yLab}" text-anchor="end" style="fill:var(--strong)">${esc(nowText)}</text>` +
     (narrow ? `<text x="${x1}" y="${yLab}" text-anchor="end">${esc(endDate)}</text>` : `<text x="${x1 + 6}" y="${yLab}">${esc(endDate)}</text>`);
 
-  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(spec.aria || 'Price history and probability cone')}">
+  const gid = 'fhg' + fanSeq;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-x0="${x0}" data-pw="${plotW}" data-hn="${histN}" data-sl="${slots}" data-yt="${yTop}" data-ph="${plotH}" data-ymin="${yMin}" data-ymax="${yMax}" style="cursor:crosshair" role="img" aria-label="${esc(spec.aria || 'Price history and probability cone')}">
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${spec.lineColor}" stop-opacity="0.22"/><stop offset="100%" stop-color="${spec.lineColor}" stop-opacity="0.01"/></linearGradient></defs>
       ${grid}
+      ${histArea ? `<path d="${histArea}" fill="url(#${gid})"/>` : ''}
       <polygon points="${poly('p025', 'p975')}" fill="var(--amber)" fill-opacity="0.12"/>
       <polygon points="${poly('p10', 'p90')}" fill="var(--amber)" fill-opacity="0.22"/>
-      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.22"/>
+      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.24"/>
       ${zoneSvg}
       ${evLines}
-      <line x1="${splitX.toFixed(1)}" y1="${yTop}" x2="${splitX.toFixed(1)}" y2="${yBot}" stroke="var(--line)" stroke-width="1.2"/>
-      ${histPath ? `<path d="${histPath}" fill="none" stroke="${spec.lineColor}" stroke-width="1.8"/>` : ''}
-      <path d="${medPath}" fill="none" stroke="var(--strong)" stroke-width="1.3" stroke-dasharray="4,3"/>
+      <line x1="${splitX.toFixed(1)}" y1="${yTop}" x2="${splitX.toFixed(1)}" y2="${yBot}" stroke="var(--line-strong)" stroke-width="1.2"/>
+      ${histPath ? `<path d="${histPath}" fill="none" stroke="${spec.lineColor}" stroke-width="2" stroke-linejoin="round"/>` : ''}
+      <path d="${medPath}" fill="none" stroke="var(--strong)" stroke-width="1.4" stroke-dasharray="4,3"/>
       ${levelLines}
-      <circle cx="${splitX.toFixed(1)}" cy="${yOf(spec.price).toFixed(1)}" r="3.7" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.3"/>
+      <circle cx="${splitX.toFixed(1)}" cy="${yOf(spec.price).toFixed(1)}" r="6" fill="var(--amber)" fill-opacity="0.22"/>
+      <circle cx="${splitX.toFixed(1)}" cy="${yOf(spec.price).toFixed(1)}" r="3.6" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.4"/>
+      <line class="fan-xh" y1="${yTop}" y2="${yBot}" stroke="var(--strong)" stroke-opacity="0.7" stroke-dasharray="2,3" visibility="hidden"/>
+      <circle class="fan-dot" r="3.5" fill="var(--strong)" stroke="var(--bg)" stroke-width="1.4" visibility="hidden"/>
       ${evText}
       ${rightText}
       ${bottom}

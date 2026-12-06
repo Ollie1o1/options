@@ -8,6 +8,7 @@ Three calm, focused tabs built over Option A (`/desk`) and Option B (`/crypto`):
 from __future__ import annotations
 
 from src.ui_fan_chart import FAN_CSS, FAN_JS
+from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
 
 DECIDE_HTML = r"""<!doctype html>
 <html lang="en" data-theme="dark">
@@ -16,194 +17,121 @@ DECIDE_HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Decision Hub</title>
 <style>
-:root, [data-theme="dark"] {
-  --bg:#0e0c0a; --surface:#171411; --panel:#211c17; --line:#3a3027; --ink:#e8dfd3; --strong:#fff8ef; --muted:#a69788;
-  --amber:#ffb03b; --on-amber:#1a140d; --good:#6ccf98; --warn:#e6b655; --bad:#ff5a5f; --bad-fill:#6e1d22;
-  --blue:#58a6ff; --long:#d99416; --short:#4d96eb;
-  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
-  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
-}
-[data-theme="paper"] {
-  --bg:#fbf8f3; --surface:#f3ece1; --panel:#e8decb; --line:#c9baa4; --ink:#2e241b; --strong:#140e09; --muted:#6f5d4c;
-  --amber:#8f5a00; --on-amber:#fff9f0; --good:#1b6e42; --warn:#8a5e00; --bad:#b01e26; --bad-fill:#f0c2c0;
-  --blue:#1e66b8; --long:#a86a00; --short:#236ec7;
-  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
-  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
-}
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:13.5px/1.55 var(--font-ui); }
-table, .kpi b, .badge, .pill, .ctx-pill, .cal-pill, .ticket, .mono, input, select, svg text { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
-button, input, select, textarea { font-size:13px; color:inherit; }
-button { font-family:var(--font-ui); }
-a { color:var(--amber); }
-:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
-header { position:sticky; top:0; z-index:20; background:var(--panel); border-bottom:2px solid var(--line); }
-.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 18px; }
-.brand { font-weight:700; color:var(--strong); font-size:15px; }
-.switch { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
-.switch a, .switch span { padding:3px 10px; text-decoration:none; color:var(--muted); }
-.switch a:hover { color:var(--strong); }
-.switch span { background:var(--amber); color:var(--on-amber); font-weight:700; }
-.right { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-nav { display:flex; flex-wrap:wrap; gap:2px; padding:0 14px; }
-nav button { background:none; border:0; border-bottom:3px solid transparent; padding:7px 14px; color:var(--muted); cursor:pointer; }
-nav button:hover { color:var(--strong); }
-nav button[aria-selected="true"] { color:var(--strong); border-bottom-color:var(--amber); font-weight:700; }
-main { max-width:1480px; margin:0 auto; padding:18px; }
-.tab { display:none; } .tab.on { display:block; }
-.grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:20px 22px; }
-.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
-@media (max-width:960px){ .c8,.c7,.c6,.c5,.c4{grid-column:span 12} main{padding:12px} }
-h2 { font-size:15px; margin:0 0 8px; color:var(--strong); }
-h3 { font-size:13px; margin:12px 0 6px; color:var(--strong); }
-p { margin:0 0 8px; max-width:82ch; }
-.muted { color:var(--muted); } .good { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); } .amber { color:var(--amber); } .blue { color:var(--blue); }
-.box { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:15px 17px; box-shadow:0 1px 0 rgba(255,255,255,.025) inset; }
-.btn { background:var(--surface); border:1px solid var(--line); color:var(--amber); padding:4px 11px; border-radius:3px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
-.btn:hover:not(:disabled) { border-color:var(--amber); color:var(--strong); }
-.btn.go { background:var(--amber); border-color:var(--amber); color:var(--on-amber); font-weight:700; }
-.btn.go:hover:not(:disabled) { filter:brightness(1.08); }
-.btn:disabled { opacity:.5; cursor:not-allowed; }
-.seg { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
-.seg button { background:var(--bg); border:0; border-right:1px solid var(--line); padding:4px 11px; color:var(--muted); cursor:pointer; }
-.seg button:last-child { border-right:0; }
-.seg button.on { background:var(--amber); color:var(--on-amber); font-weight:700; }
-.badge { display:inline-block; padding:1px 6px; border:1px solid currentColor; border-radius:2px; font-size:11px; font-weight:700; }
-.b-green { color:var(--good); } .b-amber { color:var(--warn); } .b-red { color:var(--bad); } .b-blue { color:var(--blue); } .b-muted { color:var(--muted); }
-.cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:14px 18px; }
-.item { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:10px 13px; display:flex; flex-direction:column; gap:5px; }
+/*SHARED_CSS*/
+.cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
+.item { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:var(--radius); padding:13px 15px; display:flex; flex-direction:column; gap:6px; box-shadow:var(--shadow); min-width:0; }
 .item.t1 { border-left-color:var(--good); } .item.t2 { border-left-color:var(--amber); } .item.t3 { border-left-color:var(--blue); }
-.item .top { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
-.item .top .btn { margin-left:auto; }
-.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px 12px; margin:10px 0; }
-.kpi { background:var(--panel); border-radius:3px; padding:8px 10px; }
-.kpi span { display:block; font-size:11px; color:var(--muted); }
-.kpi b { font-size:14px; color:var(--strong); }
-.checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px 14px; margin:12px 0; }
-.chk { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:8px 10px; }
+.item .top { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:nowrap; }
+.item-meta { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; flex:1 1 0; min-width:0; }
+.item .top .btn { flex-shrink:0; margin-left:0; }
+.item-tape { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 9px; background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 65%,transparent); border-radius:5px; }
+.item-px { display:flex; align-items:baseline; gap:7px; font-family:var(--font-mono); font-size:12.5px; }
+.checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(195px,1fr)); gap:10px; margin:12px 0; }
+.chk { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:6px; padding:10px 12px; min-width:0; }
 .chk.green { border-left-color:var(--good); } .chk.amber { border-left-color:var(--warn); } .chk.red { border-left-color:var(--bad); }
-.vbanner { padding:12px 15px; border-radius:4px; border-left:4px solid var(--line); background:var(--panel); display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+.vbanner { padding:12px 15px; border-radius:6px; border:1px solid var(--line); border-left:4px solid var(--line); background:var(--panel); display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; }
 .vbanner.PROCEED { border-left-color:var(--good); } .vbanner.WAIT { border-left-color:var(--warn); }
 .vbanner.RESIZE_OR_SWITCH { border-left-color:var(--amber); } .vbanner.PASS { border-left-color:var(--bad); }
 .vbanner.PAPER_ONLY { border-left-color:var(--amber); border-left-style:dashed; }
-.vtabs { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px 14px; margin:10px 0 14px; }
-.vcard { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:9px 11px; cursor:pointer; }
+.vbanner-head { flex:1 1 300px; min-width:0; color:var(--strong); }
+.vbanner-acts { display:flex; gap:8px; flex-wrap:wrap; flex-shrink:0; margin-left:auto; }
+.vtabs { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px 12px; margin:10px 0 14px; }
+.vcard { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; cursor:pointer; transition:border-color .12s ease; min-width:0; }
 .vcard:hover { border-color:var(--amber); }
-.vcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); }
+.vcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); background:color-mix(in srgb,var(--amber) 6%,var(--bg)); }
 .vcard.blk { opacity:.68; }
-.rcards { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:12px 14px; margin:10px 0 12px; }
-.rcard { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:5px; }
+.rcards { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:12px; margin:10px 0 12px; }
+.rcard { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:6px; padding:11px 13px; cursor:pointer; display:flex; flex-direction:column; gap:5px; transition:border-color .12s ease; min-width:0; }
 .rcard:hover { border-color:var(--amber); }
 .rcard.rank1 { border-left-color:var(--good); }
-.rcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); }
+.rcard.on { border-color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber); background:color-mix(in srgb,var(--amber) 6%,var(--bg)); }
 .rcard.unavail { opacity:.62; cursor:default; }
 .rcard.unavail:hover { border-color:var(--line); }
-.score-pill { margin-left:auto; padding:1px 7px; border-radius:2px; font-size:11px; font-weight:700; background:var(--panel); border:1px solid var(--line); color:var(--strong); }
+.score-pill { margin-left:auto; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:700; background:var(--panel); border:1px solid var(--line); color:var(--strong); white-space:nowrap; }
 .score-line { font-size:11px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 9px; }
-.why-box { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:10px 12px; }
+.why-box { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:11px 13px; min-width:0; }
 .why-box ul { margin:4px 0 0; padding-left:18px; }
 .why-box li { margin:3px 0; }
-.honest-bar { padding:7px 11px; background:var(--panel); border-left:3px solid var(--blue); border-radius:3px; font-size:12px; margin-bottom:10px; }
-.scroll { overflow-x:auto; }
-table { width:100%; border-collapse:collapse; }
-th { text-align:left; color:var(--muted); font-weight:400; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
-td { padding:6px 10px 6px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent); vertical-align:middle; }
-td.n, th.n { text-align:right; white-space:nowrap; }
-.mx th { text-align:center; padding:5px 6px; } .mx th:first-child { text-align:left; }
-.mx td { text-align:right; padding:7px 8px; border:1px solid var(--line); }
+.honest-bar { padding:8px 12px; background:var(--panel); border:1px solid color-mix(in srgb,var(--blue) 35%,var(--line)); border-left:3px solid var(--blue); border-radius:6px; font-size:12px; margin-bottom:10px; }
+.mx th { text-align:center; padding:6px; } .mx th:first-child { text-align:left; }
+.mx td { text-align:right; padding:7px 9px; border:1px solid var(--line); }
 .mx td:first-child { text-align:left; border:0; border-bottom:1px solid var(--line); color:var(--muted); }
-.form-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:10px 12px; align-items:end; }
-label.f { display:block; color:var(--muted); font-size:12px; }
-label.f input, label.f select, label.f textarea { display:block; width:100%; margin-top:3px; background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:5px 8px; color:var(--strong); }
-.fact { padding:7px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent); }
+.form-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(122px,1fr)); gap:10px 10px; align-items:end; }
+.fact { padding:8px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent); }
 .fact:last-child { border-bottom:0; }
-dialog { background:var(--surface); color:var(--ink); border:1px solid var(--amber); border-radius:4px; padding:0; width:min(680px,96vw); max-height:92vh; }
-dialog::backdrop { background:rgba(0,0,0,.64); }
-.dlg { padding:18px 20px; }
-.dlg header { position:static; background:none; border:0; display:flex; align-items:baseline; gap:10px; margin-bottom:10px; }
-.dlg header h2 { margin:0; } .dlg header .btn { margin-left:auto; }
-.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 16px; }
-@media (max-width:680px){ .two{grid-template-columns:1fr} }
 .err { color:var(--bad); min-height:1.4em; }
-.notice { padding:10px 14px; background:var(--panel); border-left:3px solid var(--warn); margin-bottom:14px; }
-.notice.bad { border-left-color:var(--bad); }
-.freshbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:5px 18px; background:var(--surface); border-top:1px solid var(--line); font-size:12px; }
 .fdot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:middle; }
 .f-ok { background:var(--good); } .f-stale { background:var(--warn); } .f-empty { background:var(--bad); } .f-refreshing { background:var(--blue); }
-.action-banner { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; background:color-mix(in srgb,var(--bad-fill) 45%,var(--panel)); border:1px solid var(--bad); border-left:4px solid var(--bad); border-radius:4px; margin-bottom:14px; }
+.action-banner { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; background:color-mix(in srgb,var(--bad-fill) 42%,var(--panel)); border:1px solid var(--bad); border-left:4px solid var(--bad); border-radius:var(--radius); margin-bottom:14px; }
 .action-banner.warn-only { background:color-mix(in srgb,var(--warn) 14%,var(--panel)); border-color:var(--warn); border-left-color:var(--warn); }
-.pill { display:inline-block; padding:1px 6px; border-radius:2px; font-size:11px; font-weight:700; margin:1px 3px 1px 0; border:1px solid currentColor; }
-.pill-CRITICAL { color:var(--bad); background:color-mix(in srgb,var(--bad-fill) 35%,transparent); }
-.pill-WARN { color:var(--warn); }
-.pill-INFO { color:var(--good); }
-.ladder { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:10px 12px; margin-top:10px; }
+.ladder { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:10px; }
 .ladder div { padding:2px 0; }
-.ticket { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:10px 12px; margin:8px 0 0; overflow-x:auto; font-size:12px; line-height:1.45; white-space:pre; }
-.pbar { height:10px; background:var(--bg); border:1px solid var(--line); border-radius:5px; overflow:hidden; margin:8px 0; }
+.ticket { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin:8px 0 0; overflow-x:auto; font-size:12px; line-height:1.45; white-space:pre; }
+.pbar { height:10px; background:var(--bg); border:1px solid var(--line); border-radius:999px; overflow:hidden; margin:8px 0; }
 .pfill { height:100%; background:var(--amber); transition:width .25s ease; }
 .pfill.done { background:var(--good); }
-.chk-inline { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; cursor:pointer; }
-.calbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:6px 18px; background:color-mix(in srgb,var(--bg) 75%,var(--surface)); border-top:1px solid var(--line); font-size:11.5px; }
-.cal-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:11px; white-space:nowrap; }
-.cal-pill.macro { border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); color:var(--amber); background:color-mix(in srgb,var(--amber) 9%,var(--surface)); }
-.cal-pill.stress { border-color:color-mix(in srgb,var(--bad) 65%,var(--line)); color:var(--bad); background:color-mix(in srgb,var(--bad-fill) 32%,var(--surface)); }
-.cal-pill.struct { color:var(--blue); border-color:color-mix(in srgb,var(--blue) 45%,var(--line)); }
+.chk-inline { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; cursor:pointer; min-height:var(--ctrl-h); }
+.cal-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11px; white-space:nowrap; }
+.cal-pill.macro { border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); color:var(--amber); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
+.cal-pill.stress { border-color:color-mix(in srgb,var(--bad) 65%,var(--line)); color:var(--bad); background:var(--bad-bg); }
+.cal-pill.struct { color:var(--blue); border-color:color-mix(in srgb,var(--blue) 45%,var(--line)); background:var(--blue-bg); }
 .ctx-strip { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
 .ctx-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--line); background:var(--panel); cursor:help; }
-.ctx-pill.warning { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 70%,var(--line)); background:color-mix(in srgb,var(--bad-fill) 38%,var(--surface)); }
+.ctx-pill.warning { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 65%,var(--line)); background:var(--bad-bg); }
 .ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
 .ctx-pill.muted { color:var(--muted); }
 /*FAN_CSS*/
 .fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
 .fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
-.eval-strip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:9px 14px; border-radius:6px; background:linear-gradient(90deg,color-mix(in srgb,var(--amber) 11%,var(--panel)),var(--surface)); border:1px solid var(--line); margin-bottom:14px; }
-.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:4px; font-size:12px; }
-.slider-row input[type=range] { flex:1 1 140px; accent-color:var(--amber); cursor:pointer; }
-.trust-drawer { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:10px 14px; }
+.eval-strip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 15px; border-radius:var(--radius); background:linear-gradient(90deg,color-mix(in srgb,var(--amber) 11%,var(--panel)),var(--surface)); border:1px solid var(--line); box-shadow:var(--shadow); }
+.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 11px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; }
+.slider-row input[type=range] { flex:1 1 140px; }
+.trust-drawer { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:11px 15px; box-shadow:var(--shadow); }
 .trust-drawer summary { cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-weight:700; color:var(--strong); list-style:none; }
 .trust-drawer summary::-webkit-details-marker { display:none; }
 .book-bars { display:grid; gap:9px; margin:12px 0; }
-.bbar-row { display:grid; grid-template-columns:155px 1fr 115px; gap:10px; align-items:center; font-size:12px; }
+.bbar-row { display:grid; grid-template-columns:165px 1fr minmax(145px,auto); gap:10px; align-items:center; font-size:12px; }
+.bbar-row b { white-space:nowrap; }
 @media (max-width:680px){ .bbar-row{grid-template-columns:1fr; gap:4px} }
 .bbar-track { height:12px; background:var(--bg); border:1px solid var(--line); border-radius:999px; overflow:hidden; }
 .bbar-fill { height:100%; border-radius:999px; transition:width .3s ease; }
 .bstack { display:flex; height:12px; border-radius:999px; overflow:hidden; border:1px solid var(--line); background:var(--bg); margin:8px 0 6px; }
-.cmd-dlg { width:min(560px,94vw); border-radius:8px; overflow:hidden; }
-.cmd-input { width:100%; padding:13px 16px; border:0; border-bottom:1px solid var(--line); background:var(--bg); color:var(--strong); font-size:14px; outline:none; }
-.cmd-list { max-height:320px; overflow-y:auto; padding:6px; }
-.cmd-item { width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:8px 11px; display:flex; justify-content:space-between; gap:10px; cursor:pointer; color:var(--ink); }
-.cmd-item:hover, .cmd-item:focus { background:var(--panel); border-color:var(--amber); color:var(--strong); outline:none; }
-.kbd { display:inline-block; padding:1px 5px; border:1px solid var(--line); border-radius:3px; background:var(--bg); color:var(--muted); font:11px var(--font-mono); }
+.finder-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:14px; }
 @media (prefers-reduced-motion:no-preference){ .busy { animation:pulse 1.3s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <span class="brand">Decision Hub</span>
-    <span class="switch" aria-label="Desk switcher">
-      <span aria-current="page">[★] Decide</span>
-      <a href="/desk" title="Stocks & Options TFSA desk (press a)">[A] TFSA</a>
-      <a href="/crypto" title="Crypto & Leverage desk (press b)">[B] Crypto</a>
-      <a href="/guide#decide" title="Platform Guide for Decide, Stocks & Crypto (press g)">[?] Guide</a>
-    </span>
-    <span id="h-win" class="muted"></span>
-    <span class="right">
-      <button class="btn" id="b-cmd" title="Quick jump command palette (Ctrl+K or /)">⌘K Jump</button>
-      <button class="btn" id="b-refresh">Refresh</button>
-      <button class="btn" id="b-theme">Theme</button>
-    </span>
+<header class="app-header">
+  <div class="header-inner">
+    <div class="bar">
+      <span class="brand"><span class="brand-mark">◆</span>Decision Hub</span>
+      <span class="switch" aria-label="Desk switcher">
+        <span aria-current="page">[★] Decide</span>
+        <a href="/desk" title="Stocks &amp; Options TFSA desk (press a)">[A] TFSA</a>
+        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
+        <a href="/guide#decide" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
+      </span>
+      <span id="h-win" class="muted" style="font-size:12px"></span>
+      <span class="right">
+        <button class="btn" id="b-cmd" title="Quick jump command palette (Ctrl+K or /)">⌘K Jump</button>
+        <button class="btn" id="b-refresh">Refresh</button>
+        <button class="btn" id="b-density" title="Toggle Comfortable / Compact density">☰ Cozy</button>
+        <button class="btn" id="b-theme" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
+      </span>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="finder">1 Find for Me</button>
+      <button role="tab" data-tab="evaluate">2 Evaluate My Idea</button>
+      <button role="tab" data-tab="scorecard">3 My Scorecard</button>
+    </nav>
   </div>
-  <nav role="tablist" id="tabs">
-    <button role="tab" data-tab="finder">1 Find for Me</button>
-    <button role="tab" data-tab="evaluate">2 Evaluate My Idea</button>
-    <button role="tab" data-tab="scorecard">3 My Scorecard</button>
-  </nav>
-  <div class="freshbar" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
-  <div class="freshbar muted" id="weather-bar" title="How wild markets are now against four years (history odds, never direction)"></div>
-  <div class="calbar" id="cal-bar" aria-label="Upcoming 14-day macro and expiry calendar"></div>
 </header>
 <main>
+  <div class="ctx-deck">
+    <div class="ctx-row" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
+    <div class="ctx-row muted" id="weather-bar" title="How wild markets are now against four years (history odds, never direction)"></div>
+    <div class="ctx-row subtle" id="cal-bar" aria-label="Upcoming 14-day macro and expiry calendar"></div>
+  </div>
   <div id="action-banner"></div>
   <div id="notices"></div>
   <section id="tab-finder" class="tab" role="tabpanel"></section>
@@ -239,6 +167,7 @@ const na = 'n/a';
 const usd = (x,d=0) => ok(x) ? (x<0?'-':'')+'$'+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}) : na;
 const susd = (x,d=0) => ok(x) ? (x>=0?'+':'')+usd(x,d) : na;
 const px = x => !ok(x) ? na : '$'+(x>=1000 ? x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : Number(x.toPrecision(5)).toString());
+/*UI_KIT_JS*/
 /*FAN_JS*/
 const pct = (x,d=1) => ok(x) ? (x*100).toFixed(d)+'%' : na;
 const spct = (x,d=1) => ok(x) ? (x>=0?'+':'')+pct(x,d) : na;
@@ -295,8 +224,10 @@ async function triggerDataRefresh(target) {
     if (S.tab === 'finder') await loadFinder();
     else if (S.tab === 'scorecard') await loadJournal();
     else if (S.tab === 'evaluate' && S.evalReq.symbol) await runEvaluate();
+    showHudToast('Data refreshed (' + target + ')', 'good');
   } catch (err) {
     $('notices').innerHTML = `<div class="notice bad">${esc(err.message)}</div>`;
+    showHudToast('Refresh failed', 'bad');
   } finally {
     S.refreshingData = false; renderFreshness();
   }
@@ -416,14 +347,24 @@ function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
   const ep = it.evaluate_params || {};
   const payload = [ep.symbol||it.symbol, ep.asset_class||it.asset_class, ep.direction||it.direction, ep.horizon_days||14, ((ep.stop_pct||0.05)*100).toFixed(1), ep.source||'tier2_confluence', ep.signal_id||it.signal_id||'', ep.account_type||'', ep.vehicle_id||''].join('|');
+  const spSvg = Array.isArray(it.spark) && it.spark.length >= 2 ? sparkSvg(it.spark, {w: 92, h: 24}) : '';
+  const r20 = ok(it.ret_20d_pct) ? `<span class="${sgn(it.ret_20d_pct)}" style="font-size:11.5px;font-weight:600">${it.ret_20d_pct>=0?'+':''}${num(it.ret_20d_pct,1)}% 20d</span>` : '';
+  const tapeHtml = (spSvg || ok(it.ref_px))
+    ? `<div class="item-tape"><div class="item-px">${ok(it.ref_px) ? `<b style="color:var(--strong)">${px(it.ref_px)}</b>` : ''}${r20}</div>${spSvg}</div>`
+    : '';
+  const chips = metricChipsHtml(String(it.headline || '') + ' ' + String(it.why || ''));
   return `<div class="item ${tierCls}">
     <div class="top">
-      <b style="color:var(--strong)">${esc(it.symbol)}</b>
-      <span class="badge ${bCls}">${esc(it.badge)}</span>
-      <span class="muted">${esc(it.asset_class)} · ${esc(it.direction)}</span>
+      <div class="item-meta">
+        <b class="mono" style="color:var(--strong);font-size:14.5px">${esc(it.symbol)}</b>
+        <span class="badge ${bCls}">${esc(it.badge)}</span>
+        <span class="muted" style="font-size:12px">${esc(it.asset_class)} · ${esc(it.direction)}</span>
+      </div>
       <button class="btn go" data-eval="${esc(payload)}">Evaluate →</button>
     </div>
-    <div><b>${esc(it.headline)}</b></div>
+    ${tapeHtml}
+    <div><b style="color:var(--strong)">${esc(it.headline)}</b></div>
+    ${chips}
     <div class="muted">${esc(it.why)}</div>
     <div class="muted" style="font-size:12px">${esc(it.friction_note)}${it.trigger_note ? ' · <span class="blue">' + esc(it.trigger_note) + '</span>' : ''}</div>
   </div>`;
@@ -431,11 +372,11 @@ function finderCard(it, tierCls) {
 
 function renderFinder() {
   const d = S.finder;
-  const filtBar = `<div class="bar" style="padding:0 0 14px">
+  const filtBar = `<div class="finder-bar">
     <div class="seg" role="group" aria-label="Asset filter">
       ${[['all','All assets'],['equity','Stocks & Options'],['crypto','Crypto']].map(([k,l]) => `<button type="button" class="${S.assetFilter===k?'on':''}" data-af="${k}">${l}</button>`).join('')}
     </div>
-    <span class="muted" style="margin-left:auto">${d ? `Tier 1: ${d.counts.tier1} · Tier 2: ${d.counts.tier2} · On Deck: ${d.counts.tier3}` : 'Loading opportunities…'}</span>
+    <span class="muted mono" style="margin-left:auto;font-size:12px">${d ? `Tier 1: ${d.counts.tier1} · Tier 2: ${d.counts.tier2} · On Deck: ${d.counts.tier3}` : 'Loading opportunities…'}</span>
   </div>`;
   if (!d) { $('tab-finder').innerHTML = filtBar + '<p class="muted busy">Scanning cached equity lenses and crypto desk…</p>'; return; }
   const w = d.execution_window || {};
@@ -516,10 +457,13 @@ function renderFanChartSvg(ho) {
     aria: 'Historical price tape flowing into GARCH probability cone'});
 }
 
+function ivTermTip(e, exp, dte, ivPct) {
+  hudTip(e, `<div class="ht-h"><span>${esc(exp)}</span><b>${dte} DTE</b></div><div class="ht-r"><span>ATM IV</span><b>${num(ivPct,1)}%</b></div>`);
+}
 function renderIvTermSvg(exps) {
   const pts = (exps || []).filter(r => ok(r.dte) && ok(r.atm_iv) && r.atm_iv > 0).slice(0, 8);
   if (pts.length < 2) return '';
-  const W = 280, H = 58, pL = 34, pR = 14, pT = 10, pB = 16;
+  const W = 290, H = 68, pL = 36, pR = 14, pT = 12, pB = 18;
   const xMin = pts[0].dte, xMax = Math.max(pts[pts.length - 1].dte, xMin + 1);
   const ivs = pts.map(p => p.atm_iv);
   const yMin = Math.min(...ivs) * 0.92, yMax = Math.max(...ivs) * 1.08 + 1e-4;
@@ -528,13 +472,17 @@ function renderIvTermSvg(exps) {
   const inverted = pts[0].atm_iv > pts[pts.length - 1].atm_iv * 1.05;
   const col = inverted ? 'var(--bad)' : 'var(--good)';
   const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.dte).toFixed(1)},${yOf(p.atm_iv).toFixed(1)}`).join(' ');
-  const dots = pts.map(p => `<circle cx="${xOf(p.dte).toFixed(1)}" cy="${yOf(p.atm_iv).toFixed(1)}" r="2.6" fill="${col}"/>`).join('');
-  return `<div style="display:flex;align-items:center;gap:10px;margin:6px 0 8px;padding:6px 10px;background:var(--bg);border:1px solid var(--line);border-radius:4px">
-    <svg viewBox="0 0 ${W} ${H}" style="width:240px;max-width:100%;height:auto;flex-shrink:0" role="img" aria-label="ATM IV term structure sparkline">
-      <path d="${path}" fill="none" stroke="${col}" stroke-width="1.8"/>
+  const area = `M${xOf(pts[0].dte).toFixed(1)},${(H - pB).toFixed(1)} ` + pts.map(p => `L${xOf(p.dte).toFixed(1)},${yOf(p.atm_iv).toFixed(1)}`).join(' ') + ` L${xOf(pts[pts.length - 1].dte).toFixed(1)},${(H - pB).toFixed(1)} Z`;
+  const dots = pts.map(p => `<circle cx="${xOf(p.dte).toFixed(1)}" cy="${yOf(p.atm_iv).toFixed(1)}" r="3.4" fill="${col}" stroke="var(--bg)" stroke-width="1.2" style="cursor:pointer" onmousemove="ivTermTip(event,'${esc(p.expiration || '')}',${p.dte},${(p.atm_iv*100).toFixed(2)})" onmouseleave="hudTip(null)"/>`).join('');
+  return `<div style="display:flex;align-items:center;gap:12px;margin:6px 0 8px;padding:7px 11px;background:var(--bg);border:1px solid var(--line);border-radius:6px">
+    <svg viewBox="0 0 ${W} ${H}" style="width:250px;max-width:100%;height:auto;flex-shrink:0" role="img" aria-label="ATM IV term structure sparkline">
+      <line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="var(--line)" stroke-opacity=".35" stroke-dasharray="2,3"/>
+      <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="var(--line)" stroke-opacity=".55"/>
+      <path d="${area}" fill="${col}" fill-opacity="0.14"/>
+      <path d="${path}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>
       ${dots}
-      <text x="2" y="${pT + 6}" font-size="9">${(yMax * 100).toFixed(0)}%</text>
-      <text x="2" y="${H - pB}" font-size="9">${(yMin * 100).toFixed(0)}%</text>
+      <text x="${pL - 5}" y="${pT + 4}" text-anchor="end" font-size="9">${(yMax * 100).toFixed(0)}%</text>
+      <text x="${pL - 5}" y="${H - pB}" text-anchor="end" font-size="9">${(yMin * 100).toFixed(0)}%</text>
       <text x="${pL}" y="${H - 3}" font-size="9">${pts[0].dte}d</text>
       <text x="${W - pR}" y="${H - 3}" text-anchor="end" font-size="9">${pts[pts.length - 1].dte}d</text>
     </svg>
@@ -630,7 +578,7 @@ function marketOddsHtml(mo) {
     </div>
     <div class="honest-bar"><b>Honest label:</b> ${esc(mo.honest_label || '')}</div>
     ${renderIvTermSvg(exps)}
-    <div class="kpis">
+    <div class="kpis kpis-4">
       <div class="kpi"><span>Most probable price (mode)</span><b>${px(mo.mode_px)}</b></div>
       <div class="kpi"><span>Median implied price</span><b>${px(mo.median_px)}</b></div>
       <div class="kpi"><span>50% probability range</span><b>${esc(r50)}</b></div>
@@ -812,7 +760,7 @@ function paintEvalResult() {
     ? `<div class="kpi"><span>${d.asset_class === 'crypto' ? 'BTC -10% shock' : 'SPY -10% shock'}</span><b class="${shockVal <= -0.10 ? 'bad' : 'warn'}">${spct(shockVal,1)}</b></div>`
     : '';
   const brokerKpi = d.asset_class === 'equity' && d.broker
-    ? `<div class="kpi"><span>Broker / Option fee</span><b>${esc(d.broker)} (${usd(d.commission_per_contract,2)}/ct)</b></div>`
+    ? `<div class="kpi"><span>Broker / Option fee</span><b>${words(d.broker)} (${usd(d.commission_per_contract,2)}/ct)</b></div>`
     : '';
 
   const ladderHtml = (lad && lad.available)
@@ -841,8 +789,8 @@ function paintEvalResult() {
   const gateHtml = `<div class="c12 box">
     <div class="vbanner ${esc(g.verdict)}">
       <span class="badge ${vBadge}">${esc(words(g.verdict))}</span>
-      <b style="color:var(--strong)">${esc(g.headline)}</b>
-      <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <b class="vbanner-head">${esc(g.headline)}</b>
+      <span class="vbanner-acts">
         <a class="btn" href="${esc(d.deep_link)}">Open deep desk</a>
         ${stageBtn}
         <button class="btn go" id="b-log-decision">Log decision to journal</button>
@@ -854,7 +802,7 @@ function paintEvalResult() {
       <div style="color:var(--strong);margin:3px 0">${esc(c.headline)}</div>
       <div class="muted" style="font-size:12px">${esc(c.detail)}</div>
     </div>`).join('')}</div>
-    <div class="kpis">
+    <div class="kpis kpis-4">
       <div class="kpi"><span>Spot / Entry ref</span><b>${px(d.spot_px)}</b></div>
       <div class="kpi"><span>Walk-away limit</span><b>${px(wp.walk_away_limit_px)}</b></div>
       <div class="kpi"><span>Invalidation stop</span><b class="warn">${px(wp.invalidation_stop_px)}</b></div>
@@ -890,7 +838,7 @@ function paintEvalResult() {
         <div class="kpi"><span>Median MFE / MAE</span><b>${pct(sm.median_mfe,1)} / -${pct(sm.median_mae,1)}</b></div>
       </div>
       <div class="scroll"><table><thead><tr><th>Past date</th><th class="n">Similarity</th><th class="n">20d ret then</th><th class="n">Vol then</th><th class="n">Forward ret</th><th class="n">MFE</th><th class="n">MAE</th><th>Stop wicked?</th></tr></thead><tbody>
-      ${an.analogues.map(a => `<tr><td>${esc(a.date)}</td><td class="n">${pct(a.similarity,0)}</td><td class="n">${spct(a.state.ret20,1)}</td><td class="n">${pct(a.state.rv20,0)}</td><td class="n ${sgn(a.favorable_ret)}"><b>${spct(a.horizon_ret,1)}</b></td><td class="n good">${pct(a.mfe_frac,1)}</td><td class="n warn">-${pct(a.mae_frac,1)}</td><td>${a.stop_hit===null?na:a.stop_hit?'<span class="warn">yes</span>':'<span class="good">no</span>'}</td></tr>`).join('')}
+      ${an.analogues.map(a => `<tr><td>${esc(a.date)}</td><td class="n cbar" style="--p:${Math.min(100,Math.round((a.similarity||0)*100))}%;--cbar-c:var(--blue)">${pct(a.similarity,0)}</td><td class="n">${spct(a.state.ret20,1)}</td><td class="n">${pct(a.state.rv20,0)}</td><td class="n cbar ${sgn(a.favorable_ret)}" style="--p:${Math.min(100,Math.round(Math.abs(a.horizon_ret||0)*450))}%;--cbar-c:${(a.favorable_ret||0)>=0?'var(--good)':'var(--bad)'}"><b>${spct(a.horizon_ret,1)}</b></td><td class="n good">${pct(a.mfe_frac,1)}</td><td class="n warn">-${pct(a.mae_frac,1)}</td><td>${a.stop_hit===null?na:a.stop_hit?'<span class="warn">yes</span>':'<span class="good">no</span>'}</td></tr>`).join('')}
       </tbody></table></div><p class="muted" style="margin-top:8px">${esc(an.honest_note)}</p></div>`;
   } else {
     anHtml = `<div class="c12 box"><h2>Historical analogues</h2><p class="muted">${esc((an && an.reason) || 'Unavailable.')}</p></div>`;
@@ -963,15 +911,15 @@ function renderEvaluate() {
         </div>
         <form id="ev-form" class="form-row">
           <label class="f">Symbol<input name="symbol" value="${esc(r.symbol)}" required placeholder="SPY, NVDA, BTC…"/></label>
-          <label class="f">Asset<select name="asset_class"><option value="auto">Auto-detect</option><option value="equity">Stock / Options</option><option value="crypto">Crypto</option></select></label>
+          <label class="f">Asset<select name="asset_class"><option value="auto">Auto</option><option value="equity">Stock / Opt</option><option value="crypto">Crypto</option></select></label>
           <label class="f">Direction<select name="direction"><option value="bull">Bull / Long</option><option value="bear">Bear / Short</option></select></label>
           <label class="f">Horizon (days)<input name="horizon_days" type="number" min="1" max="365" step="1" value="${r.horizon_days}"/></label>
           <label class="f">Max Risk ($)<input name="risk_usd" type="number" min="25" step="25" value="${r.risk_usd}"/></label>
           <label class="f">Stop (%)<input name="stop_pct" type="number" min="0.5" max="50" step="0.5" value="${r.stop_pct}"/></label>
           <label class="f">Target (%, opt)<input name="target_pct" type="number" min="1" max="200" step="1" placeholder="auto" value="${esc(r.target_pct)}"/></label>
-          <label class="f">Account<select name="account_type"><option value="tfsa">TFSA (no spreads/short)</option><option value="taxable">Taxable</option></select></label>
-          <label class="chk-inline" style="height:31px"><input type="checkbox" name="refresh_live_quotes" ${r.refresh_live_quotes ? 'checked' : ''}/> Live CBOE quotes</label>
-          <button class="btn go" style="height:31px">Evaluate</button>
+          <label class="f">Account<select name="account_type" title="TFSA blocks spreads &amp; shorting"><option value="tfsa">TFSA</option><option value="taxable">Taxable</option></select></label>
+          <label class="chk-inline"><input type="checkbox" name="refresh_live_quotes" ${r.refresh_live_quotes ? 'checked' : ''}/> Live CBOE</label>
+          <button class="btn go" style="min-height:var(--ctrl-h)">Evaluate</button>
         </form>
       </div>
       <div id="ev-out"></div>
@@ -1024,7 +972,7 @@ async function runEvaluate() {
 function breakdownTable(title, rows) {
   if (!rows || !rows.length) return `<div class="c6 box"><h3>${esc(title)}</h3><p class="muted">No closed decisions yet.</p></div>`;
   return `<div class="c6 box"><h3>${esc(title)}</h3><div class="scroll"><table><thead><tr><th>Bucket</th><th class="n">N</th><th class="n">Win %</th><th class="n">Avg R</th><th class="n">PF</th><th class="n">PnL</th><th class="n">Process</th></tr></thead><tbody>
-  ${rows.map(r => `<tr><td>${words(r.key)}</td><td class="n">${r.n}</td><td class="n">${pct(r.win_rate,0)}</td><td class="n ${sgn(r.avg_r)}">${ok(r.avg_r)?num(r.avg_r,2)+'R':na}</td><td class="n">${num(r.profit_factor,2)}</td><td class="n ${sgn(r.total_pnl_usd)}">${susd(r.total_pnl_usd,0)}</td><td class="n">${ok(r.avg_process_pct)?num(r.avg_process_pct,0)+'%':na}</td></tr>`).join('')}
+  ${rows.map(r => `<tr><td>${words(r.key)}</td><td class="n">${r.n}</td><td class="n cbar" style="--p:${Math.min(100,Math.round((r.win_rate||0)*100))}%;--cbar-c:var(--good)">${pct(r.win_rate,0)}</td><td class="n ${sgn(r.avg_r)}">${ok(r.avg_r)?num(r.avg_r,2)+'R':na}</td><td class="n">${num(r.profit_factor,2)}</td><td class="n ${sgn(r.total_pnl_usd)}">${susd(r.total_pnl_usd,0)}</td><td class="n cbar" style="--p:${ok(r.avg_process_pct)?Math.min(100,Math.round(r.avg_process_pct)):0}%;--cbar-c:var(--amber)">${ok(r.avg_process_pct)?num(r.avg_process_pct,0)+'%':na}</td></tr>`).join('')}
   </tbody></table></div></div>`;
 }
 
@@ -1247,7 +1195,7 @@ function show(tab) {
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
   try { localStorage.setItem('decision-hub-tab', tab); } catch {}
   if (tab === 'finder') { renderFinder(); if (!S.finder) loadFinder(); }
-  else if (tab === 'evaluate') renderEvaluate();
+  else if (tab === 'evaluate') { renderEvaluate(); requestAnimationFrame(fitFans); }
   else if (tab === 'scorecard') { renderScorecard(); loadJournal(); }
 }
 
@@ -1269,8 +1217,8 @@ document.addEventListener('click', async e => {
   else if (t.id === 'b-copy-ticket') {
     const pre = $('ticket-pre');
     if (pre && navigator.clipboard && navigator.clipboard.writeText) {
-      try { await navigator.clipboard.writeText(pre.textContent || ''); const m = $('copy-msg'); if (m) m.textContent = 'Copied!'; }
-      catch { const m = $('copy-msg'); if (m) m.textContent = 'Select & copy manually.'; }
+      try { await navigator.clipboard.writeText(pre.textContent || ''); const m = $('copy-msg'); if (m) m.textContent = 'Copied!'; showHudToast('Ticket copied to clipboard', 'good'); }
+      catch { const m = $('copy-msg'); if (m) m.textContent = 'Select & copy manually.'; showHudToast('Copy blocked by browser', 'warn'); }
     }
   }
   else if (t.id === 'b-notify-preview') openAlertPreviewModal();
@@ -1332,7 +1280,7 @@ document.addEventListener('submit', async e => {
         max_risk_usd:+v.max_risk_usd, mode:v.mode, gate_verdict:d.gate.verdict, gate_pass_count:d.gate.pass_count,
         user_win_prob:v.user_win_pct ? (+v.user_win_pct / 100) : null, market_win_prob:d.market_win_prob_ref
       });
-      $('dlg').close(); show('scorecard');
+      $('dlg').close(); show('scorecard'); showHudToast('Decision logged to journal', 'good');
     } catch (err) { $('dlg-err').textContent = err.message; }
   } else if (f.id === 'f-jclose') {
     const fd = new FormData(f);
@@ -1342,7 +1290,7 @@ document.addEventListener('submit', async e => {
         used_limit:fd.has('used_limit'), honored_stop:fd.has('honored_stop'), honored_time:fd.has('honored_time'),
         chased_fomo:fd.has('chased_fomo'), lesson:String(fd.get('lesson') || '')
       });
-      $('dlg').close(); loadJournal();
+      $('dlg').close(); loadJournal(); showHudToast('Decision closed & scored', 'good');
     } catch (err) { $('dlg-err').textContent = err.message; }
   } else if (f.id === 'f-stage-open') {
     const fd = new FormData(f);
@@ -1365,7 +1313,8 @@ const CMD_DEFAULTS = [
   {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
   {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
   {q:'crypto', desc:'Switch to [B] Crypto & Leverage Desk'},
-  {q:'theme', desc:'Toggle Dark / Warm Paper theme'},
+  {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
+  {q:'density', desc:'Toggle Comfortable / Compact density'},
 ];
 
 function paintCmdList(raw) {
@@ -1373,7 +1322,7 @@ function paintCmdList(raw) {
   const q = String(raw || '').trim();
   const ql = q.toLowerCase();
   const rows = [];
-  if (q && !['book','desk','crypto','guide','theme','finder','scorecard'].includes(ql)) {
+  if (q && !['book','desk','crypto','guide','theme','density','finder','scorecard'].includes(ql)) {
     rows.push({q, desc: `Evaluate "${q.toUpperCase()}" now (supports e.g. "NVDA bear 30d")`});
   }
   for (const item of CMD_DEFAULTS) {
@@ -1408,6 +1357,7 @@ function executeCommand(raw) {
   if (low === 'crypto') { location.href = '/crypto'; return; }
   if (low === 'guide') { location.href = '/guide#decide'; return; }
   if (low === 'theme') { theme(); return; }
+  if (low === 'density') { toggleDensity(); return; }
   if (low === 'finder') { show('finder'); return; }
   if (low === 'scorecard') { show('scorecard'); return; }
   if (low === 'book') {
@@ -1440,10 +1390,10 @@ document.addEventListener('keydown', e => {
   else if (e.key === 't') theme();
 });
 
-const THEMES = ['dark','paper'];
-function theme() { const r = document.documentElement, n = THEMES[(THEMES.indexOf(r.dataset.theme)+1)%THEMES.length]; r.dataset.theme = n; try { localStorage.setItem('decision-hub-theme', n); } catch {} }
-try { const t = localStorage.getItem('decision-hub-theme'); if (THEMES.includes(t)) document.documentElement.dataset.theme = t; } catch {}
+/*THEME_JS*/
 $('b-theme').onclick = theme;
+$('b-density').onclick = toggleDensity;
+if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target === $('cmd-dlg')) $('cmd-dlg').close(); });
 loadFreshness();
 loadCalendar();
 loadBookRisk(null);
@@ -1453,6 +1403,6 @@ show(['finder','evaluate','scorecard'].includes(first) ? first : 'finder');
 </script>
 </body>
 </html>
-""".replace("/*FAN_CSS*/", FAN_CSS).replace("/*FAN_JS*/", FAN_JS)
+""".replace("/*SHARED_CSS*/", SHARED_CSS).replace("/*FAN_CSS*/", FAN_CSS).replace("/*UI_KIT_JS*/", UI_KIT_JS).replace("/*FAN_JS*/", FAN_JS).replace("/*THEME_JS*/", theme_js("decision-hub-theme"))
 
 __all__ = ["DECIDE_HTML"]

@@ -296,6 +296,16 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
     movers = sorted(
         (a for a in (snap.assets[c] for c in snap.universe)), key=lambda a: a.day_ntl_vlm, reverse=True
     )
+    def _coin_spark(sym: str) -> List[float]:
+        df = (snap.high_risk_daily or {}).get(sym)
+        if df is None or df.empty or "close" not in df.columns:
+            return []
+        try:
+            vals = df["close"].dropna().tail(21).tolist()
+            return [round(float(x), 6) for x in vals if math.isfinite(float(x)) and float(x) > 0.0]
+        except Exception:
+            return []
+
     payload = {
         "asof_ms": snap.asof_ms,
         "status": snap.status,
@@ -348,6 +358,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
                 "coin": a.coin, "px": a.mark_px, "ret": a.return_24h, "funding_apr": a.funding_apr_simple,
                 "volume": a.day_ntl_vlm, "oi": a.open_interest_usd, "max_leverage": a.max_leverage,
                 "spot": match_spot_for_perp(a.coin, snap.spots, perp_px=a.mark_px) is not None,
+                "spark": _coin_spark(a.coin),
             }
             for a in movers
         ],

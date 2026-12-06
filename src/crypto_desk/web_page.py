@@ -6,170 +6,132 @@ position is drawn on the same price rail, so the distance to liquidation is alwa
 from __future__ import annotations
 
 from src.ui_fan_chart import FAN_CSS, FAN_JS
+from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
 
 CRYPTO_HTML = r"""<!doctype html>
-<html lang="en" data-theme="crimson">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Crypto desk</title>
+<title>Crypto Desk</title>
 <style>
-:root, [data-theme="crimson"] {
-  --bg:#120907; --surface:#1b0f0c; --panel:#261510; --line:#4a271d; --ink:#ecd5bd; --strong:#fff2e2; --muted:#b08f7b;
-  --amber:#ffb03b; --on-amber:#1c0f0c; --crimson:#ff5a5f; --crimson-fill:#7d1f24; --good:#6ccf98; --warn:#e0b04f;
-  --long:#c98500; --short:#3987e5; --risk:rgba(255,176,59,.22);
-  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
-  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
-}
-[data-theme="paper"] {
-  --bg:#fbf7f1; --surface:#f6efe6; --panel:#ece1d3; --line:#cdbba6; --ink:#33251d; --strong:#180f0a; --muted:#75604f;
-  --amber:#8f5a00; --on-amber:#fff8ee; --crimson:#a81e27; --crimson-fill:#e9b4b2; --good:#1c6b40; --warn:#85600a;
-  --long:#b06f00; --short:#2a78d6; --risk:rgba(176,111,0,.18);
-  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
-  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
-}
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:13.5px/1.55 var(--font-ui); }
-table, .kpi b, .tier, .tag, .ctx-pill, .mono, input, select, svg text, dd { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
-button, input, select, textarea { font-size:13px; color:inherit; }
-button { font-family:var(--font-ui); }
-a { color:var(--amber); }
-:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
-header { position:sticky; top:0; z-index:20; background:var(--panel); border-bottom:2px solid var(--crimson-fill); }
-.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; padding:9px 18px; }
-.brand { font-weight:700; color:var(--strong); font-size:15px; }
-.switch { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
-.switch a, .switch span { padding:3px 11px; text-decoration:none; color:var(--muted); }
-.switch a:hover { color:var(--strong); }
-.switch span { background:var(--amber); color:var(--on-amber); font-weight:700; }
+/*SHARED_CSS*/
+.stat { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); }
+.stat:empty { display:none; }
 .stat b { color:var(--strong); font-weight:700; }
-.right { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-nav { display:flex; flex-wrap:wrap; gap:2px; padding:0 14px; }
-nav button { background:none; border:0; border-bottom:3px solid transparent; padding:7px 13px; color:var(--muted); cursor:pointer; }
-nav button:hover { color:var(--strong); }
-nav button[aria-selected="true"] { color:var(--strong); border-bottom-color:var(--amber); font-weight:700; }
-main { max-width:1560px; margin:0 auto; padding:18px; }
-.tab { display:none; } .tab.on { display:block; }
-.grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:26px 28px; }
-.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
-@media (max-width:760px){ header{position:static} }
-@media (max-width:1020px){ .c8,.c7,.c6,.c5,.c4{grid-column:span 12} main{padding:14px} }
-h2 { font-size:15px; margin:0 0 10px; color:var(--strong); font-weight:700; }
-h3 { font-size:13px; margin:16px 0 6px; color:var(--strong); }
-p { margin:0 0 8px; max-width:78ch; }
-.muted { color:var(--muted); } .good { color:var(--good); } .warn { color:var(--warn); } .liq { color:var(--crimson); } .amber { color:var(--amber); }
-.btn { background:var(--surface); border:1px solid var(--line); color:var(--amber); padding:4px 11px; border-radius:3px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
-.btn:hover:not(:disabled) { border-color:var(--amber); color:var(--strong); }
-.btn.go { background:var(--amber); border-color:var(--amber); color:var(--on-amber); font-weight:700; }
-.btn.go:hover:not(:disabled) { filter:brightness(1.1); color:var(--on-amber); }
-.btn:disabled { opacity:.5; cursor:not-allowed; }
-.scroll { overflow-x:auto; }
-table { width:100%; border-collapse:collapse; }
-th { text-align:left; color:var(--muted); font-weight:400; padding:4px 10px 4px 0; border-bottom:1px solid var(--line); white-space:nowrap; vertical-align:bottom; }
-td { padding:6px 10px 6px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent); vertical-align:middle; }
-td.n, th.n { text-align:right; white-space:nowrap; }
-tr.row:hover td { background:var(--surface); }
-.link { background:none; border:0; padding:0; color:var(--amber); cursor:pointer; font-weight:700; text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line); }
-.link:hover { text-decoration-color:var(--amber); }
-.tier { display:inline-block; padding:0 6px; border:1px solid currentColor; border-radius:2px; font-size:12px; }
-.tier.LEAD,.tier.VALIDATED { color:var(--good); } .tier.SPECULATIVE { color:var(--warn); } .tier.DEAD,.tier.NONE { color:var(--muted); }
+.link { background:none; border:0; padding:0; color:var(--amber); cursor:pointer; font-weight:700; text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line-strong); }
+.link:hover { text-decoration-color:var(--amber); color:var(--strong); }
+.tier { display:inline-flex; align-items:center; padding:1px 7px; border:1px solid currentColor; border-radius:4px; font-size:11px; font-weight:600; white-space:nowrap; }
+.tier.LEAD,.tier.VALIDATED { color:var(--good); background:var(--good-bg); }
+.tier.SPECULATIVE { color:var(--warn); background:var(--warn-bg); }
+.tier.DEAD,.tier.NONE { color:var(--muted); background:var(--panel); }
 .tier.DEAD { text-decoration:line-through; }
 .gate { display:block; color:var(--muted); font-size:12px; max-width:46ch; } .gate.hard { color:var(--crimson); }
-.meter { margin:0 0 12px; } .meter .cap { display:flex; justify-content:space-between; gap:12px; }
-.track { height:10px; background:var(--panel); border-radius:2px; overflow:hidden; margin-top:3px; }
-.fill { height:100%; background:var(--amber); } .fill.over { background:var(--crimson); }
-.pos { padding:12px 0; border-bottom:1px solid var(--line); }
-.pos:last-child { border-bottom:0; }
-.pos .top { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; margin-bottom:4px; }
-.pos .top .btn { margin-left:auto; }
+.meter { margin:0 0 12px; } .meter .cap { display:flex; justify-content:space-between; gap:12px; font-size:12.5px; }
+.track { height:9px; background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 75%,transparent); border-radius:999px; overflow:hidden; margin-top:4px; }
+.fill { height:100%; background:var(--amber); border-radius:999px; } .fill.over { background:var(--crimson); }
+.pos { padding:12px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent); }
+.pos:last-child { border-bottom:0; padding-bottom:0; }
+.pos .top { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin-bottom:6px; }
+.pos .top .btn:first-of-type { margin-left:auto; }
 .name { color:var(--strong); font-weight:700; }
-svg { display:block; } svg text { font-family:inherit; fill:var(--muted); font-size:11px; }
+svg { display:block; max-width:100%; height:auto; }
+svg text { font-family:var(--font-mono); fill:var(--muted); font-size:11px; }
 .rail { width:100%; height:auto; overflow:visible; }
-.alert { padding:7px 0 7px 12px; border-left:3px solid var(--line); margin-bottom:8px; }
-.alert.CRITICAL { border-color:var(--crimson); } .alert.WARN { border-color:var(--warn); } .alert.INFO { border-color:var(--good); }
-.pipes { display:flex; flex-wrap:wrap; gap:4px 22px; } .pipes span::before { content:"●"; margin-right:6px; }
+.alert { padding:9px 12px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:6px; background:var(--panel); margin-bottom:8px; }
+.alert:last-child { margin-bottom:0; }
+.alert.CRITICAL { border-left-color:var(--crimson); background:var(--bad-bg); }
+.alert.WARN { border-left-color:var(--warn); background:var(--warn-bg); }
+.alert.INFO { border-left-color:var(--good); background:var(--good-bg); }
+.pipes { display:flex; flex-wrap:wrap; gap:6px 20px; } .pipes span::before { content:"●"; margin-right:6px; }
 .pipes .ok::before { color:var(--good); } .pipes .stale::before { color:var(--warn); content:"▲"; } .pipes .error::before { color:var(--crimson); content:"■"; } .pipes .off::before { color:var(--muted); content:"○"; }
-.notice { padding:10px 14px; background:var(--panel); border-left:3px solid var(--warn); margin-bottom:18px; }
-.notice.bad { border-color:var(--crimson); }
-dialog { background:var(--surface); color:var(--ink); border:1px solid var(--amber); border-radius:4px; padding:0; width:min(940px,96vw); max-height:92vh; }
-dialog::backdrop { background:rgba(0,0,0,.62); }
-.dlg { padding:20px 22px; } .dlg header { position:static; background:none; border:0; display:flex; gap:12px; align-items:baseline; margin-bottom:8px; }
-.dlg header h2 { margin:0; font-size:17px; } .dlg header .btn { margin-left:auto; }
-.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px 30px; } @media (max-width:760px){ .two{grid-template-columns:1fr} }
-dl { display:grid; grid-template-columns:auto 1fr; gap:3px 18px; margin:0; } dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong); }
-.check { display:flex; gap:10px; padding:3px 0; } .check i { font-style:normal; width:1.2em; } .check span:last-child { margin-left:auto; color:var(--muted); text-align:right; }
-label.f { display:block; color:var(--muted); margin-bottom:10px; } label.f input, label.f select, label.f textarea { display:block; width:100%; margin-top:3px; }
-input, select, textarea { background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:5px 8px; color:var(--strong); }
-input[type=range] { accent-color:var(--amber); padding:0; }
-.row2 { display:flex; flex-wrap:wrap; gap:10px; align-items:end; } .row2 > * { flex:1 1 120px; }
+dialog { width:min(940px,96vw); }
+dl { display:grid; grid-template-columns:auto 1fr; gap:5px 18px; margin:0; font-size:12.5px; }
+dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong); }
+.check { display:flex; gap:10px; padding:4px 0; font-size:12.5px; } .check i { font-style:normal; width:1.2em; } .check span:last-child { margin-left:auto; color:var(--muted); text-align:right; }
+.row2 { display:flex; flex-wrap:wrap; gap:10px; align-items:end; } .row2 > * { flex:1 1 130px; min-width:0; }
 .err { color:var(--crimson); min-height:1.5em; }
-#tip { position:fixed; pointer-events:none; background:var(--panel); border:1px solid var(--line); padding:5px 9px; border-radius:3px; z-index:60; display:none; max-width:340px; color:var(--strong); }
-.legend { display:flex; gap:18px; margin-bottom:4px; } .legend i { display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; }
-.cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:22px 28px; }
-.verdict { font-weight:700; color:var(--strong); }
-.box { background:var(--surface); border:1px solid var(--line); border-radius:4px; padding:14px 16px; }
-.seg { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
-.seg button { background:var(--bg); border:0; border-right:1px solid var(--line); padding:4px 11px; color:var(--muted); cursor:pointer; }
-.seg button:last-child { border-right:0; }
-.seg button:hover { color:var(--strong); }
-.seg button.on { background:var(--amber); color:var(--on-amber); font-weight:700; }
-.compass { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px 14px; }
-.pillar { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:3px; padding:8px 11px; }
+#tip { position:fixed; pointer-events:none; background:var(--panel); border:1px solid var(--line-strong); padding:6px 10px; border-radius:6px; z-index:60; display:none; max-width:340px; color:var(--strong); box-shadow:var(--shadow-lg); font-size:12px; }
+.legend { display:flex; flex-wrap:wrap; gap:6px 16px; margin-bottom:6px; font-size:11.5px; color:var(--muted); }
+.legend i { display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; border-radius:2px; }
+.cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+.subpanel { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; min-width:0; }
+.major-card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.major-top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 10px; }
+.major-px { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 9px; }
+.major-acts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.verdict { font-weight:700; color:var(--strong); margin-bottom:4px; }
+.compass { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:10px 12px; }
+.pillar { background:var(--bg); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:6px; padding:9px 12px; min-width:0; }
 .pillar.long { border-left-color:var(--long); } .pillar.short { border-left-color:var(--short); }
-.pillar .ptop { display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin-bottom:2px; }
-.pillar .pval { color:var(--strong); font-weight:700; margin:2px 0; }
-.tag { display:inline-block; padding:0 5px; border:1px solid var(--line); border-radius:2px; font-size:11px; color:var(--muted); }
+.pillar .ptop { display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin-bottom:2px; font-size:12px; }
+.pillar .pval { color:var(--strong); font-weight:700; margin:3px 0; }
+.tag { display:inline-block; padding:1px 6px; border:1px solid var(--line); border-radius:4px; font-size:11px; color:var(--muted); background:var(--panel); }
 .lean-long { color:var(--long); font-weight:700; } .lean-short { color:var(--short); font-weight:700; }
-.mirror { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 20px; }
-@media (max-width:900px){ .mirror{grid-template-columns:1fr} }
+.mirror { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 16px; }
+@media (max-width:960px){ .mirror{grid-template-columns:1fr} }
 .hm { width:100%; border-collapse:separate; border-spacing:4px; }
 .hm th { border-bottom:0; text-align:center; padding:4px 6px; } .hm th:first-child { text-align:left; }
-.hm td { border:1px solid var(--line); border-radius:3px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color .12s; }
+.hm td { border:1px solid var(--line); border-radius:5px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color .12s; }
 .hm td:hover { border-color:var(--amber); }
 .hm td.act { border-color:var(--strong); box-shadow:inset 0 0 0 1px var(--strong); }
 .hm td b { display:block; color:var(--strong); font-size:13px; }
 .hm td small { display:block; font-size:11px; color:var(--muted); }
 .hm td.trap small { color:var(--crimson); font-weight:700; }
-.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px 14px; margin:10px 0; }
-.kpi { background:var(--panel); border-radius:3px; padding:7px 10px; }
-.kpi span { display:block; font-size:11px; color:var(--muted); }
-.kpi b { font-size:14px; color:var(--strong); }
 .tl-bar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:14px; }
-.tl-ctrl { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px 14px; align-items:end; }
+.tl-ctrl { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px 14px; align-items:end; }
 .ctx-strip { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
 .ctx-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--line); background:var(--panel); cursor:help; }
-.ctx-pill.warning { color:var(--crimson); border-color:color-mix(in srgb,var(--crimson) 70%,var(--line)); background:color-mix(in srgb,var(--crimson-fill) 40%,var(--surface)); }
+.ctx-pill.warning { color:var(--crimson); border-color:color-mix(in srgb,var(--crimson) 65%,var(--line)); background:var(--bad-bg); }
 .ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
 /*FAN_CSS*/
 .fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
 .fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
-.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:4px; font-size:12px; }
-.slider-row input[type=range] { flex:1 1 140px; accent-color:var(--amber); cursor:pointer; }
-.cmd-dlg { width:min(540px,94vw); border-radius:8px; overflow:hidden; }
-.cmd-input { width:100%; padding:13px 16px; border:0; border-bottom:1px solid var(--line); background:var(--bg); color:var(--strong); font-size:14px; outline:none; }
-.cmd-list { max-height:300px; overflow-y:auto; padding:6px; }
-.cmd-item { width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:8px 11px; display:flex; justify-content:space-between; gap:10px; cursor:pointer; color:var(--ink); }
-.cmd-item:hover, .cmd-item:focus { background:var(--panel); border-color:var(--amber); color:var(--strong); outline:none; }
-.kbd { display:inline-block; padding:1px 5px; border:1px solid var(--line); border-radius:3px; background:var(--bg); color:var(--muted); font:11px var(--font-mono); }
+.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 11px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; }
+.slider-row input[type=range] { flex:1 1 140px; }
 @media (prefers-reduced-motion:no-preference){ .scanning { animation:pulse 1.4s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <span class="brand">Crypto desk</span>
-    <span class="switch" aria-label="Desk switcher"><a href="/decide" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] Decide</a><a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a><span aria-current="page">[B] Crypto</span><a href="/guide#crypto" title="Platform Guide for Decide, Stocks & Crypto">[?] Guide</a></span>
-    <span class="stat" id="h-btc"></span><span class="stat" id="h-macro"></span><span class="stat" id="h-heat"></span><span class="stat" id="h-day"></span>
-    <span class="right"><span id="h-age" class="muted" role="status"></span><button class="btn" id="b-cmd" title="Quick jump (Ctrl+K or /)">⌘K Jump</button><button class="btn go" id="b-scan">Scan now</button><button class="btn" id="b-theme">Theme</button></span>
+<header class="app-header">
+  <div class="header-inner">
+    <div class="bar">
+      <span class="brand"><span class="brand-mark">◆</span>Crypto Desk</span>
+      <span class="switch" aria-label="Desk switcher">
+        <a href="/decide" title="Unified Decision Hub: Find, Evaluate &amp; Scorecard (press d)">[★] Decide</a>
+        <a href="/desk" title="Wealthsimple TFSA desk (press a)">[A] TFSA</a>
+        <span aria-current="page">[B] Crypto</span>
+        <a href="/guide#crypto" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
+      </span>
+      <span class="right">
+        <span id="h-age" class="muted" style="font-size:12px" role="status"></span>
+        <button class="btn" id="b-cmd" title="Quick jump (Ctrl+K or /)">⌘K Jump</button>
+        <button class="btn go" id="b-scan">Scan now</button>
+        <button class="btn" id="b-density" title="Toggle Comfortable / Compact density">☰ Cozy</button>
+        <button class="btn" id="b-theme" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
+      </span>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="desk">1 Desk</button>
+      <button role="tab" data-tab="trade">2 Trade Lab</button>
+      <button role="tab" data-tab="signals">3 Signals</button>
+      <button role="tab" data-tab="carry">4 Carry &amp; Options</button>
+      <button role="tab" data-tab="book">5 Book</button>
+      <button role="tab" data-tab="lab">6 Lab</button>
+      <button role="tab" data-tab="odds">7 Odds</button>
+    </nav>
   </div>
-  <nav role="tablist" id="tabs">
-    <button role="tab" data-tab="desk">1 Desk</button><button role="tab" data-tab="trade">2 Trade Lab</button>
-    <button role="tab" data-tab="signals">3 Signals</button><button role="tab" data-tab="carry">4 Carry and options</button>
-    <button role="tab" data-tab="book">5 Book</button><button role="tab" data-tab="lab">6 Lab</button><button role="tab" data-tab="odds">7 Odds</button>
-  </nav>
-  <div class="muted" id="weather-bar" style="padding:2px 18px 6px;font-size:12px" title="How wild the market is now against four years (the checked Odds model, never direction)"></div>
 </header>
 <main>
+  <div class="ctx-deck" id="crypto-ctx" style="display:none">
+    <div class="ctx-row" id="crypto-stats-row" style="display:none">
+      <span class="stat" id="h-btc"></span>
+      <span class="stat" id="h-macro"></span>
+      <span class="stat" id="h-heat"></span>
+      <span class="stat" id="h-day"></span>
+    </div>
+    <div class="ctx-row subtle muted" id="weather-bar" title="How wild the market is now against four years (the checked Odds model, never direction)"></div>
+  </div>
   <div id="notices"></div>
   <section id="tab-desk" class="tab" role="tabpanel"></section>
   <section id="tab-trade" class="tab" role="tabpanel"></section>
@@ -199,6 +161,7 @@ const susd = (x,d=0) => ok(x) ? (x>=0?'+':'')+usd(x,d) : na;
 const big = x => !ok(x) ? na : x>=1e9 ? '$'+(x/1e9).toFixed(2)+'B' : x>=1e6 ? '$'+(x/1e6).toFixed(1)+'M' : usd(x);
 const axp = x => !ok(x) ? na : Math.abs(x)>=1000 ? '$'+Math.round(x).toLocaleString('en-US') : px(x);
 const px = x => !ok(x) ? na : '$'+(x>=1000 ? x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : Number(x.toPrecision(5)).toString());
+/*UI_KIT_JS*/
 /*FAN_JS*/
 const pct = (x,d=1) => ok(x) ? (x*100).toFixed(d)+'%' : na;
 const spct = (x,d=1) => ok(x) ? (x>=0?'+':'')+pct(x,d) : na;
@@ -313,6 +276,8 @@ function head(d) {
   if (bad.length) n += `<div class="notice">Working without: ${bad.map(x=>esc(x.name)).join(', ')}. Anything that depends on them is marked unavailable.</div>`;
   $('notices').innerHTML = n;
   const m = s.market, b = s.book;
+  const ctxDeck = $('crypto-ctx'); if (ctxDeck) ctxDeck.style.display = '';
+  const sRow = $('crypto-stats-row'); if (sRow) sRow.style.display = '';
   $('h-btc').innerHTML = m.btc ? `Bitcoin <b>${px(m.btc.px)}</b> <span class="${sgn(m.btc.ret)}">${spct(m.btc.ret)}</span> ${esc(m.regime)} regime` : '';
   $('h-macro').innerHTML = `Macro <b class="${s.macro.posture==='DEPLOY'?'good':s.macro.posture==='HALF_SIZE'?'warn':'liq'}">${words(s.macro.posture).toLowerCase()}</b>`;
   $('h-heat').innerHTML = `Open risk <b class="${b.heat_frac>=1?'liq':''}">${usd(b.open_risk_usd)}</b> of ${usd(b.heat_limit_usd)}`;
@@ -345,33 +310,35 @@ function renderDesk(s) {
   const ideas = (rows, none) => rows.length ? rows.map(idea).join('') : `<p class="muted">${none}</p>`;
   const blocked = v.no_trade.map(x => `<div class="pos"><div class="top"><span class="name">${coinBtn(x.coin)} ${esc(x.side)}</span>${tier(x.tier)}<span class="muted">${esc(x.evidence)}</span></div><p class="muted">${esc(x.why)}</p></div>`).join('');
   const dec = s.decisions, decCls = {ACTIONABLE:'good',WATCH:'warn',PASS:'muted'};
-  const decRow = x => `<div class="pos"><div class="top"><b class="${decCls[x.verdict]}">${esc(x.verdict)}</b><span class="name">${coinBtn(x.coin)} ${x.side==='carry'?'':esc(x.side)}</span><span class="muted">${esc(x.playbook)}, ${x.tested?esc(x.tier).toLowerCase():'untested'}</span>${x.regime_priority?'<span class="good">fits the Bitcoin regime</span>':''}</div>
-    <p>${esc(x.thesis)}</p><p><span class="muted">Edge</span> ${esc(x.edge)} <span class="muted">Out if</span> ${esc(x.invalidation)}</p>
+  const decRow = x => `<div class="pos"><div class="top"><span class="badge ${x.verdict==='ACTIONABLE'?'b-green':x.verdict==='WATCH'?'b-amber':'b-muted'}">${esc(x.verdict)}</span><span class="name">${coinBtn(x.coin)} ${x.side==='carry'?'':esc(x.side)}</span><span class="muted">${esc(x.playbook)}, ${x.tested?esc(x.tier).toLowerCase():'untested'}</span>${x.regime_priority?'<span class="good">fits the Bitcoin regime</span>':''}</div>
+    <p>${esc(x.thesis)}</p><p><span class="muted">Edge</span> ${esc(x.edge)} <span class="muted">· Out if</span> ${esc(x.invalidation)}</p>
     ${x.flags.map(f=>`<p class="${f.level==='fail'?'liq':'warn'}">${f.level==='fail'?'✗':'!'} ${esc(f.text)}</p>`).join('')}</div>`;
   const decOn = dec.rows.filter(x=>x.verdict!=='PASS'), decOff = dec.rows.filter(x=>x.verdict==='PASS');
   const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
   const dv = cx.dvol_btc, fg = cx.fear_greed, st = cx.stablecoins;
   const majors = ['BTC','ETH','SOL'].map(sym => {
     const row = (s.coins || []).find(q => q.coin === sym);
-    return `<div class="box"><div class="pos" style="padding:0"><div class="top"><span class="name">${esc(sym)}</span>
-      ${row ? `<span>${px(row.px)}</span><span class="${sgn(row.ret)}">${spct(row.ret)}</span><span class="muted">funding ${spct(row.funding_apr,0)}/yr</span>` : '<span class="muted">not in universe</span>'}
-      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-coin="${sym}">Coin call</button></span></div></div></div>`;
+    const sp = row && Array.isArray(row.spark) && row.spark.length >= 2 ? sparkSvg(row.spark, {w: 108, h: 28}) : '';
+    return `<div class="major-card"><div class="major-top"><div class="major-px"><span class="name" style="font-size:14.5px">${esc(sym)}</span>
+      ${row ? `<b class="mono" style="color:var(--strong);font-size:15px">${px(row.px)}</b><span class="mono ${sgn(row.ret)}">${spct(row.ret)}</span>` : '<span class="muted">not in universe</span>'}</div>
+      ${sp}</div>
+      <div class="major-acts"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-coin="${sym}">Coin call</button>${row ? `<span class="muted mono" style="margin-left:auto;font-size:11.5px">funding ${spct(row.funding_apr,0)}/yr</span>` : ''}</div></div>`;
   }).join('');
   $('tab-desk').innerHTML = `<div class="grid">
-  <div class="c8"><h2>Your risk right now</h2>
+  <div class="c8 box"><h2>Your risk right now</h2>
     ${meter('Open risk against the heat budget', b.open_risk_usd, b.heat_limit_usd, `${usd(b.open_risk_usd)} of ${usd(b.heat_limit_usd)}`)}
     ${meter('Total exposure', b.gross_usd, b.equity_usd*b.max_gross_leverage, `${num(b.gross_leverage,2)}x of ${num(b.max_gross_leverage,0)}x equity`)}
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
     ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model a leveraged idea, or stage one of the signals below.</p>`}</div>
-  <div class="c4"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
-  <div class="c12"><h2>Majors — Coin call &amp; Trade Lab</h2><p class="muted">Open Coin call for the registered trend lean and evidence-scaled size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
-  <div class="c8"><h2>Decision board</h2>
+  <div class="c4 box"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
+  <div class="c12 box"><h2>Majors — Coin call &amp; Trade Lab</h2><p class="muted">Open Coin call for the registered trend lean and evidence-scaled size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
+  <div class="c8 box"><h2>Decision board</h2>
     <p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>
     ${decOn.map(decRow).join('')}
-    ${(v.longs.length || v.shorts.length) ? `<div class="cardset" style="margin-top:10px"><div><h3>Clear longs</h3>${ideas(v.longs, 'None clear.')}</div><div><h3>Clear shorts</h3>${ideas(v.shorts, 'None clear.')}</div></div>` : ''}
-    ${decOff.length?`<details id="dec-pass" ${$('dec-pass')&&$('dec-pass').open?'open':''}><summary>${decOff.length} passed on, with the reasons</summary>${decOff.map(decRow).join('')}</details>`:''}
-    ${v.no_trade.length?`<details id="dec-blk" ${$('dec-blk')&&$('dec-blk').open?'open':''} style="margin-top:6px"><summary>${v.no_trade.length} blocked candidates (${esc(v.headline)})</summary>${blocked}</details>`:''}</div>
-  <div class="c4"><h2>Conditions</h2><dl>
+    ${(v.longs.length || v.shorts.length) ? `<div class="cardset" style="margin-top:10px"><div class="subpanel"><h3 style="margin-top:0">Clear longs</h3>${ideas(v.longs, 'None clear.')}</div><div class="subpanel"><h3 style="margin-top:0">Clear shorts</h3>${ideas(v.shorts, 'None clear.')}</div></div>` : ''}
+    ${decOff.length?`<details id="dec-pass" ${$('dec-pass')&&$('dec-pass').open?'open':''} style="margin-top:10px"><summary class="muted" style="cursor:pointer">${decOff.length} passed on, with the reasons</summary>${decOff.map(decRow).join('')}</details>`:''}
+    ${v.no_trade.length?`<details id="dec-blk" ${$('dec-blk')&&$('dec-blk').open?'open':''} style="margin-top:6px"><summary class="muted" style="cursor:pointer">${v.no_trade.length} blocked candidates (${esc(v.headline)})</summary>${blocked}</details>`:''}</div>
+  <div class="c4 box"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>
     <dt>Next contested event</dt><dd>${hrs(s.macro.next_contested_hours)}</dd>
@@ -381,15 +348,22 @@ function renderDesk(s) {
     <dt>Weekend window</dt><dd>${m.weekend_window?'open':'closed'}</dd>
     <dt>Coins scanned</dt><dd>${m.universe_size}</dd></dl>
     <p class="muted" style="margin-top:10px">${s.macro.reasons.map(esc).join(' ')}</p></div>
-  <div class="c12"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
+  <div class="c12 box"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
     <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
-    <div class="cardset"><div><h3>Longs</h3>${hrList(hr.longs)}</div><div><h3>Shorts</h3>${hrList(hr.shorts)}</div>
-    <div><h3>Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
+    <div class="cardset"><div class="subpanel"><h3 style="margin-top:0">Longs</h3>${hrList(hr.longs)}</div><div class="subpanel"><h3 style="margin-top:0">Shorts</h3>${hrList(hr.shorts)}</div>
+    <div class="subpanel"><h3 style="margin-top:0">Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
     ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
-  <div class="c12"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
-    ${s.coins.map(c=>`<tr class="row"><td>${coinBtn(c.coin)}</td><td class="n">${px(c.px)}</td><td class="n ${sgn(c.ret)}">${spct(c.ret)}</td><td class="n">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade Lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`).join('')}
+  <div class="c12 box"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th>21d</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
+    ${s.coins.map(c=>{
+      const sp = Array.isArray(c.spark) && c.spark.length >= 2 ? sparkSvg(c.spark, {w: 62, h: 18}) : '<span class="muted">—</span>';
+      const rP = ok(c.ret) ? Math.min(100, Math.round(Math.abs(c.ret) * 900)) : 0;
+      const rC = ok(c.ret) && c.ret >= 0 ? 'var(--good)' : 'var(--warn)';
+      const fP = ok(c.funding_apr) ? Math.min(100, Math.round(Math.abs(c.funding_apr) * 140)) : 0;
+      const fC = ok(c.funding_apr) && c.funding_apr >= 0 ? 'var(--amber)' : 'var(--blue)';
+      return `<tr class="row"><td>${coinBtn(c.coin)}</td><td class="spark-box">${sp}</td><td class="n">${px(c.px)}</td><td class="n ${ok(c.ret)?'cbar ':''}${sgn(c.ret)}" style="--p:${rP}%;--cbar-c:${rC}">${spct(c.ret)}</td><td class="n ${ok(c.funding_apr)?'cbar':''}" style="--p:${fP}%;--cbar-c:${fC}">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade Lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`;
+    }).join('')}
     </tbody></table></div></div>
-  <div class="c12"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div></div>`;
+  <div class="c12 box"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div></div>`;
 }
 const PB = [['xsect_momentum','Momentum','Buys the strongest and sells the weakest coins for their volatility, for five days.'],
   ['oi_washout_reversal','Washout reversal','Buys after forced sellers are flushed out, open interest collapses and price closes back above the break.'],
@@ -402,7 +376,7 @@ function boardLine(r) {
 function renderSignals(s) {
   $('tab-signals').innerHTML = `<div class="grid">${PB.map(([id,name,what]) => {
     const rows = s.signals.filter(x=>x.playbook_id===id), bd = s.scoreboard.find(x=>x.playbook_id===id);
-    return `<div class="c12"><h2>${name} ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>${what} <span class="muted">${boardLine(bd)}</span></p>
+    return `<div class="c12 box"><h2>${name} ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>${what} <span class="muted">${boardLine(bd)}</span></p>
     ${!rows.length?'<p class="muted">No signal in this scan.</p>':`<div class="scroll"><table><thead><tr><th>Coin</th><th>Liquidation rail</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Leverage</th><th class="n">Liquidation</th><th class="n">Size</th><th class="n">Risk</th><th class="n">EV resting / crossing</th><th class="n">Funding</th><th class="n">Slippage</th><th>Blocked by</th><th></th></tr></thead><tbody>
     ${rows.map(x=>`<tr class="row"><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td style="width:250px">${rail(x.rail)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.stop_px)}<br/><span class="muted">${pct(x.stop_dist_frac)}</span></td><td class="n">${num(x.leverage)}x<br/><span class="muted">safe ${num(x.max_safe_leverage)}x</span></td><td class="n liq">${px(x.liq_px)}<br/>${pct(x.liq_dist_frac,0)} away</td><td class="n">${usd(x.notional_usd)}</td><td class="n">${usd(x.risk_usd)}</td><td class="n"><span class="${sgn(x.maker_ev_usd)}">${susd(x.maker_ev_usd,2)}</span> / <span class="${sgn(x.taker_ev_usd)}">${susd(x.taker_ev_usd,2)}</span><br/><span class="muted">${esc(EV[x.ev_source]||'')}</span></td><td class="n">${spct(x.funding_apr,0)}</td><td class="n">${num(x.entry_slippage_bps,1)} / ${num(x.exit_slippage_bps,1)}<br/><span class="muted">${x.slippage_source==='l2_book'?'live book':'estimate'}</span></td><td>${gates(x.gates)||'<span class="good">clear</span>'}</td><td class="n"><button class="btn" data-stage="${esc(id)}|${esc(x.coin)}|${esc(x.side)}">Stage</button></td></tr>`).join('')}
     </tbody></table></div>`}</div>`; }).join('')}</div>`;
@@ -411,23 +385,23 @@ const VERD = {HYPERLIQUID_PERP:'Use the perp', DERIBIT_OPTION:'Use the option', 
 function renderCarry(s) {
   const d = s.divergence, bd = s.scoreboard.find(x=>x.playbook_id==='funding_carry');
   $('tab-carry').innerHTML = `<div class="grid">
-  <div class="c12"><h2>Funding carry ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>Hold the coin, short the same amount of perp, and collect the funding. Basis moves and the short's margin are the risks that remain. <span class="muted">${boardLine(bd)}</span></p>
+  <div class="c12 box"><h2>Funding carry ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>Hold the coin, short the same amount of perp, and collect the funding. Basis moves and the short's margin are the risks that remain. <span class="muted">${boardLine(bd)}</span></p>
   ${!s.carry.length?'<p class="muted">No coin pays at least 25% a year right now.</p>':`<div class="scroll"><table><thead><tr><th>Coin</th><th>Hedge</th><th class="n">Funding now</th><th class="n">Predicted</th><th class="n">7-day average</th><th class="n">Net on capital</th><th class="n">Above other venues</th><th class="n">Basis</th><th class="n">Breakeven</th><th class="n">Cost</th><th class="n">Perp liquidation</th><th>Blocked by</th><th></th></tr></thead><tbody>
   ${s.carry.map(o=>`<tr class="row"><td>${coinBtn(o.coin)}</td><td>${o.native_spot?esc(o.spot_pair):'<span class="muted">DEX swap</span>'}</td><td class="n">${spct(o.current_apr,0)}</td><td class="n">${spct(o.predicted_apr,0)}</td><td class="n">${spct(o.avg_7d_apr,0)}</td><td class="n ${sgn(o.net_capital_apr)}">${spct(o.net_capital_apr)}</td><td class="n">${spct(o.cex_spread_apr,0)}</td><td class="n">${ok(o.basis_bps)?num(o.basis_bps,1)+' bps':na}</td><td class="n">${hrs(o.breakeven_hours)}</td><td class="n">${num(o.cost_bps,0)} bps</td><td class="n liq">${pct(o.perp_liq_dist_frac,0)} up</td><td>${gates(o.gates)||'<span class="good">clear</span>'}</td><td class="n"><button class="btn" data-stage="funding_carry|${esc(o.coin)}|">Stage</button></td></tr>`).join('')}</tbody></table></div>`}</div>
-  <div class="c12"><h2>Perp or option</h2><p class="muted">The same dollars at risk, held five days, in a Hyperliquid perp and a Deribit option.</p><div class="cardset">
-  ${s.vehicles.map(v=>`<div><div class="verdict">${esc(v.coin)} ${esc(v.direction)}: ${esc(VERD[v.verdict]||v.verdict)}</div><p>${esc(v.reason)}</p><dl><dt>Option</dt><dd>${px(v.strike)} strike, ${num(v.dte,0)} days, ${usd(v.premium_usd)}</dd><dt>Implied / realized vol</dt><dd>${pct(v.iv,0)} / ${pct(v.rv,0)}</dd><dt>Option breakeven</dt><dd>${spct(v.option_be_frac)}</dd><dt>Perp breakeven</dt><dd>${spct(v.perp_be_frac,2)}</dd><dt>Perp at equal risk</dt><dd>${usd(v.perp_notional_usd)} at ${num(v.perp_leverage,1)}x</dd><dt>Safe perp leverage</dt><dd>${ok(v.safe_leverage)?num(v.safe_leverage,1)+'x on '+usd(v.safe_margin_usd):'none'}</dd><dt>Perp liquidation</dt><dd class="liq">${px(v.liq_px)}</dd></dl>${v.liq_trap?'<p class="liq" style="margin-top:6px">Equal-risk leverage puts liquidation too close to the stop.</p>':''}</div>`).join('') || '<p class="muted">Deribit data is unavailable.</p>'}</div></div>
-  <div class="c5"><h2>Prediction markets against Deribit</h2><p class="muted">${d?`${d.compared} contracts compared, ${d.actionable} outside their threshold. Average gap ${num(d.mean_abs_pts,1)} points. Dots on the line agree.`:'Unavailable.'} Unchecked: a gap between two prices, not a tested signal.</p><div id="ch-div"></div></div>
-  <div class="c7"><h2>Widest gaps</h2>${d&&d.top.length?`<div class="scroll"><table><thead><tr><th>Contract</th><th class="n">Expires</th><th class="n">Market</th><th class="n">Deribit</th><th class="n">Gap</th><th class="n">Needed</th></tr></thead><tbody>${d.top.map(x=>`<tr class="row" data-tip="${esc(x.note)}"><td>${esc(x.title)}<br/><span class="muted">${esc(x.venue)}, ${words(x.rule).toLowerCase()} ${[x.low,x.high].filter(ok).map(px).join(' to ')}${x.barrier?', approximate':''}</span></td><td class="n">${hrs(x.dte_days*24)}</td><td class="n">${pct(x.pred)}</td><td class="n">${pct(x.deribit)}</td><td class="n ${x.actionable?'good':''}">${x.gap_pts>=0?'+':''}${num(x.gap_pts,1)}</td><td class="n muted">${num(x.threshold_pts,0)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No comparable contracts.</p>'}</div></div>`;
+  <div class="c12 box"><h2>Perp or option</h2><p class="muted">The same dollars at risk, held five days, in a Hyperliquid perp and a Deribit option.</p><div class="cardset">
+  ${s.vehicles.map(v=>`<div class="subpanel"><div class="verdict">${esc(v.coin)} ${esc(v.direction)}: ${esc(VERD[v.verdict]||v.verdict)}</div><p>${esc(v.reason)}</p><dl><dt>Option</dt><dd>${px(v.strike)} strike, ${num(v.dte,0)} days, ${usd(v.premium_usd)}</dd><dt>Implied / realized vol</dt><dd>${pct(v.iv,0)} / ${pct(v.rv,0)}</dd><dt>Option breakeven</dt><dd>${spct(v.option_be_frac)}</dd><dt>Perp breakeven</dt><dd>${spct(v.perp_be_frac,2)}</dd><dt>Perp at equal risk</dt><dd>${usd(v.perp_notional_usd)} at ${num(v.perp_leverage,1)}x</dd><dt>Safe perp leverage</dt><dd>${ok(v.safe_leverage)?num(v.safe_leverage,1)+'x on '+usd(v.safe_margin_usd):'none'}</dd><dt>Perp liquidation</dt><dd class="liq">${px(v.liq_px)}</dd></dl>${v.liq_trap?'<p class="liq" style="margin-top:6px">Equal-risk leverage puts liquidation too close to the stop.</p>':''}</div>`).join('') || '<p class="muted">Deribit data is unavailable.</p>'}</div></div>
+  <div class="c5 box"><h2>Prediction markets against Deribit</h2><p class="muted">${d?`${d.compared} contracts compared, ${d.actionable} outside their threshold. Average gap ${num(d.mean_abs_pts,1)} points. Dots on the line agree.`:'Unavailable.'} Unchecked: a gap between two prices, not a tested signal.</p><div id="ch-div"></div></div>
+  <div class="c7 box"><h2>Widest gaps</h2>${d&&d.top.length?`<div class="scroll"><table><thead><tr><th>Contract</th><th class="n">Expires</th><th class="n">Market</th><th class="n">Deribit</th><th class="n">Gap</th><th class="n">Needed</th></tr></thead><tbody>${d.top.map(x=>`<tr class="row" data-tip="${esc(x.note)}"><td>${esc(x.title)}<br/><span class="muted">${esc(x.venue)}, ${words(x.rule).toLowerCase()} ${[x.low,x.high].filter(ok).map(px).join(' to ')}${x.barrier?', approximate':''}</span></td><td class="n">${hrs(x.dte_days*24)}</td><td class="n">${pct(x.pred)}</td><td class="n">${pct(x.deribit)}</td><td class="n ${x.actionable?'good':''}">${x.gap_pts>=0?'+':''}${num(x.gap_pts,1)}</td><td class="n muted">${num(x.threshold_pts,0)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No comparable contracts.</p>'}</div></div>`;
   if (d && S.tab==='carry') chart('ch-div', {kind:'dot', h:300, xr:[0,1], yr:[0,1], diag:true, series:[{name:'contracts', color:'var(--short)', pts:d.points.map(p=>[p.x,p.y,{hot:p.a,t:p.t,u:p.u,d:p.d}])}], xf:v=>'Deribit '+pct(v,0), yf:v=>pct(v,0), label:'Prediction market probability against Deribit probability', tip:p=>`${esc(p[2].t)}<br/>market ${pct(p[1])}, Deribit ${pct(p[0])}, ${hrs(p[2].d*24)}`});
 }
 function renderBook(s) {
   const p = s.paper, u = p.summary, w = s.wallet, tags = S.data.close_tags;
   $('tab-book').innerHTML = `<div class="grid">
-  <div class="c8"><h2>Paper positions</h2>${p.open.map(x=>positionBlock(x,false)).join('') || '<p class="muted">No open paper positions.</p>'}</div>
-  <div class="c4"><h2>Paper results</h2><dl><dt>Equity</dt><dd>${usd(s.book.equity_usd,2)}</dd><dt>Closed trades</dt><dd>${u.closed_trades}</dd><dt>Realized</dt><dd class="${sgn(u.realized_pnl_usd)}">${susd(u.realized_pnl_usd,2)}</dd><dt>Win rate</dt><dd>${pct(u.win_rate,0)}</dd><dt>Average result</dt><dd>${ok(u.avg_r)?num(u.avg_r)+'R':na}</dd><dt>Profit factor</dt><dd>${num(u.profit_factor)}</dd><dt>Worst drawdown</dt><dd>${pct(u.max_drawdown_frac)}</dd><dt>Resting orders filled</dt><dd>${ok(u.fill_rate)?pct(u.fill_rate,0)+' of '+u.orders_placed:na}</dd><dt>Fees</dt><dd>${usd(u.fees_usd,2)}</dd><dt>Funding</dt><dd>${susd(u.funding_usd,2)}</dd></dl><p style="margin-top:10px"><a class="btn" href="/crypto/api/paper/export">Download tax CSV</a></p></div>
-  <div class="c12"><h2>Equity after each closed trade</h2><div id="ch-eq"></div></div>
-  <div class="c12"><h2>Closed trades</h2>${!p.closed.length?'<p class="muted">Closed trades appear here. Tag each one with why it ended.</p>':`<div class="scroll"><table><thead><tr><th>Closed</th><th>Trade</th><th>Playbook</th><th class="n">Entry</th><th class="n">Exit</th><th>How it ended</th><th class="n">Funding</th><th class="n">Result</th><th class="n">R</th><th>Why</th></tr></thead><tbody>${p.closed.map(x=>`<tr class="row"><td>${when(x.closed_ms)}</td><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td>${esc(x.playbook)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.exit_px)}</td><td class="${x.exit_reason==='liquidation'?'liq':''}">${words(x.exit_reason)}</td><td class="n">${susd(x.funding_usd,2)}</td><td class="n ${sgn(x.realized_pnl_usd)}">${susd(x.realized_pnl_usd,2)}</td><td class="n">${num(x.r_multiple)}</td><td><select data-tag="${x.id}" aria-label="Why trade ${x.id} ended"><option value="">Choose…</option>${tags.map(t=>`<option value="${esc(t)}" ${t===x.close_tag?'selected':''}>${words(t)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`}</div>
-  <div class="c12"><h2>Live Hyperliquid account</h2>${w.status==='LIVE'?`<div class="two"><dl><dt>Account value</dt><dd>${usd(w.account_value_usd,2)}</dd><dt>Withdrawable</dt><dd>${usd(w.withdrawable_usd,2)}</dd><dt>Leverage</dt><dd>${num(w.account_leverage)}x</dd></dl><dl><dt>Cross margin used</dt><dd class="${w.cross_margin_ratio>0.5?'liq':''}">${pct(w.cross_margin_ratio,0)} (100% liquidates)</dd><dt>Risk to stops</dt><dd>${usd(w.open_risk_usd,2)}</dd><dt>Without a stop</dt><dd class="${w.unprotected_notional_usd>0?'warn':''}">${usd(w.unprotected_notional_usd,2)}</dd></dl></div>${w.positions.map(x=>positionBlock(x,true)).join('')||'<p class="muted">No open positions.</p>'}`:`<p class="${w.status==='ERROR'?'liq':'muted'}">${esc(w.note)}</p>`}
+  <div class="c8 box"><h2>Paper positions</h2>${p.open.map(x=>positionBlock(x,false)).join('') || '<p class="muted">No open paper positions.</p>'}</div>
+  <div class="c4 box"><h2>Paper results</h2><dl><dt>Equity</dt><dd>${usd(s.book.equity_usd,2)}</dd><dt>Closed trades</dt><dd>${u.closed_trades}</dd><dt>Realized</dt><dd class="${sgn(u.realized_pnl_usd)}">${susd(u.realized_pnl_usd,2)}</dd><dt>Win rate</dt><dd>${pct(u.win_rate,0)}</dd><dt>Average result</dt><dd>${ok(u.avg_r)?num(u.avg_r)+'R':na}</dd><dt>Profit factor</dt><dd>${num(u.profit_factor)}</dd><dt>Worst drawdown</dt><dd>${pct(u.max_drawdown_frac)}</dd><dt>Resting orders filled</dt><dd>${ok(u.fill_rate)?pct(u.fill_rate,0)+' of '+u.orders_placed:na}</dd><dt>Fees</dt><dd>${usd(u.fees_usd,2)}</dd><dt>Funding</dt><dd>${susd(u.funding_usd,2)}</dd></dl><p style="margin-top:12px"><a class="btn" href="/crypto/api/paper/export">Download tax CSV</a></p></div>
+  <div class="c12 box"><h2>Equity after each closed trade</h2><div id="ch-eq"></div></div>
+  <div class="c12 box"><h2>Closed trades</h2>${!p.closed.length?'<p class="muted">Closed trades appear here. Tag each one with why it ended.</p>':`<div class="scroll"><table><thead><tr><th>Closed</th><th>Trade</th><th>Playbook</th><th class="n">Entry</th><th class="n">Exit</th><th>How it ended</th><th class="n">Funding</th><th class="n">Result</th><th class="n">R</th><th>Why</th></tr></thead><tbody>${p.closed.map(x=>`<tr class="row"><td>${when(x.closed_ms)}</td><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td>${esc(x.playbook)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.exit_px)}</td><td class="${x.exit_reason==='liquidation'?'liq':''}">${words(x.exit_reason)}</td><td class="n">${susd(x.funding_usd,2)}</td><td class="n ${sgn(x.realized_pnl_usd)}">${susd(x.realized_pnl_usd,2)}</td><td class="n">${num(x.r_multiple)}</td><td><select data-tag="${x.id}" aria-label="Why trade ${x.id} ended"><option value="">Choose…</option>${tags.map(t=>`<option value="${esc(t)}" ${t===x.close_tag?'selected':''}>${words(t)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`}</div>
+  <div class="c12 box"><h2>Live Hyperliquid account</h2>${w.status==='LIVE'?`<div class="two"><dl><dt>Account value</dt><dd>${usd(w.account_value_usd,2)}</dd><dt>Withdrawable</dt><dd>${usd(w.withdrawable_usd,2)}</dd><dt>Leverage</dt><dd>${num(w.account_leverage)}x</dd></dl><dl><dt>Cross margin used</dt><dd class="${w.cross_margin_ratio>0.5?'liq':''}">${pct(w.cross_margin_ratio,0)} (100% liquidates)</dd><dt>Risk to stops</dt><dd>${usd(w.open_risk_usd,2)}</dd><dt>Without a stop</dt><dd class="${w.unprotected_notional_usd>0?'warn':''}">${usd(w.unprotected_notional_usd,2)}</dd></dl></div>${w.positions.map(x=>positionBlock(x,true)).join('')||'<p class="muted">No open positions.</p>'}`:`<p class="${w.status==='ERROR'?'liq':'muted'}">${esc(w.note)}</p>`}
   <p class="muted">Read only. This desk cannot place, change or cancel an order.</p></div></div>`;
   if (S.tab==='book') chart('ch-eq', {h:180, series:[{name:'Equity', color:'var(--long)', pts:[[0,s.profile.bankroll_usd],...u.equity_curve.map((q,i)=>[i+1,q.equity_usd])].filter((_,i,a)=>a.length>1)}], yf:v=>usd(v), xf:v=>'trade '+Math.round(v), label:'Paper equity', tip:q=>`after trade ${q[0]}: ${usd(q[1],2)}`, empty:'The curve starts with your first closed trade.'});
 }
@@ -435,14 +409,14 @@ const FIELDS = [['bankroll_usd','Bankroll, dollars'],['risk_per_trade_pct','Risk
 function renderLab(s) {
   const sh = s.shadow;
   $('tab-lab').innerHTML = `<div class="grid">
-  <div class="c12"><h2>Walk-forward results</h2><p class="muted">Rules fixed in advance and registered before the data was read. Each bar is one untouched 20-day block, net of fees, stop slippage and hourly funding.</p>
+  <div class="c12 box"><h2>Walk-forward results</h2><p class="muted">Rules fixed in advance and registered before the data was read. Each bar is one untouched 20-day block, net of fees, stop slippage and hourly funding.</p>
   ${s.scoreboard.map((r,i)=>`<div class="pos"><div class="top"><span class="name">${esc(r.label)}</span>${r.tested?tier(r.status):tier('')}${r.tested?`<span>${r.passing} of ${r.windows} blocks positive</span><span>Sharpe ${num(r.sharpe)}</span><span>t ${num(r.tstat)}</span><span>${num(r.maker_bps,0)} bps resting</span><span>${num(r.taker_bps,0)} bps crossing</span><span>${num(r.stress2x_bps,0)} bps at double cost</span><span>drawdown ${num(r.max_drawdown_pct,0)}%</span><span>${r.trades} trades</span>`:'<span class="muted">not tested</span>'}</div>${r.tested?`<p class="muted">${esc(r.notes)}</p><div id="ch-b${i}"></div>`:''}</div>`).join('')}</div>
-  <div class="c6"><h2>Forward sample</h2><p>Every signal is logged by rule, with no choice about which ones count. Results stay unread until ${esc(sh.read_date)}.</p><div class="scroll"><table><thead><tr><th>Playbook</th><th class="n">Logged</th><th class="n">Open</th><th class="n">Closed</th><th class="n">Never filled</th></tr></thead><tbody>${s.scoreboard.map(r=>{const q=(sh.by_playbook||{})[r.playbook_id]||{};return `<tr><td>${esc(r.label)}</td><td class="n">${q.total||0}</td><td class="n">${q.open||0}</td><td class="n">${q.closed||0}</td><td class="n">${q.unfilled||0}</td></tr>`;}).join('')}</tbody></table></div></div>
-  <div class="c6"><h2>Settings</h2><form id="f-prof"><div class="two">${FIELDS.map(([k,l])=>`<label class="f">${l}<input name="${k}" type="number" step="any" value="${esc(s.profile[k])}"/></label>`).join('')}
+  <div class="c6 box"><h2>Forward sample</h2><p>Every signal is logged by rule, with no choice about which ones count. Results stay unread until ${esc(sh.read_date)}.</p><div class="scroll"><table><thead><tr><th>Playbook</th><th class="n">Logged</th><th class="n">Open</th><th class="n">Closed</th><th class="n">Never filled</th></tr></thead><tbody>${s.scoreboard.map(r=>{const q=(sh.by_playbook||{})[r.playbook_id]||{};return `<tr><td>${esc(r.label)}</td><td class="n">${q.total||0}</td><td class="n">${q.open||0}</td><td class="n">${q.closed||0}</td><td class="n">${q.unfilled||0}</td></tr>`;}).join('')}</tbody></table></div></div>
+  <div class="c6 box"><h2>Settings</h2><form id="f-prof"><div class="two">${FIELDS.map(([k,l])=>`<label class="f">${l}<input name="${k}" type="number" step="any" value="${esc(s.profile[k])}"/></label>`).join('')}
   <label class="f">Order type<select name="default_order_mode"><option value="maker_alo" ${s.profile.default_order_mode==='maker_alo'?'selected':''}>Resting, post-only</option><option value="taker" ${s.profile.default_order_mode==='taker'?'selected':''}>Crossing the spread</option></select></label></div>
-  <label class="f">Hyperliquid address, public 0x only<input name="hl_wallet_address" autocomplete="off" spellcheck="false" value="${esc(s.profile.hl_wallet_address||'')}"/></label>
-  <label class="f">Solana address, public only<input name="solana_wallet_address" autocomplete="off" spellcheck="false" value="${esc(s.profile.solana_wallet_address||'')}"/></label>
-  <p class="muted">Never enter a private key or seed phrase. The desk refuses them.</p><button class="btn go">Save settings</button> <span id="prof-msg" class="muted" role="status"></span></form></div></div>`;
+  <label class="f" style="margin-top:10px">Hyperliquid address, public 0x only<input name="hl_wallet_address" autocomplete="off" spellcheck="false" value="${esc(s.profile.hl_wallet_address||'')}"/></label>
+  <label class="f" style="margin-top:10px">Solana address, public only<input name="solana_wallet_address" autocomplete="off" spellcheck="false" value="${esc(s.profile.solana_wallet_address||'')}"/></label>
+  <p class="muted" style="margin-top:10px">Never enter a private key or seed phrase. The desk refuses them.</p><button class="btn go">Save settings</button> <span id="prof-msg" class="muted" role="status"></span></form></div></div>`;
   if (S.tab==='lab') s.scoreboard.forEach((r,i) => r.tested && chart('ch-b'+i, {kind:'bar', h:130, zero:true, series:[{name:r.label, pts:(r.blocks||[]).map((q,j)=>[j,q[1]])}], yf:v=>num(v,1)+'%', label:r.label+' net return by test block', tip:(q,j)=>`${new Date(r.blocks[j][0]).toISOString().slice(0,10)}: ${num(q[1],2)}%`}));
 }
 /* ── Trade Lab: multi-model directional & leverage simulator ─────────── */
@@ -690,7 +664,7 @@ function paintSimOutput() {
   const cmp = d.compass, cnt = cmp.counts;
   const tagLbl = t => t === 'historical_test' ? 'old history test' : t === 'structural_cost' ? 'structural cost' : 'market context';
 
-  const compassHtml = `<div class="c12"><h2>Directional evidence compass <span class="muted" style="font-weight:400">(${cnt.long} long · ${cnt.short} short · ${cnt.neutral} neutral${cnt.unavailable ? ' · ' + cnt.unavailable + ' n/a' : ''})</span></h2>
+  const compassHtml = `<div class="c12 box"><h2>Directional evidence compass <span class="muted" style="font-weight:400">(${cnt.long} long · ${cnt.short} short · ${cnt.neutral} neutral${cnt.unavailable ? ' · ' + cnt.unavailable + ' n/a' : ''})</span></h2>
     <div class="compass">${cmp.pillars.map(x => `<div class="pillar ${esc(x.lean)}" data-tip="${esc(x.detail)}"><div class="ptop"><span>${esc(x.label)}</span><span class="${x.lean === 'long' ? 'lean-long' : x.lean === 'short' ? 'lean-short' : 'muted'}">${esc(x.lean)}</span></div>
       <div class="pval">${esc(x.value)}</div><span class="tag">${esc(tagLbl(x.evidence_tag))}</span></div>`).join('')}</div></div>`;
 
@@ -714,11 +688,11 @@ function paintSimOutput() {
       <div class="kpi"><span>RV 20d / ATR 14d</span><b>${pct(d.rv20, 0)} / ${pct(d.atr_pct, 1)}</b></div>
     </div>${gatesTxt}${warnTxt}</div>`;
 
-  const mirrorHtml = d.mirror ? `<div class="c12"><h2>Long vs Short mirror <span class="muted" style="font-weight:400">(same risk $, same stop %, same hold)</span></h2>
+  const mirrorHtml = d.mirror ? `<div class="c12 box"><h2>Long vs Short mirror <span class="muted" style="font-weight:400">(same risk $, same stop %, same hold)</span></h2>
     ${d.mirror_summary && d.mirror_summary.highlights.length ? `<div class="notice">${d.mirror_summary.highlights.map(h => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
     <div class="mirror">${mirrorCardHtml(pl.side === 'long' ? p : d.mirror, 'Long', pl.side === 'long')}${mirrorCardHtml(pl.side === 'short' ? p : d.mirror, 'Short', pl.side === 'short')}</div></div>` : '';
 
-  const modelsHtml = `<div class="c12"><h2>Probability of success — 3 transparent models</h2>${modelsTableHtml(m, viewTilted)}</div>`;
+  const modelsHtml = `<div class="c12 box"><h2>Probability of success — 3 transparent models</h2>${modelsTableHtml(m, viewTilted)}</div>`;
 
   const kAct = viewTilted ? p.kelly.user_view : p.kelly.zero_drift;
   const reqKellyHtml = `<div class="c5 box"><h2>Required edge & cost inversion</h2><dl>
@@ -734,10 +708,10 @@ function paintSimOutput() {
     <p class="muted">${kAct && kAct.available ? `Full Kelly ${num(kAct.full_kelly_risk_pct, 2)}% · Half ${num(kAct.half_kelly_risk_pct, 2)}% · Quarter ${num(kAct.quarter_kelly_risk_pct, 2)}% risk/trade.${kAct.overbetting ? ' <b class="liq">Current risk is above Kelly for this model.</b>' : ''}` : 'Unavailable.'}</p>
     <div id="tl-kelly"></div></div>`;
 
-  const hmHtml = `<div class="c12"><h2>Stop × hold-time survival frontier</h2><p class="muted">Probability of surviving normal noise without stopping out, plus max safe leverage. Click any cell to apply its stop and hold time.</p>${heatmapHtml(d.survival_frontier, pl.stop_dist_frac, pl.hold_hours)}</div>`;
+  const hmHtml = `<div class="c12 box"><h2>Stop × hold-time survival frontier</h2><p class="muted">Probability of surviving normal noise without stopping out, plus max safe leverage. Click any cell to apply its stop and hold time.</p>${heatmapHtml(d.survival_frontier, pl.stop_dist_frac, pl.hold_hours)}</div>`;
 
   const veh = d.vehicles || {};
-  const vehHtml = `<div class="c12"><h2>Vehicle comparison: perp vs option vs spread</h2>${veh.available ? `<p><b class="verdict">${esc(VERD[veh.verdict] || veh.verdict)}</b> — ${esc(veh.verdict_reason)}</p>
+  const vehHtml = `<div class="c12 box"><h2>Vehicle comparison: perp vs option vs spread</h2>${veh.available ? `<p><b class="verdict">${esc(VERD[veh.verdict] || veh.verdict)}</b> — ${esc(veh.verdict_reason)}</p>
     <div class="scroll"><table><thead><tr><th>Vehicle</th><th class="n">Max loss</th><th class="n">Breakeven</th><th class="n">Carry / theta</th><th class="n">Market Q EV / PoP</th><th class="n">Your view EV / PoP</th></tr></thead><tbody>
       <tr class="row"><td><b>Hyperliquid perp (${num(veh.perp.leverage, 1)}x)</b><br/><span class="muted">${veh.perp.liq_trap ? '<span class="liq">LIQ TRAP</span>' : ok(veh.perp.liq_px) ? 'liq ' + px(veh.perp.liq_px) : 'unliquidatable at entry'}</span></td><td class="n">${usd(veh.perp.max_loss_at_stop_usd, 2)}</td><td class="n">${px(veh.perp.breakeven_px)} (${spct(veh.perp.breakeven_move_frac, 2)})</td><td class="n">${susd(veh.perp.carry_and_cost_usd, 2)}</td><td class="n">${susd(m.monte_carlo.zero_drift.ev_usd, 2)} / ${pct(m.monte_carlo.zero_drift.p_profit, 0)}</td><td class="n">${susd(m.monte_carlo.user_view.ev_usd, 2)} / ${pct(m.monte_carlo.user_view.p_profit, 0)}</td></tr>
       <tr class="row"><td><b>${esc(veh.long_option.label)}</b><br/><span class="muted">IV ${pct(veh.long_option.iv, 0)}, no stop-out wick</span></td><td class="n">${usd(veh.long_option.max_loss_usd, 2)}</td><td class="n">${px(veh.long_option.breakeven_px)} (${spct(veh.long_option.breakeven_move_frac, 1)})</td><td class="n warn">-${usd(veh.long_option.theta_drag_hold_usd, 2)} theta</td><td class="n">${susd(veh.long_option.ev_market_q_usd, 2)} / ${pct(veh.long_option.pop_market_q, 0)}</td><td class="n ${sgn(veh.long_option.ev_view_p_usd)}">${susd(veh.long_option.ev_view_p_usd, 2)} / ${pct(veh.long_option.pop_view_p, 0)}</td></tr>
@@ -745,7 +719,7 @@ function paintSimOutput() {
     </tbody></table></div>` : `<p class="muted">${esc(veh.reason || 'Deribit options unavailable for this coin.')}</p>`}</div>`;
 
   const st = d.portfolio_stress || {shocks:[]};
-  const stressHtml = `<div class="c12"><h2>Portfolio correlated BTC shock</h2>
+  const stressHtml = `<div class="c12 box"><h2>Portfolio correlated BTC shock</h2>
     <p class="muted">${esc(d.coin)} 30d beta to BTC: <b>${ok(st.candidate_btc_beta) ? num(st.candidate_btc_beta, 2) : na}</b> · ${st.existing_positions_count || 0} open book positions included.${st.unmodeled_coins && st.unmodeled_coins.length ? ' Unmodeled: ' + st.unmodeled_coins.map(esc).join(', ') + '.' : ''}</p>
     <div class="scroll"><table><thead><tr><th class="n">BTC shock</th><th class="n">Existing book</th><th class="n">Proposed trade</th><th class="n">Combined PnL</th><th class="n">Equity impact</th><th>Triggered</th></tr></thead><tbody>
     ${st.shocks.map(r => `<tr class="row"><td class="n ${sgn(r.btc_shock_pct)}">${spct(r.btc_shock_pct, 0)}</td><td class="n ${sgn(r.existing_pnl_usd)}">${susd(r.existing_pnl_usd, 2)}</td><td class="n ${sgn(r.new_trade_pnl_usd)}">${susd(r.new_trade_pnl_usd, 2)}</td><td class="n ${sgn(r.combined_pnl_usd)}"><b>${susd(r.combined_pnl_usd, 2)}</b></td><td class="n ${sgn(r.combined_equity_pct)}">${spct(r.combined_equity_pct, 2)}</td><td>${r.events.map(ev => `<span class="${ev.event.includes('liq') ? 'liq' : 'warn'}">${esc(ev.coin)} ${esc(ev.event)}</span>`).join(', ') || '<span class="muted">none</span>'}</td></tr>`).join('')}
@@ -943,17 +917,17 @@ function oddsOut(o) {
 }
 function renderOdds() {
   const o = S.odds, sel = (v, cur) => v===String(cur) ? 'selected' : '';
-  $('tab-odds').innerHTML = `<div class="grid"><div class="c12"><h2>Odds: how far and how fast, never which way</h2>
+  $('tab-odds').innerHTML = `<div class="grid"><div class="c12 box"><h2>Odds: how far and how fast, never which way</h2>
     <p class="muted">Chances of how big the move is, from four years of daily prices and today’s volatility. Nothing here forecasts direction. Enter a trade to see its stop, liquidation and target odds.</p>
-    <form id="f-odds" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+    <form id="f-odds" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 12px;align-items:end">
       <label class="f">Coin<select name="coin">${['BTC','ETH','SOL'].map(c => `<option ${sel(c,o.coin)}>${c}</option>`).join('')}</select></label>
       <label class="f">Days<select name="days">${[1,3,7,14,30].map(d => `<option value="${d}" ${sel(String(d),o.days)}>${d}${d===7?' (checked)':''}</option>`).join('')}</select></label>
       <label class="f">Side<select name="side"><option value="" ${sel('',o.side)}>No trade</option><option value="long" ${sel('long',o.side)}>Long</option><option value="short" ${sel('short',o.side)}>Short</option></select></label>
       <label class="f">Leverage<input name="leverage" type="number" step="any" min="1" placeholder="1" value="${esc(o.leverage)}"/></label>
       <label class="f">Stop price<input name="stop_px" type="number" step="any" value="${esc(o.stop_px)}"/></label>
       <label class="f">Target price<input name="target_px" type="number" step="any" value="${esc(o.target_px)}"/></label>
-      <label class="f"><button class="btn go">Show odds</button></label>
-    </form></div></div><div id="odds-out" style="margin-top:14px">${oddsOut(o)}</div>`;
+      <button class="btn go" style="min-height:var(--ctrl-h)">Show odds</button>
+    </form></div></div><div id="odds-out" style="margin-top:16px">${oddsOut(o)}</div>`;
 }
 async function runOdds() {
   const o = S.odds, seq = ++o.seq;
@@ -974,6 +948,7 @@ function show(tab) {
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab===tab));
   try { localStorage.setItem('crypto-desk-tab', tab); } catch {}
   paint();
+  if (tab === 'odds') requestAnimationFrame(fitFans);
 }
 function paint(force) {
   if (!S.data) return; head(S.data);
@@ -992,7 +967,7 @@ async function load(force) {
   const busy = S.data && S.data.refreshing;
   timer = setTimeout(load, busy ? 2500 : document.hidden ? 60000 : 15000);
 }
-async function scan() { $('b-scan').disabled = true; try { await api('refresh', {}); } catch (e) { $('notices').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; } load(); }
+async function scan() { $('b-scan').disabled = true; showHudToast('Scanning crypto market…', 'info'); try { await api('refresh', {}); } catch (e) { $('notices').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; } load(); }
 
 /* ── Ticket ───────────────────────────────────────────────────────────── */
 function openDlg(html) { const d = $('dlg'); d.innerHTML = `<div class="dlg">${html}</div>`; if (!d.open) d.showModal(); }
@@ -1079,16 +1054,16 @@ document.addEventListener('click', async e => {
   else if (ds.call) { const [c,rk] = ds.call.split('|'); S.ticket={call:true, coin:c, risk_pct:+rk}; openDlg(dlgHead(esc(c))+'<p class="muted scanning">Pricing against the live book…</p>'); stage(); }
   else if (ds.hr) { const [c,sd] = ds.hr.split('|'); if (!confirm(`Open a ${sd} paper bet on ${c}? It can lose its whole ${usd(S.data.snapshot.high_risk.stake_usd)} stake.`)) return; t.disabled = true; try { await api('high-risk/open', {coin:c, side:sd}); load(true); } catch (err) { t.disabled=false; alert(err.message); } }
   else if ('x' in ds) { S.coin=null; $('dlg').close(); }
-  else if (ds.open) { t.disabled = true; try { await api('paper/open', {ticket_id:ds.open, reason:($('tk-reason')||{}).value}); $('dlg').close(); show('book'); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
+  else if (ds.open) { t.disabled = true; try { await api('paper/open', {ticket_id:ds.open, reason:($('tk-reason')||{}).value}); $('dlg').close(); show('book'); load(true); showHudToast('Paper position opened', 'good'); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
   else if (ds.close) {
     const row = [...S.data.snapshot.paper.open, ...S.data.snapshot.high_risk.open].find(p=>p.id===+ds.close); if (!row) return;
-    if (row && row.status==='working') { try { await api('paper/close', {id:+ds.close}); load(true); } catch (err) { alert(err.message); } return; }
+    if (row && row.status==='working') { try { await api('paper/close', {id:+ds.close}); load(true); showHudToast('Order cancelled', 'info'); } catch (err) { alert(err.message); } return; }
     openDlg(dlgHead(`Close ${esc(row.coin)} ${esc(row.side)}`)+`<p>Closes at what the live order book pays for this size, with taker fees.</p><label class="f">Why<select id="cl-tag"><option value="">Choose…</option>${S.data.close_tags.map(x=>`<option value="${esc(x)}">${words(x)}</option>`).join('')}</select></label><label class="f">Note<input id="cl-note" maxlength="200"/></label><button class="btn go" data-doclose="${row.id}">Close on paper</button><p class="err" id="tk-err" role="alert"></p>`);
   }
-  else if (ds.doclose) { t.disabled = true; try { await api('paper/close', {id:+ds.doclose, tag:$('cl-tag').value, note:$('cl-note').value}); $('dlg').close(); load(true); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
+  else if (ds.doclose) { t.disabled = true; try { await api('paper/close', {id:+ds.doclose, tag:$('cl-tag').value, note:$('cl-note').value}); $('dlg').close(); load(true); showHudToast('Paper position closed', 'good'); } catch (err) { t.disabled=false; $('tk-err').textContent = err.message; } }
   else if (t.id === 'b-cmd') openCryptoCmd();
   else if (ds.cmdrun) { $('cmd-dlg').close(); runCryptoCmd(ds.cmdrun); }
-  else if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); t.textContent='Copied'; } catch { t.textContent='Copy failed'; } }
+  else if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); t.textContent='Copied'; showHudToast('Plan copied to clipboard', 'good'); } catch { t.textContent='Copy failed'; showHudToast('Copy blocked by browser', 'warn'); } }
 });
 function readTradeInput(t, immediate) {
   const nm = t.name; if (!nm) return;
@@ -1129,7 +1104,7 @@ document.addEventListener('submit', async e => {
   if (f.id==='tl-form') { runSim(); return; }
   if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
-  if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
+  if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); showHudToast('Settings saved', 'good'); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
 const CRYPTO_CMDS = [
   {q:'odds BTC', desc:'BTC 7-day calibrated odds & fan cone'},
@@ -1139,20 +1114,22 @@ const CRYPTO_CMDS = [
   {q:'trade ETH', desc:'Open ETH in Trade Lab simulator'},
   {q:'decide', desc:'Switch to [★] Unified Decision Hub'},
   {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
+  {q:'guide', desc:'Open [?] Platform Guide'},
   {q:'scan', desc:'Trigger a fresh market scan'},
-  {q:'theme', desc:'Toggle Crimson Dark / Warm Paper theme'},
+  {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
+  {q:'density', desc:'Toggle Comfortable / Compact density'},
 ];
 function paintCryptoCmd(raw) {
   const box = $('cmd-list'); if (!box) return;
   const q = String(raw || '').trim(), ql = q.toLowerCase();
   const rows = [];
-  if (q && !['decide','desk','scan','theme'].includes(ql)) rows.push({q, desc:`Run "${q}"`});
+  if (q && !['decide','desk','guide','scan','theme','density'].includes(ql)) rows.push({q, desc:`Run "${q}"`});
   for (const c of CRYPTO_CMDS) { if (!ql || c.q.toLowerCase().includes(ql) || c.desc.toLowerCase().includes(ql)) rows.push(c); }
   box.innerHTML = rows.slice(0, 9).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
 }
 function openCryptoCmd() {
   const d = $('cmd-dlg'); if (!d) return;
-  d.innerHTML = `<input id="cmd-input" class="cmd-input" placeholder="Type odds BTC, trade ETH, SOL, decide, desk, scan…" autocomplete="off"/><div id="cmd-list" class="cmd-list"></div><div style="padding:6px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;gap:12px" class="muted"><span><span class="kbd">Enter</span> run</span><span><span class="kbd">Esc</span> close</span></div>`;
+  d.innerHTML = `<input id="cmd-input" class="cmd-input" placeholder="Type odds BTC, trade ETH, SOL, decide, desk, density…" autocomplete="off"/><div id="cmd-list" class="cmd-list"></div><div style="padding:6px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;gap:12px" class="muted"><span><span class="kbd">Enter</span> run</span><span><span class="kbd">Esc</span> close</span></div>`;
   paintCryptoCmd(''); d.showModal();
   const inp = $('cmd-input');
   if (inp) { inp.focus(); inp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); d.close(); runCryptoCmd(inp.value); } }; }
@@ -1162,8 +1139,10 @@ function runCryptoCmd(raw) {
   if (!txt) return;
   if (low === 'decide') { location.href = '/decide'; return; }
   if (low === 'desk') { location.href = '/desk'; return; }
+  if (low === 'guide') { location.href = '/guide#crypto'; return; }
   if (low === 'scan') { scan(); return; }
   if (low === 'theme') { theme(); return; }
+  if (low === 'density') { toggleDensity(); return; }
   const parts = txt.split(/\s+/);
   if (parts[0].toLowerCase() === 'odds' && parts[1]) {
     Object.assign(S.odds, {coin:parts[1].toUpperCase(), side:'', stop_px:'', target_px:'', result:null});
@@ -1181,25 +1160,26 @@ document.addEventListener('keydown', e => {
   if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
   const tabs = ['desk','trade','signals','carry','book','lab','odds'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
+  else if (e.key==='d') location.href = '/decide';
   else if (e.key==='a') location.href = '/desk';
+  else if (e.key==='g') location.href = '/guide#crypto';
   else if (e.key==='s') scan();
   else if (e.key==='t') theme();
 });
-const THEMES = ['crimson','paper'];
-function theme() { const r = document.documentElement, n = THEMES[(THEMES.indexOf(r.dataset.theme)+1)%THEMES.length]; r.dataset.theme = n; try { localStorage.setItem('crypto-desk-theme', n); } catch {} }
-try { const t = localStorage.getItem('crypto-desk-theme'); if (THEMES.includes(t)) document.documentElement.dataset.theme = t; } catch {}
-$('b-scan').onclick = scan; $('b-theme').onclick = theme;
+/*THEME_JS*/
+$('b-scan').onclick = scan; $('b-theme').onclick = theme; $('b-density').onclick = toggleDensity;
+if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target === $('cmd-dlg')) $('cmd-dlg').close(); });
 addEventListener('resize', () => paint());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 let first = 'desk'; try { first = localStorage.getItem('crypto-desk-tab') || 'desk'; } catch {}
 const hash = new URLSearchParams(location.hash.slice(1)); if (hash.get('tab')) first = hash.get('tab');
 show(RENDER[first] ? first : 'desk'); load();
-(async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').textContent = w.lines.join('  ·  '); } catch {} })();
+(async () => { try { const w = await api('weather'); if ((w.lines || []).length) { $('weather-bar').textContent = w.lines.join('  ·  '); const ctxDeck = $('crypto-ctx'); if (ctxDeck) ctxDeck.style.display = ''; } } catch {} })();
 if (S.tab==='odds') { const c = (hash.get('coin')||'').toUpperCase(); if (['BTC','ETH','SOL'].includes(c)) S.odds.coin = c; runOdds(); }
 else if (hash.get('coin')) coinPanel(hash.get('coin'));
 </script>
 </body>
 </html>
-""".replace("/*FAN_CSS*/", FAN_CSS).replace("/*FAN_JS*/", FAN_JS)
+""".replace("/*SHARED_CSS*/", SHARED_CSS).replace("/*FAN_CSS*/", FAN_CSS).replace("/*UI_KIT_JS*/", UI_KIT_JS).replace("/*FAN_JS*/", FAN_JS).replace("/*THEME_JS*/", theme_js("crypto-desk-theme"))
 
 __all__ = ["CRYPTO_HTML"]

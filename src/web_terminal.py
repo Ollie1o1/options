@@ -15,6 +15,8 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 
+from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
+
 
 def _clean_json(v: Any) -> Any:
     """Recursively convert numpy scalars, NaN/inf, and Timestamps to JSON-safe primitives."""
@@ -68,6 +70,7 @@ def build_desk_overview(
     sector_board: List[Dict[str, Any]] = []
     spot_lookup: Dict[str, float] = {}
     best_action_data: Dict[str, Any] = {}
+    spy_spark: List[float] = []
     try:
         from src.topdown.best_action import build_best_action
 
@@ -78,6 +81,9 @@ def build_desk_overview(
             for sym, (_ds, cs, _vs) in (hub.ohlcv or {}).items()
             if len(cs) > 0
         }
+        if "SPY" in (hub.ohlcv or {}):
+            _sds, scs, _svs = hub.ohlcv["SPY"]
+            spy_spark = [round(float(x), 2) for x in scs[-30:] if math.isfinite(float(x)) and float(x) > 0.0]
         best_action_data = build_best_action(hub, chain_db=prov.chain_db, live_options=False).to_dict()
     except Exception:
         pass
@@ -137,8 +143,11 @@ def build_desk_overview(
         pass
 
     macro_text = ""
+    macro_plumbing_data: Dict[str, Any] = {}
     try:
-        macro_text = format_macro_text(load_macro_plumbing(), rich=False)
+        mac_snap = load_macro_plumbing()
+        macro_plumbing_data = mac_snap.to_dict()
+        macro_text = format_macro_text(mac_snap, rich=False)
     except Exception:
         pass
 
@@ -252,9 +261,11 @@ def build_desk_overview(
             "cash_yield_label": y_lbl,
             "tfsa_safety": tfsa_safety,
             "sector_board": sector_board,
+            "spy_spark": spy_spark,
             "alpha": {
                 "skew_signals": skew_signals,
                 "macro_text": macro_text,
+                "macro_plumbing": macro_plumbing_data,
                 "edgar_events": edgar_events,
                 "occ_uoa": occ_uoa,
                 "calendar_spreads": calendar_spreads,
@@ -1059,158 +1070,136 @@ TERMINAL_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>OPTIONS DESK // LIVE COCKPIT</title>
+<title>Options Desk — Stocks &amp; TFSA</title>
 <style>
-:root, [data-theme="amber_crt"] {
-  --bg: #110d07; --surface: #1b150c; --panel: #241b0f; --border: #4a371b;
-  --ink: #f2d7a7; --ink-strong: #ffeed2; --muted: #a88d65;
-  --primary: #ffb03b; --accent: #e69628;
-  --good: #5ec98d; --warn: #d6a452; --bad: #e06c75; --info: #82aad2;
-}
-[data-theme="quant_desk"] {
-  --bg: #0c1016; --surface: #131922; --panel: #1a222e; --border: #2a3545;
-  --ink: #cbd5e1; --ink-strong: #f8fafc; --muted: #7c8b9e;
-  --primary: #82aad2; --accent: #58a6ff;
-  --good: #5ec98d; --warn: #d6a452; --bad: #e06c75; --info: #82aad2;
-}
-[data-theme="paper"] {
-  --bg: #faf9f6; --surface: #f3f1ec; --panel: #ebe7de; --border: #d5cfc3;
-  --ink: #23282e; --ink-strong: #111518; --muted: #787266;
-  --primary: #9a6a15; --accent: #8a5a0e;
-  --good: #1f6f43; --warn: #8a6516; --bad: #9d2c33; --info: #2d5f8b;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0; background: var(--bg); color: var(--ink);
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 13px; line-height: 1.45;
-}
-.topbar {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  background: var(--panel); border-bottom: 1px solid var(--border);
-  padding: 8px 16px;
-}
-.brand { color: var(--primary); font-weight: 800; letter-spacing: 0.08em; }
-.pill {
-  padding: 2px 8px; border-radius: 3px; font-weight: 700; font-size: 11px;
-  border: 1px solid var(--border); background: var(--surface);
-}
-.pill.good { color: var(--good); border-color: var(--good); }
-.pill.bad  { color: var(--bad);  border-color: var(--bad); }
-.pill.warn { color: var(--warn); border-color: var(--warn); }
-.pill.info { color: var(--info); border-color: var(--info); }
-.cmdbar { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.cmdbar input, .inp {
-  background: var(--bg); color: var(--ink-strong); border: 1px solid var(--border);
-  padding: 4px 8px; font-family: inherit; font-size: 12px; border-radius: 3px;
-}
-.cmdbar input { border-color: var(--primary); width: 200px; }
-.btn {
-  background: var(--surface); color: var(--primary); border: 1px solid var(--border);
-  padding: 4px 9px; font-family: inherit; font-size: 11px; cursor: pointer; border-radius: 3px;
-}
-.btn:hover, .btn.active { background: var(--primary); color: var(--bg); font-weight: 700; }
-.btn.good-btn { color: var(--good); border-color: var(--good); }
-.btn.good-btn:hover { background: var(--good); color: var(--bg); }
-.nav {
-  display: flex; gap: 6px; padding: 8px 16px; background: var(--surface);
-  border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center;
-}
-.toast {
-  margin-left: auto; font-size: 11px; color: var(--info); padding: 2px 8px;
-}
-.wrap { padding: 14px 16px; max-width: 1520px; margin: 0 auto; }
-.grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
-.c12 { grid-column: span 12; } .c8 { grid-column: span 8; } .c7 { grid-column: span 7; }
-.c6  { grid-column: span 6; }  .c5 { grid-column: span 5; } .c4 { grid-column: span 4; }
-@media (max-width: 960px) { .c8,.c7,.c6,.c5,.c4 { grid-column: span 12; } }
-.card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 4px; padding: 12px 14px;
-}
+/*SHARED_CSS*/
+.cmd-inline { display:flex; align-items:center; gap:6px; flex:1 1 260px; max-width:400px; }
+.cmd-inline input { flex:1 1 180px; min-width:140px; border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); }
+.tool-group { margin-left:auto; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.toast { font-size:11.5px; color:var(--info); padding:2px 8px; border-radius:4px; background:var(--blue-bg); border:1px solid color-mix(in srgb,var(--blue) 35%,var(--line)); max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card h3 {
-  margin: 0 0 8px 0; font-size: 12px; letter-spacing: 0.08em;
-  color: var(--primary); text-transform: uppercase;
-  border-bottom: 1px solid var(--border); padding-bottom: 5px;
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  margin:0 0 10px 0; font-size:14px; font-weight:700; color:var(--strong);
+  border-bottom:1px solid color-mix(in srgb,var(--line) 75%,transparent); padding-bottom:8px;
+  display:flex; justify-content:space-between; align-items:center; gap:8px 12px; flex-wrap:wrap;
 }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { padding: 5px 7px; border-bottom: 1px solid var(--border); text-align: left; font-variant-numeric: tabular-nums; }
-th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
-tr.clickable { cursor: pointer; }
-tr.clickable:hover { background: var(--panel); }
-.num { text-align: right; }
-.good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); } .muted { color: var(--muted); }
-.led-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.led { padding: 3px 8px; border-radius: 3px; border: 1px solid var(--border); background: var(--panel); font-size: 11px; }
-.led .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
-.dot.OK { background: var(--good); } .dot.WARN { background: var(--warn); } .dot.STALE { background: var(--bad); }
-.tab { display: none; } .tab.active { display: block; }
-svg { width: 100%; height: auto; display: block; }
-.bar-wrap { height: 7px; background: var(--panel); border-radius: 3px; overflow: hidden; margin-top: 3px; }
-.bar-fill { height: 100%; background: var(--primary); }
-.mono-pre { white-space: pre-wrap; font-size: 12px; color: var(--ink); margin: 0; }
+.card h3 .sub-note { font-size:12px; font-weight:500; color:var(--muted); white-space:nowrap; }
+.card h4 { margin:0 0 8px; font-size:13px; font-weight:700; color:var(--strong); }
+.led-row { display:flex; flex-wrap:wrap; gap:8px; }
+.led { padding:4px 9px; border-radius:5px; border:1px solid var(--line); background:var(--panel); font-size:11.5px; display:inline-flex; align-items:center; gap:5px; }
+.led .dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+.dot.OK { background:var(--good); } .dot.WARN { background:var(--warn); } .dot.STALE { background:var(--bad); }
+svg { width:100%; height:auto; display:block; }
+.bar-wrap { height:8px; background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 75%,transparent); border-radius:999px; overflow:hidden; margin-top:4px; }
+.bar-fill { height:100%; background:var(--amber); border-radius:999px; }
+.mono-pre { white-space:pre-wrap; font-size:12px; color:var(--ink); margin:0; line-height:1.5; }
 .dropzone {
-  border: 1px dashed var(--primary); border-radius: 4px; padding: 12px;
-  text-align: center; cursor: pointer; background: var(--panel); margin-top: 8px;
+  border:1px dashed color-mix(in srgb,var(--amber) 70%,var(--line)); border-radius:6px; padding:12px 14px;
+  text-align:center; cursor:pointer; background:var(--bg); margin-top:10px; font-size:12.5px; color:var(--muted);
+  transition:border-color .12s ease, background .12s ease, color .12s ease;
 }
-.dropzone.over { background: var(--surface); border-style: solid; }
-.ritual-step { border-left: 3px solid var(--primary); padding: 6px 10px; margin: 8px 0; background: var(--panel); border-radius: 3px; }
-.form-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.dropzone:hover, .dropzone.over { background:var(--panel); border-style:solid; border-color:var(--amber); color:var(--strong); }
+.ritual-step { border:1px solid var(--line); border-left:3px solid var(--amber); padding:10px 13px; margin:8px 0; background:var(--panel); border-radius:6px; }
+.form-row { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px; }
+.form-row label { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+.form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); gap:8px 10px; align-items:end; margin-bottom:10px; }
+.form-grid.cols-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.form-grid.picks-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.form-grid.picks-grid .span2 { grid-column:span 2; }
+@media (max-width:720px) { .form-grid.cols-3, .form-grid.picks-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.inp { min-width:0; }
 .modal-bg {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 50;
-  display: none; align-items: center; justify-content: center;
+  position:fixed; inset:0; background:rgba(0,0,0,0.65); backdrop-filter:blur(2px); z-index:50;
+  display:none; align-items:center; justify-content:center; padding:16px;
 }
-.modal-bg.open { display: flex; }
-.modal-box { background: var(--surface); border: 1px solid var(--primary); border-radius: 5px; padding: 16px; width: 380px; max-width: 94vw; }
-.modal-box.wide { width: 600px; max-height: 90vh; overflow-y: auto; }
-.gate-row { display: flex; gap: 8px; align-items: flex-start; padding: 4px 8px; margin: 4px 0; border-radius: 3px; background: var(--panel); font-size: 12px; }
-.subcard { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-@media (max-width: 960px) { .kpi-grid { grid-template-columns: 1fr; } }
+.modal-bg.open { display:flex; }
+.modal-box {
+  background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius-lg);
+  padding:18px 20px; width:420px; max-width:96vw; max-height:90vh; overflow-y:auto; box-shadow:var(--shadow-lg);
+}
+.modal-box.wide { width:640px; }
+.gate-row { display:flex; gap:8px; align-items:flex-start; padding:6px 10px; margin:5px 0; border-radius:5px; background:var(--panel); border:1px solid var(--line); font-size:12px; }
+.subcard { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; min-width:0; }
+.subcard-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
+.kpi-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+@media (max-width:1024px) { .kpi-grid { grid-template-columns:1fr; } }
+.core-row { margin-bottom:10px; }
+.core-row:last-child { margin-bottom:0; }
+.core-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:12.5px; }
+.rebal-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.svg-legend { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:11.5px; margin-bottom:6px; align-items:center; }
+.svg-legend span { display:inline-flex; align-items:center; gap:6px; }
+.svg-legend i { display:inline-block; width:14px; height:3px; border-radius:2px; }
+.btn-pair { display:inline-flex; gap:4px; align-items:center; }
+.pulse-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+@media (max-width:1024px) { .pulse-grid { grid-template-columns:1fr; } }
+.pulse-tile { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 13px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+.pulse-head { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; font-weight:600; }
+.pulse-main { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
+.pulse-val { font-family:var(--font-mono); font-size:19px; font-weight:700; color:var(--strong); line-height:1.15; white-space:nowrap; }
+.pulse-sub { font-size:11.5px; color:var(--muted); display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+.chart-svg { cursor:crosshair; }
 </style>
 </head>
 <body>
-<div class="topbar">
-  <span class="brand">◆ OPTIONS DESK</span>
-  <span style="display:inline-flex;gap:4px"><a class="btn" href="/decide" style="text-decoration:none" title="Unified Decision Hub: Find, Evaluate & Scorecard">[★] DECIDE</a><span class="btn active" aria-current="page">[A] TFSA</span><a class="btn" href="/crypto" style="text-decoration:none" title="Crypto and leverage desk (Shift+B)">[B] CRYPTO</a><a class="btn" href="/guide#stocks" style="text-decoration:none" title="Platform Guide for Decide, Stocks & Crypto">[?] GUIDE</a></span>
-  <span id="tb-spy" class="pill">SPY —</span>
-  <span id="tb-vix" class="pill">VIX —</span>
-  <span id="tb-regime" class="pill">—</span>
-  <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
-  <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
-  <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target & archived chains">UNI —</span>
-  <span id="tb-macro" class="muted">Next: —</span>
-  <div class="cmdbar">
-    <input id="cmd-in" placeholder="[:] NVDA · NVDA WB · DISCOVER · SCAN"/>
-    <button class="btn" onclick="runCmd()">GO</button>
-    <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">LIVE ETFs</button>
-    <button class="btn" onclick="openQuickFillModal()">LOG FILL</button>
-    <button class="btn" onclick="updatePricesLive(false)">UPD PRICES</button>
-    <button class="btn" onclick="refreshAlphaLive()">UPD ALPHA</button>
-    <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">LIVE TAPE: OFF</button>
-    <a class="btn" href="/desk/reports" target="_blank" style="text-decoration:none">REPORTS</a>
-    <button class="btn" onclick="cycleTheme()" title="Shortcut: t">THEME</button>
-    <button class="btn" onclick="loadAll(true)">REFRESH</button>
+<header class="app-header">
+  <div class="header-inner">
+    <div class="bar">
+      <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
+      <span class="switch" aria-label="Desk switcher">
+        <a href="/decide" title="Unified Decision Hub: Find, Evaluate &amp; Scorecard (press d)">[★] Decide</a>
+        <span aria-current="page">[A] TFSA</span>
+        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
+        <a href="/guide#stocks" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
+      </span>
+      <span class="right">
+        <span id="status-toast" class="toast" role="status">Ready</span>
+        <button class="btn" id="b-cmd" onclick="openDeskCmd()" title="Command palette (Ctrl+K or /)">⌘K Jump</button>
+        <button class="btn" onclick="loadAll(true)" title="Refresh desk data (press r)">Refresh</button>
+        <button class="btn" id="b-density" onclick="toggleDensity()" title="Toggle Comfortable / Compact density">☰ Cozy</button>
+        <button class="btn" id="b-theme" onclick="cycleTheme()" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
+      </span>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="ritual" onclick="showTab('ritual')">0 60s Ritual</button>
+      <button role="tab" class="active" aria-selected="true" data-tab="today" onclick="showTab('today')">1 Today &amp; TFSA</button>
+      <button role="tab" data-tab="sectors" onclick="showTab('sectors')">2 Sectors &amp; RRG</button>
+      <button role="tab" data-tab="alpha" onclick="showTab('alpha')">3 Alpha Labs</button>
+      <button role="tab" data-tab="book" onclick="showTab('book')">4 Ghost Race &amp; Book</button>
+      <button role="tab" data-tab="lab" onclick="showTab('lab')">5 Mission Lab</button>
+      <button role="tab" data-tab="card" onclick="showTab('card')">6 Evidence Card</button>
+      <button role="tab" data-tab="sandbox" onclick="showTab('sandbox'); runSandbox()">7 Payoff Sandbox</button>
+      <button role="tab" data-tab="options" title="OPTIONS HUB" onclick="showTab('options'); loadOptionsScan(false)">8 Options Hub</button>
+      <button role="tab" data-tab="discover" title="DISCOVERY (800+)" onclick="showTab('discover'); loadDiscover(false)">9 Discovery (800+)</button>
+    </nav>
   </div>
-</div>
+</header>
 
-<div class="nav">
-  <button class="btn" data-tab="ritual" onclick="showTab('ritual')">[0] 60s RITUAL</button>
-  <button class="btn active" data-tab="today" onclick="showTab('today')">[1] TODAY &amp; TFSA</button>
-  <button class="btn" data-tab="sectors" onclick="showTab('sectors')">[2] SECTORS &amp; RRG</button>
-  <button class="btn" data-tab="alpha" onclick="showTab('alpha')">[3] ALPHA LABS</button>
-  <button class="btn" data-tab="book" onclick="showTab('book')">[4] GHOST RACE &amp; BOOK</button>
-  <button class="btn" data-tab="lab" onclick="showTab('lab')">[5] MISSION LAB</button>
-  <button class="btn" data-tab="card" onclick="showTab('card')">[6] EVIDENCE CARD</button>
-  <button class="btn" data-tab="sandbox" onclick="showTab('sandbox'); runSandbox()">[7] PAYOFF SANDBOX</button>
-  <button class="btn" data-tab="options" onclick="showTab('options'); loadOptionsScan(false)">[8] OPTIONS HUB</button>
-  <button class="btn" data-tab="discover" onclick="showTab('discover'); loadDiscover(false)">[9] DISCOVERY (800+)</button>
-  <span id="status-toast" class="toast">Ready</span>
-</div>
-
-<div class="wrap">
+<main class="wrap">
+  <div class="ctx-deck">
+    <div class="ctx-row">
+      <span id="tb-spy" class="pill">SPY —</span>
+      <span id="tb-vix" class="pill">VIX —</span>
+      <span id="tb-regime" class="pill">—</span>
+      <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
+      <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
+      <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
+      <span id="tb-macro" class="muted" style="margin-left:auto">Next: —</span>
+    </div>
+    <div class="ctx-row subtle">
+      <div class="cmd-inline">
+        <input id="cmd-in" placeholder="[:] NVDA · NVDA WB · DISCOVER · SCAN"/>
+        <button class="btn go" onclick="runCmd()">Go</button>
+      </div>
+      <div class="tool-group">
+        <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">Live ETFs</button>
+        <button class="btn" onclick="openQuickFillModal()">Log Fill</button>
+        <button class="btn" onclick="updatePricesLive(false)">Upd Prices</button>
+        <button class="btn" onclick="refreshAlphaLive()">Upd Alpha</button>
+        <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">Live Tape: OFF</button>
+        <a class="btn" href="/desk/reports" target="_blank">Reports</a>
+      </div>
+    </div>
+  </div>
   <!-- [0] 60-SECOND MORNING RITUAL -->
   <div id="tab-ritual" class="tab">
     <div class="card">
@@ -1222,6 +1211,13 @@ svg { width: 100%; height: auto; display: block; }
   <!-- [1] TODAY -->
   <div id="tab-today" class="tab active">
     <div class="grid">
+      <div class="card c12" id="t-pulse-card" style="padding:12px 14px">
+        <div id="t-pulse" class="pulse-grid">
+          <div class="pulse-tile"><div class="skel" style="height:64px"></div></div>
+          <div class="pulse-tile"><div class="skel" style="height:64px"></div></div>
+          <div class="pulse-tile"><div class="skel" style="height:64px"></div></div>
+        </div>
+      </div>
       <div class="card c12">
         <h3>
           <span>Best Action Today &amp; Calibrated 0DTE→240D Evidence Strip</span>
@@ -1237,27 +1233,27 @@ svg { width: 100%; height: auto; display: block; }
         <div id="t-plan">Loading…</div>
       </div>
       <div class="card c5">
-        <h3>Core TFSA Sleeve (PROVEN · Wealthsimple USD) <span id="t-sgov" class="good"></span></h3>
+        <h3><span>Core TFSA Sleeve (PROVEN · Wealthsimple USD)</span><span id="t-sgov" class="badge b-green"></span></h3>
         <div id="t-core"></div>
       </div>
       <div class="card c12">
         <h3>
           <span>Live 60-120d Wide ETF Spreads (Test O1 · Limit Only · Taxable)</span>
-          <span>
+          <span class="btn-pair">
             <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">Scan Bull Puts</button>
             <button class="btn" onclick="scanLiveEtfs('bear_call')">Scan Bear Calls</button>
           </span>
         </h3>
-        <div id="t-live-meta" class="muted" style="margin-bottom:6px">Click "Scan Bull Puts" or "LIVE ETFs" above to pull fresh Yahoo option chains live.</div>
-        <table id="t-live-etfs"><thead><tr><th>Ticker</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Short Δ</th><th class="num">Mid</th><th class="num">Min Limit</th><th class="num">Spread%</th><th class="num">Max Risk</th><th>Flags</th><th>Stage</th></tr></thead><tbody><tr><td colspan="10" class="muted">Not scanned yet — click Scan Bull Puts.</td></tr></tbody></table>
-        <div id="t-live-skipped" class="muted" style="margin-top:6px;font-size:11px"></div>
+        <div id="t-live-meta" class="muted" style="margin-bottom:8px">Click "Scan Bull Puts" or "Live ETFs" above to pull fresh Yahoo option chains live.</div>
+        <div class="scroll"><table id="t-live-etfs"><thead><tr><th>Ticker</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Short Δ</th><th class="num">Mid</th><th class="num">Min Limit</th><th class="num">Spread%</th><th class="num">Max Risk</th><th>Flags</th><th>Stage</th></tr></thead><tbody><tr><td colspan="10" class="muted">Not scanned yet — click Scan Bull Puts.</td></tr></tbody></table></div>
+        <div id="t-live-skipped" class="muted" style="margin-top:6px;font-size:11.5px"></div>
       </div>
       <div class="card c12">
         <h3>
-          <span>Unified Opportunity Radar <span class="muted" style="font-weight:400;text-transform:none">Click row for Evidence Card · Stage for auto-sized ticket</span></span>
+          <span>Unified Opportunity Radar <span class="sub-note">Click row for Evidence Card · Stage for auto-sized ticket</span></span>
           <button class="btn" id="btn-radar-div" onclick="toggleRadarDiversify()">Diversify: OFF</button>
         </h3>
-        <table id="t-radar"><thead><tr><th>Tier</th><th>Ticker</th><th>Strategy</th><th>Dir</th><th class="num">Match</th><th class="num">Cost</th><th>Flags</th><th>Setup</th><th>Stage</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="t-radar"><thead><tr><th>Tier</th><th>Ticker</th><th>Strategy</th><th>Dir</th><th class="num">Match</th><th class="num">Cost</th><th>Flags</th><th>Setup</th><th>Stage</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>
@@ -1266,12 +1262,12 @@ svg { width: 100%; height: auto; display: block; }
   <div id="tab-sectors" class="tab">
     <div class="grid">
       <div class="card c6">
-        <h3>4-Quadrant Sector Rotation Graph (RRG) <span class="muted">RS 3m vs Acceleration</span></h3>
+        <h3><span>4-Quadrant Sector Rotation Graph (RRG)</span><span class="sub-note">RS 3m vs Acceleration</span></h3>
         <div id="s-rrg"></div>
       </div>
       <div class="card c6">
         <h3>16-ETF Outlook Ranking (PROVEN Order)</h3>
-        <table id="s-board"><thead><tr><th>#</th><th>ETF</th><th>Sector</th><th>Call</th><th class="num">Core%</th><th class="num">RS 1m</th><th class="num">RS 3m</th><th class="num">&gt;200d</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="s-board"><thead><tr><th>#</th><th>ETF</th><th>21d</th><th>Sector</th><th>Call</th><th class="num">Core%</th><th class="num">RS 1m</th><th class="num">RS 3m</th><th class="num">&gt;200d</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>
@@ -1281,7 +1277,7 @@ svg { width: 100%; height: auto; display: block; }
     <div class="grid">
       <div class="card c6">
         <h3>Option-Implied Signals → Trade SHARES <span class="pill warn">WATCHLIST</span></h3>
-        <table id="a-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW IV Spread</th><th class="num">Put Smirk</th><th class="num">Net GEX ($M)</th><th>Read</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="a-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW IV Spread</th><th class="num">Put Smirk</th><th class="num">Net GEX ($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c6">
         <h3>Macro Plumbing &amp; Alt-Data <span class="pill info">CONTEXT</span></h3>
@@ -1289,19 +1285,19 @@ svg { width: 100%; height: auto; display: block; }
       </div>
       <div class="card c6">
         <h3>OCC Market-Wide Option Volume / OI Surges <span class="pill warn">WATCHLIST</span></h3>
-        <table id="a-occ"><thead><tr><th>Ticker</th><th class="num">Vol</th><th class="num">OI</th><th class="num">Vol/OI</th><th class="num">1d OI Δ%</th><th>Read</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="a-occ"><thead><tr><th>Ticker</th><th class="num">Vol</th><th class="num">OI</th><th class="num">Vol/OI</th><th class="num">1d OI Δ%</th><th>Read</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c6">
         <h3>Taxable ETF Calendar Spreads (Front IV &gt; Back IV) <span class="pill warn">TAXABLE_ONLY</span></h3>
-        <table id="a-cal"><thead><tr><th>ETF</th><th>Front/Back</th><th class="num">Strike</th><th class="num">IV Diff</th><th class="num">Mid Debit</th><th class="num">Fric%</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="a-cal"><thead><tr><th>ETF</th><th>Front/Back</th><th class="num">Strike</th><th class="num">IV Diff</th><th class="num">Mid Debit</th><th class="num">Fric%</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c12">
         <h3>FINRA Reg SHO Daily Short-Volume &amp; ATS Dark-Pool Flow <span class="pill warn">WATCHLIST</span></h3>
-        <table id="a-finra"><thead><tr><th>Ticker</th><th>Date</th><th class="num">Short%</th><th class="num">20d Avg%</th><th class="num">Z-Score</th><th class="num">ATS Avg Blk</th><th>Read</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="a-finra"><thead><tr><th>Ticker</th><th>Date</th><th class="num">Short%</th><th class="num">20d Avg%</th><th class="num">Z-Score</th><th class="num">ATS Avg Blk</th><th>Read</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c12">
         <h3>SEC EDGAR Events (Form 10 Spinoffs · 13D Activists · 8-K Guidance · 10-K Supply Chain · Buybacks) <span class="pill warn">WATCHLIST</span></h3>
-        <table id="a-edgar"><thead><tr><th>Type</th><th>Ticker</th><th>Filed</th><th>Headline / Metric</th><th>Source</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="a-edgar"><thead><tr><th>Type</th><th>Ticker</th><th>Filed</th><th>Headline / Metric</th><th>Source</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>
@@ -1318,46 +1314,46 @@ svg { width: 100%; height: auto; display: block; }
         <div id="b-attr-strip" class="kpi-grid"></div>
       </div>
       <div class="card c12">
-        <h3>Ghost Benchmark Race (Normalized Base = 100) <span id="b-race-meta" class="muted"></span></h3>
+        <h3><span>Ghost Benchmark Race (Normalized Base = 100)</span><span id="b-race-meta" class="sub-note"></span></h3>
         <div id="b-race-svg"></div>
       </div>
       <div class="card c7">
-        <h3>Open &amp; Closed Stock/ETF Picks (data/own_picks.db) <span id="lg-size-hint" class="muted" style="font-weight:400;text-transform:none"></span></h3>
-        <div class="form-row">
-          <input id="lg-tk" class="inp" style="width:74px" placeholder="Ticker"/>
-          <input id="lg-px" class="inp" style="width:78px" placeholder="Price" oninput="autoSizePickShares()"/>
-          <input id="lg-st" class="inp" style="width:78px" placeholder="Stop" oninput="autoSizePickShares()"/>
-          <input id="lg-sh" class="inp" style="width:68px" placeholder="Auto sh"/>
-          <input id="lg-tg" class="inp" style="width:78px" placeholder="Target"/>
-          <select id="lg-pb" class="inp">
+        <h3><span>Open &amp; Closed Stock/ETF Picks (data/own_picks.db)</span><span id="lg-size-hint" class="sub-note"></span></h3>
+        <div class="form-grid picks-grid">
+          <label class="f">Ticker<input id="lg-tk" class="inp" placeholder="NVDA"/></label>
+          <label class="f">Entry $<input id="lg-px" class="inp" placeholder="125.00" oninput="autoSizePickShares()"/></label>
+          <label class="f">Stop $<input id="lg-st" class="inp" placeholder="116.00" oninput="autoSizePickShares()"/></label>
+          <label class="f">Shares<input id="lg-sh" class="inp" placeholder="Auto"/></label>
+          <label class="f">Target $<input id="lg-tg" class="inp" placeholder="145.00"/></label>
+          <label class="f span2">Playbook<select id="lg-pb" class="inp">
             <option value="equity_pullback">equity_pullback</option>
             <option value="vol_managed_outlook">vol_managed_outlook</option>
             <option value="discretionary">discretionary</option>
-          </select>
-          <button class="btn good-btn" onclick="submitLogPick()">+ Log Pick</button>
+          </select></label>
+          <button class="btn good-btn" style="min-height:var(--ctrl-h)" onclick="submitLogPick()">+ Log Pick</button>
         </div>
-        <table id="b-picks"><thead><tr><th>ID</th><th>Date</th><th>Ticker</th><th>Playbook</th><th class="num">Entry</th><th class="num">Now</th><th class="num">P&amp;L%</th><th>Status / Action</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="b-picks"><thead><tr><th>ID</th><th>Date</th><th>Ticker</th><th>Playbook</th><th class="num">Entry</th><th class="num">Now</th><th class="num">P&amp;L%</th><th>Status / Action</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c5">
         <h3>CRA TFSA Safety, 15% Tax-Drag &amp; Wealthsimple Sync</h3>
         <div id="b-safety"></div>
-        <div class="form-row" style="margin-top:6px">
-          <input id="pf-tfsa" class="inp" style="width:76px" placeholder="TFSA $" title="TFSA Balance (USD)"/>
-          <input id="pf-risk" class="inp" style="width:68px" placeholder="Risk $" title="Per-trade risk budget (USD)"/>
-          <input id="pf-cash" class="inp" style="width:68px" placeholder="Cash ETF"/>
-          <input id="pf-room" class="inp" style="width:78px" placeholder="Room CAD"/>
-          <input id="pf-ytd" class="inp" style="width:74px" placeholder="YTD CAD"/>
-          <button class="btn" onclick="saveProfileWeb()">Save Profile</button>
+        <div class="form-grid cols-3" style="margin-top:8px">
+          <label class="f">TFSA ($)<input id="pf-tfsa" class="inp" placeholder="15000" title="TFSA Balance (USD)"/></label>
+          <label class="f">Risk ($)<input id="pf-risk" class="inp" placeholder="300" title="Per-trade risk budget (USD)"/></label>
+          <label class="f">Cash ETF<input id="pf-cash" class="inp" placeholder="SGOV"/></label>
+          <label class="f">Room CAD<input id="pf-room" class="inp" placeholder="7000"/></label>
+          <label class="f">YTD CAD<input id="pf-ytd" class="inp" placeholder="0"/></label>
+          <button class="btn go" style="min-height:var(--ctrl-h)" onclick="saveProfileWeb()">Save Profile</button>
         </div>
         <div id="ws-drop" class="dropzone" onclick="document.getElementById('ws-file').click()">
           Drop Wealthsimple Activity CSV here (or click to browse) — idempotent zero-typing sync
           <input type="file" id="ws-file" accept=".csv" style="display:none" onchange="handleWsFile(this.files[0])"/>
         </div>
-        <div id="b-rebal" style="margin-top:10px"></div>
+        <div id="b-rebal" style="margin-top:12px"></div>
       </div>
       <div class="card c12">
-        <h3>Open Paper Options Book (paper_trades.db) <span class="muted">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
-        <table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table>
+        <h3><span>Open Paper Options Book (paper_trades.db)</span><span class="sub-note">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
+        <div class="scroll"><table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>
@@ -1375,13 +1371,13 @@ svg { width: 100%; height: auto; display: block; }
       </div>
       <div class="card c6">
         <h3>10-Second Post-Mortem Mistake Cost Analytics</h3>
-        <table id="l-mistakes"><thead><tr><th>Tag</th><th class="num">Trades</th><th class="num">Win%</th><th class="num">Avg Ret</th><th class="num">Net $</th></tr></thead><tbody></tbody></table>
-        <h3 style="margin-top:14px">Preregistered Experiment Clocks</h3>
+        <div class="scroll"><table id="l-mistakes"><thead><tr><th>Tag</th><th class="num">Trades</th><th class="num">Win%</th><th class="num">Avg Ret</th><th class="num">Net $</th></tr></thead><tbody></tbody></table></div>
+        <h3 style="margin-top:16px">Preregistered Experiment Clocks</h3>
         <div id="l-clocks"></div>
       </div>
       <div class="card c6">
         <h3>Playbook Evidence Registry (configs/playbooks.json)</h3>
-        <table id="l-playbooks"><thead><tr><th>Tier</th><th>Playbook</th><th>Accounts</th><th>Horizon</th></tr></thead><tbody></tbody></table>
+        <div class="scroll"><table id="l-playbooks"><thead><tr><th>Tier</th><th>Playbook</th><th>Accounts</th><th>Horizon</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>
@@ -1417,8 +1413,8 @@ svg { width: 100%; height: auto; display: block; }
       </div>
       <div class="card c6">
         <h3>Vehicle Comparison &amp; Walk-Away Ticket <button class="btn" onclick="copyTicket()">Copy Ticket</button></h3>
-        <table id="sb-table"><thead><tr><th>Vehicle</th><th>TFSA</th><th class="num">Risk</th><th class="num">Fric%</th><th class="num">Your Edge</th><th class="num">Win%</th></tr></thead><tbody></tbody></table>
-        <pre id="sb-ticket" class="mono-pre" style="margin-top:8px;padding:8px;background:var(--panel);border-radius:3px"></pre>
+        <div class="scroll"><table id="sb-table"><thead><tr><th>Vehicle</th><th>TFSA</th><th class="num">Risk</th><th class="num">Fric%</th><th class="num">Your Edge</th><th class="num">Win%</th></tr></thead><tbody></tbody></table></div>
+        <pre id="sb-ticket" class="mono-pre" style="margin-top:10px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:6px"></pre>
       </div>
     </div>
   </div>
@@ -1489,8 +1485,8 @@ svg { width: 100%; height: auto; display: block; }
             <span id="oh-ch-meta" class="muted"></span>
           </div>
           <div class="grid">
-            <div class="c7" style="max-height:520px;overflow-y:auto">
-              <table id="oh-ch-tbl"><thead><tr><th>Stage C</th><th class="num">C.OI</th><th class="num">C.IV</th><th class="num">C.Δ</th><th class="num">C.Bid/Ask</th><th style="text-align:center">STRIKE</th><th class="num">P.Bid/Ask</th><th class="num">P.Δ</th><th class="num">P.IV</th><th class="num">P.OI</th><th>Stage P</th></tr></thead><tbody></tbody></table>
+            <div class="c7" style="max-height:520px;overflow:auto">
+              <table id="oh-ch-tbl" class="no-sort"><thead><tr><th>Stage C</th><th class="num">C.OI</th><th class="num">C.IV</th><th class="num">C.Δ</th><th class="num">C.Bid/Ask</th><th style="text-align:center">STRIKE</th><th class="num">P.Bid/Ask</th><th class="num">P.Δ</th><th class="num">P.IV</th><th class="num">P.OI</th><th>Stage P</th></tr></thead><tbody></tbody></table>
             </div>
             <div class="c5">
               <div class="form-row">
@@ -1510,26 +1506,26 @@ svg { width: 100%; height: auto; display: block; }
           <div class="grid">
             <div class="c6">
               <div class="subcard">
-                <h4 style="margin:0 0 6px;color:var(--primary)">Vol-Intel VRP (IV vs RV20 &amp; IV/RV Ratio)</h4>
-                <table id="oi-vol"><thead><tr><th>Ticker</th><th class="num">IV%</th><th class="num">RV20%</th><th class="num">VRP(vp)</th><th class="num">IV/RV</th><th class="num">1d ΔIV</th></tr></thead><tbody></tbody></table>
+                <h4>Vol-Intel VRP (IV vs RV20 &amp; IV/RV Ratio)</h4>
+                <div class="scroll"><table id="oi-vol"><thead><tr><th>Ticker</th><th class="num">IV%</th><th class="num">RV20%</th><th class="num">VRP(vp)</th><th class="num">IV/RV</th><th class="num">1d ΔIV</th></tr></thead><tbody></tbody></table></div>
               </div>
             </div>
             <div class="c6">
               <div class="subcard">
-                <h4 style="margin:0 0 6px;color:var(--primary)">Unusual Options Activity (Chain Archive UOA)</h4>
-                <table id="oi-uoa"><thead><tr><th>Ticker</th><th class="num">Vol</th><th class="num">OI</th><th class="num">Vol/OI</th><th>Flag</th></tr></thead><tbody></tbody></table>
+                <h4>Unusual Options Activity (Chain Archive UOA)</h4>
+                <div class="scroll"><table id="oi-uoa"><thead><tr><th>Ticker</th><th class="num">Vol</th><th class="num">OI</th><th class="num">Vol/OI</th><th>Flag</th></tr></thead><tbody></tbody></table></div>
               </div>
             </div>
             <div class="c6">
               <div class="subcard">
-                <h4 style="margin:0 0 6px;color:var(--primary)">FINRA Reg SHO &amp; ATS Dark-Pool Flow</h4>
-                <table id="oi-finra"><thead><tr><th>Ticker</th><th class="num">Short%</th><th class="num">20d%</th><th class="num">Z</th><th>Signal</th></tr></thead><tbody></tbody></table>
+                <h4>FINRA Reg SHO &amp; ATS Dark-Pool Flow</h4>
+                <div class="scroll"><table id="oi-finra"><thead><tr><th>Ticker</th><th class="num">Short%</th><th class="num">20d%</th><th class="num">Z</th><th>Signal</th></tr></thead><tbody></tbody></table></div>
               </div>
             </div>
             <div class="c6">
               <div class="subcard">
-                <h4 style="margin:0 0 6px;color:var(--primary)">OCC Surges &amp; Skew/GEX Leaders</h4>
-                <table id="oi-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW Spread</th><th class="num">Net GEX($M)</th><th>Read</th></tr></thead><tbody></tbody></table>
+                <h4>OCC Surges &amp; Skew/GEX Leaders</h4>
+                <div class="scroll"><table id="oi-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW Spread</th><th class="num">Net GEX($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
               </div>
             </div>
           </div>
@@ -1590,7 +1586,7 @@ svg { width: 100%; height: auto; display: block; }
       </div>
     </div>
   </div>
-</div>
+</main>
 
 <!-- Post-Mortem Close Pick Modal -->
 <div id="close-modal" class="modal-bg">
@@ -1691,8 +1687,15 @@ svg { width: 100%; height: auto; display: block; }
   </div>
 </div>
 
+<!-- Unified Command Palette Modal -->
+<dialog id="cmd-dlg" class="cmd-dlg" aria-label="Command palette">
+  <input id="cmd-dlg-in" class="cmd-input" type="search" placeholder="Jump: NVDA, SPY WB, CHAIN QQQ, SCAN bull_put, sectors, decide, crypto, density…" autocomplete="off"/>
+  <div id="cmd-dlg-list" class="cmd-list"></div>
+</dialog>
+
 <script>
-const THEMES = ['amber_crt', 'quant_desk', 'paper'];
+/*THEME_JS*/
+/*UI_KIT_JS*/
 let STATE = null;
 let LIVE_TAPE_TIMER = null;
 let CLOSING_PICK_ID = null;
@@ -1721,42 +1724,118 @@ async function apiFetch(url, opts = {}) {
   return data;
 }
 
-function setToast(msg) {
+function setToast(msg, popTone) {
   const el = document.getElementById('status-toast');
-  if (el) el.textContent = msg;
+  if (el) { el.textContent = msg; el.title = msg; }
+  if (popTone && typeof showHudToast === 'function') showHudToast(msg, popTone);
 }
-function cycleTheme() {
-  const cur = document.documentElement.getAttribute('data-theme') || 'amber_crt';
-  const nxt = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
-  document.documentElement.setAttribute('data-theme', nxt);
-  try { localStorage.setItem('desk-bloomberg-theme', nxt); } catch {}
-}
-(function initTheme() {
-  try {
-    const saved = localStorage.getItem('desk-bloomberg-theme');
-    if (saved && THEMES.includes(saved)) document.documentElement.setAttribute('data-theme', saved);
-  } catch {}
-})();
 
 function showTab(id) {
   document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
-  document.querySelectorAll('.nav .btn').forEach(el => el.classList.toggle('active', el.dataset.tab === id));
+  document.querySelectorAll('#tabs button').forEach(el => {
+    const on = el.dataset.tab === id;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
   const pane = document.getElementById('tab-' + id);
   if (pane) pane.classList.add('active');
 }
 
+function _anyModalOpen() {
+  return !!document.querySelector('.modal-bg.open');
+}
+function _closeOpenModals() {
+  document.querySelectorAll('.modal-bg.open').forEach(el => el.classList.remove('open'));
+}
+document.addEventListener('click', e => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-bg')) _closeOpenModals();
+});
+
+const DESK_CMDS = [
+  ['TODAY', '1 Today & TFSA cockpit'],
+  ['SECTORS', '2 Sectors & 5-Week Comet RRG'],
+  ['ALPHA', '3 Alpha Labs (Skew, GEX, Macro, EDGAR)'],
+  ['BOOK', '4 Ghost Benchmark Race & TFSA Book'],
+  ['LAB', '5 Mission Lab & Pipeline Health'],
+  ['SANDBOX', '7 Interactive Payoff + SVI Sandbox'],
+  ['OPTIONS', '8 Multi-Strategy Options Hub'],
+  ['DISCOVER', '9 Broad Discovery (800+ Screener)'],
+  ['RITUAL', '0 60-Second Morning Ritual'],
+  ['SPY', 'Evidence Card: SPY'],
+  ['QQQ', 'Evidence Card: QQQ'],
+  ['NVDA', 'Evidence Card: NVDA'],
+  ['CHAIN SPY', 'T-Shaped Options Chain + Dealer GEX & IV Smile'],
+  ['SPY WB', 'Payoff + SVI Sandbox for SPY'],
+  ['SCAN bull_put', 'Scan 60-120d Bull Put spreads'],
+  ['SCAN covered_call', 'Scan TFSA Covered Calls'],
+  ['DECIDE', 'Go to [★] Decide Hub (/decide)'],
+  ['CRYPTO', 'Go to [B] Crypto Desk (/crypto)'],
+  ['GUIDE', 'Go to [?] Platform Guide (/guide#stocks)'],
+  ['THEME', 'Cycle Dark / Slate / Paper theme'],
+  ['DENSITY', 'Toggle Comfortable / Compact density'],
+];
+function openDeskCmd() {
+  const dlg = document.getElementById('cmd-dlg');
+  const inp = document.getElementById('cmd-dlg-in');
+  if (!dlg || !inp) return;
+  inp.value = '';
+  renderDeskCmd('');
+  if (!dlg.open) dlg.showModal();
+  inp.focus();
+}
+function renderDeskCmd(q) {
+  const list = document.getElementById('cmd-dlg-list');
+  if (!list) return;
+  const s = String(q || '').trim().toLowerCase();
+  const hits = DESK_CMDS.filter(([k, d]) => !s || k.toLowerCase().includes(s) || d.toLowerCase().includes(s)).slice(0, 12);
+  let html = hits.map(([k, d]) =>
+    `<button class="cmd-item" type="button" onclick="pickDeskCmd('${esc(k)}')"><b>${esc(k)}</b><span class="muted">${esc(d)}</span></button>`
+  ).join('');
+  if (s && !hits.some(([k]) => k.toLowerCase() === s)) {
+    html = `<button class="cmd-item" type="button" onclick="pickDeskCmd('${esc(q.trim())}')"><b>Run “${esc(q.trim().toUpperCase())}”</b><span class="muted">Ticker card or desk command</span></button>` + html;
+  }
+  list.innerHTML = html;
+}
+function pickDeskCmd(raw) {
+  const dlg = document.getElementById('cmd-dlg');
+  if (dlg && dlg.open) dlg.close();
+  runCmdText(raw);
+}
+(function wireDeskCmd() {
+  const dlg = document.getElementById('cmd-dlg');
+  const inp = document.getElementById('cmd-dlg-in');
+  if (!dlg || !inp) return;
+  inp.addEventListener('input', () => renderDeskCmd(inp.value));
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); pickDeskCmd(inp.value); }
+  });
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+})();
+
 document.addEventListener('keydown', e => {
+  const cmdDlg = document.getElementById('cmd-dlg');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openDeskCmd();
+    return;
+  }
+  if (cmdDlg && cmdDlg.open) return;
+  if (e.key === 'Escape' && _anyModalOpen()) { _closeOpenModals(); return; }
   if (document.activeElement && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) {
     if (e.key === 'Enter' && document.activeElement.id === 'cmd-in') runCmd();
     if (e.key === 'Escape') document.activeElement.blur();
     return;
   }
+  if (_anyModalOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
   const map = {'0':'ritual','1':'today','2':'sectors','3':'alpha','4':'book','5':'lab','6':'card','7':'sandbox','8':'options','9':'discover'};
   if (map[e.key]) { showTab(map[e.key]); if (e.key === '7') runSandbox(); if (e.key === '8') loadOptionsScan(false); if (e.key === '9') loadDiscover(false); }
-  else if (e.key === ':' || e.key === '/') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
+  else if (e.key === '/') { e.preventDefault(); openDeskCmd(); }
+  else if (e.key === ':') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
   else if (e.key === 't' || e.key === 'T') cycleTheme();
   else if (e.key === 'r') loadAll(true);
-  else if (e.key === 'B') location.href = '/crypto';
+  else if (e.key === 'd') location.href = '/decide';
+  else if (e.key === 'b' || e.key === 'B') location.href = '/crypto';
+  else if (e.key === 'g') location.href = '/guide#stocks';
 });
 
 function esc(s) {
@@ -1764,13 +1843,23 @@ function esc(s) {
 }
 
 async function runCmd() {
-  const raw = document.getElementById('cmd-in').value.trim();
+  await runCmdText(document.getElementById('cmd-in').value);
+}
+
+async function runCmdText(input) {
+  const raw = String(input || '').trim();
   if (!raw) return;
   const parts = raw.split(/\\s+/);
   const cmd = parts[0].toUpperCase();
   const arg = (parts[1] || '').toUpperCase();
+  if (cmd === 'DECIDE') { location.href = '/decide'; return; }
+  if (cmd === 'CRYPTO') { location.href = '/crypto'; return; }
+  if (cmd === 'GUIDE') { location.href = '/guide#stocks'; return; }
+  if (cmd === 'THEME') { cycleTheme(); return; }
+  if (cmd === 'DENSITY') { toggleDensity(); return; }
   if (['RITUAL','MORNING'].includes(cmd)) { showTab('ritual'); return; }
   if (['TODAY','SECTORS','ALPHA','BOOK','LAB'].includes(cmd)) { showTab(cmd.toLowerCase()); return; }
+  if (cmd === 'SANDBOX') { showTab('sandbox'); await runSandbox(); return; }
   if (['DISCOVER','DISCOVERY','SCREEN','SCREENER','LENSES'].includes(cmd)) { showTab('discover'); await loadDiscover(false); return; }
   if (['OPTIONS','OPT','SCAN'].includes(cmd)) {
     showTab('options'); showOptSub('scan');
@@ -1954,7 +2043,7 @@ function showTicket(idx) {
 
 function copyTicket() {
   if (!LAST_TICKET_TEXT) return;
-  navigator.clipboard?.writeText(LAST_TICKET_TEXT).then(() => setToast('Order ticket copied!')).catch(() => setToast('Copy blocked by browser'));
+  navigator.clipboard?.writeText(LAST_TICKET_TEXT).then(() => setToast('Order ticket copied!', 'good')).catch(() => setToast('Copy blocked by browser', 'warn'));
 }
 
 function renderSandboxSVG(d, vehIdx = 0) {
@@ -1964,28 +2053,73 @@ function renderSandboxSVG(d, vehIdx = 0) {
   const pnl = (vpAll[vehIdx] && vpAll[vehIdx].length === px.length) ? vpAll[vehIdx] : (c.share_pnl || []);
   const vehName = ((d.vehicles || [])[vehIdx] || {}).vehicle || 'Shares';
   if (px.length < 2) return '<div class="muted">No curve data.</div>';
-  const W = 540, H = 220, pad = 34;
+  const W = 560, H = 236, pL = 52, pR = 16, pT = 22, pB = 30;
   const loX = px[0], hiX = px[px.length - 1];
   const minP = Math.min(-10, ...pnl), maxP = Math.max(10, ...pnl);
-  const sx = x => pad + ((x - loX) / Math.max(hiX - loX, 1e-6)) * (W - 2 * pad);
-  const syPdf = p => H - pad - p * (H - 2 * pad) * 0.85;
-  const syPnl = v => H - pad - ((v - minP) / Math.max(maxP - minP, 1e-6)) * (H - 2 * pad);
-  const areaPts = `${sx(loX).toFixed(1)},${H-pad} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPdf(pdf[i]).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${H-pad}`;
+  const sx = x => pL + ((x - loX) / Math.max(hiX - loX, 1e-6)) * (W - pL - pR);
+  const syPdf = p => H - pB - p * (H - pT - pB) * 0.85;
+  const syPnl = v => H - pB - ((v - minP) / Math.max(maxP - minP, 1e-6)) * (H - pT - pB);
+  const y0N = syPnl(0);
+  const y0 = y0N.toFixed(1);
+  const areaPts = `${sx(loX).toFixed(1)},${H-pB} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPdf(pdf[i]).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${H-pB}`;
+  const posPts = `${sx(loX).toFixed(1)},${y0} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(Math.max(0, pnl[i])).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${y0}`;
+  const negPts = `${sx(loX).toFixed(1)},${y0} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(Math.min(0, pnl[i])).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${y0}`;
   const pnlPts = px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(pnl[i]).toFixed(1)}`).join(' ');
-  const xSpot = sx(d.spot).toFixed(1);
-  const xTgt = sx(c.target_price || d.spot).toFixed(1);
-  const y0 = syPnl(0).toFixed(1);
-  return `<svg viewBox="0 0 ${W} ${H}">
-    <polygon points="${areaPts}" fill="var(--info)" opacity="0.20"/>
-    <line x1="${pad}" y1="${y0}" x2="${W-pad}" y2="${y0}" stroke="var(--border)" stroke-dasharray="4,3"/>
-    <line x1="${xSpot}" y1="${pad}" x2="${xSpot}" y2="${H-pad}" stroke="var(--muted)" stroke-dasharray="3,3"/>
-    <line x1="${xTgt}" y1="${pad}" x2="${xTgt}" y2="${H-pad}" stroke="var(--good)" stroke-width="1.6"/>
-    <polyline points="${pnlPts}" fill="none" stroke="var(--primary)" stroke-width="2.4"/>
-    <text x="${xSpot}" y="${pad-8}" text-anchor="middle" fill="var(--muted)" font-size="10">Spot $${d.spot}</text>
-    <text x="${xTgt}" y="${H-10}" text-anchor="middle" fill="var(--good)" font-size="10">Target $${c.target_price}</text>
-    <text x="${pad}" y="14" fill="var(--info)" font-size="10">■ Market Density (${esc(d.rnd_source)})</text>
-    <text x="${pad+185}" y="14" fill="var(--primary)" font-size="10">━ ${esc(vehName)} P&amp;L ($${Math.round(minP)} to $${Math.round(maxP)})</text>
+  const xSpotN = sx(d.spot);
+  const xTgtN = sx(c.target_price || d.spot);
+  const xSpot = xSpotN.toFixed(1), xTgt = xTgtN.toFixed(1);
+  const spotAnchor = xSpotN < pL + 48 ? 'start' : xSpotN > W - pR - 48 ? 'end' : 'middle';
+  const tgtAnchor = xTgtN < pL + 56 ? 'start' : xTgtN > W - pR - 56 ? 'end' : 'middle';
+  window._SB_SVG_STATE = { px, pdf, pnl, spot: Number(d.spot || 0), vehName, W, H, pL, pR, pT, pB, loX, hiX, minP, maxP };
+  return `<div class="svg-legend">
+      <span style="color:var(--info)"><i style="background:var(--info)"></i>Market Density (${esc(d.rnd_source)})</span>
+      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L ($${Math.round(minP)} to $${Math.round(maxP)})</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+    </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="sbHover(event,this)" onmouseleave="sbLeave(this)">
+    <polygon points="${areaPts}" fill="var(--info)" opacity="0.18"/>
+    <polygon points="${posPts}" fill="var(--good)" opacity="0.13"/>
+    <polygon points="${negPts}" fill="var(--bad)" opacity="0.13"/>
+    <line x1="${pL}" y1="${pT}" x2="${W-pR}" y2="${pT}" stroke="var(--line)" stroke-opacity=".35" stroke-dasharray="2,3"/>
+    <line x1="${pL}" y1="${y0}" x2="${W-pR}" y2="${y0}" stroke="var(--line-strong)" stroke-dasharray="4,3"/>
+    <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="var(--line)" stroke-opacity=".5"/>
+    <line x1="${xSpot}" y1="${pT}" x2="${xSpot}" y2="${H-pB}" stroke="var(--muted)" stroke-dasharray="3,3"/>
+    <line x1="${xTgt}" y1="${pT}" x2="${xTgt}" y2="${H-pB}" stroke="var(--good)" stroke-width="1.6"/>
+    <polyline points="${pnlPts}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
+    <text x="${pL-6}" y="${pT+4}" text-anchor="end" fill="var(--good)" font-size="9.5">+$${Math.round(maxP)}</text>
+    <text x="${pL-6}" y="${(y0N+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">$0</text>
+    <text x="${pL-6}" y="${H-pB+3}" text-anchor="end" fill="var(--bad)" font-size="9.5">-$${Math.abs(Math.round(minP))}</text>
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">$${Number(loX).toFixed(0)}</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9.5">$${Number(hiX).toFixed(0)}</text>
+    <text x="${xSpot}" y="${pT-6}" text-anchor="${spotAnchor}" fill="var(--muted)" font-size="10">Spot $${d.spot}</text>
+    <text x="${xTgt}" y="${H-8}" text-anchor="${tgtAnchor}" fill="var(--good)" font-size="10">Target $${c.target_price}</text>
+    <line class="sb-hx" x1="0" y1="${pT}" x2="0" y2="${H-pB}" stroke="var(--amber)" stroke-width="1" stroke-dasharray="2,2" style="display:none"/>
+    <circle class="sb-hd" cx="0" cy="0" r="4" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.5" style="display:none"/>
   </svg>`;
+}
+function sbHover(e, svg) {
+  const st = window._SB_SVG_STATE;
+  if (!st || !st.px.length) return;
+  const r = svg.getBoundingClientRect();
+  const mx = ((e.clientX - r.left) / Math.max(1, r.width)) * st.W;
+  const frac = Math.max(0, Math.min(1, (mx - st.pL) / Math.max(1, st.W - st.pL - st.pR)));
+  const idx = Math.max(0, Math.min(st.px.length - 1, Math.round(frac * (st.px.length - 1))));
+  const price = st.px[idx], v = st.pnl[idx], den = st.pdf[idx] || 0;
+  const x = st.pL + ((price - st.loX) / Math.max(st.hiX - st.loX, 1e-6)) * (st.W - st.pL - st.pR);
+  const y = st.H - st.pB - ((v - st.minP) / Math.max(st.maxP - st.minP, 1e-6)) * (st.H - st.pT - st.pB);
+  const hx = svg.querySelector('.sb-hx'), hd = svg.querySelector('.sb-hd');
+  if (hx) { hx.setAttribute('x1', x.toFixed(1)); hx.setAttribute('x2', x.toFixed(1)); hx.style.display = ''; }
+  if (hd) { hd.setAttribute('cx', x.toFixed(1)); hd.setAttribute('cy', y.toFixed(1)); hd.style.display = ''; }
+  const move = st.spot > 0 ? ((price / st.spot - 1) * 100) : 0;
+  const pCol = v >= 0 ? 'var(--good)' : 'var(--bad)';
+  hudTip(e, `<div class="ht-h"><span>$${Number(price).toFixed(2)}</span><span class="${move>=0?'good':'bad'}">${move>=0?'+':''}${move.toFixed(1)}%</span></div>` +
+    `<div class="ht-r"><span>${esc(st.vehName)} P&amp;L</span><b style="color:${pCol}">${v>=0?'+':''}$${Math.round(v).toLocaleString()}</b></div>` +
+    `<div class="ht-r"><span>Rel. Density</span><b>${(den*100).toFixed(0)}%</b></div>`);
+}
+function sbLeave(svg) {
+  const hx = svg.querySelector('.sb-hx'), hd = svg.querySelector('.sb-hd');
+  if (hx) hx.style.display = 'none';
+  if (hd) hd.style.display = 'none';
+  hudTip(null);
 }
 
 async function saveProfileWeb() {
@@ -1998,8 +2132,8 @@ async function saveProfileWeb() {
   };
   const resp = await fetch('/desk/api/profile', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
-  if (d.ok) { setToast('Saved TFSA profile!'); await loadAll(false); }
-  else setToast('Profile error: ' + (d.error || ''));
+  if (d.ok) { setToast('Saved TFSA profile!', 'good'); await loadAll(false); }
+  else setToast('Profile error: ' + (d.error || ''), 'bad');
 }
 
 function autoSizePickShares() {
@@ -2022,8 +2156,8 @@ function autoSizePickShares() {
 async function applyRebalanceWeb() {
   const resp = await fetch('/desk/api/rebalance-apply', { method: 'POST' });
   const d = await resp.json();
-  if (d.ok) { setToast(`Rebalance saved (${d.last_rebalance_date})`); await loadAll(false); }
-  else setToast('Rebalance save error: ' + (d.error || ''));
+  if (d.ok) { setToast(`Rebalance saved (${d.last_rebalance_date})`, 'good'); await loadAll(false); }
+  else setToast('Rebalance save error: ' + (d.error || ''), 'bad');
 }
 
 async function submitLogPick() {
@@ -2040,12 +2174,12 @@ async function submitLogPick() {
   const resp = await fetch('/desk/api/log-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
   if (d.ok) {
-    setToast(`Logged pick #${d.pick_id} (${body.ticker})`);
+    setToast(`Logged pick #${d.pick_id} (${body.ticker})`, 'good');
     document.getElementById('lg-tk').value = '';
     document.getElementById('lg-px').value = '';
     document.getElementById('lg-sh').value = '';
     await loadAll(false);
-  } else setToast('Log error: ' + (d.error || 'failed'));
+  } else setToast('Log error: ' + (d.error || 'failed'), 'bad');
 }
 
 function openCloseModal(pid, ticker, curPx) {
@@ -2068,8 +2202,8 @@ async function confirmClosePick() {
   const resp = await fetch('/desk/api/close-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
   hideCloseModal();
-  if (d.ok) { setToast(`Closed #${d.pick_id} [${d.close_tag}]`); await loadAll(false); }
-  else setToast('Close failed: ' + (d.error || ''));
+  if (d.ok) { setToast(`Closed #${d.pick_id} [${d.close_tag}]`, 'good'); await loadAll(false); }
+  else setToast('Close failed: ' + (d.error || ''), 'bad');
 }
 
 function openCloseOptModal(eid, ticker, strat, entryPx) {
@@ -2089,9 +2223,9 @@ async function confirmCloseOption() {
   const d = await resp.json();
   hideCloseOptModal();
   if (d.ok) {
-    setToast(`Closed #${d.entry_id} ${d.ticker}: P&L $${Number(d.pnl_usd||0).toFixed(2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`);
+    setToast(`Closed #${d.entry_id} ${d.ticker}: P&L $${Number(d.pnl_usd||0).toFixed(2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`, 'good');
     await loadAll(false);
-  } else setToast('Close option failed: ' + (d.error || ''));
+  } else setToast('Close option failed: ' + (d.error || ''), 'bad');
 }
 
 async function handleWsFile(file) {
@@ -2104,9 +2238,9 @@ async function handleWsFile(file) {
   });
   const d = await resp.json();
   if (d.ok) {
-    setToast(`Imported ${file.name}: ${d.core_updates} core, ${d.picks_logged} logged, ${d.picks_closed || 0} closed (${d.skipped_duplicates} dupes)`);
+    setToast(`Imported ${file.name}: ${d.core_updates} core, ${d.picks_logged} logged, ${d.picks_closed || 0} closed (${d.skipped_duplicates} dupes)`, 'good');
     await loadAll(false);
-  } else setToast('CSV import error: ' + (d.error || ''));
+  } else setToast('CSV import error: ' + (d.error || ''), 'bad');
 }
 (function wireDrop() {
   const dz = document.getElementById('ws-drop');
@@ -2151,58 +2285,177 @@ async function openCard(ticker) {
 }
 
 function renderRRG(rows) {
-  const pts = (rows || []).filter(r => r.rs_63d_pct != null && r.rs_21d_pct != null).map(r => ({
-    etf: r.etf, x: Number(r.rs_63d_pct), y: Number(r.rs_21d_pct) - Number(r.rs_63d_pct) / 3.0,
-    core: Number(r.weight || 0) > 0, avoid: r.posture === 'AVOID'
-  }));
+  const pts = (rows || []).filter(r => r.rs_63d_pct != null && r.rs_21d_pct != null).map(r => {
+    const x = Number(r.rs_63d_pct);
+    const y = Number(r.rs_21d_pct) - Number(r.rs_63d_pct) / 3.0;
+    const rawTrail = Array.isArray(r.rrg_trail) ? r.rrg_trail.filter(p => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]))) : [];
+    const trail = rawTrail.length >= 2 ? rawTrail.map(p => [Number(p[0]), Number(p[1])]) : [[x, y]];
+    return {
+      etf: r.etf, name: r.name || '', posture: r.posture || '',
+      weight: Number(r.weight || 0), rs21: Number(r.rs_21d_pct), rs63: x,
+      pct200: r.pct_above_200d, x, y, trail,
+      core: Number(r.weight || 0) > 0, avoid: r.posture === 'AVOID',
+    };
+  });
   if (!pts.length) return '<div class="muted">No sector RS data.</div>';
-  const W = 540, H = 310, pad = 34;
-  const maxX = Math.max(5, ...pts.map(p => Math.abs(p.x))) * 1.15;
-  const maxY = Math.max(3, ...pts.map(p => Math.abs(p.y))) * 1.15;
-  const sx = x => pad + ((x + maxX) / (2 * maxX)) * (W - 2 * pad);
-  const sy = y => pad + ((maxY - y) / (2 * maxY)) * (H - 2 * pad);
+  window._RRG_PTS = pts;
+  const W = 560, H = 330, pL = 40, pR = 20, pT = 22, pB = 28;
+  const allX = pts.flatMap(p => [p.x, ...p.trail.map(t => t[0])]);
+  const allY = pts.flatMap(p => [p.y, ...p.trail.map(t => t[1])]);
+  const maxX = Math.max(5, ...allX.map(Math.abs)) * 1.15;
+  const maxY = Math.max(3, ...allY.map(Math.abs)) * 1.15;
+  const sx = x => pL + ((x + maxX) / (2 * maxX)) * (W - pL - pR);
+  const sy = y => pT + ((maxY - y) / (2 * maxY)) * (H - pT - pB);
   const mx = sx(0), my = sy(0);
-  const dots = pts.map(p => {
-    const cx = sx(p.x).toFixed(1), cy = sy(p.y).toFixed(1);
+  const tails = pts.map(p => {
+    if (p.trail.length < 2) return '';
     const col = p.core ? 'var(--good)' : (p.avoid ? 'var(--bad)' : 'var(--primary)');
-    const r = p.core ? 6 : 4;
-    return `<g style="cursor:pointer" onclick="openCard('${esc(p.etf)}')">
+    let segs = '';
+    for (let i = 1; i < p.trail.length; i++) {
+      const frac = i / (p.trail.length - 1);
+      const sw = (0.9 + frac * (p.core ? 2.1 : 1.4)).toFixed(2);
+      const op = (0.18 + frac * 0.64).toFixed(2);
+      const [x0, y0] = p.trail[i - 1], [x1, y1] = p.trail[i];
+      segs += `<line x1="${sx(x0).toFixed(1)}" y1="${sy(y0).toFixed(1)}" x2="${sx(x1).toFixed(1)}" y2="${sy(y1).toFixed(1)}" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+      if (i < p.trail.length - 1) {
+        segs += `<circle cx="${sx(x1).toFixed(1)}" cy="${sy(y1).toFixed(1)}" r="1.7" fill="${col}" fill-opacity="${op}"/>`;
+      }
+    }
+    return segs;
+  }).join('');
+  const placed = pts.map((p, idx) => {
+    const cxN = sx(p.x), cyN = sy(p.y);
+    const flip = cxN > W - pR - 56;
+    return { p, idx, cxN, cyN, flip, lx: flip ? cxN - 9 : cxN + 9, ly: cyN + 3.5 };
+  });
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i], b = placed[j];
+        if (Math.abs(a.lx - b.lx) < 38 && Math.abs(a.ly - b.ly) < 12) {
+          const push = (12 - Math.abs(a.ly - b.ly)) / 2 + 0.6;
+          if (a.ly <= b.ly) { a.ly -= push; b.ly += push; }
+          else { a.ly += push; b.ly -= push; }
+          a.ly = Math.max(pT + 14, Math.min(H - pB - 6, a.ly));
+          b.ly = Math.max(pT + 14, Math.min(H - pB - 6, b.ly));
+        }
+      }
+    }
+  }
+  const dots = placed.map(o => {
+    const p = o.p, idx = o.idx;
+    const cx = o.cxN.toFixed(1), cy = o.cyN.toFixed(1);
+    const col = p.core ? 'var(--good)' : (p.avoid ? 'var(--bad)' : 'var(--primary)');
+    const r = p.core ? 6.2 : 4.2;
+    const halo = p.core ? `<circle cx="${cx}" cy="${cy}" r="10.5" fill="${col}" fill-opacity="0.18"/>` : '';
+    const leader = Math.abs(o.ly - (o.cyN + 3.5)) > 6
+      ? `<line x1="${cx}" y1="${cy}" x2="${o.lx.toFixed(1)}" y2="${(o.ly - 3).toFixed(1)}" stroke="${col}" stroke-opacity="0.4" stroke-width="0.8"/>` : '';
+    return `<g style="cursor:pointer" onclick="openCard('${esc(p.etf)}')" onmousemove="rrgTip(event,${idx})" onmouseleave="hudTip(null)">
+      ${halo}${leader}
+      <circle cx="${cx}" cy="${cy}" r="12" fill="transparent"/>
       <circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}" stroke="var(--bg)" stroke-width="1.5"/>
-      <text x="${Number(cx)+8}" y="${Number(cy)+4}" fill="${col}" font-size="10" font-weight="${p.core?800:500}">${p.core?'★':''}${esc(p.etf)}</text>
+      <text x="${o.lx.toFixed(1)}" y="${o.ly.toFixed(1)}" text-anchor="${o.flip ? 'end' : 'start'}" fill="${col}" font-size="10" font-weight="${p.core?800:500}">${p.core?'★':''}${esc(p.etf)}</text>
     </g>`;
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}">
-    <rect x="${mx}" y="${pad}" width="${W-pad-mx}" height="${my-pad}" fill="var(--good)" opacity="0.06"/>
-    <rect x="${pad}" y="${my}" width="${mx-pad}" height="${H-pad-my}" fill="var(--bad)" opacity="0.06"/>
-    <line x1="${pad}" y1="${my}" x2="${W-pad}" y2="${my}" stroke="var(--border)" stroke-dasharray="4,3"/>
-    <line x1="${mx}" y1="${pad}" x2="${mx}" y2="${H-pad}" stroke="var(--border)" stroke-dasharray="4,3"/>
-    <text x="${W-pad-4}" y="${pad+14}" text-anchor="end" fill="var(--good)" font-size="10">LEADING ↗</text>
-    <text x="${pad+4}" y="${pad+14}" fill="var(--warn)" font-size="10">↖ IMPROVING</text>
-    <text x="${pad+4}" y="${H-pad-6}" fill="var(--bad)" font-size="10">↙ LAGGING</text>
-    <text x="${W-pad-4}" y="${H-pad-6}" text-anchor="end" fill="var(--muted)" font-size="10">WEAKENING ↘</text>
+  return `<div class="svg-legend"><span class="muted">5-week comet tails point toward current rotation</span><span class="muted" style="margin-left:auto">Hover dot for details · Click for card</span></div><svg viewBox="0 0 ${W} ${H}">
+    <rect x="${mx}" y="${pT}" width="${W-pR-mx}" height="${my-pT}" fill="var(--good)" opacity="0.06"/>
+    <rect x="${pL}" y="${pT}" width="${mx-pL}" height="${my-pT}" fill="var(--warn)" opacity="0.04"/>
+    <rect x="${pL}" y="${my}" width="${mx-pL}" height="${H-pB-my}" fill="var(--bad)" opacity="0.06"/>
+    <line x1="${pL}" y1="${my}" x2="${W-pR}" y2="${my}" stroke="var(--border)" stroke-dasharray="4,3"/>
+    <line x1="${mx}" y1="${pT}" x2="${mx}" y2="${H-pB}" stroke="var(--border)" stroke-dasharray="4,3"/>
+    <rect x="${pL}" y="${pT}" width="${W-pL-pR}" height="${H-pT-pB}" fill="none" stroke="var(--line)" stroke-opacity=".55"/>
+    <text x="${W-pR-6}" y="${pT+14}" text-anchor="end" fill="var(--good)" font-size="10" font-weight="700">LEADING ↗</text>
+    <text x="${pL+6}" y="${pT+14}" fill="var(--warn)" font-size="10" font-weight="700">↖ IMPROVING</text>
+    <text x="${pL+6}" y="${H-pB-6}" fill="var(--bad)" font-size="10" font-weight="700">↙ LAGGING</text>
+    <text x="${W-pR-6}" y="${H-pB-6}" text-anchor="end" fill="var(--muted)" font-size="10" font-weight="700">WEAKENING ↘</text>
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9">-${maxX.toFixed(0)}%</text>
+    <text x="${mx}" y="${H-8}" text-anchor="middle" fill="var(--muted)" font-size="9">RS 3m (0%)</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9">+${maxX.toFixed(0)}%</text>
+    <text x="${pL-5}" y="${pT+8}" text-anchor="end" fill="var(--muted)" font-size="9">+${maxY.toFixed(0)}</text>
+    <text x="${pL-5}" y="${H-pB}" text-anchor="end" fill="var(--muted)" font-size="9">-${maxY.toFixed(0)}</text>
+    ${tails}
     ${dots}
   </svg>`;
 }
+function rrgTip(e, idx) {
+  const p = (window._RRG_PTS || [])[idx];
+  if (!p) return;
+  const q = p.x >= 0 ? (p.y >= 0 ? 'LEADING' : 'WEAKENING') : (p.y >= 0 ? 'IMPROVING' : 'LAGGING');
+  const qCol = q === 'LEADING' ? 'var(--good)' : (q === 'LAGGING' ? 'var(--bad)' : 'var(--warn)');
+  hudTip(e, `<div class="ht-h"><span>${esc(p.etf)} · ${esc(p.name)}</span><span style="color:${qCol}">${q}</span></div>` +
+    `<div class="ht-r"><span>Posture / Core</span><b>${esc(p.posture)} · ${(p.weight*100).toFixed(0)}%</b></div>` +
+    `<div class="ht-r"><span>RS 1m / 3m</span><b>${p.rs21>=0?'+':''}${p.rs21.toFixed(1)}% / ${p.rs63>=0?'+':''}${p.rs63.toFixed(1)}%</b></div>` +
+    `<div class="ht-r"><span>Acceleration</span><b>${p.y>=0?'+':''}${p.y.toFixed(1)}</b></div>` +
+    `<div class="ht-r"><span>Breadth &gt;200d</span><b>${p.pct200!=null?Number(p.pct200).toFixed(0)+'%':'—'}</b></div>`);
+}
 
 function renderGhostSVG(race) {
-  const spy = race?.spy || [], vm = race?.vm_outlook_sgov || [], real = race?.real_book || [];
+  const spy = race?.spy || [], vm = race?.vm_outlook_sgov || [], real = race?.real_book || [], dates = race?.dates || [];
   if (spy.length < 2) return '<div class="muted">No OHLCV history available for Ghost Race.</div>';
-  const W = 920, H = 210, pad = 34;
+  const W = 940, H = 236, pL = 50, pR = 16, pT = 16, pB = 28;
   const all = [...spy, ...vm, ...real];
   const lo = Math.min(...all) - 1, hi = Math.max(...all) + 1;
-  const sx = i => pad + (i / Math.max(spy.length - 1, 1)) * (W - 2 * pad);
-  const sy = v => pad + ((hi - v) / Math.max(hi - lo, 1e-6)) * (H - 2 * pad);
+  const sx = i => pL + (i / Math.max(spy.length - 1, 1)) * (W - pL - pR);
+  const sy = v => pT + ((hi - v) / Math.max(hi - lo, 1e-6)) * (H - pT - pB);
   const poly = arr => arr.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
-  const y100 = sy(100).toFixed(1);
-  return `<svg viewBox="0 0 ${W} ${H}">
-    <line x1="${pad}" y1="${y100}" x2="${W-pad}" y2="${y100}" stroke="var(--border)" stroke-dasharray="4,4"/>
+  const vmArea = `${sx(0).toFixed(1)},${(H-pB).toFixed(1)} ${poly(vm)} ${sx(vm.length-1).toFixed(1)},${(H-pB).toFixed(1)}`;
+  const y100 = sy(100);
+  const yTicks = [hi, 100, lo].filter((v, i, a) => i === 0 || Math.abs(v - a[i-1]) > (hi - lo) * 0.14);
+  const d0 = String(dates[0] || '').slice(0, 10);
+  const dMid = String(dates[Math.floor(dates.length / 2)] || '').slice(0, 10);
+  const d1 = String(dates[dates.length - 1] || '').slice(0, 10);
+  window._GHOST_RACE = { spy, vm, real, dates, W, H, pL, pR, pT, pB, lo, hi };
+  return `<div class="svg-legend">
+      <span style="color:var(--primary);font-weight:700"><i style="background:var(--primary)"></i>VM_OUTLOOK+SGOV ${race.vm_ret_pct >= 0 ? '+' : ''}${race.vm_ret_pct}% (+${race.vm_cash_only_boost_pct}% T-bill)</span>
+      <span style="color:var(--muted)"><i style="background:var(--muted)"></i>SPY ${race.spy_ret_pct >= 0 ? '+' : ''}${race.spy_ret_pct}%</span>
+      <span style="color:var(--good)"><i style="background:var(--good)"></i>Real Book ${race.real_ret_pct == null ? '— (log picks to race)' : (race.real_ret_pct >= 0 ? '+' : '') + race.real_ret_pct + '%'}</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+    </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="ghostHover(event,this)" onmouseleave="ghostLeave(this)">
+    <defs><linearGradient id="ghVmGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/></linearGradient></defs>
+    ${yTicks.map(v => {
+      const yy = sy(v).toFixed(1);
+      const pct = v - 100;
+      const lbl = (pct >= 0 ? '+' : '') + pct.toFixed(0) + '%';
+      return `<line x1="${pL}" y1="${yy}" x2="${W-pR}" y2="${yy}" stroke="var(--line)" stroke-opacity="${Math.abs(v-100)<0.1?'.8':'.35'}" stroke-dasharray="4,4"/><text x="${pL-6}" y="${(sy(v)+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">${lbl}</text>`;
+    }).join('')}
+    <line x1="${pL}" y1="${y100.toFixed(1)}" x2="${W-pR}" y2="${y100.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4,4"/>
+    <polygon points="${vmArea}" fill="url(#ghVmGrad)"/>
     <polyline points="${poly(spy)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4,3"/>
-    <polyline points="${poly(vm)}" fill="none" stroke="var(--primary)" stroke-width="2.4"/>
-    ${real.length >= 2 ? `<polyline points="${poly(real)}" fill="none" stroke="var(--good)" stroke-width="2.2"/>` : ''}
-    <text x="${pad}" y="18" fill="var(--primary)" font-size="11" font-weight="700">━ VM_OUTLOOK+SGOV ${race.vm_ret_pct >= 0 ? '+' : ''}${race.vm_ret_pct}% (+${race.vm_cash_only_boost_pct}% T-bill)</text>
-    <text x="${pad+310}" y="18" fill="var(--muted)" font-size="11">┄ SPY ${race.spy_ret_pct >= 0 ? '+' : ''}${race.spy_ret_pct}%</text>
-    <text x="${pad+460}" y="18" fill="var(--good)" font-size="11">━ Real Book ${race.real_ret_pct == null ? '— (log picks to race)' : (race.real_ret_pct >= 0 ? '+' : '') + race.real_ret_pct + '%'}</text>
+    <polyline points="${poly(vm)}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
+    ${real.length >= 2 ? `<polyline points="${poly(real)}" fill="none" stroke="var(--good)" stroke-width="2.2" stroke-linejoin="round"/>` : ''}
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">${esc(d0)}</text>
+    <text x="${((pL+W-pR)/2).toFixed(1)}" y="${H-8}" text-anchor="middle" fill="var(--muted)" font-size="9.5">${esc(dMid)}</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9.5">${esc(d1)}</text>
+    <line class="gh-x" x1="0" y1="${pT}" x2="0" y2="${H-pB}" stroke="var(--amber)" stroke-width="1" stroke-dasharray="2,2" style="display:none"/>
+    <circle class="gh-dv" cx="0" cy="0" r="3.8" fill="var(--primary)" stroke="var(--bg)" stroke-width="1.4" style="display:none"/>
+    <circle class="gh-ds" cx="0" cy="0" r="3.2" fill="var(--muted)" stroke="var(--bg)" stroke-width="1.2" style="display:none"/>
   </svg>`;
+}
+function ghostHover(e, svg) {
+  const g = window._GHOST_RACE;
+  if (!g || g.spy.length < 2) return;
+  const r = svg.getBoundingClientRect();
+  const mx = ((e.clientX - r.left) / Math.max(1, r.width)) * g.W;
+  const frac = Math.max(0, Math.min(1, (mx - g.pL) / Math.max(1, g.W - g.pL - g.pR)));
+  const i = Math.max(0, Math.min(g.spy.length - 1, Math.round(frac * (g.spy.length - 1))));
+  const sx = g.pL + (i / Math.max(g.spy.length - 1, 1)) * (g.W - g.pL - g.pR);
+  const sy = v => g.pT + ((g.hi - v) / Math.max(g.hi - g.lo, 1e-6)) * (g.H - g.pT - g.pB);
+  const vVm = g.vm[i], vSpy = g.spy[i], vReal = g.real[i];
+  const lx = svg.querySelector('.gh-x'), dv = svg.querySelector('.gh-dv'), ds = svg.querySelector('.gh-ds');
+  if (lx) { lx.setAttribute('x1', sx.toFixed(1)); lx.setAttribute('x2', sx.toFixed(1)); lx.style.display = ''; }
+  if (dv && vVm != null) { dv.setAttribute('cx', sx.toFixed(1)); dv.setAttribute('cy', sy(vVm).toFixed(1)); dv.style.display = ''; }
+  if (ds && vSpy != null) { ds.setAttribute('cx', sx.toFixed(1)); ds.setAttribute('cy', sy(vSpy).toFixed(1)); ds.style.display = ''; }
+  const fmtR = v => v == null ? '—' : ((v - 100 >= 0 ? '+' : '') + (v - 100).toFixed(1) + '%');
+  const alpha = (vVm != null && vSpy != null) ? (vVm - vSpy) : null;
+  hudTip(e, `<div class="ht-h"><span>${esc(String(g.dates[i] || 'Day ' + (i+1)).slice(0, 10))}</span><span class="muted">Base = 100</span></div>` +
+    `<div class="ht-r"><span>VM+SGOV</span><b style="color:var(--primary)">${fmtR(vVm)}</b></div>` +
+    `<div class="ht-r"><span>SPY</span><b>${fmtR(vSpy)}</b></div>` +
+    (alpha != null ? `<div class="ht-r"><span>Alpha vs SPY</span><b style="color:${alpha>=0?'var(--good)':'var(--bad)'}">${alpha>=0?'+':''}${alpha.toFixed(1)}%</b></div>` : '') +
+    (vReal != null ? `<div class="ht-r"><span>Real Book</span><b style="color:var(--good)">${fmtR(vReal)}</b></div>` : ''));
+}
+function ghostLeave(svg) {
+  svg.querySelectorAll('.gh-x,.gh-dv,.gh-ds').forEach(el => { el.style.display = 'none'; });
+  hudTip(null);
 }
 
 function toggleRadarDiversify() {
@@ -2231,13 +2484,18 @@ function renderRadarTable() {
     });
   }
   window._RADAR_VIEW = opps;
-  document.querySelector('#t-radar tbody').innerHTML = opps.map((o, idx) => `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
+  const maxConf = Math.max(3, ...opps.map(o => Number(o.confluence_count || 0)));
+  document.querySelector('#t-radar tbody').innerHTML = opps.map((o, idx) => {
+    const cf = Number(o.confluence_count || 0);
+    const cfPct = Math.min(100, Math.round((cf / maxConf) * 100));
+    return `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
     <td><span class="pill ${o.evidence_tier==='VALIDATED'?'good':o.evidence_tier==='LEAD'?'info':'warn'}">${esc(o.evidence_tier)}</span></td>
     <td><b>${esc(o.ticker)}</b></td><td>${esc(o.playbook_label)}</td>
     <td class="${o.direction==='LONG'?'good':o.direction==='SHORT'?'bad':'muted'}">${esc(o.direction)}</td>
-    <td class="num">${o.confluence_count}</td><td class="num">${esc(o.friction_label)}</td>
+    <td class="num cbar" style="--p:${cfPct}%;--cbar-c:var(--amber)">${cf}</td><td class="num">${esc(o.friction_label)}</td>
     <td class="warn">${esc((o.risk_flags||[]).join(', ')||'—')}</td><td>${esc(o.setup_summary)}</td>
-    <td><button class="btn good-btn" onclick="event.stopPropagation();stageRadarOpp(${idx})">Stage</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">No radar setups right now.</td></tr>';
+    <td><button class="btn good-btn" onclick="event.stopPropagation();stageRadarOpp(${idx})">Stage</button></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">No radar setups right now.</td></tr>';
 }
 
 function stageRadarOpp(idx) {
@@ -2378,19 +2636,68 @@ async function loadAll(refresh = false) {
     `<div class="ritual-step"><b>${st.step}. ${esc(st.title)}</b> <span class="pill info">${esc(st.status)}</span><div>${esc(st.headline)}</div><div class="muted">${esc(st.detail)}</div></div>`
   ).join('');
 
+  // [1] Market & Vol Telemetry Strip (SPY 30d tape, CBOE VIX Term Structure, Liquidity & Heat)
+  const mp = STATE.alpha?.macro_plumbing || {};
+  const vc = mp.vix_curve || {};
+  const vixSvg = typeof vixCurveSvg === 'function' ? vixCurveSvg(vc, mp.vix_term_label || s.vix_term) : '';
+  const spyChg = Number(s.spy_chg_1d_pct || 0);
+  const spyCol = spyChg >= 0 ? 'var(--good)' : 'var(--bad)';
+  const spySpark = typeof sparkSvg === 'function' ? sparkSvg(STATE.spy_spark || [], {w: 138, h: 36}) : '';
+  const vixTermLbl = mp.vix_term_label || s.vix_term || '—';
+  const vixTermCls = String(vixTermLbl).toUpperCase().includes('BACKWARD') ? 'bad' : (String(vixTermLbl).toUpperCase().includes('CONTANGO') ? 'good' : 'warn');
+  const hPctMini = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
+  const liqB = mp.fed_net_liquidity_b != null ? `$${(Number(mp.fed_net_liquidity_b)/1000).toFixed(2)}T` : null;
+  const liq4w = mp.fed_liq_chg_4w_b != null ? `${Number(mp.fed_liq_chg_4w_b)>=0?'+':''}${Number(mp.fed_liq_chg_4w_b).toFixed(0)}B` : null;
+  const pulseEl = document.getElementById('t-pulse');
+  if (pulseEl) {
+    pulseEl.innerHTML = `
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>SPY Tape · 30d</span><span class="pill ${s.regime_posture==='RISK_ON'?'good':s.regime_posture==='RISK_OFF'?'bad':'warn'}">${esc(s.regime_posture || '—')}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.spy_last != null ? '$' + Number(s.spy_last).toFixed(2) : '—'}</div>
+            <div class="pulse-sub"><span style="color:${spyCol};font-weight:700">${spyChg>=0?'+':''}${spyChg.toFixed(2)}% 1d</span><span>As of ${esc(s.ohlcv_as_of || '—')}</span></div>
+          </div>
+          <div>${spySpark}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>CBOE VIX Term Curve</span><span class="pill ${vixTermCls}">${esc(vixTermLbl)}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
+            <div class="pulse-sub"><span>${vc.vix3m ? '3M ' + Number(vc.vix3m).toFixed(1) : 'Spot VIX'}</span><span>${esc(s.vix_as_of || '')}</span></div>
+          </div>
+          <div style="flex:1;max-width:210px">${vixSvg || '<span class="muted" style="font-size:11px">Run Upd Alpha for 9D/3M/6M curve</span>'}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>Liquidity &amp; Book Heat</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${liqB ? esc(liqB) : ('$' + Number(ht.remaining_heat_usd||0).toFixed(0))}</div>
+            <div class="pulse-sub">${liqB ? `<span>Fed Net Liq</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">4w ${esc(liq4w)}</span>` : ''}` : `<span>Heat room left</span><span>${esc(STATE.profile?.cash_etf||'SGOV')} ${esc(STATE.cash_yield_label||'')}</span>`}</div>
+          </div>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${hPctMini}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
+      </div>`;
+  }
+
   // [1] Best Action Today & Calibrated 0DTE->240D Strip
   const ba = STATE.best_action || {};
   document.getElementById('t-o1-meter').textContent = ba.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
   document.getElementById('t-best-actions').innerHTML = (ba.actions || []).map(a => {
     const cls = ['PROVEN','PROMISING'].includes(a.evidence_label) ? 'good' : (a.evidence_label === 'WAIT' ? 'info' : 'warn');
     const tk0 = (a.tickers || [])[0] || '';
-    const stageBtn = tk0 ? `<button class="btn" style="float:right" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
+    const stageBtn = tk0 ? `<button class="btn" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
+    const chips = typeof metricChipsHtml === 'function' ? metricChipsHtml(`${a.prob_text || ''} ${a.why || ''}`) : '';
     return `<div class="subcard">
-      <div style="margin-bottom:4px"><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span> ${stageBtn}</div>
+      <div class="subcard-head"><span><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
       <div style="font-weight:700;color:var(--ink-strong)">${esc(a.headline)}</div>
-      <div style="font-size:11px;margin-top:3px" class="good">${esc(a.prob_text)}</div>
-      ${a.sizing_text ? `<div style="font-size:11px;margin-top:3px"><b>Sizing:</b> ${esc(a.sizing_text)}</div>` : ''}
-      <div class="muted" style="font-size:11px;margin-top:3px">${esc(a.why)}</div>
+      ${chips}
+      <div style="font-size:12px;margin-top:4px" class="good">${esc(a.prob_text)}</div>
+      ${a.sizing_text ? `<div style="font-size:12px;margin-top:4px"><b>Sizing:</b> ${esc(a.sizing_text)}</div>` : ''}
+      <div class="muted" style="font-size:11.5px;margin-top:4px">${esc(a.why)}</div>
     </div>`;
   }).join('') || '<div class="muted">Best-action summary unavailable until OHLCV cache loads.</div>';
 
@@ -2400,13 +2707,16 @@ async function loadAll(refresh = false) {
     const pfTail = r.pf != null ? `PF ${Number(r.pf).toFixed(2)}${r.avg_loss!=null ? ' · Tail '+(Number(r.avg_loss)*100).toFixed(0)+'%' : ''}` : '—';
     const exTxt = r.ticker ? `<b>${esc(r.ticker)}</b> ${esc(r.strikes||'')} (${r.dte??'—'}d)` : '<span class="muted">No live quote</span>';
     const midTxt = r.credit_mid != null ? `$${Number(r.credit_mid).toFixed(2)}${r.limit_k035!=null ? ' / <b>$'+Number(r.limit_k035).toFixed(2)+'</b>' : ''}` : '—';
-    const fricTxt = r.friction_pct != null ? `${(Number(r.friction_pct)*100).toFixed(1)}%` : '—';
+    const fricVal = r.friction_pct != null ? Number(r.friction_pct) * 100 : null;
+    const fricTxt = fricVal != null ? `${fricVal.toFixed(1)}%` : '—';
+    const fricPct = fricVal != null ? Math.min(100, Math.round(fricVal * 2.5)) : 0;
+    const fricCol = fricVal == null ? 'var(--line)' : (fricVal <= 12 ? 'var(--good)' : fricVal <= 22 ? 'var(--warn)' : 'var(--bad)');
     return `<tr>
       <td><b>${esc(r.bucket_label)}</b></td>
       <td><span class="pill ${bCls}">${esc(r.evidence_label)}</span></td>
       <td>${exTxt}</td>
       <td class="num">${midTxt}</td>
-      <td class="num">${fricTxt}</td>
+      <td class="num ${fricVal!=null?'cbar':''}" style="--p:${fricPct}%;--cbar-c:${fricCol}">${fricTxt}</td>
       <td class="num">${esc(pwin)}</td>
       <td class="num">${esc(pfTail)}</td>
       <td>${r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>'}</td></tr>`;
@@ -2418,20 +2728,27 @@ async function loadAll(refresh = false) {
   document.getElementById('t-core').innerHTML = (s.core_allocation || []).map(c => {
     const pct = (Number(c.target_weight||0)*100).toFixed(1);
     const tk = c.ticker === 'CASH' ? (STATE.profile?.cash_etf || 'SGOV') + ' (Cash)' : c.ticker;
-    return `<div style="margin-bottom:8px"><b>${esc(tk)}</b> <span style="float:right">${pct}%</span><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
+    return `<div class="core-row"><div class="core-top"><b>${esc(tk)}</b><span class="mono">${pct}%</span></div><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
   }).join('');
   renderRadarTable();
 
   // [2] Sectors + RRG
   const rows = STATE.sector_board || [];
   document.getElementById('s-rrg').innerHTML = renderRRG(rows);
-  document.querySelector('#s-board tbody').innerHTML = rows.map(r => `<tr class="clickable" onclick="openCard('${esc(r.etf)}')">
-    <td>${r.rank}</td><td><b>${esc(r.etf)}</b></td><td>${esc(r.name)}</td>
+  const maxRs63 = Math.max(8, ...rows.map(r => Math.abs(Number(r.rs_63d_pct || 0))));
+  document.querySelector('#s-board tbody').innerHTML = rows.map(r => {
+    const rs63 = r.rs_63d_pct != null ? Number(r.rs_63d_pct) : null;
+    const barP = rs63 != null ? Math.min(100, Math.round((Math.abs(rs63) / maxRs63) * 100)) : 0;
+    const barC = rs63 != null && rs63 >= 0 ? 'var(--good)' : 'var(--bad)';
+    const sp = typeof sparkSvg === 'function' ? sparkSvg(r.spark_21d || [], {w: 58, h: 18}) : '';
+    return `<tr class="clickable" onclick="openCard('${esc(r.etf)}')">
+    <td>${r.rank}</td><td><b>${esc(r.etf)}</b></td><td class="spark-box">${sp || '—'}</td><td>${esc(r.name)}</td>
     <td class="${r.posture==='FAVOR'?'good':r.posture==='AVOID'?'bad':'muted'}">${esc(r.posture)}</td>
     <td class="num">${(Number(r.weight||0)*100).toFixed(0)}%</td>
     <td class="num ${r.rs_21d_pct>=0?'good':'bad'}">${r.rs_21d_pct!=null?Number(r.rs_21d_pct).toFixed(1)+'%':'—'}</td>
-    <td class="num ${r.rs_63d_pct>=0?'good':'bad'}">${r.rs_63d_pct!=null?Number(r.rs_63d_pct).toFixed(1)+'%':'—'}</td>
-    <td class="num">${r.pct_above_200d!=null?Number(r.pct_above_200d).toFixed(0)+'%':'—'}</td></tr>`).join('');
+    <td class="num ${rs63!=null?(rs63>=0?'good cbar':'bad cbar'):''}" style="--p:${barP}%;--cbar-c:${barC}">${rs63!=null?rs63.toFixed(1)+'%':'—'}</td>
+    <td class="num">${r.pct_above_200d!=null?Number(r.pct_above_200d).toFixed(0)+'%':'—'}</td></tr>`;
+  }).join('');
 
   // [3] Alpha Labs
   const alpha = STATE.alpha || {};
@@ -2441,7 +2758,8 @@ async function loadAll(refresh = false) {
     <td class="num">${x.put_smirk_vp!=null?x.put_smirk_vp.toFixed(2)+'vp':'—'}</td>
     <td class="num ${x.net_gex_m>=0?'good':'bad'}">${x.net_gex_m!=null?x.net_gex_m.toFixed(1):'—'}</td>
     <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click UPD ALPHA above to archive live option chains.</td></tr>';
-  document.getElementById('a-macro').innerHTML = `<pre class="mono-pre">${esc(alpha.macro_text || 'Click UPD ALPHA to populate macro plumbing.')}</pre>`;
+  const macroVisual = vixSvg ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${vixSvg}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
+  document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click UPD ALPHA to populate macro plumbing.')}</pre>`;
   document.querySelector('#a-occ tbody').innerHTML = (alpha.occ_uoa || []).slice(0, 12).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol)}')">
     <td><b>${esc(u.symbol)}</b></td><td class="num">${Number(u.total_vol||0).toLocaleString()}</td>
     <td class="num">${Number(u.total_oi||0).toLocaleString()}</td>
@@ -2535,9 +2853,9 @@ async function loadAll(refresh = false) {
   }
 
   const reb = STATE.rebalance || {};
-  document.getElementById('b-rebal').innerHTML = `<p><b>${esc(reb.due_message||'')}</b> <button class="btn good-btn" style="float:right" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button><br><span class="muted">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}</span></p>` +
-    `<table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
-    (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table>';
+  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
+    `<div class="scroll"><table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
+    (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table></div>';
 
   // [5] Lab LEDs, Capture Health, Mistakes & Playbooks
   const pipes = STATE.health?.pipes || {};
@@ -2548,11 +2866,11 @@ async function loadAll(refresh = false) {
   const chSess = ch.sessions || [];
   const verN = (ch.verified_sessions || []).length;
   const chHtml = `<p style="margin:4px 0"><b>Verified Sessions: ${verN} / ${chSess.length}</b> · ${esc(bSlip.o1_progress_line || '')}</p>` +
-    (chSess.length ? `<table><thead><tr><th>Session</th><th>State</th><th>Chain Job</th><th>Research Job</th><th>Issues</th></tr></thead><tbody>` +
+    (chSess.length ? `<div class="scroll"><table><thead><tr><th>Session</th><th>State</th><th>Chain Job</th><th>Research Job</th><th>Issues</th></tr></thead><tbody>` +
     chSess.map(sr => {
       const iss = Object.entries(sr.issues || {}).map(([k, v]) => `${k}: ${(v||[]).join('; ')}`).join(' · ');
       return `<tr><td><b>${esc(sr.session)}</b></td><td><span class="pill ${sr.state==='verified'?'good':sr.state==='pending'?'info':'warn'}">${esc(sr.state)}</span></td><td>${esc(sr.chain_job)}</td><td>${esc(sr.research_job)}</td><td class="muted">${esc(iss || 'Clean')}</td></tr>`;
-    }).join('') + '</tbody></table>' : '<span class="muted">No session receipts yet — install Windows scheduled task via scripts/install_archive_task.ps1.</span>');
+    }).join('') + '</tbody></table></div>' : '<span class="muted">No session receipts yet — install Windows scheduled task via scripts/install_archive_task.ps1.</span>');
   document.getElementById('l-capture').innerHTML = chHtml;
 
   const mrows = STATE.book?.mistake_costs?.by_tag || [];
@@ -2620,7 +2938,7 @@ function openQuickFillModal() {
 function hideTicketModal() { document.getElementById('ticket-modal').classList.remove('open'); }
 function copyStagedTicket() {
   if (!LAST_STAGED_TICKET) return;
-  navigator.clipboard?.writeText(LAST_STAGED_TICKET).then(() => setToast('Broker ticket copied!')).catch(() => setToast('Copy blocked'));
+  navigator.clipboard?.writeText(LAST_STAGED_TICKET).then(() => setToast('Broker ticket copied!', 'good')).catch(() => setToast('Copy blocked', 'warn'));
 }
 function updateLiveFillK() {
   const side = document.getElementById('lf-side').value;
@@ -2662,9 +2980,9 @@ async function submitRealFill() {
   const d = await resp.json();
   if (d.ok) {
     hideTicketModal();
-    setToast(`Fill #${d.fill_id} saved (k=${Number(d.realized_k||0).toFixed(2)}) · ${d.o1_progress_line || ''}`);
+    setToast(`Fill #${d.fill_id} saved (k=${Number(d.realized_k||0).toFixed(2)}) · ${d.o1_progress_line || ''}`, 'good');
     await loadAll(false);
-  } else setToast('Log fill error: ' + (d.error || ''));
+  } else setToast('Log fill error: ' + (d.error || ''), 'bad');
 }
 
 // ── [8] OPTIONS HUB (Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) ──
@@ -2753,15 +3071,19 @@ function renderOptScanRows() {
     return `${r.ticker} ${r.strategy} ${r.strikes_label} ${r.expiration} ${(r.risk_flags||[]).join(' ')}`.toLowerCase().includes(t);
   }));
   window._OH_VIEW_ROWS = filtered;
-  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 120).map((r, i) => `<tr class="clickable" onclick="inspectOptRow(${i})">
+  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 120).map((r, i) => {
+    const fVal = Number(r.friction_pct || 0) * 100;
+    const fCol = fVal <= 12 ? 'var(--good)' : fVal <= 22 ? 'var(--warn)' : 'var(--bad)';
+    return `<tr class="clickable" onclick="inspectOptRow(${i})">
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
     <td><b>${esc(r.ticker)}</b></td><td>${esc(r.strategy)}</td><td>${esc((r.expiration||'').slice(5))} (${r.dte}d)</td>
     <td>${esc(r.strikes_label)}</td>
     <td class="num ${r.is_credit?'good':''}">${r.is_credit?'+':'-'}$${Number(r.mid_price||0).toFixed(2)}</td>
     <td class="num">$${Number(r.walk_away_limit||0).toFixed(2)}</td>
-    <td class="num ${r.friction_pct<=0.12?'good':r.friction_pct<=0.22?'warn':'bad'}">${(Number(r.friction_pct||0)*100).toFixed(1)}%</td>
+    <td class="num cbar ${fVal<=12?'good':fVal<=22?'warn':'bad'}" style="--p:${Math.min(100,Math.round(fVal*2.5))}%;--cbar-c:${fCol}">${fVal.toFixed(1)}%</td>
     <td class="num">$${Number(r.max_risk_usd||0).toLocaleString()}</td>
-    <td class="${r.tfsa_legal?'good':'warn'}">${r.tfsa_legal?'OK':'TAX'}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No candidates matched.</td></tr>';
+    <td class="${r.tfsa_legal?'good':'warn'}">${r.tfsa_legal?'OK':'TAX'}</td></tr>`;
+  }).join('') || '<tr><td colspan="10" class="muted">No candidates matched.</td></tr>';
   if (filtered.length) inspectOptRow(0);
 }
 
@@ -2770,18 +3092,18 @@ function renderHeatmapHTML(an) {
   if (!grid.length) return '';
   const flat = grid.flat().map(Math.abs);
   const mx = Math.max(1, ...flat);
-  let h = '<table><thead><tr><th>IV\\Px</th>' + ps.map(p => `<th class="num">${p>=0?'+':''}${Math.round(p*100)}%</th>`).join('') + '</tr></thead><tbody>';
+  let h = '<div class="scroll"><table class="no-sort"><thead><tr><th>IV\\Px</th>' + ps.map(p => `<th class="num">${p>=0?'+':''}${Math.round(p*100)}%</th>`).join('') + '</tr></thead><tbody>';
   ivs.forEach((iv, ri) => {
     h += `<tr><td class="muted">${iv>=0?'+':''}${Math.round(iv*100)}%</td>`;
     (grid[ri] || []).forEach(v => {
       const f = v / mx;
       const cls = f > 0.08 ? 'good' : (f < -0.08 ? 'bad' : 'muted');
-      const bg = f > 0.08 ? `rgba(94,201,141,${Math.min(0.28, f*0.28).toFixed(2)})` : (f < -0.08 ? `rgba(224,108,117,${Math.min(0.28, -f*0.28).toFixed(2)})` : 'transparent');
+      const bg = f > 0.08 ? `color-mix(in srgb,var(--good) ${Math.round(Math.min(28, f*28))}%,transparent)` : (f < -0.08 ? `color-mix(in srgb,var(--bad) ${Math.round(Math.min(28, -f*28))}%,transparent)` : 'transparent');
       h += `<td class="num ${cls}" style="background:${bg}">${v>=0?'+':''}${Math.round(v)}</td>`;
     });
     h += '</tr>';
   });
-  return h + '</tbody></table>';
+  return h + '</tbody></table></div>';
 }
 
 function stageOptScanRow(idx, focusFill = false) {
@@ -2862,7 +3184,7 @@ async function paperLogWebScan(idx) {
     }),
   });
   const d = await resp.json();
-  setToast(d.ok ? `Paper-logged ${r.ticker} ${r.strategy} into paper_trades.db` : ('Paper log err: ' + (d.error||'')));
+  setToast(d.ok ? `Paper-logged ${r.ticker} ${r.strategy} into paper_trades.db` : ('Paper log err: ' + (d.error||'')), d.ok ? 'good' : 'bad');
   if (d.ok) await loadAll(false);
 }
 
@@ -2893,7 +3215,7 @@ async function loadWebChain(live = false, forceExp = null) {
       const tags = (row.tags || []).join('·');
       const isSpot = (row.tags || []).includes('SPOT');
       return `<tr style="${isSpot ? 'background:var(--panel);font-weight:700' : ''}">
-        <td>${c ? `<button class="btn" onclick="stageWebLeg(${ri},'call','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'call','SELL')">-S</button>` : ''}</td>
+        <td>${c ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'call','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'call','SELL')">-S</button></span>` : ''}</td>
         <td class="num">${c ? c.open_interest.toLocaleString() : '—'}</td>
         <td class="num">${c && c.iv!=null ? Math.round(c.iv*100)+'%' : '—'}</td>
         <td class="num">${c && c.delta!=null ? c.delta.toFixed(2) : '—'}</td>
@@ -2903,7 +3225,7 @@ async function loadWebChain(live = false, forceExp = null) {
         <td class="num">${p && p.delta!=null ? p.delta.toFixed(2) : '—'}</td>
         <td class="num">${p && p.iv!=null ? Math.round(p.iv*100)+'%' : '—'}</td>
         <td class="num">${p ? p.open_interest.toLocaleString() : '—'}</td>
-        <td>${p ? `<button class="btn" onclick="stageWebLeg(${ri},'put','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'put','SELL')">-S</button>` : ''}</td></tr>`;
+        <td>${p ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'put','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'put','SELL')">-S</button></span>` : ''}</td></tr>`;
     }).join('');
     renderWebChainDefaultInspector();
     setToast(`Loaded ${OH_CHAIN.ticker} (${(OH_CHAIN.rows||[]).length} strikes)`);
@@ -2912,21 +3234,111 @@ async function loadWebChain(live = false, forceExp = null) {
   }
 }
 
+function gexTip(e, strike, val) {
+  const col = val >= 0 ? 'var(--good)' : 'var(--bad)';
+  const lbl = `${val >= 0 ? '+' : ''}$${Number(val).toFixed(1)}M`;
+  hudTip(e, `<div class="ht-h"><span>Strike $${strike}</span><span style="color:${col}">${lbl}</span></div>` +
+    `<div class="ht-r"><span>Dealer Gamma</span><b>${val >= 0 ? 'Stabilizing (+)' : 'Amplifying (-)'}</b></div>`);
+}
+function smileTip(e, strike, side, iv) {
+  hudTip(e, `<div class="ht-h"><span>$${strike} ${esc(side)}</span><b>${Number(iv).toFixed(1)}% IV</b></div>`);
+}
+function termTip(e, dte, iv) {
+  hudTip(e, `<div class="ht-h"><span>${dte} DTE</span><b>${Number(iv).toFixed(1)}% ATM IV</b></div>`);
+}
+
+function renderGexSvg(chain) {
+  const gex = (chain.gex_by_strike || []).slice(0, 10).slice().sort((a, b) => Number(b.strike) - Number(a.strike));
+  if (!gex.length) return '<div class="muted" style="font-size:11.5px">GEX profile unavailable for this chain.</div>';
+  const W = 400, rowH = 18, pL = 52, pR = 54, pT = 14, pB = 10;
+  const H = pT + pB + gex.length * rowH;
+  const mx = Math.max(0.1, ...gex.map(g => Math.abs(Number(g.gex_m || 0))));
+  const midX = pL + (W - pL - pR) / 2;
+  const halfW = (W - pL - pR) / 2 - 4;
+  const bars = gex.map((g, i) => {
+    const val = Number(g.gex_m || 0);
+    const y = pT + i * rowH;
+    const bw = Math.max(2, (Math.abs(val) / mx) * halfW);
+    const bx = val >= 0 ? midX : midX - bw;
+    const col = val >= 0 ? 'var(--good)' : 'var(--bad)';
+    const lbl = `${val >= 0 ? '+' : ''}$${val.toFixed(1)}M`;
+    const isSpot = chain.spot && Math.abs(Number(g.strike) - Number(chain.spot)) <= Math.max(1, Number(chain.spot) * 0.005);
+    return `<g onmousemove="gexTip(event,${Number(g.strike)},${val})" onmouseleave="hudTip(null)">
+      <text x="${pL-6}" y="${y+12}" text-anchor="end" font-size="9.5" fill="${isSpot?'var(--amber)':'var(--ink)'}" font-weight="${isSpot?700:400}">$${g.strike}</text>
+      <rect x="${bx.toFixed(1)}" y="${y+3}" width="${bw.toFixed(1)}" height="${rowH-6}" rx="2" fill="${col}" fill-opacity="0.82"/>
+      <text x="${W-pR+4}" y="${y+12}" text-anchor="start" font-size="9" fill="${col}">${lbl}</text>
+    </g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    <line x1="${midX.toFixed(1)}" y1="${pT-2}" x2="${midX.toFixed(1)}" y2="${H-pB+2}" stroke="var(--line-strong)" stroke-dasharray="2,2"/>
+    <text x="${midX-6}" y="9" text-anchor="end" font-size="8.5" fill="var(--bad)">-GEX (Put)</text>
+    <text x="${midX+6}" y="9" text-anchor="start" font-size="8.5" fill="var(--good)">+GEX (Call)</text>
+    ${bars}
+  </svg>`;
+}
+
+function renderIvSmileSvg(chain) {
+  const rows = chain.rows || [];
+  const cPts = rows.filter(r => r.call && r.call.iv > 0.01 && r.call.iv < 3.0).map(r => [Number(r.strike), Number(r.call.iv) * 100]);
+  const pPts = rows.filter(r => r.put && r.put.iv > 0.01 && r.put.iv < 3.0).map(r => [Number(r.strike), Number(r.put.iv) * 100]);
+  const all = [...cPts, ...pPts];
+  if (all.length < 3) return '';
+  const W = 400, H = 124, pL = 38, pR = 14, pT = 16, pB = 22;
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const xMin = Math.min(...xs), xMax = Math.max(...xs);
+  const yMin = Math.max(0, Math.min(...ys) * 0.90), yMax = Math.max(...ys) * 1.08 + 1;
+  const sx = x => pL + ((x - xMin) / Math.max(1e-6, xMax - xMin)) * (W - pL - pR);
+  const sy = y => pT + (1 - (y - yMin) / Math.max(1e-6, yMax - yMin)) * (H - pT - pB);
+  const poly = pts => pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
+  const spotX = chain.spot >= xMin && chain.spot <= xMax ? sx(chain.spot) : null;
+  return `<div class="svg-legend" style="margin-top:8px"><span style="color:var(--blue)"><i style="background:var(--blue)"></i>Call IV</span><span style="color:var(--amber)"><i style="background:var(--amber)"></i>Put IV</span><span class="muted" style="margin-left:auto">Strike Smile</span></div>
+  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    <line x1="${pL}" y1="${pT}" x2="${W-pR}" y2="${pT}" stroke="var(--line)" stroke-opacity=".35" stroke-dasharray="2,3"/>
+    <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="var(--line)" stroke-opacity=".6"/>
+    ${spotX != null ? `<line x1="${spotX.toFixed(1)}" y1="${pT}" x2="${spotX.toFixed(1)}" y2="${H-pB}" stroke="var(--muted)" stroke-dasharray="3,3"/><text x="${spotX.toFixed(1)}" y="${pT-4}" text-anchor="middle" font-size="8.5" fill="var(--muted)">Spot $${chain.spot}</text>` : ''}
+    ${cPts.length >= 2 ? `<polyline fill="none" stroke="var(--blue)" stroke-width="1.8" points="${poly(cPts)}"/>` : ''}
+    ${pPts.length >= 2 ? `<polyline fill="none" stroke="var(--amber)" stroke-width="1.8" points="${poly(pPts)}"/>` : ''}
+    ${cPts.map(([x, y]) => `<circle cx="${sx(x).toFixed(1)}" cy="${sy(y).toFixed(1)}" r="2.8" fill="var(--blue)" onmousemove="smileTip(event,${x},'Call',${y.toFixed(2)})" onmouseleave="hudTip(null)"/>`).join('')}
+    ${pPts.map(([x, y]) => `<circle cx="${sx(x).toFixed(1)}" cy="${sy(y).toFixed(1)}" r="2.8" fill="var(--amber)" onmousemove="smileTip(event,${x},'Put',${y.toFixed(2)})" onmouseleave="hudTip(null)"/>`).join('')}
+    <text x="${pL-5}" y="${pT+4}" text-anchor="end" font-size="9" fill="var(--muted)">${yMax.toFixed(0)}%</text>
+    <text x="${pL-5}" y="${H-pB}" text-anchor="end" font-size="9" fill="var(--muted)">${yMin.toFixed(0)}%</text>
+    <text x="${pL}" y="${H-5}" text-anchor="start" font-size="9" fill="var(--muted)">$${xMin}</text>
+    <text x="${W-pR}" y="${H-5}" text-anchor="end" font-size="9" fill="var(--muted)">$${xMax}</text>
+  </svg>`;
+}
+
+function renderChainTermSvg(termPts) {
+  const pts = (termPts || []).filter(p => Array.isArray(p) && p.length >= 2 && Number(p[1]) > 0).map(p => [Number(p[0]), Number(p[1])]);
+  if (pts.length < 2) return '';
+  const W = 400, H = 92, pL = 38, pR = 16, pT = 14, pB = 20;
+  const ys = pts.map(p => p[1]);
+  const yMin = Math.max(0, Math.min(...ys) * 0.90), yMax = Math.max(...ys) * 1.08 + 1;
+  const sx = i => pL + (i / Math.max(1, pts.length - 1)) * (W - pL - pR);
+  const sy = y => pT + (1 - (y - yMin) / Math.max(1e-6, yMax - yMin)) * (H - pT - pB);
+  const inv = pts[0][1] > pts[pts.length - 1][1] * 1.04;
+  const col = inv ? 'var(--bad)' : 'var(--good)';
+  const path = pts.map(([d, iv], i) => (i ? 'L' : 'M') + sx(i).toFixed(1) + ',' + sy(iv).toFixed(1)).join(' ');
+  return `<div class="muted" style="font-size:11px;margin-top:6px">IV Term Structure (${inv ? 'Backwardation' : 'Contango'})</div>
+  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="var(--line)" stroke-opacity=".5"/>
+    <path d="${path}" fill="none" stroke="${col}" stroke-width="2"/>
+    ${pts.map(([d, iv], i) => `<circle cx="${sx(i).toFixed(1)}" cy="${sy(iv).toFixed(1)}" r="3.2" fill="${col}" onmousemove="termTip(event,${d},${iv.toFixed(2)})" onmouseleave="hudTip(null)"/><text x="${sx(i).toFixed(1)}" y="${H-5}" text-anchor="middle" font-size="8.5" fill="var(--muted)">${d}d</text><text x="${sx(i).toFixed(1)}" y="${(sy(iv)-6).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="var(--strong)">${iv.toFixed(0)}%</text>`).join('')}
+  </svg>`;
+}
+
 function renderWebChainDefaultInspector() {
   if (!OH_CHAIN) return;
-  const gex = (OH_CHAIN.gex_by_strike || []).slice(0, 8);
-  const mxG = Math.max(0.1, ...gex.map(g => Math.abs(g.gex_m || 0)));
-  const gexHtml = gex.map(g => {
-    const pct = Math.min(100, Math.round(Math.abs(g.gex_m) / mxG * 100));
-    const col = g.gex_m >= 0 ? 'var(--good)' : 'var(--bad)';
-    return `<div style="margin:3px 0;font-size:11px">$${g.strike} <span style="float:right;color:${col}">${g.gex_m>=0?'+':''}$${g.gex_m}M</span><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%;background:${col}"></div></div></div>`;
-  }).join('') || '<div class="muted">GEX profile unavailable.</div>';
   const term = (OH_CHAIN.term_points || []).map(([d, iv]) => `${d}d: <b>${iv}%</b>`).join(' · ');
   document.getElementById('oh-ch-insp').innerHTML = `
-    <b>${esc(OH_CHAIN.ticker)} Dealer GEX &amp; Term Structure</b>
-    <p class="muted" style="font-size:11px">Flip: $${OH_CHAIN.gamma_flip ?? '—'} · Call Wall: $${OH_CHAIN.call_wall ?? '—'} · Put Wall: $${OH_CHAIN.put_wall ?? '—'}</p>
-    <p style="font-size:11px">Term IV: ${term || '—'}</p>
-    ${gexHtml}
+    <b>${esc(OH_CHAIN.ticker)} Dealer GEX, IV Smile &amp; Term Structure</b>
+    <div class="mchips" style="margin:6px 0 8px">
+      <span class="mchip"><span>Flip</span><b>$${OH_CHAIN.gamma_flip ?? '—'}</b></span>
+      <span class="mchip good"><span>Call Wall</span><b>$${OH_CHAIN.call_wall ?? '—'}</b></span>
+      <span class="mchip bad"><span>Put Wall</span><b>$${OH_CHAIN.put_wall ?? '—'}</b></span>
+    </div>
+    ${renderGexSvg(OH_CHAIN)}
+    ${renderIvSmileSvg(OH_CHAIN)}
+    ${renderChainTermSvg(OH_CHAIN.term_points) || `<p style="font-size:11px;margin-top:6px">Term IV: ${term || '—'}</p>`}
     <p class="muted" style="margin-top:8px;font-size:11px">Click +B / -S on any strike row to stage 1–4 legs and simulate live T+Nd &amp; IV-shocked 2D Risk Surface.</p>`;
 }
 
@@ -2980,7 +3392,7 @@ async function paperLogWebChainLegs() {
     }),
   });
   const d = await resp.json();
-  setToast(d.ok ? `Paper-logged ${OH_CHAIN.ticker} ${an.structure_name}` : ('Paper log err: ' + (d.error||'')));
+  setToast(d.ok ? `Paper-logged ${OH_CHAIN.ticker} ${an.structure_name}` : ('Paper log err: ' + (d.error||'')), d.ok ? 'good' : 'bad');
   if (d.ok) await loadAll(false);
 }
 
@@ -3088,7 +3500,7 @@ function renderBroadScreener() {
       <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
       <td class="num ${(r.chg_1d_pct||0)>=0?'good':'bad'}">${r.chg_1d_pct>=0?'+':''}${Number(r.chg_1d_pct||0).toFixed(1)}%</td>
       <td class="num ${(r.chg_5d_pct||0)>=0?'good':'bad'}">${r.chg_5d_pct>=0?'+':''}${Number(r.chg_5d_pct||0).toFixed(1)}%</td>
-      <td class="num ${(r.mom_12_1_pct||0)>=0?'good':'bad'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
+      <td class="num cbar ${(r.mom_12_1_pct||0)>=0?'good':'bad'}" style="--p:${Math.min(100,Math.round(Math.abs(Number(r.mom_12_1_pct||0))*1.4))}%;--cbar-c:${(r.mom_12_1_pct||0)>=0?'var(--good)':'var(--bad)'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
       <td class="num ${(r.dist_sma200_pct||0)>=0?'good':'bad'}">${r.dist_sma200_pct!=null?(r.dist_sma200_pct>=0?'+':'')+r.dist_sma200_pct+'%':'—'}</td>
       <td class="num">${r.dist_52w_high_pct!=null?r.dist_52w_high_pct+'%':'—'}</td>
       <td class="num ${(r.rsi_2!=null && r.rsi_2<=15)?'good':''}">${r.rsi_2!=null?r.rsi_2:'—'}</td>
@@ -3139,12 +3551,12 @@ function renderDiscoverLenses() {
     const rows = lr.rows || [];
     const cls = ['PROVEN','PROMISING'].includes(l.label) ? 'good' : (l.label === 'AVOID' ? 'bad' : 'warn');
     const bodyHtml = rows.length
-      ? `<table><thead><tr><th>Ticker</th><th>Sec</th><th>Why</th><th>Flags</th><th>Action</th></tr></thead><tbody>` +
+      ? `<div class="scroll"><table><thead><tr><th>Ticker</th><th>Sec</th><th>Why</th><th>Flags</th><th>Action</th></tr></thead><tbody>` +
         rows.slice(0, 15).map(r => `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
           <td><b>${esc(r.ticker)}</b></td><td class="muted">${esc(r.sector_etf || '—')}</td>
           <td>${esc(r.why || '')}</td>
           <td class="warn">${esc((r.flags || []).join(', ') || '—')}</td>
-          <td><button class="btn" onclick="event.stopPropagation();document.getElementById('sb-tk').value='${esc(r.ticker)}';showTab('sandbox');runSandbox()">WB</button></td></tr>`).join('') + '</tbody></table>'
+          <td><button class="btn" onclick="event.stopPropagation();document.getElementById('sb-tk').value='${esc(r.ticker)}';showTab('sandbox');runSandbox()">WB</button></td></tr>`).join('') + '</tbody></table></div>'
       : `<div class="muted">${esc(lr.note || '0 matches on current snapshot.')}</div>`;
     return `<div class="card c6">
       <h3><span>${esc(l.title)}</span> <span class="pill ${cls}">${esc(l.label)}</span></h3>
@@ -3158,4 +3570,6 @@ loadAll(false);
 </script>
 </body>
 </html>
-"""
+""".replace("/*SHARED_CSS*/", SHARED_CSS).replace(
+    "/*THEME_JS*/", theme_js("desk-bloomberg-theme", fn_name="cycleTheme", btn_id="b-theme")
+).replace("/*UI_KIT_JS*/", UI_KIT_JS)
