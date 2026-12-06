@@ -116,6 +116,8 @@ class SectorRow:
     pct_above_50d: Optional[float] = None
     pct_above_200d: Optional[float] = None
     drivers: str = ""
+    rrg_trail: List[List[float]] = field(default_factory=list)
+    spark_21d: List[float] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -217,6 +219,25 @@ def build_sector_board(ohlcv: OhlcvMap, *, stale_days: int = 5) -> SectorBoard:
                 if len(c) >= 200:
                     row.vs_200d_pct = _pct(float(c[-1]) / float(np.mean(c[-200:])) - 1.0)
                 row.rv20_pct = _pct(_rv20(c), 1)
+                row.spark_21d = [round(float(x), 3) for x in c[-21:] if math.isfinite(float(x))]
+                # Weekly trailing RRG coordinates (rs_63d_pct, rs_21d_pct - rs_63d_pct/3) over last 5 weeks
+                c_aligned = cols[etf][: t + 1]
+                trail: List[List[float]] = []
+                for step in (20, 15, 10, 5, 0):
+                    idx = t - step
+                    if idx < 63:
+                        continue
+                    ce, cs_ = c_aligned[: idx + 1], spy[: idx + 1]
+                    if not (np.isfinite(ce[-1]) and np.isfinite(cs_[-1])):
+                        continue
+                    e21, e63 = _ret(ce, 21), _ret(ce, 63)
+                    s21, s63 = _ret(cs_, 21), _ret(cs_, 63)
+                    if e21 is not None and e63 is not None and s21 is not None and s63 is not None:
+                        rs21_p = (e21 - s21) * 100.0
+                        rs63_p = (e63 - s63) * 100.0
+                        if math.isfinite(rs21_p) and math.isfinite(rs63_p):
+                            trail.append([round(rs63_p, 2), round(rs21_p - rs63_p / 3.0, 2)])
+                row.rrg_trail = trail
         members = sector_members(etf, ohlcv)
         if members:
             row.n_members, row.n_stale, row.pct_above_50d, row.pct_above_200d = _breadth(

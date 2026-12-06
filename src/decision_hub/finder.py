@@ -537,6 +537,31 @@ def build_opportunity_finder(
     led = load_ledger() if ledger is None else ledger
     t1 = _place_by_evidence(t1, t2, t3, ledger=led, freshness=freshness)
 
+    def _spark_for(row: Mapping[str, Any]) -> Tuple[List[float], Optional[float]]:
+        sym = str(row.get("symbol") or "").upper()
+        ac = str(row.get("asset_class") or "").lower()
+        pts: List[float] = []
+        if ac == "equity" and equity_hub is not None and sym in (equity_hub.ohlcv or {}):
+            try:
+                _ds, cs, _vs = equity_hub.ohlcv[sym]
+                pts = [round(float(x), 4) for x in cs[-21:] if math.isfinite(float(x)) and float(x) > 0.0]
+            except Exception:
+                pts = []
+        elif ac == "crypto" and crypto_snap is not None:
+            df = (crypto_snap.high_risk_daily or {}).get(sym)
+            if df is not None and not df.empty and "close" in df.columns:
+                try:
+                    raw_c = df["close"].dropna().tail(21).tolist()
+                    pts = [round(float(x), 6) for x in raw_c if math.isfinite(float(x)) and float(x) > 0.0]
+                except Exception:
+                    pts = []
+        ret20: Optional[float] = None
+        if len(pts) >= 2 and pts[0] > 0.0:
+            base = pts[-21] if len(pts) >= 21 else pts[0]
+            if base > 0.0:
+                ret20 = round((pts[-1] / base - 1.0) * 100.0, 2)
+        return pts, ret20
+
     def _finish(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
         rows.sort(key=lambda r: (-float(r.get("_sort") or 0.0), r["asset_class"], r["symbol"]))
         out: List[Dict[str, Any]] = []
@@ -547,6 +572,11 @@ def build_opportunity_finder(
                 continue
             seen.add(key)
             clean_row = {k: v for k, v in r.items() if k != "_sort"}
+            sp, r20 = _spark_for(clean_row)
+            if sp:
+                clean_row["spark"] = sp
+            if r20 is not None:
+                clean_row["ret_20d_pct"] = r20
             out.append(clean_row)
             if len(out) >= limit:
                 break

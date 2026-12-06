@@ -7,6 +7,8 @@ Three tabbed guides accessible as the 4th option in the top switcher bar:
 """
 from __future__ import annotations
 
+from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
+
 GUIDE_HTML = r"""<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -14,79 +16,43 @@ GUIDE_HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Platform Guide — Decide, Stocks &amp; Crypto</title>
 <style>
-:root, [data-theme="dark"] {
-  --bg:#110f0d; --surface:#1a1613; --panel:#241e19; --line:#3f342b; --ink:#e8dfd3; --strong:#fff7ec; --muted:#a69788;
-  --amber:#ffb03b; --on-amber:#1a140d; --good:#6ccf98; --warn:#e6b655; --bad:#ff5a5f; --bad-fill:#6e1d22;
-  --blue:#58a6ff;
-}
-[data-theme="paper"] {
-  --bg:#fbf8f3; --surface:#f3ece1; --panel:#e8decb; --line:#c9baa4; --ink:#2e241b; --strong:#140e09; --muted:#6f5d4c;
-  --amber:#8f5a00; --on-amber:#fff9f0; --good:#1b6e42; --warn:#8a5e00; --bad:#b01e26; --bad-fill:#f0c2c0;
-  --blue:#1e66b8;
-}
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.55 "Cascadia Mono","SF Mono",Consolas,Menlo,monospace; font-variant-numeric:tabular-nums; }
-button { font:inherit; color:inherit; }
-a { color:var(--amber); }
-:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
-header { position:sticky; top:0; z-index:20; background:var(--panel); border-bottom:2px solid var(--line); }
-.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 18px; }
-.brand { font-weight:700; color:var(--strong); font-size:15px; }
-.switch { display:inline-flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; }
-.switch a, .switch span { padding:3px 10px; text-decoration:none; color:var(--muted); }
-.switch a:hover { color:var(--strong); }
-.switch span { background:var(--amber); color:var(--on-amber); font-weight:700; }
-.right { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-nav { display:flex; flex-wrap:wrap; gap:2px; padding:0 14px; }
-nav button { background:none; border:0; border-bottom:3px solid transparent; padding:7px 14px; color:var(--muted); cursor:pointer; }
-nav button:hover { color:var(--strong); }
-nav button[aria-selected="true"] { color:var(--strong); border-bottom-color:var(--amber); font-weight:700; }
-main { max-width:1360px; margin:0 auto; padding:18px; }
-.tab { display:none; } .tab.on { display:block; }
-.grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:18px 20px; }
-.c12{grid-column:span 12}.c6{grid-column:span 6}.c4{grid-column:span 4}
-@media (max-width:920px){ .c6,.c4{grid-column:span 12} main{padding:12px} }
-h2 { font-size:15px; margin:0 0 8px; color:var(--strong); }
-h3 { font-size:13px; margin:12px 0 5px; color:var(--amber); }
-p { margin:0 0 8px; max-width:86ch; }
-ul, ol { margin:4px 0 8px; padding-left:20px; }
-li { margin-bottom:4px; }
-.box { background:var(--surface); border:1px solid var(--line); border-radius:4px; padding:14px 16px; }
-.btn { background:var(--surface); border:1px solid var(--line); color:var(--amber); padding:4px 11px; border-radius:3px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
-.btn:hover { border-color:var(--amber); color:var(--strong); }
-.badge { display:inline-block; padding:1px 6px; border:1px solid currentColor; border-radius:2px; font-size:11px; font-weight:700; margin-right:4px; }
-.b-green { color:var(--good); } .b-amber { color:var(--warn); } .b-red { color:var(--bad); } .b-blue { color:var(--blue); } .b-muted { color:var(--muted); }
-.muted { color:var(--muted); } .good { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); } .blue { color:var(--blue); }
-.scroll { overflow-x:auto; }
-table { width:100%; border-collapse:collapse; margin-top:6px; }
-th { text-align:left; color:var(--muted); font-weight:400; padding:5px 10px 5px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
-td { padding:6px 10px 6px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent); vertical-align:top; }
-.callout { padding:10px 14px; background:var(--panel); border-left:3px solid var(--amber); border-radius:3px; margin:8px 0; }
-.callout.good { border-left-color:var(--good); }
-.callout.bad { border-left-color:var(--bad); }
-kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; padding:0 5px; font-size:11px; color:var(--strong); }
+/*SHARED_CSS*/
+h3 { color:var(--amber); }
+ul, ol { margin:6px 0 10px; padding-left:20px; }
+li { margin-bottom:5px; }
+table { font-family:var(--font-ui); font-size:13px; }
+table th { font-family:var(--font-ui); }
+table code { font-family:var(--font-mono); }
+td { vertical-align:top; }
+.callout { padding:11px 14px; background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--amber); border-radius:6px; margin:10px 0; }
+.callout.good { border-left-color:var(--good); background:color-mix(in srgb,var(--good-bg) 55%,var(--panel)); }
+.callout.bad { border-left-color:var(--bad); background:color-mix(in srgb,var(--bad-bg) 55%,var(--panel)); }
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <span class="brand">Platform Guide</span>
-    <span class="switch" aria-label="Desk switcher">
-      <a href="/decide" title="Unified Decision Hub (press d)">[★] Decide</a>
-      <a href="/desk" title="Stocks &amp; Options TFSA desk (press a)">[A] TFSA</a>
-      <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
-      <span aria-current="page">[?] Guide</span>
-    </span>
-    <span class="muted">Keys: <kbd>1</kbd> Decide · <kbd>2</kbd> Stocks · <kbd>3</kbd> Crypto · <kbd>t</kbd> Theme</span>
-    <span class="right">
-      <button class="btn" id="b-theme">Theme</button>
-    </span>
+<header class="app-header">
+  <div class="header-inner">
+    <div class="bar">
+      <span class="brand"><span class="brand-mark">◆</span>Platform Guide</span>
+      <span class="switch" aria-label="Desk switcher">
+        <a href="/decide" title="Unified Decision Hub (press d)">[★] Decide</a>
+        <a href="/desk" title="Stocks &amp; Options TFSA desk (press a)">[A] TFSA</a>
+        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
+        <span aria-current="page">[?] Guide</span>
+      </span>
+      <span class="muted" style="font-size:12px">Keys: <kbd>1</kbd> Decide · <kbd>2</kbd> Stocks · <kbd>3</kbd> Crypto · <kbd>t</kbd> Theme</span>
+      <span class="right">
+        <button class="btn" id="b-cmd" title="Quick jump palette (Ctrl+K or /)">⌘K Jump</button>
+        <button class="btn" id="b-density" title="Toggle Comfortable / Compact density">☰ Cozy</button>
+        <button class="btn" id="b-theme" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
+      </span>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="decide">1 Decide Guide</button>
+      <button role="tab" data-tab="stocks">2 Stocks &amp; Options Guide</button>
+      <button role="tab" data-tab="crypto">3 Crypto &amp; Leverage Guide</button>
+    </nav>
   </div>
-  <nav role="tablist" id="tabs">
-    <button role="tab" data-tab="decide">1 Decide Guide</button>
-    <button role="tab" data-tab="stocks">2 Stocks &amp; Options Guide</button>
-    <button role="tab" data-tab="crypto">3 Crypto &amp; Leverage Guide</button>
-  </nav>
 </header>
 <main>
 
@@ -122,7 +88,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
     <div class="c6 box">
       <h2>Tab 1: Find for Me (3 Evidence Tiers)</h2>
       <p>Filter by <b>All assets</b>, <b>Stocks &amp; Options</b>, or <b>Crypto</b>. Every card is placed into one of three strict buckets:</p>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Tier</th><th>What it means</th></tr></thead>
         <tbody>
           <tr><td><span class="badge b-green">Tier 1 — Tested</span></td><td>Only sources whose registered test is <b>VALIDATED</b> or <b>LEAD</b> in <code>configs/research_ledger.json</code>, read by the code each time (core sleeve, SPY O1 bull put, BTC/ETH long trend leads), on fresh data. The crypto lean is the tested rule itself: 100 complete daily bars and a 2&times;ATR stop. A source whose test failed (spot-perp carry) drops to Tier 2 with its <b>CLOSED</b> label; stale data moves a pick to Tier 3 as <b>REFRESH DATA</b>.</td></tr>
@@ -136,7 +102,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 
     <div class="c12 box">
       <h2>Tab 2: Evaluate My Idea — What Every Section Means</h2>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Component</th><th>How to read the numbers</th></tr></thead>
         <tbody>
           <tr><td><b>Pre-Buy Gate (4 survival checks + Tested Edge)</b></td><td>Verdicts: <span class="badge b-green">PROCEED</span> (a tested edge on a real-money desk and no red survival check), <span class="badge b-amber">PAPER ONLY</span> (no registered test backs this exact symbol, side and vehicle, or the desk is paper only — the ticket is marked PAPER), <span class="badge b-amber">WAIT</span> / <span class="badge b-amber">RESIZE OR SWITCH</span> (timing/size), <span class="badge b-red">PASS</span> (hard blocker: TFSA-banned, liq trap, earnings, heat breach, or extreme spread).</td></tr>
@@ -153,7 +119,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 
     <div class="c12 box">
       <h2>Tab 3: My Scorecard, Manage What I Own &amp; Proof Sprint</h2>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Metric</th><th>What it measures</th></tr></thead>
         <tbody>
           <tr><td><b>30-Trade Proof Sprint</b></td><td>Your objective gate before scaling real discretionary size: <b>30 closed trades</b>, <b>&ge; 80% average Process Score</b>, and <b>positive net realized R</b> after real spreads/funding. Shows your best Source &amp; Vehicle buckets.</td></tr>
@@ -206,7 +172,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 
     <div class="c12 box">
       <h2>Research Ledger Labels — What Every Badge Actually Means</h2>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Status</th><th>Meaning</th><th>Active Examples</th></tr></thead>
         <tbody>
           <tr><td><span class="badge b-green">VALIDATED</span></td><td>Passed its pre-registered out-of-sample decision rule.</td><td><b>VM_OUTLOOK_TOP3</b> (volatility-managed sector rotation core sleeve) &amp; <b>H4 Intraday Execution Windows</b>.</td></tr>
@@ -220,7 +186,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 
     <div class="c12 box">
       <h2>Key Option &amp; Equity Numbers Explained</h2>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Term</th><th>Plain-English Meaning</th></tr></thead>
         <tbody>
           <tr><td><b>DTE (Days to Expiry)</b></td><td>Calendar days until option expiration. ~90 DTE options suffer much less short-term theta decay in bad weeks than 30 DTE options.</td></tr>
@@ -279,7 +245,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
     <div class="c12 box">
       <h2>L2 Order Book Depth, Order-Count (n) Spoof Detection &amp; Wall Hazards</h2>
       <div class="callout"><b>Strict Honesty Rule:</b> Order-book depth and order counts (<code>n</code>) diagnose <b>execution quality, sweep/stall risk, and spoof risk only</b>. Book imbalance <b>NEVER</b> inflates Monte Carlo, Empirical, or Deribit win probabilities.</div>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Visual / Label</th><th>What it means &amp; how to act</th></tr></thead>
         <tbody>
           <tr><td><span class="badge b-green">Structural Shelf (n &ge; 10)</span></td><td>Large resting USD level backed by <b>10 or more distinct orders</b> (green/amber bars on the rail). Organic multi-participant liquidity—safer reference for Maker ALO entries.</td></tr>
@@ -296,7 +262,7 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 
     <div class="c12 box">
       <h2>Risk Tools, Liquidation &amp; Ring-Fenced Paper Books</h2>
-      <div class="scroll"><table>
+      <div class="scroll"><table class="no-sort">
         <thead><tr><th>Feature</th><th>Plain-English Meaning</th></tr></thead>
         <tbody>
           <tr><td><b>LIQ TRAP &amp; Max Safe Leverage</b></td><td>A <b>LIQ TRAP</b> means your liquidation price is closer than your stop (or too close to survive slippage). Always keep leverage below <b>Max Safe Leverage</b>.</td></tr>
@@ -311,9 +277,11 @@ kbd { background:var(--panel); border:1px solid var(--line); border-radius:2px; 
 </section>
 
 </main>
+<dialog id="cmd-dlg" class="cmd-dlg" aria-label="Quick jump palette"></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const TABS = ['decide', 'stocks', 'crypto'];
 function show(tab) {
   const t = TABS.includes(tab) ? tab : 'decide';
@@ -322,27 +290,68 @@ function show(tab) {
   try { localStorage.setItem('platform-guide-tab', t); } catch {}
   if (location.hash !== '#' + t) { try { history.replaceState(null, '', '#' + t); } catch {} }
 }
+const GUIDE_CMDS = [
+  {q:'guide decide', desc:'1 Decide Guide (Finder, Gate, Scorecard)'},
+  {q:'guide stocks', desc:'2 Stocks & Options Guide (TFSA, O1, Greeks)'},
+  {q:'guide crypto', desc:'3 Crypto & Leverage Guide (L2 Book, Trade Lab)'},
+  {q:'decide', desc:'Open [★] Unified Decision Hub (/decide)'},
+  {q:'desk', desc:'Open [A] Wealthsimple TFSA Desk (/desk)'},
+  {q:'crypto', desc:'Open [B] Crypto & Leverage Desk (/crypto)'},
+  {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
+  {q:'density', desc:'Toggle Comfortable / Compact density'},
+];
+function paintGuideCmd(raw) {
+  const box = $('cmd-list'); if (!box) return;
+  const ql = String(raw || '').trim().toLowerCase();
+  const hits = GUIDE_CMDS.filter(c => !ql || c.q.includes(ql) || c.desc.toLowerCase().includes(ql));
+  box.innerHTML = hits.map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
+}
+function openGuideCmd() {
+  const d = $('cmd-dlg'); if (!d) return;
+  d.innerHTML = `<input id="cmd-input" class="cmd-input" placeholder="Jump: guide stocks, decide, desk, crypto, theme, density…" autocomplete="off"/><div id="cmd-list" class="cmd-list"></div>`;
+  paintGuideCmd('');
+  if (!d.open) d.showModal();
+  const inp = $('cmd-input');
+  if (inp) {
+    inp.focus();
+    inp.oninput = () => paintGuideCmd(inp.value);
+    inp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); d.close(); runGuideCmd(inp.value); } };
+  }
+}
+function runGuideCmd(raw) {
+  const low = String(raw || '').trim().toLowerCase();
+  if (!low) return;
+  if (low === 'decide') { location.href = '/decide'; return; }
+  if (low === 'desk') { location.href = '/desk'; return; }
+  if (low === 'crypto') { location.href = '/crypto'; return; }
+  if (low === 'theme') { theme(); return; }
+  if (low === 'density') { toggleDensity(); return; }
+  if (low.includes('stock') || low.includes('tfsa')) { show('stocks'); return; }
+  if (low.includes('crypto')) { show('crypto'); return; }
+  show('decide');
+}
 document.addEventListener('click', e => {
-  const b = e.target.closest('#tabs button');
-  if (b && b.dataset.tab) show(b.dataset.tab);
+  const t = e.target.closest('button');
+  if (t && t.dataset && t.dataset.tab) show(t.dataset.tab);
+  else if (t && t.id === 'b-cmd') openGuideCmd();
+  else if (t && t.dataset && t.dataset.cmdrun) { $('cmd-dlg').close(); runGuideCmd(t.dataset.cmdrun); }
 });
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openGuideCmd(); return; }
+  if ($('cmd-dlg') && $('cmd-dlg').open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key === '/') { e.preventDefault(); openGuideCmd(); return; }
   if (TABS[+e.key - 1]) show(TABS[+e.key - 1]);
   else if (e.key === 'd') location.href = '/decide';
   else if (e.key === 'a') location.href = '/desk';
   else if (e.key === 'b') location.href = '/crypto';
   else if (e.key === 't') theme();
 });
-const THEMES = ['dark', 'paper'];
-function theme() {
-  const r = document.documentElement;
-  const n = THEMES[(THEMES.indexOf(r.dataset.theme) + 1) % THEMES.length];
-  r.dataset.theme = n;
-  try { localStorage.setItem('decision-hub-theme', n); } catch {}
-}
-try { const saved = localStorage.getItem('decision-hub-theme'); if (THEMES.includes(saved)) document.documentElement.dataset.theme = saved; } catch {}
+/*THEME_JS*/
+/*UI_KIT_JS*/
 $('b-theme').onclick = theme;
+$('b-density').onclick = toggleDensity;
+if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target === $('cmd-dlg')) $('cmd-dlg').close(); });
 const hashTab = (location.hash || '').replace(/^#/, '').toLowerCase();
 let first = TABS.includes(hashTab) ? hashTab : '';
 if (!first) { try { first = localStorage.getItem('platform-guide-tab') || 'decide'; } catch { first = 'decide'; } }
@@ -350,6 +359,6 @@ show(first);
 </script>
 </body>
 </html>
-"""
+""".replace("/*SHARED_CSS*/", SHARED_CSS).replace("/*THEME_JS*/", theme_js("decision-hub-theme")).replace("/*UI_KIT_JS*/", UI_KIT_JS)
 
 __all__ = ["GUIDE_HTML"]
