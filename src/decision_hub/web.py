@@ -141,7 +141,63 @@ class DecisionWebApp:
             return _json(self.hub.freshness())
         if path == "/decide/api/weather":
             return _json(_cached_weather("decide", self._weather))
+        if path == "/decide/api/calendar":
+            return _json(self._calendar())
+        if path == "/decide/api/book-risk":
+            return _json(self._book_risk(None))
         return _error("Not found.", 404)
+
+    def _calendar(self) -> Dict[str, Any]:
+        """Upcoming 14-day macro + OpEx + Deribit expiry timeline and latest vol-structure context."""
+        import datetime as _dt
+        from src.odds import macro_calendar as mc
+        from src.odds import vol_context_archive as vca
+
+        today = _dt.date.today()
+        end = today + _dt.timedelta(days=14)
+        eq_events = mc.events_in_window(today - _dt.timedelta(days=1), end, asset_class="equity")
+        cr_events = mc.events_in_window(today - _dt.timedelta(days=1), end, asset_class="crypto", include_pce=False)
+        seen: set[tuple[str, str]] = set()
+        merged = []
+        for ev in [*eq_events, *cr_events]:
+            key = (ev.date, ev.kind)
+            if key in seen:
+                continue
+            seen.add(key)
+            d_obj = _dt.date.fromisoformat(ev.date)
+            merged.append({**ev.to_dict(), "days_away": (d_obj - today).days})
+        merged.sort(key=lambda x: (x["date"], 0 if x["category"] == "macro" else 1, x["kind"]))
+        mkt = vca.latest_market_context()
+        return {"asof": today.isoformat(), "events": merged, "market_vol": mkt}
+
+    def _book_risk(self, holdings: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+        """Cross-asset joint 1-in-20 bad week + top-25% stressed-regime comparison."""
+        from src.odds.equity_odds import EquityOddsError
+        from src.odds.service import book_bad_week, default_holdings
+
+        parsed: Dict[str, float] = {}
+        if isinstance(holdings, Mapping):
+            for k, v in holdings.items():
+                tk = str(k).strip().upper()
+                try:
+                    amt = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if tk and amt > 0:
+                    parsed[tk] = parsed.get(tk, 0.0) + amt
+        if not parsed:
+            try:
+                parsed = default_holdings(ohlcv_db=self.hub.ohlcv_db)
+            except Exception:  # noqa: BLE001
+                parsed = {}
+        if not parsed:
+            return {"available": False, "reason": "No holdings configured yet. Enter holdings like SPY=5000, QQQ=3000, BTC=2000."}
+        try:
+            res = book_bad_week(parsed, ohlcv_db=self.hub.ohlcv_db, n_paths=10_000)
+            res["available"] = True
+            return res
+        except EquityOddsError as exc:
+            return {"available": False, "reason": str(exc), "holdings": parsed}
 
     def _weather(self) -> Dict[str, Any]:
         """How wild stocks and Bitcoin are now, one line each (src/odds/service.py, src/crypto_desk/odds.py)."""
@@ -194,6 +250,8 @@ class DecisionWebApp:
             return _json(self.hub.close_entry(d))
         if path == "/decide/api/journal/notify":
             return _json(self.hub.notify_open_positions(dry_run=bool(d.get("dry_run", False))))
+        if path == "/decide/api/book-risk":
+            return _json(self._book_risk(d.get("holdings") if isinstance(d.get("holdings"), Mapping) else None))
         return _error("Not found.", 404)
 
 

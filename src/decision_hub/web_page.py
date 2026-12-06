@@ -15,18 +15,24 @@ DECIDE_HTML = r"""<!doctype html>
 <title>Decision Hub</title>
 <style>
 :root, [data-theme="dark"] {
-  --bg:#110f0d; --surface:#1a1613; --panel:#241e19; --line:#3f342b; --ink:#e8dfd3; --strong:#fff7ec; --muted:#a69788;
+  --bg:#0e0c0a; --surface:#171411; --panel:#211c17; --line:#3a3027; --ink:#e8dfd3; --strong:#fff8ef; --muted:#a69788;
   --amber:#ffb03b; --on-amber:#1a140d; --good:#6ccf98; --warn:#e6b655; --bad:#ff5a5f; --bad-fill:#6e1d22;
   --blue:#58a6ff; --long:#d99416; --short:#4d96eb;
+  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
+  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
 }
 [data-theme="paper"] {
   --bg:#fbf8f3; --surface:#f3ece1; --panel:#e8decb; --line:#c9baa4; --ink:#2e241b; --strong:#140e09; --muted:#6f5d4c;
   --amber:#8f5a00; --on-amber:#fff9f0; --good:#1b6e42; --warn:#8a5e00; --bad:#b01e26; --bad-fill:#f0c2c0;
   --blue:#1e66b8; --long:#a86a00; --short:#236ec7;
+  --font-ui:"Segoe UI",-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;
+  --font-mono:"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
 }
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.5 "Cascadia Mono","SF Mono",Consolas,Menlo,monospace; font-variant-numeric:tabular-nums; }
-button, input, select, textarea { font:inherit; color:inherit; }
+body { margin:0; background:var(--bg); color:var(--ink); font:13.5px/1.55 var(--font-ui); }
+table, .kpi b, .badge, .pill, .ctx-pill, .cal-pill, .ticket, .mono, input, select, svg text { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
+button, input, select, textarea { font-size:13px; color:inherit; }
+button { font-family:var(--font-ui); }
 a { color:var(--amber); }
 :focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
 header { position:sticky; top:0; z-index:20; background:var(--panel); border-bottom:2px solid var(--line); }
@@ -50,7 +56,7 @@ h2 { font-size:15px; margin:0 0 8px; color:var(--strong); }
 h3 { font-size:13px; margin:12px 0 6px; color:var(--strong); }
 p { margin:0 0 8px; max-width:82ch; }
 .muted { color:var(--muted); } .good { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); } .amber { color:var(--amber); } .blue { color:var(--blue); }
-.box { background:var(--surface); border:1px solid var(--line); border-radius:4px; padding:14px 16px; }
+.box { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:15px 17px; box-shadow:0 1px 0 rgba(255,255,255,.025) inset; }
 .btn { background:var(--surface); border:1px solid var(--line); color:var(--amber); padding:4px 11px; border-radius:3px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
 .btn:hover:not(:disabled) { border-color:var(--amber); color:var(--strong); }
 .btn.go { background:var(--amber); border-color:var(--amber); color:var(--on-amber); font-weight:700; }
@@ -135,6 +141,38 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
 .pfill { height:100%; background:var(--amber); transition:width .25s ease; }
 .pfill.done { background:var(--good); }
 .chk-inline { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; cursor:pointer; }
+.calbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:6px 18px; background:color-mix(in srgb,var(--bg) 75%,var(--surface)); border-top:1px solid var(--line); font-size:11.5px; }
+.cal-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--ink); font-size:11px; white-space:nowrap; }
+.cal-pill.macro { border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); color:var(--amber); background:color-mix(in srgb,var(--amber) 9%,var(--surface)); }
+.cal-pill.stress { border-color:color-mix(in srgb,var(--bad) 65%,var(--line)); color:var(--bad); background:color-mix(in srgb,var(--bad-fill) 32%,var(--surface)); }
+.cal-pill.struct { color:var(--blue); border-color:color-mix(in srgb,var(--blue) 45%,var(--line)); }
+.ctx-strip { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
+.ctx-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--line); background:var(--panel); cursor:help; }
+.ctx-pill.warning { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 70%,var(--line)); background:color-mix(in srgb,var(--bad-fill) 38%,var(--surface)); }
+.ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
+.ctx-pill.muted { color:var(--muted); }
+.fan-wrap { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 10px 6px; margin:10px 0; }
+.fan-wrap svg { display:block; width:100%; height:auto; }
+.fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
+.fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+.eval-strip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:9px 14px; border-radius:6px; background:linear-gradient(90deg,color-mix(in srgb,var(--amber) 11%,var(--panel)),var(--surface)); border:1px solid var(--line); margin-bottom:14px; }
+.slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:4px; font-size:12px; }
+.slider-row input[type=range] { flex:1 1 140px; accent-color:var(--amber); cursor:pointer; }
+.trust-drawer { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:10px 14px; }
+.trust-drawer summary { cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-weight:700; color:var(--strong); list-style:none; }
+.trust-drawer summary::-webkit-details-marker { display:none; }
+.book-bars { display:grid; gap:9px; margin:12px 0; }
+.bbar-row { display:grid; grid-template-columns:155px 1fr 115px; gap:10px; align-items:center; font-size:12px; }
+@media (max-width:680px){ .bbar-row{grid-template-columns:1fr; gap:4px} }
+.bbar-track { height:12px; background:var(--bg); border:1px solid var(--line); border-radius:999px; overflow:hidden; }
+.bbar-fill { height:100%; border-radius:999px; transition:width .3s ease; }
+.bstack { display:flex; height:12px; border-radius:999px; overflow:hidden; border:1px solid var(--line); background:var(--bg); margin:8px 0 6px; }
+.cmd-dlg { width:min(560px,94vw); border-radius:8px; overflow:hidden; }
+.cmd-input { width:100%; padding:13px 16px; border:0; border-bottom:1px solid var(--line); background:var(--bg); color:var(--strong); font-size:14px; outline:none; }
+.cmd-list { max-height:320px; overflow-y:auto; padding:6px; }
+.cmd-item { width:100%; text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:8px 11px; display:flex; justify-content:space-between; gap:10px; cursor:pointer; color:var(--ink); }
+.cmd-item:hover, .cmd-item:focus { background:var(--panel); border-color:var(--amber); color:var(--strong); outline:none; }
+.kbd { display:inline-block; padding:1px 5px; border:1px solid var(--line); border-radius:3px; background:var(--bg); color:var(--muted); font:11px var(--font-mono); }
 @media (prefers-reduced-motion:no-preference){ .busy { animation:pulse 1.3s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
@@ -150,6 +188,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
     </span>
     <span id="h-win" class="muted"></span>
     <span class="right">
+      <button class="btn" id="b-cmd" title="Quick jump command palette (Ctrl+K or /)">⌘K Jump</button>
       <button class="btn" id="b-refresh">Refresh</button>
       <button class="btn" id="b-theme">Theme</button>
     </span>
@@ -161,6 +200,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
   </nav>
   <div class="freshbar" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
   <div class="freshbar muted" id="weather-bar" title="How wild markets are now against four years (history odds, never direction)"></div>
+  <div class="calbar" id="cal-bar" aria-label="Upcoming 14-day macro and expiry calendar"></div>
 </header>
 <main>
   <div id="action-banner"></div>
@@ -170,6 +210,7 @@ dialog::backdrop { background:rgba(0,0,0,.64); }
   <section id="tab-scorecard" class="tab" role="tabpanel"></section>
 </main>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<dialog id="cmd-dlg" class="cmd-dlg" aria-label="Quick jump palette"></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -185,7 +226,11 @@ const S = {
   evalBusy: false,
   evalErr: '',
   evalSeq: 0,
-  journal: null
+  journal: null,
+  calendar: null,
+  bookRisk: null,
+  bookInput: '',
+  bookBusy: false
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -269,6 +314,101 @@ function renderActionBanner() {
   </div>`;
 }
 
+/* ── 14-Day Macro/Expiry Timeline & Cross-Asset Book Risk ─────────────── */
+function renderCalendar() {
+  const el = $('cal-bar'); if (!el) return;
+  const c = S.calendar;
+  if (!c) { el.innerHTML = ''; return; }
+  const evs = (c.events || []).slice(0, 7);
+  const mkt = c.market_vol || null;
+  const pills = evs.map(e => {
+    const d = Number(e.days_away);
+    const when = d <= 0 ? 'TODAY' : `T-${d}d`;
+    let extra = '';
+    if (e.kind === 'FOMC' && mkt && ok(mkt.fomc_max_prob)) extra = ` · ${Math.round(mkt.fomc_max_prob * 100)}%`;
+    const cls = e.category === 'macro' ? 'macro' : 'struct';
+    return `<span class="cal-pill ${cls}" title="${esc(e.label)} on ${esc(e.date)}"><b>${esc(when)}</b> ${esc(e.kind)} ${esc(String(e.date).slice(5))}${esc(extra)}</span>`;
+  }).join('');
+  const chips = [];
+  if (mkt && ok(mkt.vix9d) && ok(mkt.vix3m)) {
+    const inv = mkt.vix9d > mkt.vix3m;
+    chips.push(`<span class="cal-pill ${inv ? 'stress' : ''}" title="CBOE VIX term structure (VIX9D / VIX / VIX3M)">VIX9D/3M ${num(mkt.vix9d,1)}/${num(mkt.vix3m,1)}${inv ? ' INV' : ''}</span>`);
+  }
+  if (mkt && ok(mkt.hy_oas)) {
+    chips.push(`<span class="cal-pill ${mkt.hy_oas >= 5 ? 'stress' : ''}" title="ICE BofA US High Yield OAS">HY OAS ${num(mkt.hy_oas,2)}%</span>`);
+  }
+  el.innerHTML = `<span class="muted" style="font-weight:700">14d Calendar:</span> ${pills || '<span class="muted">No major macro/expiry prints in next 14d</span>'}${chips.length ? `<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${chips.join('')}</span>` : ''}`;
+}
+
+async function loadCalendar() {
+  try { S.calendar = await api('calendar'); renderCalendar(); } catch {}
+}
+
+function parseHoldingsInput(raw) {
+  const out = {};
+  for (const part of String(raw || '').split(/[,\n;]+/)) {
+    const m = part.trim().match(/^([A-Za-z0-9._-]+)\s*[:=]\s*\$?([0-9]+(?:\.[0-9]+)?)$/);
+    if (m) out[m[1].toUpperCase()] = +m[2];
+  }
+  return out;
+}
+
+function bookRiskCardHtml() {
+  const b = S.bookRisk;
+  const presets = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+    <form id="f-book-risk" style="display:flex;gap:6px;flex:1 1 260px;flex-wrap:wrap">
+      <input name="holdings" value="${esc(S.bookInput)}" placeholder="SPY=5000, QQQ=3000, BTC=2000" style="flex:1 1 210px;padding:4px 8px;background:var(--bg);border:1px solid var(--line);border-radius:3px"/>
+      <button type="submit" class="btn go" ${S.bookBusy ? 'disabled' : ''}>${S.bookBusy ? 'Simulating…' : 'Simulate Book'}</button>
+    </form>
+    <button type="button" class="btn" data-bpreset="SPY=5000, QQQ=3000, BTC=2000">SPY+QQQ+BTC</button>
+    <button type="button" class="btn" data-bpreset="SPY=6000, QQQ=4000">ETF Core</button>
+    <button type="button" class="btn" data-bpreset="">Desk Default</button>
+  </div>`;
+  if (!b) return `<div class="c12 box" id="book-risk-card"><h2>Cross-Asset Whole-Book 1-in-20 Bad Week <span class="badge b-muted">DESCRIPTIVE</span></h2>${presets}<p class="muted busy">Loading joint bad-week risk…</p></div>`;
+  if (!b.available) return `<div class="c12 box" id="book-risk-card"><h2>Cross-Asset Whole-Book 1-in-20 Bad Week <span class="badge b-muted">DESCRIPTIVE</span></h2>${presets}<p class="muted">${esc(b.reason || 'Unavailable.')}</p></div>`;
+  const maxVal = Math.max(b.sum_of_own_usd || 1, b.joint_bad_week_usd || 1, b.stress_bad_week_usd || 1);
+  const wPct = v => Math.max(4, Math.min(100, (v / maxVal) * 100)).toFixed(1);
+  const palette = ['#58a6ff', '#ffb03b', '#6ccf98', '#ff5a5f', '#c792ea', '#7fdbca'];
+  const ownEntries = Object.entries(b.own_bad_week_usd || {}).sort((a, z) => z[1] - a[1]);
+  const ownSum = ownEntries.reduce((acc, [, v]) => acc + v, 0) || 1;
+  const stackSegs = ownEntries.map(([tk, v], i) => `<div style="width:${(v / ownSum * 100).toFixed(1)}%;background:${palette[i % palette.length]}" title="${esc(tk)}: own bad week ${usd(v)} (${Math.round(v / ownSum * 100)}% of risk sum)"></div>`).join('');
+  const leg = ownEntries.map(([tk, v], i) => `<span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${palette[i % palette.length]}"></i><b class="mono">${esc(tk)}</b> <span class="muted">${usd(b.holdings[tk])} (own -${usd(v)})</span></span>`).join('');
+  return `<div class="c12 box" id="book-risk-card">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 style="margin:0">Cross-Asset Whole-Book 1-in-20 Bad Week</h2>
+      <span class="badge b-muted">DESCRIPTIVE</span>
+      <span class="muted mono" style="margin-left:auto;font-size:12px">Total ${usd(b.total_usd)} · as of ${esc(b.asof)} (${b.common_sessions || ''} common sessions)</span>
+    </div>
+    ${presets}
+    <div class="book-bars">
+      <div class="bbar-row"><span class="muted">Joint 1-in-20 week</span><div class="bbar-track"><div class="bbar-fill" style="width:${wPct(b.joint_bad_week_usd)}%;background:var(--amber)"></div></div><b class="mono" style="text-align:right">-${usd(b.joint_bad_week_usd)} (${pct(b.joint_bad_week_pct,1)})</b></div>
+      <div class="bbar-row"><span class="muted">Naive sum of own</span><div class="bbar-track"><div class="bbar-fill" style="width:${wPct(b.sum_of_own_usd)}%;background:var(--blue)"></div></div><b class="mono muted" style="text-align:right">-${usd(b.sum_of_own_usd)} (${pct(b.sum_of_own_usd / b.total_usd,1)})</b></div>
+      ${ok(b.stress_bad_week_usd) ? `<div class="bbar-row"><span class="bad">Stressed (top 25% vol)</span><div class="bbar-track"><div class="bbar-fill" style="width:${wPct(b.stress_bad_week_usd)}%;background:var(--bad)"></div></div><b class="mono bad" style="text-align:right">-${usd(b.stress_bad_week_usd)} (${pct(b.stress_bad_week_pct,1)})</b></div>` : ''}
+    </div>
+    <div class="bstack">${stackSegs}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:8px">${leg}</div>
+    <p class="muted" style="font-size:12px;margin:0">${esc(b.text)}${b.stress_text ? ' ' + esc(b.stress_text) : ''}</p>
+  </div>`;
+}
+
+async function loadBookRisk(customHoldings) {
+  S.bookBusy = true;
+  if (S.tab === 'finder' && $('book-risk-card')) { const c = $('book-risk-card'); if (c) c.outerHTML = bookRiskCardHtml(); }
+  try {
+    S.bookRisk = customHoldings && Object.keys(customHoldings).length
+      ? await api('book-risk', {holdings: customHoldings})
+      : await api('book-risk');
+    if (S.bookRisk && S.bookRisk.available && !S.bookInput && S.bookRisk.holdings) {
+      S.bookInput = Object.entries(S.bookRisk.holdings).map(([k, v]) => `${k}=${Math.round(v)}`).join(', ');
+    }
+  } catch (err) {
+    S.bookRisk = {available: false, reason: err.message};
+  } finally {
+    S.bookBusy = false;
+    if (S.tab === 'finder') { const c = $('book-risk-card'); if (c) c.outerHTML = bookRiskCardHtml(); }
+  }
+}
+
 /* ── Tab 1: Find for Me ───────────────────────────────────────────────── */
 function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
@@ -303,6 +443,7 @@ function renderFinder() {
     ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
     ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
+    ${bookRiskCardHtml()}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>
   </div>`;
 }
@@ -326,9 +467,162 @@ function quoteBadge(src) {
   return '';
 }
 
+function flagShortLabel(fl) {
+  const id = String(fl.id || '');
+  if (id === 'macro_event') return (fl.events || []).map(e => `${e.kind} ${String(e.date).slice(5)}`).join(' · ') || 'MACRO EVENT';
+  if (id === 'structure_event') return (fl.events || []).map(e => e.kind.replace(/_/g, ' ')).join(' · ') || 'OPEX';
+  if (id === 'earnings_implied_vs_past') {
+    const d = fl.data || {};
+    return ok(d.implied_move_pct) ? `EARNINGS ±${(d.implied_move_pct*100).toFixed(1)}% vs ${(d.hist_median_pct*100).toFixed(1)}% med` : 'EARNINGS PRICING';
+  }
+  if (id === 'news_volume') return `NEWS SPIKE ${ok(fl.data && fl.data.ratio) ? num(fl.data.ratio,1)+'x' : ''}`;
+  if (id === 'ex_dividend') return `EX-DIV ${String(fl.date || '').slice(5)}`;
+  if (id === 'pdufa') return `PDUFA ${(fl.events && fl.events[0] && fl.events[0].date) ? String(fl.events[0].date).slice(5) : ''}`;
+  if (id === 'material_sec_filing') return `SEC ${(fl.filing && fl.filing.kind) || '8-K'}`;
+  if (id === 'bellwether_earnings') return `PEER ${(fl.events || []).map(e => e.bellwether).join('/')}`;
+  if (id === 'unexplained_event_vol') return `IV INVERTED ${ok(fl.iv_term_ratio) ? num(fl.iv_term_ratio,2)+'x' : ''}`;
+  if (id === 'hard_to_borrow') return `HTB ${ok(fl.implied_borrow_ann) ? Math.round(fl.implied_borrow_ann*100)+'%/yr' : ''}`;
+  if (id === 'dealer_gex') return ok(fl.net_gex_usd) && fl.net_gex_usd < 0 ? 'NEG GEX (AMPLIFY)' : 'POS GEX (PIN)';
+  if (id === 'vix_backwardation') return `VIX INVERTED ${ok(fl.vix_term_ratio) ? num(fl.vix_term_ratio,2)+'x' : ''}`;
+  if (id === 'credit_stress') return `HY OAS ${ok(fl.hy_oas) ? num(fl.hy_oas,2)+'%' : ''}`;
+  return words(id).toUpperCase();
+}
+
+function contextPillsHtml(flags) {
+  if (!Array.isArray(flags) || !flags.length) return '';
+  return `<div class="ctx-strip">${flags.map(fl => {
+    const sev = fl.severity === 'warning' ? 'warning' : (fl.id === 'dealer_gex' || fl.id === 'structure_event' ? 'muted' : 'info');
+    return `<span class="ctx-pill ${sev}" title="${esc(fl.text || '')}">${sev === 'warning' ? '▲ ' : '● '}${esc(flagShortLabel(fl))}</span>`;
+  }).join('')}</div>`;
+}
+
+function renderFanChartSvg(ho) {
+  const tape = Array.isArray(ho.tape) ? ho.tape : [];
+  const fan = Array.isArray(ho.fan) ? ho.fan : [];
+  if (fan.length < 2) return '';
+  const W = 640, H = 236, padL = 56, padR = 72, padT = 22, padB = 26;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const histN = Math.max(0, tape.length - 1);
+  const totalSlots = Math.max(2, histN + (fan.length - 1));
+  const splitX = padL + (histN / totalSlots) * plotW;
+  const xHist = i => padL + (i / totalSlots) * plotW;
+  const xFan = i => padL + ((histN + i) / totalSlots) * plotW;
+
+  const vals = [...tape.map(t => t.close), ...fan.flatMap(f => [f.p025, f.p975]), ho.price];
+  const tr = ho.trade || null, sp = ho.spread || null;
+  if (tr && ok(tr.stop_px)) vals.push(tr.stop_px);
+  if (tr && ok(tr.target_px)) vals.push(tr.target_px);
+  if (sp && ok(sp.short)) vals.push(sp.short, sp.long);
+  const loRaw = Math.min(...vals), hiRaw = Math.max(...vals);
+  const margin = Math.max((hiRaw - loRaw) * 0.08, ho.price * 0.01);
+  const yMin = loRaw - margin, yMax = hiRaw + margin;
+  const yOf = v => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+
+  const poly = (loK, hiK) => {
+    const top = fan.map((f, i) => `${xFan(i).toFixed(1)},${yOf(f[hiK]).toFixed(1)}`);
+    const bot = fan.slice().reverse().map((f, ri) => `${xFan(fan.length - 1 - ri).toFixed(1)},${yOf(f[loK]).toFixed(1)}`);
+    return `${top.join(' ')} ${bot.join(' ')}`;
+  };
+  const histPath = tape.map((t, i) => `${i === 0 ? 'M' : 'L'}${xHist(i).toFixed(1)},${yOf(t.close).toFixed(1)}`).join(' ');
+  const medPath = fan.map((f, i) => `${i === 0 ? 'M' : 'L'}${xFan(i).toFixed(1)},${yOf(f.p50).toFixed(1)}`).join(' ');
+
+  // Horizontal grid + y-axis labels
+  const gridTicks = [0, 0.25, 0.5, 0.75, 1].map(frac => {
+    const v = yMin + frac * (yMax - yMin), y = yOf(v);
+    return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-opacity="0.38" stroke-dasharray="2,3"/>` +
+           `<text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(px(v))}</text>`;
+  }).join('');
+
+  // Event vertical ticks inside future horizon (macro + earnings)
+  const evDates = [];
+  for (const me of (ho.macro_events || [])) evDates.push({date: me.date, label: me.kind, color: 'var(--amber)'});
+  if (ho.earnings && ho.earnings.date) evDates.push({date: ho.earnings.date, label: 'EARN', color: 'var(--bad)'});
+  const fanStartMs = Date.parse(fan[0].date + 'T00:00:00Z'), fanEndMs = Date.parse(fan[fan.length - 1].date + 'T00:00:00Z');
+  const evSvg = evDates.map((ev, idx) => {
+    const ms = Date.parse(ev.date + 'T00:00:00Z');
+    if (!isFinite(ms) || ms <= fanStartMs || ms > fanEndMs || fanEndMs <= fanStartMs) return '';
+    const x = splitX + ((ms - fanStartMs) / (fanEndMs - fanStartMs)) * (W - padR - splitX);
+    return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="${ev.color}" stroke-dasharray="3,3" stroke-opacity="0.75"/>` +
+           `<text x="${x.toFixed(1)}" y="${padT - 5 - (idx % 2) * 9}" text-anchor="middle" fill="${ev.color}" font-size="9.5">${esc(ev.label)}</text>`;
+  }).join('');
+
+  // Spread max-loss shading + stop/target/short lines
+  let levelsSvg = '';
+  const hLine = (val, label, color, dash) => {
+    const y = yOf(val);
+    return `<line x1="${splitX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1.3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>` +
+           `<text x="${W - padR + 5}" y="${(y + 3.5).toFixed(1)}" fill="${color}" font-size="10">${esc(label)}</text>`;
+  };
+  if (sp && ok(sp.short) && ok(sp.long)) {
+    const yS = yOf(sp.short), yL = yOf(sp.long);
+    const rectY = sp.kind === 'bull_put' ? yL : padT;
+    const rectH = sp.kind === 'bull_put' ? Math.max(0, (H - padB) - yL) : Math.max(0, yL - padT);
+    levelsSvg += `<rect x="${splitX.toFixed(1)}" y="${rectY.toFixed(1)}" width="${(W - padR - splitX).toFixed(1)}" height="${rectH.toFixed(1)}" fill="var(--bad)" fill-opacity="0.11"/>`;
+    levelsSvg += hLine(sp.short, `SHORT ${sp.short}`, 'var(--amber)', '4,3');
+    levelsSvg += hLine(sp.long, `LONG ${sp.long}`, 'var(--bad)', '2,2');
+  }
+  if (tr && ok(tr.stop_px)) levelsSvg += hLine(tr.stop_px, `STOP ${px(tr.stop_px)}`, 'var(--bad)', '4,3');
+  if (tr && ok(tr.target_px)) levelsSvg += hLine(tr.target_px, `TGT ${px(tr.target_px)}`, 'var(--good)', '4,3');
+
+  const lastFan = fan[fan.length - 1];
+  const endLabels = `<text x="${W - padR + 5}" y="${(yOf(lastFan.p90) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p90))}</text>` +
+                    `<text x="${W - padR + 5}" y="${(yOf(lastFan.p10) + 3).toFixed(1)}" fill="var(--amber)" font-size="9.5">80% ${esc(px(lastFan.p10))}</text>`;
+
+  return `<div class="fan-wrap">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Historical price tape flowing into GARCH probability cone">
+      ${gridTicks}
+      <polygon points="${poly('p025', 'p975')}" fill="var(--amber)" fill-opacity="0.11"/>
+      <polygon points="${poly('p10', 'p90')}" fill="var(--amber)" fill-opacity="0.20"/>
+      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.22"/>
+      ${evSvg}
+      <line x1="${splitX.toFixed(1)}" y1="${padT}" x2="${splitX.toFixed(1)}" y2="${H - padB}" stroke="var(--line)" stroke-width="1.2"/>
+      ${histPath ? `<path d="${histPath}" fill="none" stroke="var(--blue)" stroke-width="1.8"/>` : ''}
+      <path d="${medPath}" fill="none" stroke="var(--strong)" stroke-width="1.3" stroke-dasharray="4,3"/>
+      ${levelsSvg}
+      ${endLabels}
+      <circle cx="${splitX.toFixed(1)}" cy="${yOf(ho.price).toFixed(1)}" r="3.6" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.3"/>
+      <text x="${padL}" y="${H - 6}" font-size="10">${esc(tape.length ? tape[0].date : '')}</text>
+      <text x="${splitX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--strong)" font-size="10">TODAY ${esc(px(ho.price))}</text>
+      <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10">${esc(ho.end_date)}</text>
+    </svg>
+    <div class="fan-leg">
+      <span><i style="background:var(--blue);height:2px"></i>Last ${tape.length}d price</span>
+      <span><i style="background:rgba(108,207,152,.42)"></i>50% core</span>
+      <span><i style="background:rgba(255,176,59,.36)"></i>80% range</span>
+      <span><i style="background:rgba(255,176,59,.18)"></i>95% outer tail</span>
+    </div>
+  </div>`;
+}
+
+function renderIvTermSvg(exps) {
+  const pts = (exps || []).filter(r => ok(r.dte) && ok(r.atm_iv) && r.atm_iv > 0).slice(0, 8);
+  if (pts.length < 2) return '';
+  const W = 280, H = 58, pL = 34, pR = 14, pT = 10, pB = 16;
+  const xMin = pts[0].dte, xMax = Math.max(pts[pts.length - 1].dte, xMin + 1);
+  const ivs = pts.map(p => p.atm_iv);
+  const yMin = Math.min(...ivs) * 0.92, yMax = Math.max(...ivs) * 1.08 + 1e-4;
+  const xOf = d => pL + ((d - xMin) / (xMax - xMin)) * (W - pL - pR);
+  const yOf = v => pT + (1 - (v - yMin) / (yMax - yMin)) * (H - pT - pB);
+  const inverted = pts[0].atm_iv > pts[pts.length - 1].atm_iv * 1.05;
+  const col = inverted ? 'var(--bad)' : 'var(--good)';
+  const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.dte).toFixed(1)},${yOf(p.atm_iv).toFixed(1)}`).join(' ');
+  const dots = pts.map(p => `<circle cx="${xOf(p.dte).toFixed(1)}" cy="${yOf(p.atm_iv).toFixed(1)}" r="2.6" fill="${col}"/>`).join('');
+  return `<div style="display:flex;align-items:center;gap:10px;margin:6px 0 8px;padding:6px 10px;background:var(--bg);border:1px solid var(--line);border-radius:4px">
+    <svg viewBox="0 0 ${W} ${H}" style="width:240px;max-width:100%;height:auto;flex-shrink:0" role="img" aria-label="ATM IV term structure sparkline">
+      <path d="${path}" fill="none" stroke="${col}" stroke-width="1.8"/>
+      ${dots}
+      <text x="2" y="${pT + 6}" font-size="9">${(yMax * 100).toFixed(0)}%</text>
+      <text x="2" y="${H - pB}" font-size="9">${(yMin * 100).toFixed(0)}%</text>
+      <text x="${pL}" y="${H - 3}" font-size="9">${pts[0].dte}d</text>
+      <text x="${W - pR}" y="${H - 3}" text-anchor="end" font-size="9">${pts[pts.length - 1].dte}d</text>
+    </svg>
+    <div style="font-size:11.5px"><b style="color:${col}">${inverted ? 'Inverted Term Structure' : 'Normal Term Structure'}</b><div class="muted">${pts[0].dte}d ATM ${(pts[0].atm_iv*100).toFixed(1)}% → ${pts[pts.length-1].dte}d ${(pts[pts.length-1].atm_iv*100).toFixed(1)}%</div></div>
+  </div>`;
+}
+
 function historyOddsHtml(ho) {
   if (!ho) return '';
-  if (!ho.available) return `<div class="c12 box"><h2>History odds <span class="badge b-muted">UNAVAILABLE</span></h2><p class="muted">${esc(ho.reason || '')}</p></div>`;
+  if (!ho.available) return `<div class="c6 box"><h2>History odds <span class="badge b-muted">UNAVAILABLE</span></h2><p class="muted">${esc(ho.reason || '')}</p></div>`;
   const ev = ho.evidence || {}, b = ev.label === 'checked' ? 'b-green' : ev.label === 'failed' ? 'b-amber' : 'b-muted';
   const rows = [['1 in 2', ho.range['50']], ['4 in 5', ho.range['80']], ['19 in 20', ho.range['95']]]
     .map(([l, r]) => `<tr><td>${l}</td><td class="n">${px(r[0])}</td><td class="n">${px(r[1])}</td></tr>`).join('');
@@ -338,13 +632,28 @@ function historyOddsHtml(ho) {
   if (sp) kp.push(['Short strike touched', pct(sp.p_touch_short,0)], ['Spread loses (past breakeven)', ok(sp.p_loss) ? pct(sp.p_loss,0) : na], ['Maximum loss', pct(sp.p_max_loss,1)]);
   kp.push(['1-in-20 bad week', pct(ho.bad_week.long,1)]);
   if (ho.sizing && ok(ho.sizing.max_position_usd)) kp.push(['Position for your budget', usd(ho.sizing.max_position_usd)]);
-  return `<div class="c12 box">
-    <h2>History odds: how far and how fast <span class="badge ${b}">${esc((ev.label || '').toUpperCase())}</span></h2>
-    <div class="honest-bar">From this symbol's own past moves and today's volatility, never its direction. ${esc(ho.price_note || ('As of the close of ' + ho.asof + '.'))}</div>
+  const stopVal = S.evalReq.stop_pct || 5;
+  const sliderHtml = `<div class="slider-row">
+    <span class="muted">What-if stop distance:</span>
+    <input type="range" id="ev-stop-slider" min="1" max="25" step="0.5" value="${esc(stopVal)}"/>
+    <b class="mono" id="ev-stop-val">${num(stopVal,1)}%</b>
+    <span class="muted" style="font-size:11px">(noise floor ${ho.noise_stop ? pct(ho.noise_stop.long,1) : na})</span>
+  </div>`;
+  const linesHtml = (ho.lines || []).map(l => `<li class="${String(l).startsWith('Warning') ? 'bad' : ''}" style="margin-bottom:5px">${esc(l)}</li>`).join('');
+  return `<div class="c6 box">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">History odds: how far and how fast</h2>
+      <span class="badge ${b}">${esc((ev.label || '').toUpperCase())}</span>
+    </div>
+    ${contextPillsHtml(ho.context_flags)}
+    ${renderFanChartSvg(ho)}
+    ${sliderHtml}
     <div class="kpis">${kp.map(([k, v]) => `<div class="kpi"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div>
-    <ul style="margin:8px 0;padding-left:18px">${(ho.lines || []).map(l => `<li style="margin-bottom:5px">${esc(l)}</li>`).join('')}</ul>
     <div class="scroll"><table><thead><tr><th>Ends ${esc(ho.end_date)}</th><th class="n">Low</th><th class="n">High</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="muted">Paper only. ${esc(ev.result_doc || '')}${ho.earnings_problem ? ' · ' + esc(ho.earnings_problem) : ''}</p></div>`;
+    <details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:12px">Plain-English read (${(ho.lines || []).length} notes)</summary>
+      <ul style="margin:6px 0;padding-left:18px;font-size:12.5px">${linesHtml}</ul>
+    </details>
+    <p class="muted" style="font-size:11.5px;margin-top:8px">Paper only. ${esc(ho.price_note || '')} ${esc(ev.result_doc || '')}${ho.earnings_problem ? ' · ' + esc(ho.earnings_problem) : ''}</p></div>`;
 }
 function marketOddsHtml(mo) {
   if (!mo) return '';
@@ -374,10 +683,11 @@ function marketOddsHtml(mo) {
     : '';
 
   if (!mo.available) {
-    return `<div class="c12 box">
+    return `<div class="c6 box">
       <h2>Market-Implied Outcome Distribution (SVI) <span class="badge b-muted">UNAVAILABLE</span></h2>
       <div class="honest-bar">${esc(mo.honest_label || '')}</div>
       <p class="warn">${esc(mo.unavailable_reason || 'Real two-sided quotes do not support SVI fitting (never fabricated).')}</p>
+      ${renderIvTermSvg(exps)}
       ${iv.term_structure_read ? `<p class="muted">${esc(iv.term_structure_read)}</p>` : ''}
       ${expTbl}
     </div>`;
@@ -389,7 +699,7 @@ function marketOddsHtml(mo) {
   const c1s = Array.isArray(mo.cone_1sigma) ? `${px(mo.cone_1sigma[0])} – ${px(mo.cone_1sigma[1])}` : na;
   const skewTxt = ok(iv.skew_25d_vp) ? `${iv.skew_25d_vp >= 0 ? '+' : ''}${num(iv.skew_25d_vp,1)} vp` : na;
   const ivRvTxt = ok(iv.atm_iv) && ok(iv.rv20) ? `${pct(iv.atm_iv,1)} / ${pct(iv.rv20,1)} (${ok(iv.iv_rv_ratio) ? num(iv.iv_rv_ratio,2) + 'x' : na})` : na;
-  return `<div class="c12 box">
+  return `<div class="c6 box">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <h2 style="margin:0">Market-Implied Outcome Distribution (SVI)</h2>
       <span class="badge b-blue">${esc(mo.target_expiration)} (${mo.target_dte} DTE)</span>
@@ -397,6 +707,7 @@ function marketOddsHtml(mo) {
       <span class="muted" style="margin-left:auto;font-size:12px">SVI fit ${ok(mo.fit_quality) ? num(mo.fit_quality,2) : na} · ${mo.smile_strikes_used || 0} OTM strikes · ${esc(words(mo.quote_source || ''))}</span>
     </div>
     <div class="honest-bar"><b>Honest label:</b> ${esc(mo.honest_label || '')}</div>
+    ${renderIvTermSvg(exps)}
     <div class="kpis">
       <div class="kpi"><span>Most probable price (mode)</span><b>${px(mo.mode_px)}</b></div>
       <div class="kpi"><span>Median implied price</span><b>${px(mo.median_px)}</b></div>
@@ -690,11 +1001,32 @@ function paintEvalResult() {
       <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade Lab →</a></p></div>`;
   }
 
-  const trustHtml = d.asset_class === 'equity' && (d.labels || []).length ? `<div class="c12 box"><h2>How far to trust these numbers</h2>
-    <div class="scroll"><table><thead><tr><th>Number</th><th>Status</th><th>Why</th></tr></thead><tbody>${d.labels.map(l => `<tr><td>${esc(l.name)}</td><td><span class="badge ${l.status==='checked'?'b-green':l.status==='failed'?'b-amber':'b-muted'}">${esc(l.badge)}</span></td><td class="muted">${esc(l.text)}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+  const ho = d.history_odds || {};
+  const warnCount = Array.isArray(ho.context_flags) ? ho.context_flags.filter(x => x.severity === 'warning').length : 0;
+  const stripHtml = `<div class="c12 eval-strip">
+    <b class="mono" style="font-size:15px;color:var(--strong)">${esc(d.symbol)} ${px(d.spot_px)}</b>
+    <span class="badge ${vBadge}">${esc(words(g.verdict))}</span>
+    <span class="muted">${esc(d.direction)} · ${esc(d.horizon_days)}d · ${esc(d.account_type || 'tfsa').toUpperCase()}</span>
+    ${ho.bad_week ? `<span class="mono muted">1-in-20 week: <b class="warn">-${pct(ho.bad_week.long,1)}</b></span>` : ''}
+    ${warnCount ? `<span class="badge b-red">${warnCount} alert${warnCount === 1 ? '' : 's'}</span>` : '<span class="badge b-green">0 alerts</span>'}
+    <span class="muted" style="margin-left:auto;font-size:11.5px">Press <span class="kbd">Ctrl+K</span> to switch symbol</span>
+  </div>`;
+
+  const labs = d.labels || [];
+  const cntChecked = labs.filter(l => l.status === 'checked').length;
+  const cntFailed = labs.filter(l => l.status === 'failed').length;
+  const cntUnchk = labs.filter(l => l.status === 'unchecked').length;
+  const trustHtml = d.asset_class === 'equity' && labs.length ? `<div class="c12"><details class="trust-drawer"><summary>
+    <span>How far to trust these numbers</span>
+    <span class="badge b-green">${cntChecked} CHECKED</span>
+    <span class="badge b-amber">${cntFailed} FAILED</span>
+    <span class="badge b-muted">${cntUnchk} UNCHECKED</span>
+    <span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">Click to expand full audit table</span>
+  </summary>
+    <div class="scroll" style="margin-top:10px"><table><thead><tr><th>Number</th><th>Status</th><th>Why</th></tr></thead><tbody>${labs.map(l => `<tr><td>${esc(l.name)}</td><td><span class="badge ${l.status==='checked'?'b-green':l.status==='failed'?'b-amber':'b-muted'}">${esc(l.badge)}</span></td><td class="muted">${esc(l.text)}</td></tr>`).join('')}</tbody></table></div></details></div>` : '';
   const moHtml = d.asset_class === 'equity' ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) + trustHtml : '';
   const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
-  el.innerHTML = `<div class="grid">${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
+  el.innerHTML = `<div class="grid">${stripHtml}${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
 
 function renderEvaluate() {
@@ -1030,12 +1362,38 @@ document.addEventListener('click', async e => {
   else if (ds.jcloseMark) openCloseModal(+ds.jcloseMark, true);
   else if (ds.jclose) openCloseModal(+ds.jclose, false);
   else if ('x' in ds) $('dlg').close();
-  else if (t.id === 'b-refresh') { loadFreshness(); if (S.tab==='finder') loadFinder(); else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
+  else if (t.id === 'b-cmd') openCmdPalette();
+  else if (ds.bpreset !== undefined) {
+    S.bookInput = ds.bpreset;
+    loadBookRisk(parseHoldingsInput(ds.bpreset));
+  }
+  else if (ds.cmdrun) { $('cmd-dlg').close(); executeCommand(ds.cmdrun); }
+  else if (t.id === 'b-refresh') { loadFreshness(); loadCalendar(); if (S.tab==='finder') { loadFinder(); loadBookRisk(parseHoldingsInput(S.bookInput)); } else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
+});
+
+document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'ev-stop-slider') {
+    const v = $('ev-stop-val'); if (v) v.textContent = num(+e.target.value, 1) + '%';
+  } else if (e.target && e.target.id === 'cmd-input') {
+    paintCmdList(e.target.value);
+  }
+});
+
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'ev-stop-slider') {
+    S.evalReq.stop_pct = +e.target.value || 5;
+    syncEvalForm();
+    runEvaluate();
+  }
 });
 
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
-  if (f.id === 'ev-form') {
+  if (f.id === 'f-book-risk') {
+    const raw = String(new FormData(f).get('holdings') || '').trim();
+    S.bookInput = raw;
+    loadBookRisk(parseHoldingsInput(raw));
+  } else if (f.id === 'ev-form') {
     const fd = new FormData(f), v = Object.fromEntries(fd);
     const sym = v.symbol.trim().toUpperCase();
     const changedIdea = sym !== S.evalReq.symbol || v.asset_class !== S.evalReq.asset_class || v.direction !== S.evalReq.direction;
@@ -1075,8 +1433,83 @@ document.addEventListener('submit', async e => {
   }
 });
 
+/* ── Global Ctrl+K Command Palette ────────────────────────────────────── */
+const CMD_DEFAULTS = [
+  {q:'NVDA 30d', desc:'Evaluate NVDA bull 30-day odds & contracts'},
+  {q:'SPY 30d', desc:'Evaluate SPY broader-market odds & spreads'},
+  {q:'QQQ 14d', desc:'Evaluate QQQ 2-week odds & SVI surface'},
+  {q:'BTC 7d', desc:'Evaluate Bitcoin 7-day odds & L2 hazards'},
+  {q:'ETH 7d', desc:'Evaluate Ethereum 7-day odds & leverage'},
+  {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
+  {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
+  {q:'crypto', desc:'Switch to [B] Crypto & Leverage Desk'},
+  {q:'theme', desc:'Toggle Dark / Warm Paper theme'},
+];
+
+function paintCmdList(raw) {
+  const box = $('cmd-list'); if (!box) return;
+  const q = String(raw || '').trim();
+  const ql = q.toLowerCase();
+  const rows = [];
+  if (q && !['book','desk','crypto','guide','theme','finder','scorecard'].includes(ql)) {
+    rows.push({q, desc: `Evaluate "${q.toUpperCase()}" now (supports e.g. "NVDA bear 30d")`});
+  }
+  for (const item of CMD_DEFAULTS) {
+    if (!ql || item.q.toLowerCase().includes(ql) || item.desc.toLowerCase().includes(ql)) rows.push(item);
+  }
+  box.innerHTML = rows.slice(0, 9).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
+}
+
+function openCmdPalette() {
+  const d = $('cmd-dlg'); if (!d) return;
+  d.innerHTML = `<input id="cmd-input" class="cmd-input" placeholder="Type ticker + horizon (e.g. NVDA 30d, SPY bear 14d, BTC, book, crypto)…" autocomplete="off"/>
+    <div id="cmd-list" class="cmd-list"></div>
+    <div style="padding:6px 12px;border-top:1px solid var(--line);font-size:11px;display:flex;gap:12px" class="muted">
+      <span><span class="kbd">Enter</span> run</span><span><span class="kbd">Esc</span> close</span>
+    </div>`;
+  paintCmdList('');
+  d.showModal();
+  const inp = $('cmd-input');
+  if (inp) {
+    inp.focus();
+    inp.onkeydown = ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); d.close(); executeCommand(inp.value); }
+    };
+  }
+}
+
+function executeCommand(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt) return;
+  const low = txt.toLowerCase();
+  if (low === 'desk') { location.href = '/desk'; return; }
+  if (low === 'crypto') { location.href = '/crypto'; return; }
+  if (low === 'guide') { location.href = '/guide#decide'; return; }
+  if (low === 'theme') { theme(); return; }
+  if (low === 'finder') { show('finder'); return; }
+  if (low === 'scorecard') { show('scorecard'); return; }
+  if (low === 'book') {
+    show('finder');
+    setTimeout(() => { const el = $('book-risk-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
+    return;
+  }
+  const tokens = txt.split(/\s+/);
+  const sym = tokens[0].toUpperCase();
+  let dir = S.evalReq.direction, hd = S.evalReq.horizon_days;
+  for (const tok of tokens.slice(1)) {
+    const tl = tok.toLowerCase();
+    if (tl === 'bear' || tl === 'short' || tl === 'put') dir = 'bear';
+    else if (tl === 'bull' || tl === 'long' || tl === 'call') dir = 'bull';
+    else if (/^\d+d?$/.test(tl)) hd = Math.max(1, Math.min(365, parseInt(tl, 10)));
+  }
+  S.evalReq = {...S.evalReq, symbol:sym, asset_class:'auto', direction:dir, horizon_days:hd, vehicle_id:null, source:'my_idea', signal_id:null};
+  show('evaluate'); syncEvalForm(); runEvaluate();
+}
+
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdPalette(); return; }
+  if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
+  if (e.key === '/') { e.preventDefault(); openCmdPalette(); return; }
   const tabs = ['finder','evaluate','scorecard'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key === 'a') location.href = '/desk';
@@ -1090,6 +1523,8 @@ function theme() { const r = document.documentElement, n = THEMES[(THEMES.indexO
 try { const t = localStorage.getItem('decision-hub-theme'); if (THEMES.includes(t)) document.documentElement.dataset.theme = t; } catch {}
 $('b-theme').onclick = theme;
 loadFreshness();
+loadCalendar();
+loadBookRisk(null);
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').innerHTML = w.lines.map(esc).join('<br/>'); } catch {} })();
 let first = 'finder'; try { first = localStorage.getItem('decision-hub-tab') || 'finder'; } catch {}
 show(['finder','evaluate','scorecard'].includes(first) ? first : 'finder');
