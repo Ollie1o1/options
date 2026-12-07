@@ -58,6 +58,18 @@ CRYPTO_SERIES = (
     "KXSOLD",
 )
 
+# High-impact macro & policy catalyst series tracked for real-money odds shifts.
+POLICY_SERIES = (
+    "KXFEDDECISION",
+    "KXFED",
+    "KXCPI",
+    "KXRECSSNBER",
+    "KXGDP",
+    "KXU3",
+    "KXTARIFF",
+    "KXSHUTDOWN",
+)
+
 
 @dataclass(frozen=True)
 class Quote:

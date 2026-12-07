@@ -171,12 +171,31 @@
       });
     };
     const bySrc = bucket('source'), byVeh = bucket('vehicle');
+    const byType = bucket('thesis_type');
     const bestOf = arr => arr.length ? arr.slice().sort((a, b) => (b.avg_r || -99) - (a.avg_r || -99))[0] : null;
+    // Two-layer Thesis vs Vehicle grading summary
+    const graded = closed.filter(r => r.vehicle_grade && r.vehicle_grade !== 'UNGRADED');
+    const dirRows = closed.filter(r => r.thesis_right === 0 || r.thesis_right === 1);
+    const rightRows = dirRows.filter(r => r.thesis_right === 1);
+    const leakRows = rightRows.filter(r => Number(r.pnl_usd || 0) <= 0);
+    const leakUsd = Number(leakRows.reduce((a, r) => a + Number(r.pnl_usd || 0), 0).toFixed(2));
+    const ovCount = graded.filter(r => r.vehicle_grade === 'RISK_OVERSHOOT').length;
+    const hitRate = dirRows.length ? rightRows.length / dirRows.length : null;
+    const capRate = rightRows.length ? rightRows.filter(r => Number(r.pnl_usd || 0) > 0).length / rightRows.length : null;
     j.scorecard = {
       open_count: open.length, closed_count: n,
       overall: { win_rate: n ? wins / n : null, avg_r: avgR, profit_factor: gl > 0 ? gw / gl : null, total_pnl_usd: Number(totPnl.toFixed(2)) },
       process: { avg_all_pct: avgProc, disciplined_losses: discLoss },
       calibration: { user_brier: 0.218, market_brier: 0.250, n_calibrated: n, min_n: 20, note: 'Demo sandbox journal — browser session state only.' },
+      thesis_vs_vehicle: {
+        n_graded: graded.length, n_directional: dirRows.length, n_right: rightRows.length,
+        thesis_hit_rate: hitRate, capture_rate_when_right: capRate,
+        vehicle_leak_count: leakRows.length, vehicle_leak_usd: leakUsd, risk_overshoot_count: ovCount,
+        by_thesis_type: byType,
+        diagnostic: graded.length
+          ? (leakRows.length ? `${leakRows.length} right-direction trade(s) leaked $${Math.abs(leakUsd).toFixed(0)} to vehicle drag.` : `Clean vehicle capture across ${graded.length} graded trade(s).`)
+          : 'Close a demo trade with an underlying exit price to see live two-layer Thesis vs Vehicle grading.',
+      },
       proof_sprint: {
         status: n >= 30 && avgProc >= 80 && (avgR || 0) > 0 ? 'READY_TO_SCALE' : 'IN_PROGRESS',
         closed_trades: n, paper_closed_trades: n, live_closed_trades: 0, target_trades: 30,
@@ -188,9 +207,95 @@
         summary: 'Sandboxed browser session sprint — log and close paper decisions to see live grading.',
       },
       tilt_status: { triggered: false, severity: 'OK', reason: '' },
-      by_source: bySrc, by_conviction: bucket('conviction'), by_thesis_tag: bucket('thesis_tag'), by_vehicle: byVeh,
+      by_source: bySrc, by_thesis_type: byType, by_conviction: bucket('conviction'), by_thesis_tag: bucket('thesis_tag'), by_vehicle: byVeh,
     };
     return j;
+  }
+
+  function gradeDemoThesisVsVehicle(direction, entryPx, uExit, pnl, rMult) {
+    if (!(uExit > 0) || !(entryPx > 0)) return { thesis_right: null, vehicle_grade: 'UNGRADED' };
+    const sign = String(direction || 'bull').toLowerCase() === 'bear' ? -1 : 1;
+    const mv = sign * (uExit / entryPx - 1);
+    const tr = mv >= 0.0025 ? 1 : (mv <= -0.0025 ? 0 : null);
+    if (tr === 1) return { thesis_right: 1, vehicle_grade: pnl > 0 ? 'CAPTURED_EDGE' : 'VEHICLE_LEAK' };
+    if (tr === 0) return { thesis_right: 0, vehicle_grade: rMult >= -1.05 ? 'PROTECTED_DOWNSIDE' : 'RISK_OVERSHOOT' };
+    return { thesis_right: null, vehicle_grade: pnl > 0 ? 'VOL_CARRY_WIN' : 'THETA_DRAG' };
+  }
+
+  function planDemoThesisClient(body, core, ev) {
+    const prompt = String(body.prompt || '').trim();
+    const low = ' ' + prompt.toLowerCase() + ' ';
+    const CRYPTO = new Set(['BTC', 'ETH', 'SOL', 'DOGE', 'AVAX', 'LINK', 'SUI', 'XRP', 'ADA', 'AAVE']);
+    let theme = 'macro_other', sym = 'SPY', dir = 'bull', bene = ['SPY', 'GLD'], pres = ['TLT'];
+    if (/tariff|china|trade war|export control/.test(low)) { theme = 'trade_tariffs'; sym = 'SMH'; dir = 'bear'; bene = ['GLD', 'XLP', 'XLU']; pres = ['FXI', 'EEM', 'SMH', 'XLI']; }
+    else if (/bitcoin|btc|ethereum|eth|solana|sol|crypto|sec |stablecoin/.test(low)) { theme = 'crypto_policy'; sym = low.includes('sol') ? 'SOL' : (low.includes('eth') ? 'ETH' : 'BTC'); dir = /reject|ban|crackdown/.test(low) ? 'bear' : 'bull'; bene = ['BTC', 'ETH', 'IBIT']; pres = []; }
+    else if (/fed |fomc|rate |powell|cut|hike/.test(low)) { theme = 'fed_rates'; sym = 'TLT'; dir = /delay|pause|hike|hawkish|hot/.test(low) ? 'bear' : 'bull'; bene = ['TLT', 'QQQ', 'GLD']; pres = ['XLF', 'XLE']; }
+    else if (/oil|opec|crude|energy/.test(low)) { theme = 'energy'; sym = 'XLE'; dir = 'bull'; bene = ['XLE', 'CVX', 'XOM']; pres = ['XLI', 'TLT']; }
+    else if (/war|sanction|geopolit|missile|ceasefire/.test(low)) { theme = 'geopolitics'; sym = 'GLD'; dir = /ceasefire|truce/.test(low) ? 'bear' : 'bull'; bene = ['GLD', 'XLE', 'XLP']; pres = ['EEM', 'FXI']; }
+    if (body.symbol && String(body.symbol).trim()) sym = String(body.symbol).trim().toUpperCase();
+    if (body.direction && ['bull', 'bear', 'neutral_vol'].includes(body.direction)) dir = body.direction;
+    const ac = CRYPTO.has(sym) ? 'crypto' : 'equity';
+    const refPx = (ev && ev.spots && ev.spots[sym]) || null;
+    const reg = (core.decide_theses && core.decide_theses.regime) || { posture: 'MIXED_NEUTRAL', headline: 'Demo regime snapshot.' };
+    const stopPct = ac === 'crypto' ? 0.085 : 0.055;
+    const evalDir = dir === 'neutral_vol' ? 'bull' : dir;
+    const ripples = [...bene, ...pres].filter(x => x !== sym).slice(0, 3).map(rSym => {
+      const rDir = bene.includes(rSym) ? (dir === 'bear' ? 'bull' : 'bull') : 'bear';
+      const rAc = CRYPTO.has(rSym) ? 'crypto' : 'equity';
+      return {
+        symbol: rSym, asset_class: rAc, direction: rDir, tier: '2nd_order',
+        close: (ev && ev.spots && ev.spots[rSym]) || null, ret_5d_pct: null, iv_vs_rv: null,
+        unpriced_label: 'LAGGER / CLEAN', rationale: `2nd-order ${theme.replace(/_/g, ' ')} expression`, score: 62,
+      };
+    });
+    const ifThen = {
+      event_name: `${sym} ${dir.toUpperCase()} — ${prompt.slice(0, 56)}`,
+      event_date: null, days_away: null, theme, primary_symbol: sym, regime_posture: reg.posture || 'MIXED_NEUTRAL',
+      pre_event_rule: 'Avoid buying peak front-month IV before the catalyst; execute pre-committed branches at 12:00 / 15:45 ET.',
+      branches: [
+        { id: 'shock_negative', label: 'Branch A — Shock / Negative Surprise', trigger: `${sym} gaps adverse or VIX9D/VIX > 1.05`, tfsa_action: `Hold SGOV or rotate to ${bene[0] || 'GLD'}.`, taxable_options_action: `60-90 DTE put debit vertical on ${pres[0] || sym}.`, crypto_action: 'Stand down from leveraged perps; wait for funding flush.' },
+        { id: 'consensus_iv_crush', label: 'Branch B — In-Line / IV Crush', trigger: 'Front IV collapses 1-2 sessions post-event', tfsa_action: 'Wait for Post-Catalyst Drift confirmation.', taxable_options_action: 'SPY O1 60-120 DTE bull put if IV/GARCH >= 1.15x (k <= 0.35).', crypto_action: 'BTC/ETH spot or IBIT/ETHX if 28d > 0 & > 100d SMA.' },
+        { id: 'relief_positive', label: 'Branch C — Relief / Bullish Surprise', trigger: `${sym} breaks higher with vol normalizing`, tfsa_action: `Stage ${ripples[0] ? ripples[0].symbol : sym} shares with noise-safe stop.`, taxable_options_action: `60-90 DTE call debit vertical on ${ripples[0] ? ripples[0].symbol : sym}.`, crypto_action: 'Spot BTC/ETH on flush; avoid >+35% APR crowded funding.' },
+      ],
+    };
+    const card = {
+      thesis_id: 'demo_' + Date.now(),
+      trigger_type: 'CUSTOM_THESIS',
+      thesis_type: 'policy_macro',
+      theme, theme_label: theme.replace(/_/g, ' '),
+      evidence_badge: 'UNTESTED · PAPER ONLY',
+      narrative_source: 'deterministic',
+      title: `${sym} ${dir.toUpperCase()} — ${prompt.slice(0, 64)}`,
+      what_changed: `Demo catalyst thesis plan: "${prompt}" (computed client-side from exported snapshot).`,
+      primary_symbol: sym, asset_class: ac, direction: dir, ref_px: refPx, horizon_days: 21,
+      regime_posture: reg.posture || 'MIXED_NEUTRAL',
+      transmission: { beneficiaries: bene, pressured: pres, crypto_impact: 'Check BTC 100d trend and funding crowding before sizing.' },
+      ripple_opportunities: ripples,
+      if_then_playbook: ifThen,
+      priced_in_check: {
+        ref_px: refPx, noise_stop_pct: stopPct * 0.85, vol_stance: 'FAIR_PRICED', is_already_priced_in: false,
+        note: `Noise-safe stop floor ${(stopPct * 85).toFixed(1)}%. Open Evaluate & Gate to inspect live SVI surface & Odds brakes.`,
+      },
+      course_of_action: {
+        tfsa_action: ac === 'crypto' ? `TFSA route: express ${sym} via spot ETF (IBIT/ETHX) to avoid perp funding & liquidation.` : (dir === 'bear' ? `TFSA cannot short; rotate defensively to ${bene[0] || 'SGOV'}.` : `TFSA shares on ${sym} with stop >= ${(stopPct * 100).toFixed(1)}%.`),
+        taxable_options_action: `60-90 DTE ${sym} ${evalDir === 'bull' ? 'call' : 'put'} debit vertical (limit at 12:00 / 15:45 ET).`,
+        crypto_action: ac === 'crypto' ? `Spot 1x or <=2x with Maker ALO limit and stop >= ${(stopPct * 100).toFixed(1)}%.` : 'Watch BTC trend & funding flush for macro confirmation.',
+        recommended_vehicle_id: ac === 'crypto' ? 'spot_1x' : (dir === 'bear' ? 'debit_vertical' : 'shares'),
+        suggested_stop_pct: stopPct, suggested_target_pct: Number((stopPct * 2).toFixed(3)),
+        execution_timing: 'Options/ETFs: 12:00 or 15:45 ET limit orders.',
+      },
+      steelman_for: [`Structured cross-asset transmission (${bene.join(', ')} vs ${pres.join(', ') || 'n/a'}).`, `Stop set at ${(stopPct * 100).toFixed(1)}% outside noise floor.`],
+      devil_advocate_against: ['Untested discretionary thesis (PAPER ONLY until proven).', 'Verify IV/GARCH ratio in Evaluate before paying option premium.'],
+      kill_criteria: `${(stopPct * 100).toFixed(1)}% price stop · 21d time exit`,
+      evaluate_params: {
+        symbol: sym, asset_class: ac, direction: evalDir, horizon_days: 21, stop_pct: stopPct, target_pct: stopPct * 2,
+        account_type: dir === 'bear' ? 'taxable' : (body.account_type || 'tfsa'),
+        vehicle_id: ac === 'equity' ? (dir === 'bear' ? 'debit_vertical' : 'shares') : null,
+        source: 'my_idea', signal_id: null, thesis_type: 'policy_macro', catalyst_trigger: `CUSTOM_THESIS: ${prompt.slice(0, 80)}`,
+        invalidation_note: `${(stopPct * 100).toFixed(1)}% price stop · 21d exit`, regime_at_entry: reg.posture || '',
+      },
+    };
+    return { card, regime: reg, matching_policy_markets: [] };
   }
 
   // ── Live Client-Side Multi-Leg Options Analyzer (2D Price x IV Surface) ──
@@ -995,6 +1100,11 @@
     if (path === '/decide/api/freshness') return jsonReply(core.decide_freshness || {});
     if (path === '/decide/api/calendar') return jsonReply(core.decide_calendar || {});
     if (path === '/decide/api/weather') return jsonReply(core.decide_weather || { lines: [] });
+    if (path === '/decide/api/theses') return jsonReply(core.decide_theses || { regime: {}, theses: [], post_catalyst_drift: [], policy_markets: [] });
+    if (path === '/decide/api/thesis/plan') {
+      const ev = await loadChunk('eval').catch(() => ({}));
+      return jsonReply(planDemoThesisClient(body, core, ev));
+    }
     if (path === '/decide/api/refresh') return jsonReply({ ok: true, freshness: core.decide_freshness || {} });
     if (path === '/decide/api/finder') {
       const f = JSON.parse(JSON.stringify(core.decide_finder || {}));
@@ -1030,6 +1140,7 @@
       j.open.unshift({
         id: nextId, symbol: body.symbol, asset_class: body.asset_class || 'equity', direction: body.direction || 'bull',
         vehicle: body.vehicle || 'shares', source: body.source || 'my_idea', thesis_tag: body.thesis_tag || 'trend',
+        thesis_type: body.thesis_type || 'custom',
         conviction: Number(body.conviction || 2), mode: 'paper', thesis: String(body.thesis || ''),
         entry_px: entry, mark_px: entry, mark_as_of: core.snapshot_date, stop_px: stop, target_px: body.target_px || null,
         max_risk_usd: Number(body.max_risk_usd || 150), unrealized_usd: 0, live_r: 0,
@@ -1046,11 +1157,15 @@
         const row = j.open.splice(idx, 1)[0];
         const pnl = Number(body.pnl_usd || 0);
         const risk = Math.max(1, Number(row.max_risk_usd || 150));
+        const rMult = Number((pnl / risk).toFixed(2));
         const proc = Math.max(0, Math.min(100, 40 + (body.used_limit ? 20 : 0) + (body.honored_stop ? 20 : 0) + (body.honored_time ? 20 : 0) - (body.chased_fomo ? 25 : 0)));
+        const uExit = Number(body.underlying_exit_px || body.exit_px || 0) || null;
+        const tv = gradeDemoThesisVsVehicle(row.direction, Number(row.entry_px || 0), uExit, pnl, rMult);
         j.closed.unshift({
           id: row.id, symbol: row.symbol, direction: row.direction, vehicle: row.vehicle, source: row.source,
-          thesis_tag: row.thesis_tag, conviction: row.conviction, mode: 'paper', pnl_usd: pnl,
-          r_multiple: Number((pnl / risk).toFixed(2)), process_score_pct: proc,
+          thesis_tag: row.thesis_tag, thesis_type: row.thesis_type || 'custom', conviction: row.conviction, mode: 'paper', pnl_usd: pnl,
+          r_multiple: rMult, process_score_pct: proc, underlying_exit_px: uExit,
+          thesis_right: tv.thesis_right, vehicle_grade: tv.vehicle_grade,
           thesis: row.thesis, lesson: String(body.lesson || ''),
         });
         recomputeJournalScorecard(j);

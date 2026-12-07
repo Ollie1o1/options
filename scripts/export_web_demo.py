@@ -781,6 +781,7 @@ def rewrite_demo_html(html: str, *, page_name: str, snapshot_date: str) -> str:
     out = html
     # Rewrite cross-desk anchor hrefs
     replacements = [
+        ('href="/decide?tab=thesis"', 'href="./decide.html?tab=thesis"'),
         ('href="/decide"', 'href="./decide.html"'),
         ('href="/desk"', 'href="./desk.html"'),
         ('href="/crypto#tab=book"', 'href="./crypto.html#tab=book"'),
@@ -793,6 +794,7 @@ def rewrite_demo_html(html: str, *, page_name: str, snapshot_date: str) -> str:
         ('href="/desk/reports" target="_blank"', 'href="./guide.html#stocks" title="Research ledger &amp; methodology guide"'),
         ('href="/crypto/api/paper/export"', 'href="#export-csv" onclick="event.preventDefault();if(window.__exportDemoCsv)window.__exportDemoCsv()"'),
         # Rewrite JS location.href navigations
+        ("location.href='/decide?tab=thesis'", "location.href='./decide.html?tab=thesis'"),
         ("location.href = '/decide'", "location.href = './decide.html'"),
         ("location.href = '/desk'", "location.href = './desk.html'"),
         ("location.href = '/crypto'", "location.href = './crypto.html'"),
@@ -854,6 +856,21 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
     decide_cal = _safe("decide_calendar", lambda: dapp._calendar(), {"asof": snap_date, "events": []})
     decide_book = _safe("decide_book_risk", lambda: dapp._book_risk(None), {"available": False, "reason": "Unavailable"})
     decide_weather = _safe("decide_weather", lambda: dapp._weather(), {"lines": []})
+    decide_theses = _safe(
+        "decide_theses",
+        lambda: hub.catalyst_theses(use_ai=False),
+        {"as_of": snap_date, "regime": {}, "theses": [], "post_catalyst_drift": [], "policy_markets": []},
+    )
+    if isinstance(decide_theses, dict):
+        # Scrub any personal forward-log count from public portfolio demo
+        n_th = len(decide_theses.get("theses") or [])
+        decide_theses["forward_log"] = {"total_logged": n_th, "unique_days": 1, "last_utc_date": snap_date, "logged_this_call": 0}
+        decide_theses["forward_audit"] = {
+            "as_of": snap_date, "total_logged": n_th, "matured_count": 0, "graded_count": 0,
+            "pending_count": n_th, "earliest_maturity_date": None, "overall_hit_rate": None,
+            "overall_avg_ret_pct": None, "by_trigger": [], "by_regime": [],
+            "diagnostic": f"{n_th} demo thesis snapshot(s) active (forward grading runs on live local database).",
+        }
 
     print("3/6 Building offline Crypto Desk bundle from cached 908d candles...")
     crypto_overview, crypto_weather, crypto_heavy = _build_offline_crypto_bundle()
@@ -1000,6 +1017,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "decide_calendar": decide_cal,
         "decide_book_risk": decide_book,
         "decide_weather": decide_weather,
+        "decide_theses": decide_theses,
         "decide_journal": demo_journal,
         "crypto_overview": crypto_overview,
         "crypto_weather": crypto_weather,

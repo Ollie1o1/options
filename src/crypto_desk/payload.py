@@ -306,9 +306,26 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
         except Exception:
             return []
 
+    cross_regime: Dict[str, Any] = {}
+    try:
+        from src.regime_router import build_cross_asset_regime
+
+        xr = build_cross_asset_regime()
+        cross_regime = {
+            "posture": xr.get("posture"),
+            "headline": xr.get("headline"),
+            "crypto_playbook": xr.get("crypto_playbook"),
+            "crowding_state": (xr.get("crypto") or {}).get("crowding_state"),
+            "crowding_note": (xr.get("crypto") or {}).get("crowding_note"),
+            "etf_execution_note": (xr.get("crypto") or {}).get("etf_execution_note"),
+        }
+    except Exception:
+        pass
+
     payload = {
         "asof_ms": snap.asof_ms,
         "status": snap.status,
+        "cross_asset_regime": cross_regime,
         "market": {
             "btc": {"px": btc.mark_px, "ret": btc.return_24h, "funding_apr": btc.funding_apr_simple} if btc else None,
             "eth": {"px": eth.mark_px, "ret": eth.return_24h, "funding_apr": eth.funding_apr_simple} if eth else None,

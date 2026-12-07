@@ -27,8 +27,16 @@ VALID_ASSETS: frozenset[str] = frozenset({"equity", "crypto"})
 VALID_DIRECTIONS: frozenset[str] = frozenset({"bull", "bear"})
 VALID_SOURCES: Tuple[str, ...] = ("tier1_proven", "tier2_confluence", "my_idea")
 VALID_THESIS_TAGS: Tuple[str, ...] = (
-    "trend", "pullback", "catalyst", "carry", "skew_vol", "mean_reversion", "hedge", "value", "other",
+    "trend", "pullback", "catalyst", "policy_macro", "post_catalyst_drift",
+    "carry", "skew_vol", "mean_reversion", "hedge", "value", "other",
 )
+VALID_THESIS_TYPES: Tuple[str, ...] = (
+    "policy_macro", "vol_mispricing", "post_catalyst_drift", "crypto_crowding",
+    "trend_pullback", "earnings_catalyst", "custom",
+)
+OPTION_JOURNAL_VEHICLES: frozenset[str] = frozenset({
+    "long_option", "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "deribit_option",
+})
 VALID_VEHICLES: Tuple[str, ...] = (
     "shares", "long_option", "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread",
     "spot_1x", "hl_perp", "deribit_option", "other",
@@ -102,6 +110,17 @@ _ODDS_MIGRATION_COLS: Tuple[Tuple[str, str], ...] = (
     ("odds_market_vs_model", "REAL"),
 )
 
+_THESIS_MIGRATION_COLS: Tuple[Tuple[str, str], ...] = (
+    ("thesis_type", "TEXT"),
+    ("invalidation_note", "TEXT"),
+    ("counter_thesis", "TEXT"),
+    ("regime_at_entry", "TEXT"),
+    ("catalyst_trigger", "TEXT"),
+    ("underlying_exit_px", "REAL"),
+    ("thesis_right", "INTEGER"),
+    ("vehicle_grade", "TEXT"),
+)
+
 
 def _resolve(db_path: str) -> str:
     p = Path(db_path)
@@ -120,7 +139,7 @@ def _connect(db_path: str = DEFAULT_JOURNAL_DB_PATH) -> Iterator[sqlite3.Connect
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA)
         existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(decisions)").fetchall()}
-        for col, ctype in _ODDS_MIGRATION_COLS:
+        for col, ctype in (*_ODDS_MIGRATION_COLS, *_THESIS_MIGRATION_COLS):
             if col not in existing:
                 conn.execute(f"ALTER TABLE decisions ADD COLUMN {col} {ctype}")
         yield conn
@@ -148,6 +167,39 @@ def compute_process_score(
     exec_pts = (20.0 if used_limit else 0.0) + (20.0 if honored_stop else 0.0) + (20.0 if honored_time else 0.0)
     penalty = 25.0 if chased_fomo else 0.0
     return max(0.0, min(100.0, entry_pts + exec_pts - penalty))
+
+
+def grade_thesis_vs_vehicle(
+    *,
+    direction: str,
+    entry_px: float,
+    underlying_exit_px: Optional[float],
+    pnl_usd: float,
+    r_multiple: float,
+) -> Tuple[Optional[int], str]:
+    """Separate directional thesis accuracy from option/crypto vehicle execution.
+
+    Returns ``(thesis_right, vehicle_grade)`` where ``thesis_right`` is 1 (moved in thesis
+    direction >= 0.25%), 0 (moved against >= 0.25%), or None (flat/ungraded).
+    """
+    if underlying_exit_px is None or not math.isfinite(underlying_exit_px) or underlying_exit_px <= 0.0:
+        return None, "UNGRADED"
+    if not math.isfinite(entry_px) or entry_px <= 0.0:
+        return None, "UNGRADED"
+    sign = 1.0 if str(direction or "bull").strip().lower() in ("bull", "long") else -1.0
+    move = sign * (float(underlying_exit_px) / float(entry_px) - 1.0)
+    if move >= 0.0025:
+        thesis_right: Optional[int] = 1
+    elif move <= -0.0025:
+        thesis_right = 0
+    else:
+        thesis_right = None
+
+    if thesis_right == 1:
+        return 1, ("CAPTURED_EDGE" if pnl_usd > 0.0 else "VEHICLE_LEAK")
+    if thesis_right == 0:
+        return 0, ("PROTECTED_DOWNSIDE" if r_multiple >= -1.05 else "RISK_OVERSHOOT")
+    return None, ("VOL_CARRY_WIN" if pnl_usd > 0.0 else "THETA_DRAG")
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -179,6 +231,11 @@ def log_decision(
     odds_bad_week_pct: Optional[float] = None,
     odds_book_marginal_usd: Optional[float] = None,
     odds_market_vs_model: Optional[float] = None,
+    thesis_type: Optional[str] = None,
+    invalidation_note: Optional[str] = None,
+    counter_thesis: Optional[str] = None,
+    regime_at_entry: Optional[str] = None,
+    catalyst_trigger: Optional[str] = None,
     now_ms: Optional[int] = None,
     db_path: str = DEFAULT_JOURNAL_DB_PATH,
 ) -> Dict[str, Any]:
@@ -237,6 +294,25 @@ def log_decision(
     ts = int(now_ms if now_ms is not None else time.time() * 1000)
     g_cnt = max(0, min(4, int(gate_pass_count)))
 
+    t_type_raw = str(thesis_type or "").strip().lower()
+    t_type: Optional[str] = t_type_raw if t_type_raw in VALID_THESIS_TYPES else (
+        "policy_macro" if tag == "policy_macro" else (
+            "post_catalyst_drift" if tag == "post_catalyst_drift" else (
+                "vol_mispricing" if tag == "skew_vol" else (
+                    "trend_pullback" if tag in ("trend", "pullback") else (
+                        "earnings_catalyst" if tag == "catalyst" else (
+                            "crypto_crowding" if (ac == "crypto" and tag == "carry") else ("custom" if t_type_raw else None)
+                        )
+                    )
+                )
+            )
+        )
+    )
+    inv_txt = str(invalidation_note or "").strip()[:300] or None
+    cnt_txt = str(counter_thesis or "").strip()[:300] or None
+    reg_txt = str(regime_at_entry or "").strip()[:60] or None
+    cat_txt = str(catalyst_trigger or "").strip()[:160] or None
+
     with _connect(db_path) as conn:
         cur = conn.execute(
             """
@@ -245,8 +321,9 @@ def log_decision(
                 thesis_tag, conviction, thesis, entry_px, stop_px, target_px, exit_date,
                 max_risk_usd, gate_verdict, gate_pass_count, user_win_prob, market_win_prob,
                 odds_p_stop, odds_p_target_first, odds_bad_week_pct, odds_book_marginal_usd,
-                odds_market_vs_model
-            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                odds_market_vs_model, thesis_type, invalidation_note, counter_thesis,
+                regime_at_entry, catalyst_trigger
+            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts, m_norm, ac, sym, d, veh, src, tag, conv, th, epx,
@@ -259,6 +336,7 @@ def log_decision(
                 _opt_finite(odds_bad_week_pct),
                 _opt_finite(odds_book_marginal_usd),
                 _opt_finite(odds_market_vs_model),
+                t_type, inv_txt, cnt_txt, reg_txt, cat_txt,
             ),
         )
         new_id = int(cur.lastrowid or 0)
@@ -272,6 +350,7 @@ def close_decision(
     *,
     pnl_usd: float,
     exit_px: Optional[float] = None,
+    underlying_exit_px: Optional[float] = None,
     used_limit: bool = True,
     honored_stop: bool = True,
     honored_time: bool = True,
@@ -280,7 +359,7 @@ def close_decision(
     now_ms: Optional[int] = None,
     db_path: str = DEFAULT_JOURNAL_DB_PATH,
 ) -> Dict[str, Any]:
-    """Close an open journal entry, recording both realized R and independent Process Score."""
+    """Close an open journal entry, recording realized R, Process Score, and Thesis-vs-Vehicle grade."""
     pnl = float(pnl_usd)
     if not math.isfinite(pnl):
         raise ValueError("pnl_usd must be a finite number.")
@@ -302,12 +381,37 @@ def close_decision(
             honored_time=bool(honored_time),
             chased_fomo=bool(chased_fomo),
         )
+        epx = float(row["entry_px"] or 0.0)
+        veh = str(row["vehicle"] or "other").lower()
+        u_exit: Optional[float] = None
+        if underlying_exit_px is not None:
+            fv = float(underlying_exit_px)
+            if math.isfinite(fv) and fv > 0.0:
+                u_exit = fv
+        elif exit_px is not None:
+            fv = float(exit_px)
+            if math.isfinite(fv) and fv > 0.0:
+                if veh not in OPTION_JOURNAL_VEHICLES:
+                    u_exit = fv
+                elif epx > 0.0 and (0.4 * epx <= fv <= 2.5 * epx):
+                    # Option close passed the underlying spot mark directly (e.g. "Close at Mark")
+                    u_exit = fv
+        thesis_right, veh_grade = grade_thesis_vs_vehicle(
+            direction=str(row["direction"] or "bull"),
+            entry_px=epx,
+            underlying_exit_px=u_exit,
+            pnl_usd=pnl,
+            r_multiple=r_mult,
+        )
         conn.execute(
             """
             UPDATE decisions
                SET status = 'closed',
                    closed_ms = ?,
                    exit_px = ?,
+                   underlying_exit_px = ?,
+                   thesis_right = ?,
+                   vehicle_grade = ?,
                    pnl_usd = ?,
                    r_multiple = ?,
                    used_limit = ?,
@@ -321,6 +425,9 @@ def close_decision(
             (
                 ts,
                 float(exit_px) if exit_px is not None else None,
+                u_exit,
+                thesis_right,
+                veh_grade,
                 pnl,
                 r_mult,
                 int(bool(used_limit)),
@@ -542,12 +649,20 @@ def mark_open_decisions(
     crypto_marks: Optional[Mapping[str, Tuple[float, Optional[str], str]]] = None,
     earnings_days_by_symbol: Optional[Mapping[str, Optional[int]]] = None,
     crypto_macro_posture: Optional[str] = None,
+    current_regime_posture: Optional[str] = None,
+    policy_markets: Optional[Sequence[Mapping[str, Any]]] = None,
+    crypto_funding_by_coin: Optional[Mapping[str, float]] = None,
+    symbol_iv_ratio_by_ticker: Optional[Mapping[str, float]] = None,
     today: Optional[dt.date] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Auto-mark open journal positions against latest prices and emit deterministic Action Required alerts."""
+    """Auto-mark open journal positions against latest prices and emit Action Required + Thesis Health alerts."""
     eq_map = dict(equity_marks) if equity_marks else {}
     cr_map = dict(crypto_marks) if crypto_marks else {}
     earn_map = dict(earnings_days_by_symbol) if earnings_days_by_symbol else {}
+    fund_map = {str(k).upper(): float(v) for k, v in (crypto_funding_by_coin or {}).items() if v is not None}
+    iv_map = {str(k).upper(): float(v) for k, v in (symbol_iv_ratio_by_ticker or {}).items() if v is not None}
+    pm_list = list(policy_markets or ())
+    cur_reg = str(current_regime_posture or "").upper().strip()
     ref_day = today or dt.date.today()
 
     marked: List[Dict[str, Any]] = []
@@ -625,6 +740,7 @@ def mark_open_decisions(
                 "code": code,
                 "severity": severity,
                 "label": label,
+                "title": label,
                 "detail": detail,
             }
             pos_alerts.append(al)
@@ -677,6 +793,88 @@ def mark_open_decisions(
                 "MACRO FLIPPED HEDGED_ONLY",
                 f"Crypto macro throttle flipped to HEDGED_ONLY while {sym} {direction} is open.",
             )
+
+        # ── Active Post-Entry Thesis Health & Invalidation Monitor ──────────
+        entry_reg = str(row.get("regime_at_entry") or "").upper().strip()
+        if (
+            cur_reg in ("EVENT_SHOCK_BACKWARDATION", "MACRO_HEADWIND_DEFENSIVE")
+            and entry_reg in ("RISK_ON_QUIET", "TREND_ELEVATED_VOL")
+            and direction == "bull"
+        ):
+            _add_alert(
+                "REGIME_FLIP",
+                "CRITICAL" if cur_reg == "EVENT_SHOCK_BACKWARDATION" else "WARN",
+                f"REGIME FLIPPED ({cur_reg.replace('_', ' ')})",
+                f"{sym} bull entered in {entry_reg.replace('_', ' ')} but cross-asset regime flipped to "
+                f"{cur_reg.replace('_', ' ')} — tighten stop or trim size before stop gets gapped.",
+            )
+
+        t_type = str(row.get("thesis_type") or "").lower().strip()
+        cat_trig = str(row.get("catalyst_trigger") or "").lower()
+        thesis_txt = str(row.get("thesis") or "").lower()
+        if pm_list and (t_type == "policy_macro" or "policy" in cat_trig or "tariff" in thesis_txt or "fed" in thesis_txt):
+            for pm in pm_list:
+                raw_sh = pm.get("shift_24h_pts")
+                if raw_sh is None:
+                    continue
+                try:
+                    sh = float(raw_sh)
+                except (TypeError, ValueError):
+                    continue
+                if abs(sh) < 10.0:
+                    continue
+                q_low = str(pm.get("question") or "").lower()
+                pm_theme = str(pm.get("theme") or "").lower()
+                matched = (
+                    (pm_theme and pm_theme.replace("_", " ") in (cat_trig + " " + thesis_txt))
+                    or ("tariff" in q_low and ("tariff" in cat_trig or "tariff" in thesis_txt or sym in ("FXI", "EEM", "SMH", "XLI")))
+                    or ("fed" in q_low and ("fed" in cat_trig or "rate" in thesis_txt or sym in ("TLT", "QQQ", "SPY")))
+                    or ("crypto" in q_low or "sec" in q_low or "bitcoin" in q_low) and ac == "crypto"
+                )
+                if matched:
+                    _add_alert(
+                        "CATALYST_ODDS_REVERSED",
+                        "WARN",
+                        f"POLICY ODDS MOVED ({sh:+.0f}pt)",
+                        f"Linked Polymarket contract \"{str(pm.get('question') or '')[:70]}\" shifted {sh:+.1f} pts in 24h "
+                        "— verify whether original thesis catalyst still holds.",
+                    )
+                    break
+
+        if ac == "crypto" and direction == "bull" and sym in fund_map:
+            f_apr = fund_map[sym]
+            if f_apr >= 35.0 and live_r is not None and live_r >= 1.2:
+                _add_alert(
+                    "CROWDING_TAKE_PROFIT",
+                    "WARN",
+                    f"CROWDED FUNDING ({f_apr:+.0f}% APR)",
+                    f"{sym} long is up {live_r:+.2f}R while perp funding spiked to {f_apr:+.1f}% APR — "
+                    "crowd is chasing; scale out 50% or tighten trail stop.",
+                )
+
+        if veh in OPTION_JOURNAL_VEHICLES:
+            if days_to_exit is not None and 1 <= days_to_exit <= 5:
+                _add_alert(
+                    "OPTION_21DTE_ROLL",
+                    "WARN",
+                    f"ROLL / EXIT CHECK ({days_to_exit}d)",
+                    f"{sym} {veh.replace('_', ' ')} has {days_to_exit}d left to exit clock — roll or close before gamma/theta accelerates.",
+                )
+            entry_mvm = row.get("odds_market_vs_model")
+            if (
+                veh in ("long_option", "long_option_90d", "debit_vertical", "deribit_option")
+                and entry_mvm is not None
+                and float(entry_mvm) >= 1.25
+                and sym in iv_map
+                and iv_map[sym] <= float(entry_mvm) * 0.75
+            ):
+                _add_alert(
+                    "VOL_CRUSH_CHECK",
+                    "WARN",
+                    f"IV CRUSH ({iv_map[sym]:.2f}x vs {float(entry_mvm):.2f}x)",
+                    f"{sym} implied/realized vol compressed from {float(entry_mvm):.2f}x at entry to {iv_map[sym]:.2f}x — "
+                    "verify directional follow-through vs IV drag.",
+                )
 
         row["mark_px"] = mark_px
         row["mark_as_of"] = mark_as_of
@@ -734,6 +932,82 @@ def compute_scorecard(
 
     by_source = _breakdown(closed, "source")
     by_vehicle = _breakdown(closed, "vehicle")
+    by_thesis_type = _breakdown(
+        [r for r in closed if r.get("thesis_type")],
+        "thesis_type",
+    )
+
+    # Two-layer Thesis Accuracy vs Vehicle Execution scorecard
+    grade_counts: Dict[str, int] = {}
+    graded_rows: List[Mapping[str, Any]] = []
+    dir_rows: List[Mapping[str, Any]] = []
+    right_rows: List[Mapping[str, Any]] = []
+    leak_rows: List[Mapping[str, Any]] = []
+    for r in closed:
+        vg = str(r.get("vehicle_grade") or "UNGRADED")
+        if vg == "UNGRADED" and r.get("underlying_exit_px") is not None:
+            tr_c, vg = grade_thesis_vs_vehicle(
+                direction=str(r.get("direction") or "bull"),
+                entry_px=float(r.get("entry_px") or 0.0),
+                underlying_exit_px=float(r["underlying_exit_px"]),
+                pnl_usd=float(r.get("pnl_usd") or 0.0),
+                r_multiple=float(r.get("r_multiple") or 0.0),
+            )
+        else:
+            tr_c = r.get("thesis_right")
+        if vg and vg != "UNGRADED":
+            grade_counts[vg] = grade_counts.get(vg, 0) + 1
+            graded_rows.append(r)
+        if tr_c in (0, 1):
+            dir_rows.append(r)
+            if tr_c == 1:
+                right_rows.append(r)
+                if float(r.get("pnl_usd") or 0.0) <= 0.0:
+                    leak_rows.append(r)
+
+    n_graded = len(graded_rows)
+    n_dir = len(dir_rows)
+    n_right = len(right_rows)
+    thesis_hit_rate: Optional[float] = (n_right / n_dir) if n_dir > 0 else None
+    capture_rate_when_right: Optional[float] = (
+        sum(1 for r in right_rows if float(r.get("pnl_usd") or 0.0) > 0.0) / n_right
+        if n_right > 0 else None
+    )
+    vehicle_leak_usd = round(sum(float(r.get("pnl_usd") or 0.0) for r in leak_rows), 2)
+    risk_overshoot_count = int(grade_counts.get("RISK_OVERSHOOT", 0))
+
+    if n_graded == 0:
+        tv_diag = (
+            "Record underlying exit prices on closed trades to separate whether profit leaks come "
+            "from directional thesis accuracy or from option/crypto vehicle drag (IV crush, DTE, stops, funding)."
+        )
+    elif len(leak_rows) > 0:
+        tv_diag = (
+            f"Direction hit {thesis_hit_rate * 100:.0f}% ({n_right}/{n_dir}), but {len(leak_rows)} right-direction "
+            f"trade(s) leaked ${abs(vehicle_leak_usd):,.0f} to vehicle drag (IV crush / DTE / stop-in-noise / funding). "
+            "Switch directional plays to 60-90d debit verticals or spot with noise-safe stops."
+            if thesis_hit_rate is not None else
+            f"{len(leak_rows)} right-direction trade(s) leaked ${abs(vehicle_leak_usd):,.0f} to vehicle drag."
+        )
+    elif risk_overshoot_count > 0:
+        tv_diag = (
+            f"{risk_overshoot_count} losing trade(s) exceeded planned 1R risk — tighten stop-limit collars "
+            "and use defined-risk spreads before binary catalysts."
+        )
+    elif thesis_hit_rate is not None and thesis_hit_rate < 0.45 and n_dir >= 5:
+        tv_diag = (
+            f"Vehicle execution is clean ({(capture_rate_when_right or 0.0) * 100:.0f}% capture when right), "
+            f"but thesis direction hit only {thesis_hit_rate * 100:.0f}% ({n_right}/{n_dir}) — tighten entry triggers."
+        )
+    else:
+        tv_diag = (
+            f"Clean alignment across {n_graded} graded trade(s): direction hit "
+            f"{(thesis_hit_rate * 100):.0f}% ({n_right}/{n_dir}) with "
+            f"{(capture_rate_when_right * 100):.0f}% vehicle capture when right."
+            if (thesis_hit_rate is not None and capture_rate_when_right is not None)
+            else f"{n_graded} graded trade(s) recorded."
+        )
+
     tilt = compute_tilt_status(closed, now_ms=now_ms, db_path=db_path)
     sprint = compute_proof_sprint(closed, by_source=by_source, by_vehicle=by_vehicle)
 
@@ -759,11 +1033,25 @@ def compute_scorecard(
                 "predictions before drawing conclusions."
             ),
         },
+        "thesis_vs_vehicle": {
+            "n_graded": n_graded,
+            "n_directional": n_dir,
+            "n_right": n_right,
+            "thesis_hit_rate": thesis_hit_rate,
+            "capture_rate_when_right": capture_rate_when_right,
+            "vehicle_leak_count": len(leak_rows),
+            "vehicle_leak_usd": vehicle_leak_usd,
+            "risk_overshoot_count": risk_overshoot_count,
+            "grade_counts": grade_counts,
+            "by_thesis_type": by_thesis_type,
+            "diagnostic": tv_diag,
+        },
         "tilt_status": tilt,
         "proof_sprint": sprint,
         "by_source": by_source,
         "by_conviction": _breakdown(closed, "conviction"),
         "by_thesis_tag": _breakdown(closed, "thesis_tag"),
+        "by_thesis_type": by_thesis_type,
         "by_vehicle": by_vehicle,
         "by_asset_class": _breakdown(closed, "asset_class"),
     }
@@ -774,6 +1062,7 @@ __all__ = [
     "DEFAULT_JOURNAL_DB_PATH",
     "EARNINGS_ALERT_DAYS",
     "NEAR_STOP_WARN_PCT",
+    "OPTION_JOURNAL_VEHICLES",
     "PROOF_SPRINT_TARGET_PROCESS_PCT",
     "PROOF_SPRINT_TARGET_TRADES",
     "TILT_DRAWDOWN_7D_R",
@@ -782,12 +1071,14 @@ __all__ = [
     "VALID_DIRECTIONS",
     "VALID_SOURCES",
     "VALID_THESIS_TAGS",
+    "VALID_THESIS_TYPES",
     "VALID_VEHICLES",
     "close_decision",
     "compute_process_score",
     "compute_proof_sprint",
     "compute_scorecard",
     "compute_tilt_status",
+    "grade_thesis_vs_vehicle",
     "init_journal",
     "list_decisions",
     "log_decision",

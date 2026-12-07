@@ -255,6 +255,14 @@ def build_desk_overview(
     except Exception:
         pass
 
+    cross_asset_regime: Dict[str, Any] = {}
+    try:
+        from src.regime_router import build_cross_asset_regime
+
+        cross_asset_regime = build_cross_asset_regime(ohlcv_db=prov.ohlcv_db)
+    except Exception:
+        pass
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
@@ -271,6 +279,7 @@ def build_desk_overview(
             "tfsa_safety": tfsa_safety,
             "sector_board": sector_board,
             "spy_spark": spy_spark,
+            "cross_asset_regime": cross_asset_regime,
             "alpha": {
                 "skew_signals": skew_signals,
                 "macro_text": macro_text,
@@ -1244,6 +1253,7 @@ svg { width:100%; height:auto; display:block; }
       <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
       <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
       <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
+      <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
       <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
       <span id="tb-macro" class="muted" style="margin-left:auto">Next: —</span>
     </div>
@@ -2702,6 +2712,15 @@ async function loadAll(refresh = false) {
       gel.className = 'pill ' + sgCls;
       gel.title = sgTip;
     }
+  }
+  const xr = STATE.cross_asset_regime || {};
+  const tbXr = document.getElementById('tb-xregime');
+  if (tbXr && xr.posture) {
+    const xp = String(xr.posture);
+    const xCls = xp === 'RISK_ON_QUIET' ? 'good' : (xp === 'EVENT_SHOCK_BACKWARDATION' || xp === 'MACRO_HEADWIND_DEFENSIVE' ? 'bad' : 'warn');
+    tbXr.textContent = 'POSTURE: ' + xp.replace(/_/g, ' ');
+    tbXr.className = 'pill ' + xCls;
+    tbXr.title = `${xr.headline || ''} · Options: ${(xr.options_playbook && xr.options_playbook.bias) || ''} · Click to open /decide Thesis Radar`;
   }
   const us = STATE.universe_stats || {};
   const tbUni = document.getElementById('tb-uni');

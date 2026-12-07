@@ -120,6 +120,13 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         note = f"crypto crowding: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), crypto_crowding="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Nightly Catalyst Thesis Engine forward log (point-in-time, counts-only; ring-fenced DB).
+    try:
+        result["catalyst_theses"] = record_catalyst_theses(local.date())
+    except Exception as exc:
+        note = f"catalyst theses: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), catalyst_theses="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     if selector_enabled:
         capture = receipt(day)
         if not capture or capture[0] != "complete":
@@ -244,6 +251,14 @@ def refresh_nightly_caches(day: str, *, ohlcv_db: str = "data/equity_ohlcv.db") 
     except Exception as exc:
         statuses["radar_cache"] = f"failed:{type(exc).__name__}"
 
+    try:
+        from src.alpha.policy_feed import refresh_policy_feed
+
+        pf = refresh_policy_feed()
+        statuses["policy_feed"] = f"ok:{len(pf.documents)}_docs" if not pf.errors else f"partial:{len(pf.documents)}_docs"
+    except Exception as exc:
+        statuses["policy_feed"] = f"failed:{type(exc).__name__}"
+
     return statuses
 
 
@@ -252,6 +267,20 @@ def record_crypto_crowding(today_utc: dt.date) -> dict[str, Any]:
     from src.crypto_desk.crowding_forward import record
 
     return record(today_utc)
+
+
+def record_catalyst_theses(today: dt.date) -> dict[str, Any]:
+    """Archive nightly Catalyst Thesis Engine & Cross-Asset Regime snapshots to thesis_forward_log.db."""
+    from src.decision_hub.thesis_engine import build_catalyst_theses
+
+    res = build_catalyst_theses(today=today, use_ai=False, log_forward=True)
+    fl = res.get("forward_log") or {}
+    return {
+        "posture": (res.get("regime") or {}).get("posture"),
+        "theses_generated": len(res.get("theses") or []),
+        "logged_new": int(fl.get("logged_this_call") or 0),
+        "total_logged": int(fl.get("total_logged") or 0),
+    }
 
 
 def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, state_path: Optional[str] = None) -> str:

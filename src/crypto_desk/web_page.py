@@ -341,6 +341,8 @@ function renderDesk(s) {
   <div class="c4 box"><h2>Conditions</h2><dl>
     <dt>Bitcoin regime</dt><dd>${esc(m.regime)}</dd>
     <dt>Macro throttle</dt><dd>${words(s.macro.posture).toLowerCase()}, ${num(s.macro.multiplier,2)}x size</dd>
+    ${s.cross_asset_regime && s.cross_asset_regime.posture ? `<dt>Cross-asset posture</dt><dd><a href="/decide?tab=thesis">${esc(words(s.cross_asset_regime.posture))}</a></dd>` : ''}
+    ${s.cross_asset_regime && s.cross_asset_regime.crowding_state && s.cross_asset_regime.crowding_state !== 'UNAVAILABLE' ? `<dt>Crowding timing</dt><dd>${esc(words(s.cross_asset_regime.crowding_state))}</dd>` : ''}
     <dt>Next contested event</dt><dd>${hrs(s.macro.next_contested_hours)}</dd>
     <dt>Bitcoin implied vol</dt><dd>${dv?num(dv.current_dvol_pct,0)+'%, '+num(dv.dvol_percentile_1y,0)+'th percentile':na}</dd>
     <dt>Fear and greed</dt><dd>${fg?esc(fg.value)+', '+esc(String(fg.classification||'').toLowerCase()):na}</dd>
