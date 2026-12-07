@@ -236,7 +236,8 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                      through: Optional[str] = None, now: Optional[datetime] = None,
                      fetcher: Optional[Callable[[str, Optional[str]], list[dict]]] = None,
                      pause: float = .5, attempts: int = 2,
-                     request_deadline: Optional[float] = REQUEST_DEADLINE) -> dict:
+                     request_deadline: Optional[float] = REQUEST_DEADLINE,
+                     reject_stale_stubs: bool = True) -> dict:
     """Per-symbol atomic writes; bounded retries; partial success is incomplete.
 
     A full response must retain every previously stored session. Revisions
@@ -324,7 +325,7 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                         )
                     else:
                         error = "Response omitted previously stored dates; refused partial replacement"
-                elif not old and start is None and len(incoming) <= 2:
+                elif reject_stale_stubs and not old and start is None and len(incoming) <= 2:
                     newest_day = max(incoming)
                     lag_days = (date.fromisoformat(through) - date.fromisoformat(newest_day)).days
                     if lag_days > 14:
