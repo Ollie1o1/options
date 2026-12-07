@@ -196,6 +196,54 @@ def _parse_float(raw: str) -> Optional[float]:
         return None
 
 
+def _normalize_ws_symbol(raw: str) -> str:
+    sym = raw.upper().replace("$", "").strip()
+    for suffix in (":US", ".US", ":NYSE", ":NASDAQ"):
+        if sym.endswith(suffix):
+            sym = sym[: -len(suffix)]
+    return sym.strip()
+
+
+def _parse_ws_description(desc: str) -> Tuple[Optional[str], Optional[float], Optional[float], Optional[bool]]:
+    """Extract `(symbol, qty, price, is_buy)` from Wealthsimple monthly statement description text.
+
+    Handles common statement strings like:
+      - ``QQQ - Invesco QQQ Trust: Bought 1.5000 shares @ $510.25``
+      - ``XLK: Sold 2.25 shares at $232.10``
+      - ``BUY 3.5 XLV @ 146.50``
+    """
+    import re
+
+    txt = (desc or "").strip()
+    if not txt:
+        return None, None, None, None
+    is_buy: Optional[bool] = None
+    if re.search(r"\b(BOUGHT|BUY)\b", txt, re.IGNORECASE):
+        is_buy = True
+    elif re.search(r"\b(SOLD|SELL)\b", txt, re.IGNORECASE):
+        is_buy = False
+
+    sym: Optional[str] = None
+    m_head = re.match(r"^([A-Z][A-Z0-9.\-]{0,9})(?:\s*[-:(]|\s+-\s+)", txt)
+    if m_head:
+        sym = _normalize_ws_symbol(m_head.group(1))
+    else:
+        m_act = re.search(r"\b(?:BUY|SELL|BOUGHT|SOLD)\s+[0-9.,]+\s+(?:SHARES?\s+(?:OF\s+)?)?([A-Z][A-Z0-9.\-]{0,9})\b", txt, re.IGNORECASE)
+        if m_act:
+            sym = _normalize_ws_symbol(m_act.group(1))
+
+    qty: Optional[float] = None
+    m_qty = re.search(r"\b(?:BOUGHT|SOLD|BUY|SELL)\s+([0-9]+(?:\.[0-9]+)?)\b", txt, re.IGNORECASE)
+    if m_qty:
+        qty = _parse_float(m_qty.group(1))
+
+    px: Optional[float] = None
+    m_px = re.search(r"(?:@|\bat\b)\s*\$?([0-9,]+(?:\.[0-9]+)?)", txt, re.IGNORECASE)
+    if m_px:
+        px = _parse_float(m_px.group(1))
+    return sym, qty, px, is_buy
+
+
 def import_wealthsimple_csv(
     csv_path: str,
     *,
@@ -205,8 +253,9 @@ def import_wealthsimple_csv(
 ) -> Dict[str, Any]:
     """Idempotently import Wealthsimple Activity/Statement CSV rows into TFSA profile & own_picks.db.
 
-    Handles standard Wealthsimple CSV columns (`transaction`/`activity`, `date`, `symbol`/`ticker`,
-    `quantity`/`shares`, `price`/`unit_price`, `amount`, `description`).
+    Handles both tabular Wealthsimple CSV exports (`transaction`/`activity`, `date`, `symbol`/`ticker`,
+    `quantity`/`shares`, `price`/`unit_price`, `amount`, `currency`) and monthly statement exports where
+    symbol, shares, and price live inside `description`.
       - Core Outlook ETF buys/sells update `profile.core_holdings`.
       - Non-core stock/ETF BUY trades are logged into `own_picks.db` as `wealthsimple_import`.
       - Row SHA-256 fingerprints are recorded in `profile.imported_hashes` so re-importing the
@@ -223,20 +272,36 @@ def import_wealthsimple_csv(
     picks_closed = 0
     skipped_dupes = 0
     skipped_other = 0
+    currencies_seen: Set[str] = set()
 
     with p.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
             tx = _col(row, "transaction", "activity", "activity_type", "transaction_type", "type", "action").upper()
-            if not any(tok in tx for tok in ("BUY", "SELL")):
+            desc = _col(row, "description", "details", "memo")
+            d_sym, d_qty, d_px, d_is_buy = _parse_ws_description(desc)
+            if any(tok in tx for tok in ("BUY", "BOUGHT")):
+                is_buy = True
+            elif any(tok in tx for tok in ("SELL", "SOLD")):
+                is_buy = False
+            elif d_is_buy is not None:
+                is_buy = d_is_buy
+                tx = "BUY" if is_buy else "SELL"
+            else:
                 skipped_other += 1
                 continue
-            is_buy = "BUY" in tx
-            sym = _col(row, "symbol", "ticker", "security").upper().replace("$", "")
+            sym = _normalize_ws_symbol(_col(row, "symbol", "ticker", "security")) or (d_sym or "")
             date_s = _col(row, "date", "settlement_date", "trade_date", "transaction_date")[:10]
             qty = _parse_float(_col(row, "quantity", "shares", "units"))
+            if qty is None:
+                qty = d_qty
             px = _parse_float(_col(row, "price", "unit_price", "unit price", "fill_price"))
+            if px is None:
+                px = d_px
             amt = _parse_float(_col(row, "amount", "net_amount", "total"))
+            ccy = _col(row, "currency", "account_currency", "settlement_currency").upper()
+            if ccy:
+                currencies_seen.add(ccy)
             if not sym or qty is None or abs(qty) <= 0:
                 skipped_other += 1
                 continue
@@ -339,11 +404,13 @@ def import_wealthsimple_csv(
     save_profile(profile, path=profile_path)
     return {
         "file": str(p),
+        "imported_count": core_updates + picks_logged + picks_closed,
         "core_updates": core_updates,
         "picks_logged": picks_logged,
         "picks_closed": picks_closed,
         "skipped_duplicates": skipped_dupes,
         "skipped_non_trade": skipped_other,
+        "currencies": sorted(currencies_seen),
         "core_holdings": dict(profile.core_holdings),
     }
 

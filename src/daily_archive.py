@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from src.chain_archive import DEFAULT_DB, ensure_db
+from src.chain_archive import DEFAULT_DB, ensure_db, reap_stale_runs
 from src.data_quality import holiday_calendar_covers, is_trading_day
 from src.maintenance import _chain_archive_settings, _run_chain_archive
 from src.paths import load_project_env, repo_path
@@ -60,6 +60,7 @@ def run(
         return {"status": "outside_window", "session": None, "archive": db_path, "as_of": now.isoformat()}
 
     ensure_db(db_path)
+    reap_stale_runs(db_path, now=now, tables=("archive_runs",))
     with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.execute(
             "INSERT INTO archive_runs (session,started_at,status) VALUES (?,?,?)",

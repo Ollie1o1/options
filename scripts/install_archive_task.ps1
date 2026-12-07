@@ -3,11 +3,28 @@ param(
     [switch]$Research,
     [switch]$Notify,
     [switch]$CryptoCrowding,
+    [switch]$All,
     [switch]$Check,
     [switch]$Remove
 )
 
 $ErrorActionPreference = 'Stop'
+if ($All) {
+    if ($Research -or $Notify -or $CryptoCrowding) {
+        throw 'Use -All by itself (optionally with -Check, -Remove, or -PythonPath).'
+    }
+    $common = @{}
+    if ($PythonPath) { $common['PythonPath'] = $PythonPath }
+    if ($Check) { $common['Check'] = $true }
+    if ($Remove) { $common['Remove'] = $true }
+    $results = @()
+    $results += & $PSCommandPath @common
+    $results += & $PSCommandPath -Research @common
+    $results += & $PSCommandPath -CryptoCrowding @common
+    $results += & $PSCommandPath -Notify @common
+    return $results
+}
+
 $selectedModes = @($Research, $Notify, $CryptoCrowding) | Where-Object { $_ }
 if ($selectedModes.Count -gt 1) { throw 'Choose at most one of -Research, -Notify, or -CryptoCrowding.' }
 $taskName = if ($Research) { 'OptionsDesk_ResearchSnapshot' } elseif ($Notify) { 'OptionsDesk_LocalAlerts' } elseif ($CryptoCrowding) { 'OptionsDesk_CryptoCrowdingDaily' } else { 'OptionsDesk_ChainArchive' }
@@ -74,7 +91,9 @@ if (Test-Path -LiteralPath $windowless -PathType Leaf) {
 }
 $action = New-ScheduledTaskAction -Execute $program -Argument $argLine -WorkingDirectory $repoRoot
 # 22:30: the provider's bar for the day had no close at 20:15 and 21:15 on 3 of 4 evenings (2026-11-30..12-03).
-$times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('10:05','14:35') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
+# Notify (08:50, 10:05, 14:35, 23:10 ET): pre-open rebalance/sleeve-guard check, intraday exits, pre-close exits,
+# and post-window dead-man's switch alert for any failed/stale nightly capture job.
+$times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('08:50','10:05','14:35','23:10') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
 $limit = if ($Research) { 45 } elseif ($Notify -or $CryptoCrowding) { 10 } else { 24 }
 $triggers = foreach ($time in $times) {
     if ($CryptoCrowding) {
@@ -86,9 +105,9 @@ $triggers = foreach ($time in $times) {
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $description = if ($Research) {
-    'Collect local research observations and settle matured paper studies.'
+    'Collect local research observations, refresh nightly macro/radar caches, and settle matured paper studies.'
 } elseif ($Notify) {
-    'Run action-only Options Desk exit & pipe health alerts (Windows Toast / Discord).'
+    'Run action-only Options Desk exit, monthly TFSA rebalance, sleeve-guard, and dead-man capture alerts (Discord / local log / Toast).'
 } elseif ($CryptoCrowding) {
     'Capture daily UTC crypto crowding, L2 depth, Deribit surface and ETF flow snapshots (7 days/week).'
 } else {

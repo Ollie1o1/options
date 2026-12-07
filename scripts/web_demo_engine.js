@@ -825,6 +825,11 @@
       gate: {
         verdict: heatBreach ? 'PASS' : 'PAPER_ONLY',
         pass_count: heatBreach ? 2 : 3,
+        odds_brakes: pStop >= 0.40 ? [{
+          code: 'STOP_IN_NOISE', level: pStop >= 0.60 ? 'red' : 'amber', metric: Number(pStop.toFixed(3)), threshold: 0.40,
+          headline: `Stop sits inside weekly noise (${Math.round(pStop * 100)}% touch chance >= 40%)`,
+          detail: `Modeled swings suggest a ${Math.round(pStop * 100)}% chance of hitting your stop over ${hDays}d. Widen stop and reduce size.`,
+        }] : [],
         headline: heatBreach
           ? `Pass — ${selVeh.name} max loss ($${effMaxLoss.toFixed(0)}) breaches the 10% demo heat cap ($1,500).`
           : `Paper only — dynamically computed for ${sym} ${dir.toUpperCase()} (${hDays}d, ${acct.toUpperCase()}); no tested edge.`,
@@ -854,9 +859,14 @@
         order_ticket: {
           mode: 'PAPER',
           venue: isCrypto ? 'Hyperliquid (paper)' : 'Wealthsimple USD (paper)',
+          gtc_tp50_limit_px: Number((spot + 0.5 * (tgtPx - spot)).toFixed(2)),
+          stop_limit_trigger_px: stopPx,
+          stop_limit_px: Number((stopPx * (dir === 'bear' ? 1.005 : 0.995)).toFixed(2)),
+          walk_away_limit_px: Number((spot * (dir === 'bear' ? 0.998 : 1.002)).toFixed(2)),
           plain_text: ticketText,
         },
       },
+      o1_fill_progress: computeDemoO1Verdict(),
       steelman_redteam: {
         for_side: [
           { text: scrRow ? `${dir.toUpperCase()} view on ${sym}: 12-1m momentum ${scrRow.mom_12_1_pct ?? 'n/a'}% · vs 200d SMA ${scrRow.dist_sma200_pct ?? 'n/a'}%.` : `Archived spot $${spot.toFixed(2)} with ${(rv20 * 100).toFixed(0)}% realized vol.`, source: 'screener', tag: 'trend' },
@@ -918,6 +928,40 @@
       };
     }
     return res;
+  }
+
+  // ── Session-Sandboxed O1 Fill Experiment Tracker ────────────────────────
+  function computeDemoO1Verdict() {
+    const rows = getSess('demo-o1-fills', []);
+    const att = rows.length;
+    const filledRows = rows.filter(r => r.filled);
+    const ks = filledRows.map(r => Number(r.k)).filter(x => isFinite(x)).sort((a, b) => a - b);
+    const n = ks.length;
+    const meanK = n ? Number((ks.reduce((a, x) => a + x, 0) / n).toFixed(4)) : null;
+    const medK = n ? Number((n % 2 ? ks[Math.floor(n / 2)] : 0.5 * (ks[n / 2 - 1] + ks[n / 2])).toFixed(4)) : null;
+    const rate = att ? Number((n / att).toFixed(4)) : null;
+    const v = {
+      attempts: att, filled: n, needed: 20, target_k: 0.35, fill_rate: rate,
+      mean_k: meanK, median_k: medK, verdict: n < 20 ? 'COLLECTING' : ((meanK != null && meanK <= 0.35) ? 'PASS' : 'FAIL'),
+    };
+    const medS = medK == null ? '—' : medK.toFixed(2);
+    const meanS = meanK == null ? '—' : meanK.toFixed(2);
+    const rateS = rate == null ? '' : ` · fill rate ${Math.round(rate * 100)}%`;
+    v.progress_line = `TEST O1 FILLS ${n}/20 (${att} att) · med k ${medS} / mean k ${meanS} (target ≤ 0.35)${rateS} · ${v.verdict}`;
+    return v;
+  }
+
+  function recordDemoFill(body) {
+    const bid = Number(body.bid || 1), ask = Number(body.ask || 1.1), mid = (bid + ask) / 2, half = Math.max(0.005, (ask - bid) / 2);
+    const filled = body.filled !== false;
+    const eff = (filled && body.fill_price != null) ? Number(body.fill_price) : Number(body.limit_posted || mid);
+    const k = Number((body.side === 'SELL' ? (mid - eff) / half : (eff - mid) / half).toFixed(4));
+    const rows = getSess('demo-o1-fills', []);
+    const fid = 100 + rows.length + 1;
+    rows.push({ fill_id: fid, ticker: body.ticker || 'SPY', structure: body.structure || 'O1 Bull Put', filled, k });
+    setSess('demo-o1-fills', rows);
+    const v = computeDemoO1Verdict();
+    return { ok: true, fill_id: fid, realized_k: k, within_o1_budget: k <= 0.35, o1_verdict: v, o1_progress_line: v.progress_line };
   }
 
   // ── Main Fetch Interceptor ───────────────────────────────────────────────
@@ -1029,6 +1073,12 @@
     if (path === '/decide/api/stage-crypto/open') {
       return jsonReply({ ok: true, position_id: Math.floor(300 + Math.random() * 600) });
     }
+    if (path === '/decide/api/o1-fills') {
+      return jsonReply(computeDemoO1Verdict());
+    }
+    if (path === '/decide/api/log-fill') {
+      return jsonReply(recordDemoFill(body));
+    }
 
     // ── /desk/api/* ──
     if (path === '/desk/api/overview') {
@@ -1118,6 +1168,11 @@
       const ask = Number(body.ask != null ? body.ask : mid * 1.03);
       const risk = Number(body.max_risk_usd || 300);
       const tfsaOk = body.tfsa_legal !== false;
+      const o1v = computeDemoO1Verdict();
+      const tp50 = Number((body.is_credit ? Math.max(0.05, mid * 0.5) : mid * 1.5).toFixed(2));
+      const slTrig = Number((body.is_credit ? mid * 2.0 : mid * 0.55).toFixed(2));
+      const slLim = Number((body.is_credit ? mid * 2.15 : Math.max(0.05, mid * 0.50)).toFixed(2));
+      const walk = Number((body.is_credit ? Math.max(0.01, mid - (mid - bid) * 0.35) : mid + (ask - mid) * 0.35).toFixed(2));
       return jsonReply({
         ok: true,
         ticket: {
@@ -1129,14 +1184,19 @@
             { code: 'CRA_TFSA', level: tfsaOk ? 'GREEN' : 'AMBER', msg: tfsaOk ? 'Eligible for Canadian TFSA.' : 'Multi-leg spread requires Taxable / IBKR account.' },
           ],
           sizing: { fits_cap: risk <= 1500, note: `Demo risk $${Math.round(risk).toLocaleString()} fits inside $1,500 heat cap.` },
-          broker_ticket: `DEMO TICKET // ${body.ticker || 'SPY'} ${body.strategy || ''} ${body.strikes_label || ''} ${body.expiration || ''}`.trim(),
+          broker_ticket: `DEMO TICKET // ${body.ticker || 'SPY'} ${body.strategy || ''} ${body.strikes_label || ''} ${body.expiration || ''} @ LIMIT $${mid.toFixed(2)} -> WALK $${walk.toFixed(2)}\nGTC TP 50%: @ LIMIT $${tp50.toFixed(2)} GTC | STOP-LIMIT $${slTrig.toFixed(2)}/$${slLim.toFixed(2)} GTC`.trim(),
+          gtc_tp50_limit_px: tp50,
+          stop_limit_trigger_px: slTrig,
+          stop_limit_px: slLim,
+          walk_away_limit_px: walk,
           ladder: {
-            p_mid: mid,
+            p_mid: mid, p_walk: walk,
             step1_label: `Step 1 (0-3m): Post LIMIT @ $${mid.toFixed(2)} (mid)`,
             step2_label: `Step 2 (3-6m): Step 25% of half-spread`,
-            abort_label: `HARD ABORT: Cancel past k = 0.35`,
+            abort_label: `HARD ABORT: Cancel past $${walk.toFixed(2)} (k <= 0.35)`,
           },
-          o1_fill_meter: 'Demo mode · Fill logs persist in browser session only',
+          o1_verdict: o1v,
+          o1_fill_meter: o1v.progress_line,
         },
       });
     }
@@ -1197,10 +1257,7 @@
       return jsonReply({ ok: true, entry_id: body.entry_id, ticker: row.ticker, pnl_usd: pnl, pnl_pct: pnlPct });
     }
     if (path === '/desk/api/log-fill') {
-      const bid = Number(body.bid || 1), ask = Number(body.ask || 1.1), mid = (bid + ask) / 2, half = Math.max(0.005, (ask - bid) / 2);
-      const eff = body.fill_price != null ? Number(body.fill_price) : Number(body.limit_posted || mid);
-      const k = body.side === 'SELL' ? (mid - eff) / half : (eff - mid) / half;
-      return jsonReply({ ok: true, fill_id: Math.floor(100 + Math.random() * 900), realized_k: k, o1_progress_line: 'Logged to browser demo session' });
+      return jsonReply(recordDemoFill(body));
     }
     if (path === '/desk/api/rebalance-apply') return jsonReply({ ok: true, last_rebalance_date: core.snapshot_date });
     if (path === '/desk/api/update-prices' || path === '/desk/api/alpha/refresh') {

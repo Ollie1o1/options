@@ -106,6 +106,73 @@ def ensure_db(db_path: str = DEFAULT_DB) -> None:
         conn.close()
 
 
+def _parse_run_ts(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def reap_stale_runs(
+    db_path: str = DEFAULT_DB,
+    *,
+    now: Optional[datetime] = None,
+    max_age_minutes: int = 60,
+    tables: Sequence[str] = ("research_runs", "archive_runs"),
+) -> Dict[str, int]:
+    """Mark abandoned ``status='running'`` rows as ``interrupted``.
+
+    When Task Scheduler kills a job at its ExecutionTimeLimit or Windows closes a console window,
+    the receipt row stays ``status='running'`` with ``finished_at IS NULL`` forever. Reaping rows
+    older than ``max_age_minutes`` (or from an earlier Eastern session) makes the interruption
+    explicit in both SQLite and ``capture_health``.
+    """
+    allowed = {"research_runs", "archive_runs"}
+    target_tables = [t for t in tables if t in allowed]
+    counts: Dict[str, int] = {t: 0 for t in target_tables}
+    full = repo_path(db_path)
+    if not os.path.exists(full):
+        return counts
+    et = ZoneInfo("America/New_York")
+    cur_raw = now or datetime.now(timezone.utc)
+    cur_utc = cur_raw.replace(tzinfo=et).astimezone(timezone.utc) if cur_raw.tzinfo is None else cur_raw.astimezone(timezone.utc)
+    cur_session = cur_utc.astimezone(et).date().isoformat()
+    finished_iso = cur_utc.isoformat()
+    max_age_s = max(1, int(max_age_minutes)) * 60
+    with closing(sqlite3.connect(full)) as conn, conn:
+        existing = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table in target_tables:
+            if table not in existing:
+                continue
+            rows = conn.execute(
+                f"SELECT id, session, started_at, detail FROM {table} "
+                "WHERE status = 'running' AND finished_at IS NULL"
+            ).fetchall()
+            for run_id, session, started_at, detail in rows:
+                st_utc = _parse_run_ts(started_at)
+                prior_session = bool(session and str(session) < cur_session)
+                too_old = st_utc is not None and (cur_utc - st_utc).total_seconds() >= max_age_s
+                if not (prior_session or too_old):
+                    continue
+                age_note = (
+                    f"reaped stale running job from {session}"
+                    if prior_session and not too_old
+                    else f"reaped stale running job (>{max_age_minutes}m without finish)"
+                )
+                merged_detail = f"{detail}; {age_note}" if detail else age_note
+                conn.execute(
+                    f"UPDATE {table} SET status='interrupted', finished_at=?, detail=? WHERE id=?",
+                    (finished_iso, merged_detail, run_id),
+                )
+                counts[table] += 1
+    return counts
+
+
 def filter_rows(rows: List[Dict[str, Any]], today: str,
                 max_dte: int = 120, moneyness_band: float = 0.15,
                 min_open_interest: float = 1) -> List[Dict[str, Any]]:

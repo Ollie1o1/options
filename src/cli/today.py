@@ -69,6 +69,13 @@ def today_cmd(ctx: click.Context, refresh: bool, as_json: bool) -> None:
     open_eq = list_equity_picks(status="OPEN", db_path=own_picks_db)
     open_opt_n = _open_paper_count()
     health_line = _ops_health_summary()
+    sleeve_guard: Dict[str, Any] = {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"}
+    try:
+        from src.outlook.sleeve_guard import evaluate_local
+
+        sleeve_guard = evaluate_local(ohlcv_db=ohlcv_db)
+    except Exception:
+        pass
 
     if use_json:
         payload: Dict[str, Any] = {
@@ -76,6 +83,7 @@ def today_cmd(ctx: click.Context, refresh: bool, as_json: bool) -> None:
             "top5": [o.to_dict() for o in top5],
             "open_equity_picks": len(open_eq),
             "open_paper_options": open_opt_n,
+            "sleeve_guard": sleeve_guard,
             "health": health_line,
         }
         click.echo(json.dumps(payload, indent=2))
@@ -85,12 +93,20 @@ def today_cmd(ctx: click.Context, refresh: bool, as_json: bool) -> None:
     from .guide import plain_english_action_plan
 
     console.print(Panel(render_ribbon(snap), title="TODAY · DAILY TRADING DESK", border_style=accent_color()))
+    sg_st = str(sleeve_guard.get("state") or "UNAVAILABLE").upper()
+    sg_col = "#5ec98d" if sg_st == "OK" else ("#e06c75" if sg_st == "PAUSE" else ("#d6a452" if sg_st == "REVIEW" else "#82aad2"))
+    sg_meta = (
+        f"{sleeve_guard.get('sessions', 0)} sessions as of {sleeve_guard['as_of']}"
+        if sleeve_guard.get("as_of")
+        else "awaiting first session after rule start"
+    )
     console.print(
         Panel(
             "\n".join(plain_english_action_plan(snap))
-            + "\n\n[dim]Need step-by-step guidance? Run `opt guide` (interactive menu) or `opt` (full dashboard).[/dim]",
+            + f"\n\n[bold]Core Sleeve Guard (VM_OUTLOOK_TOP3):[/bold] [bold {sg_col}]{sg_st}[/bold {sg_col}] [dim]({sg_meta} · {sleeve_guard.get('rules', '')})[/dim]"
+            + "\n[dim]Need step-by-step guidance? Run `opt guide` (interactive menu) or `opt` (full dashboard).[/dim]",
             title="WHAT TO DO TODAY (Plain English)",
-            border_style="#5ec98d",
+            border_style="#e06c75" if sg_st == "PAUSE" else ("#d6a452" if sg_st == "REVIEW" else "#5ec98d"),
         )
     )
     if snap.core_allocation:

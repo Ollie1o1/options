@@ -29,6 +29,19 @@ def _db(ohlcv_db: Optional[str]) -> str:
     return ohlcv_db or repo_path(em.DEFAULT_DB)
 
 
+def _load_eq_history_safe(ticker: str, ohlcv_db: Optional[str]) -> Any:
+    import sqlite3
+    import pandas as pd
+
+    db_path = _db(ohlcv_db)
+    if not Path(db_path).is_file():
+        return pd.DataFrame(columns=["date", "close", "high", "low", "volume"])
+    try:
+        return em.load_history(ticker, db_path)
+    except (sqlite3.Error, OSError):
+        return pd.DataFrame(columns=["date", "close", "high", "low", "volume"])
+
+
 OFFLINE_ENV = "OPTIONS_ODDS_OFFLINE"     # tests set it: no SEC or FRED call is made
 
 
@@ -197,6 +210,81 @@ def decision_hub_odds(ticker: str, *, direction: str, spot_px: float, horizon_da
 
 # ── Market weather ───────────────────────────────────────────────────────
 
+def _write_vix_cache(path: Path, date_str: str, vix: float, *, source: str = "FRED") -> Tuple[str, float]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(
+        json.dumps({"date": date_str, "vix": round(float(vix), 4), "fetched": time.time(), "source": source}),
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+    return date_str, float(vix)
+
+
+def refresh_vix_cache(
+    *,
+    cache_path: Optional[str] = None,
+    plumbing_path: str = "data/macro_plumbing.json",
+    vol_db: str = "data/vol_context_archive.db",
+) -> Optional[Tuple[str, float]]:
+    """Refresh ``data/odds_cache/vix_latest.json`` from FRED, falling back to local plumbing/vol archive/Yahoo."""
+    path = Path(cache_path or repo_path(f"{CACHE}/vix_latest.json"))
+    if not _offline():
+        try:
+            from src.alpha.macro_plumbing import fetch_fred_observations
+
+            pts = fetch_fred_observations("VIXCLS", limit=10, sort_order="desc")
+            if pts:
+                d_str, v_val = pts[-1]
+                if math.isfinite(float(v_val)) and float(v_val) > 0:
+                    return _write_vix_cache(path, str(d_str)[:10], float(v_val), source="FRED")
+        except Exception:  # noqa: BLE001
+            pass
+    # Fallback 1: macro_plumbing.json (4-point Cboe VIX curve)
+    try:
+        p_full = Path(repo_path(plumbing_path))
+        if p_full.is_file():
+            plumb = json.loads(p_full.read_text(encoding="utf-8"))
+            curve = plumb.get("vix_curve") if isinstance(plumb.get("vix_curve"), dict) else {}
+            raw_v = curve.get("vix") if curve.get("vix") is not None else plumb.get("vix_spot")
+            if raw_v is not None and float(raw_v) > 0:
+                p_date = str(plumb.get("updated_at") or plumb.get("as_of") or dt.date.today().isoformat())[:10]
+                return _write_vix_cache(path, p_date, float(raw_v), source="macro_plumbing")
+    except Exception:  # noqa: BLE001
+        pass
+    # Fallback 2: vol_context_archive.db latest VIX row
+    try:
+        import sqlite3
+
+        v_full = Path(repo_path(vol_db))
+        if v_full.is_file():
+            con = sqlite3.connect(v_full.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                row = con.execute(
+                    "SELECT snap_date, vix FROM vol_context_snapshots WHERE vix IS NOT NULL ORDER BY snap_date DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                con.close()
+            if row and row[1] is not None and float(row[1]) > 0:
+                return _write_vix_cache(path, str(row[0])[:10], float(row[1]), source="vol_context_archive")
+    except Exception:  # noqa: BLE001
+        pass
+    # Fallback 3: yfinance ^VIX
+    if not _offline():
+        try:
+            import yfinance as yf
+
+            hist = yf.Ticker("^VIX").history(period="5d")
+            if hist is not None and not hist.empty:
+                val = float(hist["Close"].dropna().iloc[-1])
+                if math.isfinite(val) and val > 0:
+                    d_str = hist.index[-1].strftime("%Y-%m-%d")
+                    return _write_vix_cache(path, d_str, val, source="yfinance")
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
 def latest_vix() -> Optional[Tuple[str, float]]:
     """The latest VIX close from FRED, cached for 12 hours; None when it cannot be read."""
     path = Path(repo_path(f"{CACHE}/vix_latest.json"))
@@ -207,16 +295,7 @@ def latest_vix() -> Optional[Tuple[str, float]]:
             d = json.loads(path.read_text(encoding="utf-8"))
             if time.time() - float(d["fetched"]) < VIX_MAX_AGE_S:
                 return str(d["date"]), float(d["vix"])
-        import requests
-
-        resp = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": "VIXCLS"}, timeout=30)
-        resp.raise_for_status()
-        rows = [ln.split(",") for ln in resp.text.splitlines()[1:]]
-        good = [(d, float(v)) for d, v in rows if v.strip() not in ("", ".")]
-        date, vix = good[-1]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"date": date, "vix": vix, "fetched": time.time()}), encoding="utf-8")
-        return date, vix
+        return refresh_vix_cache(cache_path=str(path))
     except Exception:                 # noqa: BLE001
         return None
 
@@ -287,7 +366,8 @@ def _load_crypto_daily_close(coin: str, *, crypto_db: Optional[str] = None) -> A
 
 def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = None,
                   crypto_db: Optional[str] = None, crypto_frames: Optional[Mapping[str, Any]] = None,
-                  n_paths: int = 20_000, q: float = BAD_WEEK_Q) -> Dict[str, Any]:
+                  n_paths: int = 20_000, q: float = BAD_WEEK_Q,
+                  allow_short: bool = False) -> Dict[str, Any]:
     """Joint 1-in-20 bad week of holdings {ticker: USD} across equities, ETFs, and BTC/ETH/SOL.
 
     Each holding uses its own GARCH(1,1) filter while shocks are drawn jointly from matching historical
@@ -296,7 +376,10 @@ def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = No
     """
     import pandas as pd
 
-    items = {t.upper(): float(v) for t, v in holdings.items() if v and v > 0}
+    if allow_short:
+        items = {t.upper(): float(v) for t, v in holdings.items() if v and abs(float(v)) > 1e-6}
+    else:
+        items = {t.upper(): float(v) for t, v in holdings.items() if v and float(v) > 0}
     if not items:
         raise EquityOddsError("No holdings to measure.")
     frames: Dict[str, Any] = {}
@@ -306,7 +389,7 @@ def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = No
             frames[t] = crypto_frames[t]
             crypto_included.append(t)
             continue
-        eq_df = em.load_history(t, _db(ohlcv_db))
+        eq_df = _load_eq_history_safe(t, ohlcv_db)
         if not eq_df.empty:
             frames[t] = eq_df
         elif t in CRYPTO_BOOK_COINS:
@@ -339,7 +422,7 @@ def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = No
     pnl = (np.expm1(cum) * usd).sum(axis=1)
     own = {t: float(-np.quantile(np.expm1(cum[:, j]) * usd[j], q)) for j, t in enumerate(names)}
     joint = float(-np.quantile(pnl, q))
-    total = float(usd.sum())
+    total = float(np.abs(usd).sum())
 
     # Stressed-regime comparison (top quartile of historical equal-weight squared shock days).
     day_stress = np.mean(r * r, axis=1)
@@ -380,26 +463,319 @@ def book_bad_week(holdings: Mapping[str, float], *, ohlcv_db: Optional[str] = No
     }
 
 
-def default_holdings(*, ohlcv_db: Optional[str] = None) -> Dict[str, float]:
-    """Real-money holdings the desk knows about (own picks, long-term plan, core-sleeve targets), in USD."""
+def market_vs_model_vol(
+    history_odds: Optional[Mapping[str, Any]],
+    option_iv: Optional[float],
+) -> Optional[float]:
+    """Ratio of option-implied 80% range width to calibrated GARCH 80% range width.
+
+    Values below 1.15x indicate options are cheap relative to calibrated historical swings
+    (unfavourable for selling short-vol credit spreads; typical SPY premium is ~1.29x).
+    """
+    if not isinstance(history_odds, Mapping) or option_iv is None:
+        return None
+    try:
+        iv_f = float(option_iv)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(iv_f) or iv_f <= 0.0:
+        return None
+    iv_dec = iv_f / 100.0 if iv_f > 3.0 else iv_f
+    if iv_dec <= 0.01 or iv_dec > 5.0:
+        return None
+    rng = history_odds.get("range")
+    if not isinstance(rng, Mapping):
+        return None
+    b80 = rng.get("80") or (rng.get("bands") or {}).get("80")
+    if not isinstance(b80, (list, tuple)) or len(b80) != 2:
+        return None
+    lo, hi = float(b80[0]), float(b80[1])
+    if lo <= 0.0 or hi <= lo:
+        return None
+    sessions = history_odds.get("sessions")
+    if sessions is not None and float(sessions) > 0:
+        t_years = float(sessions) / 252.0
+    else:
+        h_days = float(history_odds.get("horizon_days") or 7.0)
+        t_years = h_days / 365.0
+    model_w = math.log(hi / lo)
+    if model_w <= 1e-9:
+        return None
+    mkt_w = 2.0 * 1.2815515655446004 * iv_dec * math.sqrt(max(t_years, 1.0 / 365.0))
+    ratio = mkt_w / model_w
+    return round(ratio, 3) if math.isfinite(ratio) and ratio > 0.0 else None
+
+
+def _load_open_desk_crypto_holdings(
+    *,
+    crypto_paper_db: str = "data/crypto_paper.db",
+    journal_db: str = "data/decision_journal.db",
+) -> Dict[str, float]:
+    """Read open desk/journal crypto exposures (BTC/ETH/SOL only; NEVER reads locked shadow or call books)."""
+    import sqlite3
+
+    out: Dict[str, float] = {}
+    p_path = Path(repo_path(crypto_paper_db))
+    if p_path.is_file():
+        try:
+            con = sqlite3.connect(p_path.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "positions" in tables:
+                    cols = {r[1] for r in con.execute("PRAGMA table_info(positions)")}
+                    if {"coin", "side", "notional_usd", "status", "book"}.issubset(cols):
+                        rows = con.execute(
+                            "SELECT UPPER(coin), LOWER(side), notional_usd FROM positions "
+                            "WHERE LOWER(status)='open' AND LOWER(book)='desk'"
+                        ).fetchall()
+                        for coin, side, ntl in rows:
+                            if coin in CRYPTO_BOOK_COINS and ntl and float(ntl) > 0:
+                                sgn = -1.0 if side == "short" else 1.0
+                                out[coin] = out.get(coin, 0.0) + sgn * float(ntl)
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+
+    j_path = Path(repo_path(journal_db))
+    if j_path.is_file():
+        try:
+            con = sqlite3.connect(j_path.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "decisions" in tables:
+                    rows = con.execute(
+                        "SELECT UPPER(symbol), LOWER(direction), entry_px, stop_px, max_risk_usd "
+                        "FROM decisions WHERE LOWER(status)='open' AND LOWER(asset_class)='crypto'"
+                    ).fetchall()
+                    for sym, direc, epx, spx, rk in rows:
+                        if sym not in CRYPTO_BOOK_COINS or sym in out:
+                            continue
+                        rk_f = float(rk or 0.0)
+                        if rk_f <= 0:
+                            continue
+                        epx_f = float(epx or 0.0)
+                        spx_f = float(spx) if spx is not None else None
+                        stop_d = abs(epx_f - spx_f) / epx_f if (epx_f > 0 and spx_f is not None and abs(epx_f - spx_f) > 1e-9) else 0.05
+                        ntl = min(rk_f / max(0.01, stop_d), rk_f * 20.0)
+                        sgn = -1.0 if direc in ("bear", "short") else 1.0
+                        out[sym] = out.get(sym, 0.0) + sgn * ntl
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+    return {k: v for k, v in out.items() if abs(v) > 1e-6}
+
+
+def default_holdings(
+    *,
+    ohlcv_db: Optional[str] = None,
+    profile_path: str = "data/tfsa_profile.json",
+    include_crypto: bool = True,
+    crypto_paper_db: str = "data/crypto_paper.db",
+    journal_db: str = "data/decision_journal.db",
+) -> Dict[str, float]:
+    """Real-money & open-desk holdings (core TFSA, own picks, long-term plan, desk crypto), in USD."""
     from src.topdown.portfolio_fit import load_holdings
 
+    tfsa = 0.0
+    core_holdings: Dict[str, float] = {}
     try:
-        prof = json.loads(Path(repo_path("data/tfsa_profile.json")).read_text(encoding="utf-8"))
+        prof = json.loads(Path(repo_path(profile_path)).read_text(encoding="utf-8"))
         tfsa = float(prof.get("tfsa_usd") or 0)
+        raw_core = prof.get("core_holdings") or {}
+        if isinstance(raw_core, dict):
+            core_holdings = {str(k).upper().strip(): float(v) for k, v in raw_core.items() if k and float(v or 0) > 0}
     except (OSError, ValueError):
-        tfsa = 0.0
+        pass
+
     out: Dict[str, float] = {}
+    has_real_core = bool(core_holdings)
+    for tk, sh in core_holdings.items():
+        hist = _load_eq_history_safe(tk, ohlcv_db)
+        if hist.empty:
+            continue
+        px = float(hist["close"].iloc[-1])
+        val = sh * px
+        if val > 0:
+            out[tk] = out.get(tk, 0.0) + val
+
     for h in load_holdings():
-        hist = em.load_history(h.ticker, _db(ohlcv_db))
+        if has_real_core and "core sleeve" in str(getattr(h, "source", "") or "").lower():
+            continue
+        hist = _load_eq_history_safe(h.ticker, ohlcv_db)
         if hist.empty:
             continue
         px = float(hist["close"].iloc[-1])
         val = (h.shares or 0) * px if h.shares else (h.weight or 0) * tfsa
         if val > 0:
             out[h.ticker] = out.get(h.ticker, 0.0) + val
+
+    if include_crypto:
+        for coin, signed_usd in _load_open_desk_crypto_holdings(
+            crypto_paper_db=crypto_paper_db, journal_db=journal_db
+        ).items():
+            if signed_usd > 0:
+                out[coin] = out.get(coin, 0.0) + signed_usd
     return out
 
 
-__all__ = ["book_bad_week", "decision_hub_odds", "default_holdings", "earnings_history", "latest_vix", "next_earnings", "risk_budget",
-           "stock_odds", "stock_weather"]
+def marginal_book_bad_week(
+    base_holdings: Mapping[str, float],
+    *,
+    candidate_ticker: str,
+    candidate_usd: float,
+    direction: str = "bull",
+    ohlcv_db: Optional[str] = None,
+    crypto_db: Optional[str] = None,
+    crypto_frames: Optional[Mapping[str, Any]] = None,
+    n_paths: int = 10_000,
+) -> Dict[str, Any]:
+    """Marginal whole-book 1-in-20 bad-week risk: before vs. after adding a candidate trade.
+
+    Works across equities, ETFs, and BTC/ETH/SOL using joint historical GARCH shocks.
+    Returns ``{"available": False, "reason": ...}`` cleanly whenever history is missing.
+    """
+    cand_tk = str(candidate_ticker or "").upper().strip()
+    cand_amt = abs(float(candidate_usd or 0.0))
+    if not cand_tk or not math.isfinite(cand_amt) or cand_amt <= 0.0:
+        return {"available": False, "reason": "No positive candidate notional to simulate."}
+    is_bull = str(direction or "bull").strip().lower() in ("bull", "long", "buy", "up")
+    signed_cand = cand_amt if is_bull else -cand_amt
+
+    # Keep only base holdings that actually have local price history so one missing ticker
+    # does not blind the entire whole-book calculation.
+    usable_base: Dict[str, float] = {}
+    skipped: List[str] = []
+    for raw_tk, raw_v in (base_holdings or {}).items():
+        tk = str(raw_tk or "").upper().strip()
+        try:
+            vf = float(raw_v)
+        except (TypeError, ValueError):
+            continue
+        if not tk or abs(vf) <= 1e-6:
+            continue
+        has_hist = False
+        if crypto_frames is not None and tk in crypto_frames and not crypto_frames[tk].empty:
+            has_hist = True
+        elif not _load_eq_history_safe(tk, ohlcv_db).empty:
+            has_hist = True
+        elif tk in CRYPTO_BOOK_COINS and not _load_crypto_daily_close(tk, crypto_db=crypto_db).empty:
+            has_hist = True
+        if has_hist:
+            usable_base[tk] = usable_base.get(tk, 0.0) + vf
+        else:
+            skipped.append(tk)
+
+    after_map = dict(usable_base)
+    after_map[cand_tk] = after_map.get(cand_tk, 0.0) + signed_cand
+    if abs(after_map[cand_tk]) <= 1e-6:
+        after_map.pop(cand_tk, None)
+
+    try:
+        before = (
+            book_bad_week(
+                usable_base, ohlcv_db=ohlcv_db, crypto_db=crypto_db, crypto_frames=crypto_frames,
+                n_paths=n_paths, allow_short=True,
+            )
+            if usable_base
+            else None
+        )
+        after = (
+            book_bad_week(
+                after_map, ohlcv_db=ohlcv_db, crypto_db=crypto_db, crypto_frames=crypto_frames,
+                n_paths=n_paths, allow_short=True,
+            )
+            if after_map
+            else None
+        )
+    except EquityOddsError as exc:
+        return {"available": False, "reason": str(exc), "skipped_tickers": sorted(set(skipped))}
+
+    if after is None:
+        return {
+            "available": True,
+            "candidate_ticker": cand_tk,
+            "candidate_usd": round(signed_cand, 2),
+            "direction": "bull" if is_bull else "bear",
+            "asof": before["asof"] if before else None,
+            "common_sessions": before["common_sessions"] if before else 0,
+            "cross_asset_crypto": before["cross_asset_crypto"] if before else [],
+            "before_total_usd": round(float(before["total_usd"]), 2) if before else 0.0,
+            "after_total_usd": 0.0,
+            "before_bad_week_usd": round(float(before["joint_bad_week_usd"]), 2) if before else 0.0,
+            "before_bad_week_pct": round(float(before["joint_bad_week_pct"]), 4) if before else 0.0,
+            "after_bad_week_usd": 0.0,
+            "after_bad_week_pct": 0.0,
+            "marginal_bad_week_usd": round(-float(before["joint_bad_week_usd"]), 2) if before else 0.0,
+            "marginal_bad_week_pct": round(-float(before["joint_bad_week_pct"]), 4) if before else 0.0,
+            "before_stress_usd": round(float(before["stress_bad_week_usd"]), 2) if (before and before.get("stress_bad_week_usd") is not None) else None,
+            "after_stress_usd": 0.0,
+            "marginal_stress_usd": round(-float(before["stress_bad_week_usd"]), 2) if (before and before.get("stress_bad_week_usd") is not None) else None,
+            "hedging": True,
+            "holdings_count_before": len(usable_base),
+            "holdings_count_after": 0,
+            "skipped_tickers": sorted(set(skipped)),
+            "label": "descriptive",
+            "summary": f"Offsets existing {cand_tk} exposure completely (1-in-20 bad week drops to $0).",
+        }
+
+    b_tot = float(before["total_usd"]) if before else 0.0
+    a_tot = float(after["total_usd"])
+    b_usd = float(before["joint_bad_week_usd"]) if before else 0.0
+    b_pct = float(before["joint_bad_week_pct"]) if before else 0.0
+    a_usd = float(after["joint_bad_week_usd"])
+    a_pct = float(after["joint_bad_week_pct"])
+    d_usd = a_usd - b_usd
+    d_pct = a_pct - b_pct
+
+    b_str = float(before["stress_bad_week_usd"]) if (before and before.get("stress_bad_week_usd") is not None) else (0.0 if before is None else None)
+    a_str = float(after["stress_bad_week_usd"]) if after.get("stress_bad_week_usd") is not None else None
+    d_str = (a_str - b_str) if (a_str is not None and b_str is not None) else None
+
+    if before is not None:
+        stress_note = f"; stressed -${a_str:,.0f}" if a_str is not None else ""
+        summary = (
+            f"Whole-book 1-in-20 bad week: -${b_usd:,.0f} ({b_pct * 100:.1f}%) -> "
+            f"-${a_usd:,.0f} ({a_pct * 100:.1f}%) ({d_usd:+,.0f} marginal{stress_note})."
+        )
+    else:
+        stress_note = f"; stressed -${a_str:,.0f}" if a_str is not None else ""
+        summary = (
+            f"Standalone 1-in-20 bad week on ${a_tot:,.0f}: -${a_usd:,.0f} ({a_pct * 100:.1f}%{stress_note}; "
+            "no existing holdings loaded)."
+        )
+
+    return {
+        "available": True,
+        "candidate_ticker": cand_tk,
+        "candidate_usd": round(signed_cand, 2),
+        "direction": "bull" if is_bull else "bear",
+        "asof": after["asof"],
+        "common_sessions": int(after["common_sessions"]),
+        "cross_asset_crypto": list(after.get("cross_asset_crypto") or []),
+        "before_total_usd": round(b_tot, 2),
+        "after_total_usd": round(a_tot, 2),
+        "before_bad_week_usd": round(b_usd, 2),
+        "before_bad_week_pct": round(b_pct, 4),
+        "after_bad_week_usd": round(a_usd, 2),
+        "after_bad_week_pct": round(a_pct, 4),
+        "marginal_bad_week_usd": round(d_usd, 2),
+        "marginal_bad_week_pct": round(d_pct, 4),
+        "before_stress_usd": round(b_str, 2) if b_str is not None else None,
+        "after_stress_usd": round(a_str, 2) if a_str is not None else None,
+        "marginal_stress_usd": round(d_str, 2) if d_str is not None else None,
+        "hedging": bool(before is not None and d_usd < 0.0),
+        "holdings_count_before": len(usable_base),
+        "holdings_count_after": len(after_map),
+        "skipped_tickers": sorted(set(skipped)),
+        "label": "descriptive",
+        "summary": summary,
+    }
+
+
+__all__ = [
+    "book_bad_week", "decision_hub_odds", "default_holdings", "earnings_history",
+    "latest_vix", "marginal_book_bad_week", "market_vs_model_vol", "next_earnings",
+    "refresh_vix_cache", "risk_budget", "stock_odds", "stock_weather",
+]

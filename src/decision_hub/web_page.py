@@ -64,6 +64,13 @@ DECIDE_HTML = r"""<!doctype html>
 .f-ok { background:var(--good); } .f-stale { background:var(--warn); } .f-empty { background:var(--bad); } .f-refreshing { background:var(--blue); }
 .action-banner { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; background:color-mix(in srgb,var(--bad-fill) 42%,var(--panel)); border:1px solid var(--bad); border-left:4px solid var(--bad); border-radius:var(--radius); margin-bottom:14px; }
 .action-banner.warn-only { background:color-mix(in srgb,var(--warn) 14%,var(--panel)); border-color:var(--warn); border-left-color:var(--warn); }
+.brakes { display:grid; gap:7px; margin:10px 0 0; }
+.brake-item { padding:9px 12px; border-radius:6px; border:1px solid var(--line); border-left:4px solid var(--warn); background:color-mix(in srgb,var(--warn) 10%,var(--bg)); font-size:12.5px; }
+.brake-item.red { border-left-color:var(--bad); background:color-mix(in srgb,var(--bad-fill) 32%,var(--bg)); }
+.book-impact { margin:10px 0; padding:10px 13px; border-radius:6px; border:1px solid var(--line); border-left:3px solid var(--blue); background:var(--bg); }
+.o1-strip { margin-top:10px; padding:10px 12px; border-radius:6px; border:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
+.o1-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+.o1-row input { width:74px; padding:3px 6px; background:var(--bg); border:1px solid var(--line); border-radius:4px; }
 .ladder { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-top:10px; }
 .ladder div { padding:2px 0; }
 .ticket { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin:8px 0 0; overflow-x:auto; font-size:12px; line-height:1.45; white-space:pre; }
@@ -733,6 +740,71 @@ function scenarioMatrixHtml(sc, selectedId) {
     <p class="muted" style="margin-top:8px">Selected: <b>${esc(v.name)}</b> · Capital needed ${usd(v.capital_required_usd,0)} · Breakeven ${px(v.breakeven_px)} (${spct(v.breakeven_move_frac,2)}). Click another vehicle card above to compare its chop vs move payoff.</p>`;
 }
 
+function cryptoOddsHtml(ho) {
+  if (!ho) return '';
+  if (!ho.available) return `<div class="c12 box"><h2>Calibrated Crypto Odds <span class="badge b-muted">UNAVAILABLE</span></h2><p class="muted">${esc(ho.reason || '')}</p></div>`;
+  const ev = ho.evidence || {}, b = ev.label === 'checked' ? 'b-green' : ev.label === 'failed' ? 'b-amber' : 'b-muted';
+  const tr = ho.trade || null;
+  const bands = (ho.range && ho.range.bands) || {};
+  const b80 = bands['80'] ? `${px(bands['80'][0])} – ${px(bands['80'][1])}` : na;
+  const levTbl = Array.isArray(ho.leverage) && ho.leverage.length ? ho.leverage[0] : null;
+  const maxSafe = levTbl && ok(levTbl.max_safe_leverage) ? `${num(levTbl.max_safe_leverage,1)}x` : '1x (spot)';
+  const pStop = tr && ok(tr.p_stop_touched) ? pct(tr.p_stop_touched, 0) : na;
+  const pLiq = tr && ok(tr.p_liq) ? pct(tr.p_liq, 1) : '0.0%';
+  const liqWarn = tr && (tr.liq_before_stop || (ok(tr.p_liq) && tr.p_liq > 0.05));
+  const stopWarn = tr && ok(tr.p_stop_touched) && tr.p_stop_touched >= 0.40;
+  return `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">Calibrated Crypto Odds (${esc(ho.horizon_days)}d GARCH)</h2>
+      <span class="badge ${b}">${esc((ev.label || '').toUpperCase())}</span>
+    </div>
+    <div class="kpis kpis-4">
+      <div class="kpi"><span>4-in-5 price range</span><b>${esc(b80)}</b></div>
+      <div class="kpi"><span>Stop touch odds</span><b class="${stopWarn ? 'bad' : ''}">${esc(pStop)}</b></div>
+      <div class="kpi"><span>Liquidation odds</span><b class="${liqWarn ? 'bad' : 'good'}">${esc(pLiq)}${tr && tr.liq_before_stop ? ' (BEFORE STOP)' : ''}</b></div>
+      <div class="kpi"><span>Max safe lev (&lt;5% liq)</span><b>${esc(maxSafe)}</b></div>
+    </div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">${esc((ho.lines || [])[0] || '')} ${esc(ev.text || '')}</p>
+  </div>`;
+}
+
+function bookImpactHtml(bi) {
+  if (!bi || !bi.available) return '';
+  const dUsd = Number(bi.marginal_bad_week_usd || 0);
+  const cls = bi.hedging ? 'good' : (dUsd > 0 ? 'warn' : '');
+  const cryptoTag = (bi.cross_asset_crypto || []).length
+    ? `<span class="badge b-blue">Cross-Asset (+${esc(bi.cross_asset_crypto.join('/'))})</span>`
+    : '<span class="badge b-muted">Equity Book</span>';
+  const stressPart = ok(bi.after_stress_usd)
+    ? `<div class="kpi"><span>Stressed 1-in-20 (top 25% vol)</span><b class="bad">-${usd(bi.before_stress_usd || 0,0)} → -${usd(bi.after_stress_usd,0)}</b></div>`
+    : '';
+  return `<div class="book-impact">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <b style="color:var(--strong)">Marginal Whole-Book 1-in-20 Bad Week (Before → After)</b>
+      <span class="badge b-muted">DESCRIPTIVE</span>
+      ${cryptoTag}
+      <span class="muted mono" style="margin-left:auto;font-size:11.5px">${bi.holdings_count_before || 0} → ${bi.holdings_count_after || 0} holdings · ${bi.common_sessions || 0}d overlap</span>
+    </div>
+    <div class="kpis kpis-4">
+      <div class="kpi"><span>Before adding trade</span><b>-${usd(bi.before_bad_week_usd,0)} (${pct(bi.before_bad_week_pct,1)})</b></div>
+      <div class="kpi"><span>After adding trade</span><b class="warn">-${usd(bi.after_bad_week_usd,0)} (${pct(bi.after_bad_week_pct,1)})</b></div>
+      <div class="kpi"><span>Marginal 1-in-20 impact</span><b class="${cls}">${susd(dUsd,0)} (${bi.hedging ? 'diversifies' : 'adds tail risk'})</b></div>
+      ${stressPart}
+    </div>
+    <div class="muted" style="font-size:11.5px;margin-top:4px">${esc(bi.summary || '')}</div>
+  </div>`;
+}
+
+function o1ReadoutText(o1) {
+  if (!o1) return 'O1 Fill Experiment: 0 attempts · 0/20 filled · med k — vs 0.35 · COLLECTING';
+  const att = Number(o1.attempts || 0), fil = Number(o1.filled || 0), need = Number(o1.needed || 20);
+  const rate = ok(o1.fill_rate) ? pct(o1.fill_rate, 0) : '—';
+  const medK = ok(o1.median_k) ? num(o1.median_k, 2) : '—';
+  const tgt = ok(o1.target_k) ? num(o1.target_k, 2) : '0.35';
+  const verd = String(o1.verdict || 'COLLECTING');
+  return `O1 Fill Experiment: ${att} attempt(s) · ${fil}/${need} filled (${rate}) · median k ${medK} vs ${tgt} · ${verd}`;
+}
+
 function paintEvalResult() {
   const el = $('ev-out'); if (!el) return;
   if (S.evalErr) { el.innerHTML = `<div class="notice bad">${esc(S.evalErr)}</div>`; return; }
@@ -742,18 +814,29 @@ function paintEvalResult() {
   const g = d.gate, wp = g.walk_away_plan, sr = d.steelman_redteam, an = d.analogues;
   const lad = g.walk_away_ladder || null, tkt = g.order_ticket || null, heat = g.portfolio_heat || null, tilt = g.tilt_status || null;
   const ps = d.portfolio_stress || null;
+  const bi = d.book_impact || g.book_impact || null;
+  const brakes = g.odds_brakes || [];
   const vBadge = g.verdict === 'PROCEED' ? 'b-green' : g.verdict === 'PASS' ? 'b-red' : 'b-amber';
 
+  const tiltReasons = tilt ? ((tilt.reasons || []).join(' ') || tilt.note || tilt.reason || 'Recent discipline or drawdown breached cooldown threshold.') : '';
   const tiltHtml = (tilt && tilt.triggered)
-    ? `<div class="notice bad" style="margin:10px 0 0"><b>TILT / COOLDOWN CIRCUIT BREAKER (${esc(tilt.severity || 'WARN')}):</b> ${esc(tilt.reason || 'Recent discipline or drawdown breached cooldown threshold.')} Paper practice remains open; pause real-money scaling until process stabilizes.</div>`
+    ? `<div class="notice bad" style="margin:10px 0 0"><b>TILT / COOLDOWN CIRCUIT BREAKER (${esc(tilt.severity || 'WARN')}):</b> ${esc(tiltReasons)} Paper practice remains open; pause real-money scaling until process stabilizes.</div>`
+    : '';
+
+  const brakesHtml = brakes.length
+    ? `<div class="brakes">${brakes.map(bk => `<div class="brake-item ${bk.level === 'red' ? 'red' : ''}">
+        <span class="badge ${bk.level === 'red' ? 'b-red' : 'b-amber'}">${esc(words(bk.code))}</span>
+        <b style="color:var(--strong);margin-left:6px">${esc(bk.headline)}</b>
+        <div class="muted" style="font-size:12px;margin-top:3px">${esc(bk.detail)}</div>
+      </div>`).join('')}</div>`
     : '';
 
   const stageBtn = d.asset_class === 'crypto'
     ? '<button type="button" class="btn" id="b-stage-crypto">Stage on Crypto Paper Book</button>'
     : '';
 
-  const heatKpi = heat && ok(heat.projected_heat_pct)
-    ? `<div class="kpi"><span>Total portfolio heat</span><b class="${heat.projected_heat_pct > (heat.max_heat_pct || 0.08) ? 'bad' : ''}">${pct(heat.projected_heat_pct,1)} / ${pct(heat.max_heat_pct,0)}</b></div>`
+  const heatKpi = heat && ok(heat.total_heat_pct)
+    ? `<div class="kpi"><span>Total portfolio heat</span><b class="${heat.breached ? 'bad' : ''}">${num(heat.total_heat_pct,1)}%${ok(heat.max_portfolio_heat_pct) ? ' / ' + num(heat.max_portfolio_heat_pct,0) + '%' : ''}</b></div>`
     : '';
   const shockVal = ps && ok(ps.shock_m10_equity_pct) ? ps.shock_m10_equity_pct : null;
   const shockKpi = shockVal !== null
@@ -761,6 +844,15 @@ function paintEvalResult() {
     : '';
   const brokerKpi = d.asset_class === 'equity' && d.broker
     ? `<div class="kpi"><span>Broker / Option fee</span><b>${words(d.broker)} (${usd(d.commission_per_contract,2)}/ct)</b></div>`
+    : '';
+  const tpKpi = tkt && ok(tkt.gtc_tp50_limit_px)
+    ? `<div class="kpi"><span>GTC 50% TP Limit</span><b class="good">${px(tkt.gtc_tp50_limit_px)}</b></div>`
+    : '';
+  const slKpi = tkt && ok(tkt.stop_limit_trigger_px) && ok(tkt.stop_limit_px)
+    ? `<div class="kpi"><span>Stop-Limit (Trig/Lim)</span><b class="warn">${px(tkt.stop_limit_trigger_px)} / ${px(tkt.stop_limit_px)}</b></div>`
+    : '';
+  const mvmKpi = ok(d.market_vs_model)
+    ? `<div class="kpi"><span>Options vs GARCH vol</span><b class="${d.market_vs_model < 1.15 ? 'warn' : 'good'}">${num(d.market_vs_model,2)}x</b></div>`
     : '';
 
   const ladderHtml = (lad && lad.available)
@@ -775,6 +867,31 @@ function paintEvalResult() {
       </div>`
     : '';
 
+  const selVeh = (d.scenarios && d.scenarios.vehicles || []).find(v => v.id === d.selected_vehicle_id) || {};
+  const isO1Rule = d.symbol === 'SPY' && (d.selected_vehicle_id === 'bull_put_spread' || selVeh.is_o1_rule);
+  const defStruct = isO1Rule
+    ? `O1 Bull Put ${selVeh.short_strike || ''}/${selVeh.long_strike || ''} ${selVeh.expiration || ''}`.trim()
+    : `${selVeh.name || d.selected_vehicle_id || 'Trade'}`;
+  const defBid = ok(selVeh.credit_cross) ? selVeh.credit_cross : (ok(selVeh.bid) ? selVeh.bid : (lad && ok(lad.p_mid) ? Math.max(0.01, lad.p_mid - 0.05) : d.spot_px));
+  const defAsk = ok(selVeh.credit_mid) && ok(selVeh.credit_cross) ? (2 * selVeh.credit_mid - selVeh.credit_cross) : (ok(selVeh.ask) ? selVeh.ask : (lad && ok(lad.p_mid) ? lad.p_mid + 0.05 : d.spot_px * 1.001));
+  const defLim = lad && ok(lad.p_mid) ? lad.p_mid : ((defBid + defAsk) / 2);
+  const fillLoggerHtml = d.asset_class === 'equity'
+    ? `<div class="o1-strip" id="ev-o1-box">
+        <div class="o1-row" style="justify-content:space-between">
+          <b style="color:var(--strong)" id="ev-o1-readout">${esc(o1ReadoutText(d.o1_fill_progress))}</b>
+          <span id="ev-fill-msg" class="muted" role="status"></span>
+        </div>
+        <div class="o1-row">
+          <span class="muted">Structure:</span><input id="ev-lf-struct" style="width:190px" value="${esc(defStruct.slice(0,56))}"/>
+          <span class="muted">Bid</span><input id="ev-lf-bid" type="number" step="0.01" value="${ok(defBid)?num(defBid,2):''}"/>
+          <span class="muted">Ask</span><input id="ev-lf-ask" type="number" step="0.01" value="${ok(defAsk)?num(defAsk,2):''}"/>
+          <span class="muted">Limit</span><input id="ev-lf-lim" type="number" step="0.01" value="${ok(defLim)?num(defLim,2):''}"/>
+          <button type="button" class="btn go" data-ev-fill="1">✓ Log Limit Filled</button>
+          <button type="button" class="btn" data-ev-fill="0">✕ Log Limit Aborted</button>
+        </div>
+      </div>`
+    : '';
+
   const ticketHtml = (tkt && tkt.plain_text)
     ? `<div style="margin-top:10px">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -783,6 +900,7 @@ function paintEvalResult() {
           <span id="copy-msg" class="muted" role="status"></span>
         </div>
         <pre class="ticket" id="ticket-pre">${esc(tkt.plain_text)}</pre>
+        ${fillLoggerHtml}
       </div>`
     : '';
 
@@ -797,11 +915,13 @@ function paintEvalResult() {
       </span>
     </div>
     ${tiltHtml}
+    ${brakesHtml}
     <div class="checks">${g.checks.map(c => `<div class="chk ${esc(c.status)}">
       <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(c.label)}</b><span class="badge b-${esc(c.status)}">${esc(c.status)}</span></div>
       <div style="color:var(--strong);margin:3px 0">${esc(c.headline)}</div>
       <div class="muted" style="font-size:12px">${esc(c.detail)}</div>
     </div>`).join('')}</div>
+    ${bookImpactHtml(bi)}
     <div class="kpis kpis-4">
       <div class="kpi"><span>Spot / Entry ref</span><b>${px(d.spot_px)}</b></div>
       <div class="kpi"><span>Walk-away limit</span><b>${px(wp.walk_away_limit_px)}</b></div>
@@ -809,7 +929,7 @@ function paintEvalResult() {
       <div class="kpi"><span>Exit date</span><b>${esc(wp.exit_date)}</b></div>
       <div class="kpi"><span>Pre-accepted max loss</span><b class="bad">${usd(wp.max_loss_usd,0)}</b></div>
       <div class="kpi"><span>20d realized vol</span><b>${pct(d.rv20,0)}</b></div>
-      ${heatKpi}${shockKpi}${brokerKpi}
+      ${tpKpi}${slKpi}${mvmKpi}${heatKpi}${shockKpi}${brokerKpi}
     </div>
     <p class="muted">${esc(wp.rule)}</p>
     ${ladderHtml}
@@ -886,7 +1006,7 @@ function paintEvalResult() {
   const cntChecked = labs.filter(l => l.status === 'checked').length;
   const cntFailed = labs.filter(l => l.status === 'failed').length;
   const cntUnchk = labs.filter(l => l.status === 'unchecked').length;
-  const trustHtml = d.asset_class === 'equity' && labs.length ? `<div class="c12"><details class="trust-drawer"><summary>
+  const trustHtml = labs.length ? `<div class="c12"><details class="trust-drawer"><summary>
     <span>How far to trust these numbers</span>
     <span class="badge b-green">${cntChecked} CHECKED</span>
     <span class="badge b-amber">${cntFailed} FAILED</span>
@@ -894,7 +1014,9 @@ function paintEvalResult() {
     <span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">Click to expand full audit table</span>
   </summary>
     <div class="scroll" style="margin-top:10px"><table><thead><tr><th>Number</th><th>Status</th><th>Why</th></tr></thead><tbody>${labs.map(l => `<tr><td>${esc(l.name)}</td><td><span class="badge ${l.status==='checked'?'b-green':l.status==='failed'?'b-amber':'b-muted'}">${esc(l.badge)}</span></td><td class="muted">${esc(l.text)}</td></tr>`).join('')}</tbody></table></div></details></div>` : '';
-  const moHtml = d.asset_class === 'equity' ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) + trustHtml : '';
+  const moHtml = d.asset_class === 'equity'
+    ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) + trustHtml
+    : cryptoOddsHtml(d.history_odds) + trustHtml;
   const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
   el.innerHTML = `<div class="grid">${stripHtml}${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
@@ -983,7 +1105,7 @@ function renderScorecard() {
   const ps = sc.proof_sprint || null, tilt = sc.tilt_status || null;
 
   const tiltCard = (tilt && tilt.triggered)
-    ? `<div class="c12"><div class="notice bad"><b>TILT / COOLDOWN CIRCUIT BREAKER (${esc(tilt.severity || 'WARN')}):</b> ${esc(tilt.reason || '')}</div></div>`
+    ? `<div class="c12"><div class="notice bad"><b>TILT / COOLDOWN CIRCUIT BREAKER (${esc(tilt.severity || 'WARN')}):</b> ${esc((tilt.reasons || []).join(' ') || tilt.note || tilt.reason || '')}</div></div>`
     : '';
 
   let sprintCard = '';
@@ -1080,19 +1202,59 @@ async function loadJournal() {
 /* ── Modals (Log, Close, Stage Crypto, Alert Preview) ─────────────────── */
 function openDlg(html) { const d = $('dlg'); d.innerHTML = `<div class="dlg">${html}</div>`; if (!d.open) d.showModal(); }
 
+function _defaultThesisTag(d) {
+  const sig = String(S.evalReq.signal_id || '').toLowerCase();
+  const vid = String(d.selected_vehicle_id || '').toLowerCase();
+  if (sig.includes('pullback')) return 'pullback';
+  if (sig.includes('bull_put') || vid.includes('bull_put') || vid.includes('credit')) return 'skew_vol';
+  if (sig.includes('core_sleeve') || sig.includes('trend')) return 'trend';
+  if (d.asset_class === 'crypto') return 'carry';
+  return 'trend';
+}
+
+function _oddsSnapshot(d) {
+  const ho = (d.history_odds && d.history_odds.available) ? d.history_odds : null;
+  const tr = ho && ho.trade ? ho.trade : null;
+  const bi = (d.book_impact && d.book_impact.available) ? d.book_impact : null;
+  const pStop = tr && ok(tr.p_stop_touched) ? tr.p_stop_touched : null;
+  const pTgt = tr && ok(tr.p_target_first) ? tr.p_target_first : (tr && ok(tr.p_win_first) ? tr.p_win_first : null);
+  const bw = ho && ho.bad_week ? (d.direction === 'bear' ? ho.bad_week.short : ho.bad_week.long) : null;
+  const mBook = bi && ok(bi.marginal_bad_week_usd) ? bi.marginal_bad_week_usd : null;
+  const mvm = ok(d.market_vs_model) ? d.market_vs_model : (ho && ok(ho.market_vs_model) ? ho.market_vs_model : null);
+  return { pStop, pTgt, bw, mBook, mvm };
+}
+
 function openLogModal() {
   const d = S.evalRes; if (!d) return;
   const g = d.gate, wp = g.walk_away_plan;
-  openDlg(`<header><h2 id="dlg-title">Log ${esc(d.symbol)} ${esc(d.direction)} decision</h2><button class="btn" data-x>Close</button></header>
-    <p class="muted">Pre-commit your thesis, conviction, and optional probability estimate before placing the order.</p>
+  const os = _oddsSnapshot(d);
+  const defTag = _defaultThesisTag(d);
+  const defMode = g.verdict === 'PROCEED' ? 'live' : 'paper';
+  const topPro = ((d.steelman_redteam && d.steelman_redteam.for_side) || [])[0];
+  const defThesis = [d.symbol, d.direction, 'via', words(d.selected_vehicle_id), '(stop ' + px(wp.invalidation_stop_px) + ', exit ' + (wp.exit_date || '') + ')'].join(' ') + (topPro && topPro.text ? ' — ' + String(topPro.text).slice(0, 140) : '');
+  const probRef = ok(os.pTgt) ? os.pTgt : d.market_win_prob_ref;
+  const oddsChips = [
+    ok(os.pStop) ? `P(stop) ${pct(os.pStop,0)}` : null,
+    ok(os.pTgt) ? `P(target first) ${pct(os.pTgt,0)}` : null,
+    ok(os.bw) ? `1-in-20 wk -${pct(os.bw,1)}` : null,
+    ok(os.mBook) ? `Book Δ ${susd(os.mBook,0)}` : null,
+    ok(os.mvm) ? `IV/GARCH ${num(os.mvm,2)}x` : null,
+  ].filter(Boolean).join(' · ');
+  openDlg(`<header><h2 id="dlg-title">Log ${esc(d.symbol)} ${esc(d.direction)} decision (Proof Sprint)</h2><button class="btn" data-x>Close</button></header>
+    <p class="muted">Pre-filled from Evaluate (${esc(g.verdict)} · ${g.pass_count}/4 checks). Review and commit in 1 click.</p>
+    ${oddsChips ? `<div class="honest-bar" style="margin-bottom:10px"><b>Captured Odds Snapshot:</b> ${esc(oddsChips)}</div>` : ''}
     <form id="f-jlog">
-      <label class="f" style="margin-bottom:10px">One-sentence thesis (required)<textarea name="thesis" rows="2" required placeholder="Why this direction and why now?"></textarea></label>
+      <label class="f" style="margin-bottom:10px">One-sentence thesis (required)<textarea name="thesis" rows="2" required>${esc(defThesis)}</textarea></label>
       <div class="two">
         <label class="f">Source<select name="source"><option value="my_idea" ${S.evalReq.source==='my_idea'?'selected':''}>My own idea</option><option value="tier1_proven" ${S.evalReq.source==='tier1_proven'?'selected':''}>System Tier 1 (Proven)</option><option value="tier2_confluence" ${S.evalReq.source==='tier2_confluence'?'selected':''}>System Tier 2 (Confluence)</option></select></label>
-        <label class="f">Thesis tag<select name="thesis_tag"><option value="trend">Trend</option><option value="pullback">Pullback</option><option value="catalyst">Catalyst</option><option value="carry">Carry</option><option value="skew_vol">Skew / Vol</option><option value="mean_reversion">Mean reversion</option><option value="value">Value</option><option value="hedge">Hedge</option><option value="other">Other</option></select></label>
+        <label class="f">Thesis tag<select name="thesis_tag">${['trend','pullback','catalyst','carry','skew_vol','mean_reversion','value','hedge','other'].map(t => `<option value="${t}" ${defTag===t?'selected':''}>${esc(words(t))}</option>`).join('')}</select></label>
         <label class="f">Conviction<select name="conviction"><option value="1">1 — Exploratory</option><option value="2" selected>2 — Solid setup</option><option value="3">3 — High conviction</option></select></label>
-        <label class="f">Mode<select name="mode"><option value="paper">Paper</option><option value="live">Live</option></select></label>
-        <label class="f">Your win prob % (optional, for Brier score)<input name="user_win_pct" type="number" min="1" max="99" step="1" placeholder="${ok(d.market_win_prob_ref)?Math.round(d.market_win_prob_ref*100):'50'}" title="${esc(d.market_win_prob_note||'')}"/><span class="muted" style="font-size:11px">${esc(d.market_win_prob_note||'')}</span></label>
+        <label class="f">Mode<select name="mode"><option value="paper" ${defMode==='paper'?'selected':''}>Paper</option><option value="live" ${defMode==='live'?'selected':''}>Live</option></select></label>
+        <label class="f">Entry ref ($)<input name="entry_px" type="number" step="any" required value="${ok(d.spot_px)?Number(d.spot_px.toPrecision(6)):''}"/></label>
+        <label class="f">Stop ($)<input name="stop_px" type="number" step="any" value="${ok(wp.invalidation_stop_px)?Number(wp.invalidation_stop_px.toPrecision(6)):''}"/></label>
+        <label class="f">Target ($, opt)<input name="target_px" type="number" step="any" value="${ok(wp.target_px)?Number(wp.target_px.toPrecision(6)):''}"/></label>
+        <label class="f">Exit date<input name="exit_date" type="date" value="${esc(wp.exit_date || '')}"/></label>
+        <label class="f">Your win prob % (for Brier score)<input name="user_win_pct" type="number" min="1" max="99" step="1" value="${ok(probRef)?Math.round(probRef*100):''}" placeholder="${ok(probRef)?Math.round(probRef*100):'50'}" title="${esc(d.market_win_prob_note||'')}"/></label>
         <label class="f">Max risk ($)<input name="max_risk_usd" type="number" step="any" required value="${num(wp.max_loss_usd,2)}"/></label>
       </div>
       <div style="margin-top:14px"><button class="btn go">Commit to journal</button></div>
@@ -1221,6 +1383,38 @@ document.addEventListener('click', async e => {
       catch { const m = $('copy-msg'); if (m) m.textContent = 'Select & copy manually.'; showHudToast('Copy blocked by browser', 'warn'); }
     }
   }
+  else if (ds.evFill !== undefined) {
+    const d = S.evalRes; if (!d) return;
+    const filled = ds.evFill === '1';
+    const selVeh = (d.scenarios && d.scenarios.vehicles || []).find(v => v.id === d.selected_vehicle_id) || {};
+    const side = selVeh.is_credit ? 'SELL' : 'BUY';
+    const broker = String(d.broker || '').toLowerCase().includes('ibkr') || selVeh.is_credit ? 'ibkr' : 'wealthsimple';
+    const bid = parseFloat(($('ev-lf-bid') && $('ev-lf-bid').value) || '');
+    const ask = parseFloat(($('ev-lf-ask') && $('ev-lf-ask').value) || '');
+    const lim = parseFloat(($('ev-lf-lim') && $('ev-lf-lim').value) || '');
+    const struct = String(($('ev-lf-struct') && $('ev-lf-struct').value) || selVeh.name || d.selected_vehicle_id || 'Trade').trim();
+    const msg = $('ev-fill-msg');
+    if (!isFinite(bid) || !isFinite(ask) || !isFinite(lim) || ask < bid) {
+      if (msg) msg.textContent = 'Enter valid Bid <= Ask and Limit.';
+      return;
+    }
+    try {
+      const r = await api('log-fill', {
+        broker, ticker: d.symbol, structure: struct, side,
+        bid, ask, limit_posted: lim, filled, fill_price: filled ? lim : null,
+        notes: filled ? '1-click filled from /decide' : '1-click aborted from /decide'
+      });
+      if (r && r.o1_verdict) {
+        d.o1_fill_progress = {...r.o1_verdict, progress_line: r.o1_progress_line};
+        const ro = $('ev-o1-readout'); if (ro) ro.textContent = o1ReadoutText(d.o1_fill_progress);
+      }
+      if (msg) msg.textContent = `Logged #${r.fill_id} (${filled ? 'FILLED' : 'ABORTED'}, k=${num(r.realized_k,2)})`;
+      showHudToast(`Fill attempt #${r.fill_id} logged (k=${num(r.realized_k,2)})`, filled ? 'good' : 'warn');
+    } catch (err) {
+      if (msg) msg.textContent = err.message;
+      showHudToast('Log fill failed', 'bad');
+    }
+  }
   else if (t.id === 'b-notify-preview') openAlertPreviewModal();
   else if (t.id === 'b-notify-send') {
     t.disabled = true;
@@ -1272,13 +1466,19 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'f-jlog') {
     const d = S.evalRes; if (!d) return;
     const v = Object.fromEntries(new FormData(f)), wp = d.gate.walk_away_plan;
+    const os = _oddsSnapshot(d);
     try {
       await api('journal/log', {
         asset_class:d.asset_class, symbol:d.symbol, direction:d.direction, vehicle:d.selected_vehicle_id,
         source:v.source, thesis_tag:v.thesis_tag, conviction:+v.conviction, thesis:v.thesis,
-        entry_px:d.spot_px, stop_px:wp.invalidation_stop_px, target_px:wp.target_px, exit_date:wp.exit_date,
+        entry_px:v.entry_px ? +v.entry_px : d.spot_px,
+        stop_px:v.stop_px ? +v.stop_px : wp.invalidation_stop_px,
+        target_px:v.target_px ? +v.target_px : wp.target_px,
+        exit_date:v.exit_date || wp.exit_date,
         max_risk_usd:+v.max_risk_usd, mode:v.mode, gate_verdict:d.gate.verdict, gate_pass_count:d.gate.pass_count,
-        user_win_prob:v.user_win_pct ? (+v.user_win_pct / 100) : null, market_win_prob:d.market_win_prob_ref
+        user_win_prob:v.user_win_pct ? (+v.user_win_pct / 100) : null, market_win_prob:d.market_win_prob_ref,
+        odds_p_stop:os.pStop, odds_p_target_first:os.pTgt, odds_bad_week_pct:os.bw,
+        odds_book_marginal_usd:os.mBook, odds_market_vs_model:os.mvm
       });
       $('dlg').close(); show('scorecard'); showHudToast('Decision logged to journal', 'good');
     } catch (err) { $('dlg-err').textContent = err.message; }

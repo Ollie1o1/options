@@ -183,6 +183,14 @@ def build_desk_overview(
     except Exception:
         pass
 
+    sleeve_guard: Dict[str, Any] = {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"}
+    try:
+        from src.outlook.sleeve_guard import evaluate_local
+
+        sleeve_guard = evaluate_local(ohlcv_db=prov.ohlcv_db)
+    except Exception:
+        pass
+
     rebalance: Dict[str, Any] = {}
     try:
         plan = compute_tfsa_rebalance(
@@ -203,6 +211,7 @@ def build_desk_overview(
             "due": due,
             "due_message": due_msg,
             "cash_etf": prof.cash_etf,
+            "sleeve_guard": sleeve_guard,
         }
     except Exception:
         pass
@@ -274,6 +283,7 @@ def build_desk_overview(
             "ghost_race": ghost_race,
             "book": book,
             "rebalance": rebalance,
+            "sleeve_guard": sleeve_guard,
             "health": health_info,
             "playbooks": playbooks,
         }
@@ -629,25 +639,37 @@ def run_desk_update_profile(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _clean_json({"ok": True, "profile": prof.to_dict()})
 
 
-def run_desk_apply_rebalance() -> Dict[str, Any]:
-    """Compute current VM_OUTLOOK_TOP3 target shares and persist into data/tfsa_profile.json."""
+def run_desk_apply_rebalance(*, provider: Optional[Any] = None, profile_path: Optional[str] = None) -> Dict[str, Any]:
+    """Compute current VM_OUTLOOK_TOP3 target shares (using local OHLCV spots) and persist into profile."""
     from src.equity_playbooks.rebalance import compute_tfsa_rebalance
-    from src.profile import apply_rebalance_to_profile, load_profile
+    from src.outlook.sleeve_guard import evaluate_local
+    from src.profile import DEFAULT_PROFILE_PATH, apply_rebalance_to_profile, load_profile
+    from src.radar.scanners import load_local_ohlcv_safe
     from src.tui.state import DeskDataProvider
 
-    prov = DeskDataProvider()
+    prov = provider or DeskDataProvider()
     snap = prov.get_radar(refresh=False)
-    prof = load_profile()
+    p_path = profile_path or DEFAULT_PROFILE_PATH
+    prof = load_profile(p_path)
+    ohlcv = load_local_ohlcv_safe(prov.ohlcv_db)
+    spot_lookup = {sym: float(cs[-1]) for sym, (_ds, cs, _vs) in ohlcv.items() if len(cs) > 0}
     plan = compute_tfsa_rebalance(
         snap.core_allocation,
         account_usd=prof.tfsa_usd,
         current_shares=prof.core_holdings,
+        spot_lookup=spot_lookup,
         fractional=prof.fractional_shares,
         drift_threshold_pct=prof.drift_threshold_pct,
     )
     target_map = {o.ticker: o.target_shares for o in plan.orders if o.action != "RESERVE"}
-    updated = apply_rebalance_to_profile(prof, target_map)
-    return _clean_json({"ok": True, "last_rebalance_date": updated.last_rebalance_date, "core_holdings": updated.core_holdings})
+    updated = apply_rebalance_to_profile(prof, target_map, path=p_path)
+    sleeve_guard = evaluate_local(ohlcv_db=prov.ohlcv_db)
+    return _clean_json({
+        "ok": True,
+        "last_rebalance_date": updated.last_rebalance_date,
+        "core_holdings": updated.core_holdings,
+        "sleeve_guard": sleeve_guard,
+    })
 
 
 def build_desk_options_scan(
@@ -1221,6 +1243,7 @@ svg { width:100%; height:auto; display:block; }
       <span id="tb-regime" class="pill">—</span>
       <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
       <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
+      <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
       <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
       <span id="tb-macro" class="muted" style="margin-left:auto">Next: —</span>
     </div>
@@ -1272,7 +1295,7 @@ svg { width:100%; height:auto; display:block; }
         <div id="t-plan">Loading…</div>
       </div>
       <div class="card c5">
-        <h3><span>Core TFSA Sleeve (PROVEN · Wealthsimple USD)</span><span id="t-sgov" class="badge b-green"></span></h3>
+        <h3><span>Core TFSA Sleeve (PROVEN · Wealthsimple USD)</span><span><span id="t-guard" class="pill info" style="margin-right:6px">SLEEVE —</span><span id="t-sgov" class="badge b-green"></span></span></h3>
         <div id="t-core"></div>
       </div>
       <div class="card c12">
@@ -1687,12 +1710,20 @@ svg { width:100%; height:auto; display:block; }
     </h3>
     <div id="tm-gates"></div>
     <div id="tm-sizing" class="subcard" style="margin:8px 0"></div>
+    <div id="tm-book-impact" class="subcard" style="margin:8px 0;display:none"></div>
     <pre id="tm-ladder" class="mono-pre" style="padding:8px;background:var(--panel);border-radius:3px;font-size:11px;margin-bottom:8px"></pre>
-    <div class="form-row" style="justify-content:space-between">
-      <span id="tm-o1" class="muted" style="font-size:11px"></span>
-      <span>
+    <div class="subcard" style="margin-bottom:8px">
+      <div class="form-row" style="justify-content:space-between;margin-bottom:6px">
+        <b id="tm-o1" style="font-size:11.5px;color:var(--strong)"></b>
+        <span id="tm-o1-status" class="muted" style="font-size:11px"></span>
+      </div>
+      <div class="form-row" style="justify-content:space-between;margin-bottom:0">
+        <span class="btn-pair">
+          <button class="btn good-btn" onclick="quickLogFill(true)">✓ Log Limit Filled</button>
+          <button class="btn" onclick="quickLogFill(false)">✕ Log Limit Aborted</button>
+        </span>
         <button class="btn" onclick="copyStagedTicket()">Copy Broker Ticket</button>
-      </span>
+      </div>
     </div>
     <hr style="border:0;border-top:1px solid var(--border);margin:10px 0"/>
     <h4 style="margin:0 0 6px;color:var(--primary)">Log Real Brokerage Fill Attempt (data/fills.db · Calibrates k)</h4>
@@ -2556,6 +2587,7 @@ function stageRadarOpp(idx) {
       max_risk_usd: Number(ex.max_risk_usd || 0),
       expiration: ex.expiration || '',
       strikes_label: ex.short_strike != null ? `${ex.short_strike}/${ex.long_strike}` : '',
+      iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
     });
   } else {
     const px = Number(ex.spot || ex.price || ex.last || 0);
@@ -2589,6 +2621,7 @@ function stageLiveEtf(idx) {
     max_risk_usd: Number(ex.max_risk_usd || 0),
     expiration: ex.expiration || '',
     strikes_label: `${ex.short_strike ?? ''}/${ex.long_strike ?? ''}`,
+    iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
   });
 }
 
@@ -2657,6 +2690,18 @@ async function loadAll(refresh = false) {
   if (tbHeat && ht.heat_cap_usd != null) {
     tbHeat.textContent = `HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
     tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
+  }
+  const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};
+  const sgSt = String(sg.state || 'WAITING').toUpperCase();
+  const sgCls = sgSt === 'OK' ? 'good' : (sgSt === 'PAUSE' ? 'bad' : (sgSt === 'REVIEW' ? 'warn' : 'info'));
+  const sgTip = `VM_OUTLOOK_TOP3 guard: ${sgSt} (${sg.sessions || 0} sessions${sg.as_of ? ' as of ' + sg.as_of : ''}) · ${sg.rules || 'docs/CORE_SLEEVE_STOP_RULES.md'}`;
+  for (const gid of ['tb-guard', 't-guard']) {
+    const gel = document.getElementById(gid);
+    if (gel) {
+      gel.textContent = `SLEEVE: ${sgSt}`;
+      gel.className = 'pill ' + sgCls;
+      gel.title = sgTip;
+    }
   }
   const us = STATE.universe_stats || {};
   const tbUni = document.getElementById('tb-uni');
@@ -2892,7 +2937,11 @@ async function loadAll(refresh = false) {
   }
 
   const reb = STATE.rebalance || {};
-  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
+  const rebSg = reb.sleeve_guard || STATE.sleeve_guard || {};
+  const rebSgSt = String(rebSg.state || 'WAITING').toUpperCase();
+  const rebSgCls = rebSgSt === 'OK' ? 'good' : (rebSgSt === 'PAUSE' ? 'bad' : (rebSgSt === 'REVIEW' ? 'warn' : 'info'));
+  const rebSgNote = rebSgSt === 'PAUSE' ? ' · PAUSE: drawdown limit exceeded' : (rebSgSt === 'REVIEW' ? ' · REVIEW: no new capital until reviewed' : '');
+  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><span class="pill ${rebSgCls}" style="margin-right:6px">SLEEVE: ${esc(rebSgSt)}</span><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}${esc(rebSgNote)}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
     `<div class="scroll"><table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
     (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table></div>';
 
@@ -2941,11 +2990,31 @@ async function openStageTicket(payload, focusFill = false) {
     }).join('');
     const sz = tk.sizing || {};
     document.getElementById('tm-sizing').innerHTML =
-      `<b>Auto-Size (${esc(tk.heat_status || 'OK')}):</b> <span class="${sz.fits_cap?'good':'bad'}">${esc(sz.note || '')}</span>`;
+      `<b>Auto-Size (${esc(tk.heat_status || 'OK')}):</b> <span class="${sz.fits_cap?'good':'bad'}">${esc(sz.note || '')}</span>` +
+      (tk.market_vs_model != null ? ` · <span class="${tk.market_vs_model < 1.15 ? 'warn' : 'good'}">IV/GARCH ${Number(tk.market_vs_model).toFixed(2)}x</span>` : '');
+    const bi = tk.book_impact || null;
+    const biEl = document.getElementById('tm-book-impact');
+    if (biEl) {
+      if (bi && bi.available) {
+        const dUsd = Number(bi.marginal_bad_week_usd || 0);
+        const dCls = bi.hedging ? 'good' : (dUsd > 0 ? 'warn' : '');
+        const strPart = bi.after_stress_usd != null ? ` · Stressed -$${Number(bi.before_stress_usd||0).toFixed(0)} → -$${Number(bi.after_stress_usd).toFixed(0)}` : '';
+        const crTag = (bi.cross_asset_crypto || []).length ? ` [Equity+${bi.cross_asset_crypto.join('/')}]` : '';
+        biEl.style.display = 'block';
+        biEl.innerHTML = `<b>Whole-Book 1-in-20 Bad Week${esc(crTag)} <span class="pill info">DESCRIPTIVE</span>:</b> ` +
+          `-$${Number(bi.before_bad_week_usd||0).toFixed(0)} (${(Number(bi.before_bad_week_pct||0)*100).toFixed(1)}%) → ` +
+          `<b>-$${Number(bi.after_bad_week_usd||0).toFixed(0)} (${(Number(bi.after_bad_week_pct||0)*100).toFixed(1)}%)</b> ` +
+          `<span class="${dCls}">(${dUsd>=0?'+':''}$${dUsd.toFixed(0)} marginal)</span>${esc(strPart)}`;
+      } else {
+        biEl.style.display = 'none';
+      }
+    }
     const lad = tk.ladder || {};
     LAST_STAGED_TICKET = `${tk.broker_ticket}\\n${lad.step1_label || ''}\\n${lad.step2_label || ''}\\n${lad.abort_label || ''}`;
     document.getElementById('tm-ladder').textContent = LAST_STAGED_TICKET;
-    document.getElementById('tm-o1').textContent = tk.o1_fill_meter || '';
+    renderModalO1Readout(tk.o1_verdict, tk.o1_fill_meter);
+    const stEl = document.getElementById('tm-o1-status');
+    if (stEl) stEl.textContent = '';
 
     // Pre-fill Real Fill Logger inputs cleanly
     document.getElementById('lf-broker').value = tk.tfsa_legal ? 'wealthsimple' : 'ibkr';
@@ -2996,6 +3065,56 @@ function updateLiveFillK() {
   badge.textContent = `k = ${k.toFixed(2)} (${k <= 0.35 ? 'PASS <=0.35' : 'OVER 0.35'})`;
   badge.className = 'pill ' + (k <= 0.35 ? 'good' : 'bad');
 }
+function renderModalO1Readout(o1, fallbackLine) {
+  const el = document.getElementById('tm-o1');
+  if (!el) return;
+  if (o1 && typeof o1 === 'object' && o1.needed != null) {
+    const att = Number(o1.attempts || 0), fil = Number(o1.filled || 0), need = Number(o1.needed || 20);
+    const rate = o1.fill_rate != null ? `${Math.round(Number(o1.fill_rate) * 100)}%` : '—';
+    const medK = o1.median_k != null ? Number(o1.median_k).toFixed(2) : '—';
+    const tgt = o1.target_k != null ? Number(o1.target_k).toFixed(2) : '0.35';
+    el.textContent = `O1 Fills: ${att} att · ${fil}/${need} filled (${rate}) · med k ${medK} vs ${tgt} · ${o1.verdict || 'COLLECTING'}`;
+  } else {
+    el.textContent = fallbackLine || '';
+  }
+}
+
+async function quickLogFill(filled) {
+  document.getElementById('lf-filled').checked = !!filled;
+  const lim = parseFloat(document.getElementById('lf-lim').value);
+  if (filled && !document.getElementById('lf-fill').value && !isNaN(lim)) {
+    document.getElementById('lf-fill').value = lim.toFixed(2);
+  }
+  if (!filled) document.getElementById('lf-fill').value = '';
+  const body = {
+    broker: document.getElementById('lf-broker').value,
+    ticker: document.getElementById('lf-tk').value.trim().toUpperCase(),
+    structure: document.getElementById('lf-struct').value.trim(),
+    side: document.getElementById('lf-side').value,
+    bid: parseFloat(document.getElementById('lf-bid').value),
+    ask: parseFloat(document.getElementById('lf-ask').value),
+    limit_posted: lim,
+    fill_price: filled ? (document.getElementById('lf-fill').value !== '' ? parseFloat(document.getElementById('lf-fill').value) : lim) : null,
+    wait_seconds: document.getElementById('lf-wait').value !== '' ? parseInt(document.getElementById('lf-wait').value, 10) : null,
+    filled: !!filled,
+    notes: document.getElementById('lf-notes').value.trim() || (filled ? '1-click filled' : '1-click aborted'),
+  };
+  if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
+    setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
+  }
+  const resp = await fetch('/desk/api/log-fill', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  const d = await resp.json();
+  if (d.ok) {
+    renderModalO1Readout(d.o1_verdict, d.o1_progress_line);
+    const stEl = document.getElementById('tm-o1-status');
+    if (stEl) stEl.textContent = `Logged #${d.fill_id} (${filled ? 'FILLED' : 'ABORTED'}, k=${Number(d.realized_k||0).toFixed(2)})`;
+    setToast(`Fill #${d.fill_id} saved (${filled ? 'FILLED' : 'ABORTED'}, k=${Number(d.realized_k||0).toFixed(2)})`, filled ? 'good' : 'warn');
+    await loadAll(false);
+  } else setToast('Log fill error: ' + (d.error || ''), 'bad');
+}
+
 async function submitRealFill() {
   const body = {
     broker: document.getElementById('lf-broker').value,
@@ -3163,6 +3282,7 @@ function stageOptScanRow(idx, focusFill = false) {
     max_risk_usd: Number(r.max_risk_usd || 0),
     expiration: (r.expiration || '').slice(0, 10),
     strikes_label: r.strikes_label || '',
+    iv_pct: r.iv_pct ?? null,
   }, focusFill);
 }
 
@@ -3413,6 +3533,7 @@ function stageWebChainLegs() {
     max_risk_usd: Number(an.max_risk_usd || 0),
     expiration: (OH_CHAIN.expiration || '').slice(0, 10),
     strikes_label: OH_LEGS.map(l => `${l.strike}${l.opt_type[0].toUpperCase()}`).join('/'),
+    iv_pct: OH_CHAIN.atm_iv_pct ?? null,
   });
 }
 

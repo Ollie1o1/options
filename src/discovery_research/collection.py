@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.breakout.data import DEFAULT_DB
-from src.breakout.refresh import refresh_universe
+from src.breakout.refresh import completed_session, inactive_ohlcv_tickers, refresh_universe
 from src.paths import repo_path
 from .coverage import snapshot, write_report
 
@@ -20,12 +20,21 @@ def collect(*, config_path: str = repo_path("configs/discovery_research_v1.json"
             output_dir: str = repo_path("reports/discovery"), update: bool = True,
             now: Optional[datetime] = None) -> dict:
     spec = json.loads(Path(config_path).read_text())
-    symbols = list(spec["universe"])
-    # Keep collecting existing symbols instead of silently shrinking their history.
+    explicit = [str(s).upper() for s in spec["universe"]]
+    explicit_set = set(explicit)
+    symbols = list(explicit)
+    excluded_inactive: list[str] = []
+    # Keep collecting existing active symbols instead of silently shrinking their history,
+    # while skipping known delisted/acquired symbols and stale <=2-row delisted stubs.
     if Path(prices_path).exists():
         try:
+            through = completed_session(now)
+            inactive = inactive_ohlcv_tickers(prices_path, through=through)
             with closing(sqlite3.connect(Path(prices_path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
-                symbols = list(dict.fromkeys(symbols + [r[0] for r in con.execute("SELECT DISTINCT ticker FROM ohlcv ORDER BY ticker")]))
+                stored = [str(r[0]).upper() for r in con.execute("SELECT DISTINCT ticker FROM ohlcv ORDER BY ticker") if r[0]]
+            excluded_inactive = sorted(tk for tk in stored if tk in inactive and tk not in explicit_set)
+            active_extra = [tk for tk in stored if tk not in inactive or tk in explicit_set]
+            symbols = list(dict.fromkeys(symbols + active_extra))
         except sqlite3.Error:
             # The coverage reader reports the actual schema/read error as
             # unknown, including when an existing file has no price table.
@@ -36,7 +45,7 @@ def collect(*, config_path: str = repo_path("configs/discovery_research_v1.json"
         coverage["collection"] = result
     write_report(coverage, output_dir)
     return {"complete": coverage["prices"]["status"] == "current" and (result is None or result["complete"]),
-            "coverage": coverage, "collection": result}
+            "coverage": coverage, "collection": result, "excluded_inactive": excluded_inactive}
 
 
 def due(state: dict, now: datetime) -> bool:

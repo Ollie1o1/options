@@ -69,5 +69,5 @@ def update_universe(db_path: str, tickers: List[str],
                     fetcher: Callable[[str, Optional[str]], List[dict]]) -> Dict[str, int]:
     """Compatibility counts; the audited updater retains failures and revisions."""
     from .refresh import refresh_universe
-    result = refresh_universe(db_path, tickers, fetcher=fetcher)
+    result = refresh_universe(db_path, tickers, fetcher=fetcher, reject_stale_stubs=False)
     return {sym: info["inserted"] for sym, info in result["symbols"].items()}

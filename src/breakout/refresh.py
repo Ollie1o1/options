@@ -192,11 +192,52 @@ def _different(old: tuple, row: dict) -> bool:
                for a, k in zip(old, ("close", "high", "low", "volume")))
 
 
+def inactive_ohlcv_tickers(
+    db_path: str,
+    *,
+    through: Optional[str] = None,
+    stale_days: int = 14,
+) -> set[str]:
+    """Tickers that should not be re-fetched nightly: known delistings plus stale <=2-row stubs.
+
+    Historical rows in ``ohlcv`` are never deleted (preserving survivorship history), and any active
+    ticker with >2 rows is never excluded automatically unless listed in ``DELISTED_OR_ACQUIRED``.
+    """
+    from src.equity_playbooks.universe import DELISTED_OR_ACQUIRED
+
+    inactive: set[str] = set(DELISTED_OR_ACQUIRED)
+    path = Path(db_path)
+    if not path.is_file():
+        return inactive
+    ref_day = through or completed_session()
+    if not ref_day:
+        return inactive
+    try:
+        ref_date = date.fromisoformat(ref_day)
+    except ValueError:
+        return inactive
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+            rows = con.execute("SELECT ticker, COUNT(*), MAX(date) FROM ohlcv GROUP BY ticker").fetchall()
+        for tk, cnt, last_d in rows:
+            if not tk or int(cnt or 0) > 2 or not last_d:
+                continue
+            try:
+                if (ref_date - date.fromisoformat(str(last_d)[:10])).days > stale_days:
+                    inactive.add(str(tk).upper())
+            except ValueError:
+                continue
+    except sqlite3.Error:
+        pass
+    return inactive
+
+
 def refresh_universe(db_path: str, tickers: list[str], *,
                      through: Optional[str] = None, now: Optional[datetime] = None,
                      fetcher: Optional[Callable[[str, Optional[str]], list[dict]]] = None,
                      pause: float = .5, attempts: int = 2,
-                     request_deadline: Optional[float] = REQUEST_DEADLINE) -> dict:
+                     request_deadline: Optional[float] = REQUEST_DEADLINE,
+                     reject_stale_stubs: bool = True) -> dict:
     """Per-symbol atomic writes; bounded retries; partial success is incomplete.
 
     A full response must retain every previously stored session. Revisions
@@ -276,7 +317,22 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 required_dates = {d for d in old if (start is None or d >= start) and d != unfinished}
                 error = None
                 if not required_dates.issubset(incoming):
-                    error = "Response omitted previously stored dates; refused partial replacement"
+                    missing_n = len(required_dates - set(incoming))
+                    if len(incoming) <= 2 and missing_n >= 5:
+                        error = (
+                            f"Response omitted {missing_n} previously stored dates (only {len(incoming)} "
+                            "terminal bar(s) returned; symbol likely delisted/acquired); refused partial replacement"
+                        )
+                    else:
+                        error = "Response omitted previously stored dates; refused partial replacement"
+                elif reject_stale_stubs and not old and start is None and len(incoming) <= 2:
+                    newest_day = max(incoming)
+                    lag_days = (date.fromisoformat(through) - date.fromisoformat(newest_day)).days
+                    if lag_days > 14:
+                        error = (
+                            f"Provider returned only {len(incoming)} stale bar(s) ending {newest_day} "
+                            f"({lag_days}d behind {through}; likely delisted/acquired); refused stub insert"
+                        )
                 elif start and not required_dates:
                     error = "No exact-date overlap; source consistency is unknown"
                 elif start and any(_different(old[d], incoming[d]) for d in required_dates):

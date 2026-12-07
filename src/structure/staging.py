@@ -220,11 +220,12 @@ def build_trade_staging_ticket(
     own_picks_db: str = OWN_PICKS_DB,
     paper_db: str = "paper_trades.db",
     fills_db: str = DEFAULT_FILLS_DB,
+    ohlcv_db: str = "data/equity_ohlcv.db",
 ) -> Dict[str, Any]:
-    """Build a pre-trade gated, auto-sized execution ticket with Adaptive Limit Ladder."""
+    """Build a pre-trade gated, auto-sized execution ticket with Adaptive Limit Ladder, calibrated Odds brakes & whole-book impact."""
     prof = load_profile(profile_path)
     heat = compute_portfolio_heat(
-        profile_path=profile_path, own_picks_db=own_picks_db, paper_db=paper_db
+        profile_path=profile_path, own_picks_db=own_picks_db, paper_db=paper_db, ohlcv_db=ohlcv_db
     )
     exec_win = options_execution_window_guidance()
     o1_v = o1_fill_verdict(db_path=repo_path(fills_db))
@@ -241,6 +242,8 @@ def build_trade_staging_ticket(
     max_risk_per_unit = float(payload.get("max_risk_usd") or 0.0)
     expiration = str(payload.get("expiration") or "")
     strikes_label = str(payload.get("strikes_label") or "")
+    strat_low = strategy.lower()
+    cand_dir = "bear" if ("bear" in strat_low or "long put" in strat_low or "short" in strat_low) else "bull"
 
     gates: List[Dict[str, str]] = []
     blocked = False
@@ -263,7 +266,7 @@ def build_trade_staging_ticket(
             "code": str(ew_flag or exec_win.get("window") or "OPTIMAL"),
             "msg": str(exec_win.get("note") or ""),
         })
-        if strategy.upper().startswith("O1") or ("bull put" in strategy.lower() and ticker == "SPY"):
+        if strategy.upper().startswith("O1") or ("bull put" in strat_low and ticker == "SPY"):
             if str(o1_v.get("verdict") or "") == "FAIL":
                 blocked = True
                 gates.append({
@@ -278,7 +281,7 @@ def build_trade_staging_ticket(
         from src.alpha.premortem import build_premortem
         from src.tui.state import DeskDataProvider
 
-        prov = DeskDataProvider()
+        prov = DeskDataProvider(ohlcv_db=ohlcv_db)
         dos = prov.get_dossier(ticker, fetch_chain=False)
         pm = build_premortem(ticker, dos, macro=load_macro_plumbing(), account_type=prof.account_type)
         for sw in (pm.kill_switches or [])[:3]:
@@ -289,15 +292,32 @@ def build_trade_staging_ticket(
     # 4. Auto-sizing respecting risk_budget_usd AND remaining portfolio heat
     eff_budget = min(float(prof.risk_budget_usd), float(heat["remaining_heat_usd"]))
     sizing: Dict[str, Any] = {}
+    gtc_tp50_limit_px: Optional[float] = None
+    stop_limit_trigger_px: Optional[float] = None
+    stop_limit_px: Optional[float] = None
+    walk_away_limit_px: Optional[float] = None
+    exit_21dte_date: Optional[str] = None
+    stop_for_odds: Optional[float] = None
+
     if asset_type == "stock":
         stop_px = payload.get("stop_price")
         stop_f = float(stop_px) if (stop_px is not None and stop_px != "") else round(spot * 0.93, 2)
+        stop_for_odds = stop_f if stop_f > 0 else None
+        raw_tgt = payload.get("target_price")
+        tgt_f = float(raw_tgt) if (raw_tgt is not None and raw_tgt != "") else None
         risk_per_sh = max(0.01, abs(spot - stop_f))
         max_notional = float(prof.tfsa_usd) * 0.20
         sh_by_risk = eff_budget / risk_per_sh if eff_budget > 0 else 0.0
         sh_by_cap = max_notional / spot if spot > 0 else 0.0
         raw_sh = min(sh_by_risk, sh_by_cap)
         qty_sh = round(raw_sh, 2) if prof.fractional_shares else float(int(math.floor(raw_sh)))
+        gtc_tp50_limit_px = (
+            round(spot + 0.5 * (tgt_f - spot), 2) if (tgt_f is not None and spot > 0)
+            else (round(spot * 1.05, 2) if spot > 0 else None)
+        )
+        stop_limit_trigger_px = round(stop_f, 2)
+        stop_limit_px = round(stop_f * 0.995, 2)
+        walk_away_limit_px = round(spot * 1.005, 2)
         sizing = {
             "unit": "shares",
             "qty": qty_sh,
@@ -314,13 +334,17 @@ def build_trade_staging_ticket(
         ladder_dict: Dict[str, Any] = {
             "p_mid": round(spot, 2),
             "p_step25": round(spot, 2),
-            "p_walk": round(spot * 1.001, 2),
-            "p_cross": round(spot * 1.001, 2),
+            "p_walk": walk_away_limit_px,
+            "p_cross": walk_away_limit_px,
             "step1_label": f"Wealthsimple USD Limit BUY {qty_sh:g} sh {ticker} @ ${spot:.2f} (10:00-15:55 ET)",
-            "step2_label": f"Set Stop alert @ ${stop_f:.2f} (max loss ${qty_sh*risk_per_sh:,.0f})",
-            "abort_label": f"Never chase > ${spot * 1.005:.2f} (+50 bps)",
+            "step2_label": f"Stop-Limit GTC: Trigger ${stop_limit_trigger_px:.2f} / Limit ${stop_limit_px:.2f} (max loss ${qty_sh*risk_per_sh:,.0f})",
+            "abort_label": f"Walk-Away Abort: Never chase > ${walk_away_limit_px:.2f} (+50 bps)",
         }
-        broker_ticket = f"BUY {qty_sh:g} {ticker} @ LIMIT ${spot:.2f} | STOP ${stop_f:.2f} | RISK ${qty_sh*risk_per_sh:,.0f}"
+        tp_txt = f" | GTC TP50 SELL LIMIT ${gtc_tp50_limit_px:.2f}" if gtc_tp50_limit_px is not None else ""
+        broker_ticket = (
+            f"BUY {qty_sh:g} {ticker} @ LIMIT ${spot:.2f} (WALK-AWAY ${walk_away_limit_px:.2f}){tp_txt} | "
+            f"STOP-LIMIT ${stop_limit_trigger_px:.2f}/${stop_limit_px:.2f} GTC | RISK ${qty_sh*risk_per_sh:,.0f}"
+        )
     else:
         risk_c = max(1.0, max_risk_per_unit if max_risk_per_unit > 0 else mid * 100.0)
         qty_c = int(math.floor(eff_budget / risk_c)) if eff_budget > 0 else 0
@@ -334,6 +358,21 @@ def build_trade_staging_ticket(
             ev_view_gross_per_share=None,
             max_concession_k=k_cap,
         )
+        walk_away_limit_px = round(float(lad.p_walk), 2)
+        if mid > 0:
+            if is_credit:
+                gtc_tp50_limit_px = round(max(0.05, mid * 0.50), 2)
+                stop_limit_trigger_px = round(mid * 2.00, 2)
+                stop_limit_px = round(mid * 2.15, 2)
+            else:
+                gtc_tp50_limit_px = round(mid * 1.50, 2)
+                stop_limit_trigger_px = round(mid * 0.55, 2)
+                stop_limit_px = round(max(0.05, mid * 0.50), 2)
+        if len(expiration) >= 10:
+            try:
+                exit_21dte_date = (dt.date.fromisoformat(expiration[:10]) - dt.timedelta(days=21)).isoformat()
+            except ValueError:
+                exit_21dte_date = None
         sizing = {
             "unit": "contracts",
             "qty": qty_c,
@@ -358,12 +397,122 @@ def build_trade_staging_ticket(
             "abort_label": lad.abort_label,
         }
         side_txt = "SELL" if is_credit else "BUY"
+        tp_line = (
+            f"GTC TP 50%: {'BUY' if is_credit else 'SELL'} TO CLOSE {max(1, qty_c)}x @ LIMIT ${gtc_tp50_limit_px:.2f} GTC"
+            if gtc_tp50_limit_px is not None
+            else ""
+        )
+        sl_line = (
+            f"STOP-LIMIT: Trigger ${stop_limit_trigger_px:.2f} / Limit ${stop_limit_px:.2f} GTC"
+            if (stop_limit_trigger_px is not None and stop_limit_px is not None)
+            else ""
+        )
+        dte_line = f" | 21-DTE EXIT: {exit_21dte_date}" if exit_21dte_date else ""
         broker_ticket = (
             f"{side_txt} {max(0, qty_c)}x {ticker} {strikes_label} {expiration} "
-            f"@ ADAPTIVE LIMIT (Patient) ${lad.p_mid:.2f} -> WALK ${lad.p_walk:.2f} (k<={k_cap:.2f})"
+            f"@ ADAPTIVE LIMIT (Patient) ${lad.p_mid:.2f} -> WALK-AWAY ${lad.p_walk:.2f} (k<={k_cap:.2f})"
+            + (f"\n{tp_line} | {sl_line}{dte_line}" if tp_line else "")
         )
 
-    is_o1_cand = ticker == "SPY" and "bull put" in strategy.lower()
+    # 5. Calibrated Odds pre-trade brakes (stop-in-noise >= 40% & cheap short-vol credit < 1.15x GARCH)
+    p_stop_touched: Optional[float] = None
+    market_vs_model: Optional[float] = None
+    try:
+        from src.odds import equity_model as _em
+        from src.odds.equity_odds import build_equity_odds
+        from src.odds.service import market_vs_model_vol
+
+        hist = _em.load_history(ticker, repo_path(ohlcv_db))
+        if not hist.empty and len(hist) >= _em.MIN_RETURNS:
+            asof_d = dt.date.fromisoformat(str(hist["date"].iloc[-1]))
+            ref_px = spot if spot > 0 else float(hist["close"].iloc[-1])
+            exp_d: Optional[dt.date] = None
+            if len(expiration) >= 10:
+                try:
+                    exp_d = dt.date.fromisoformat(expiration[:10])
+                except ValueError:
+                    exp_d = None
+            h_days = int(payload.get("horizon_days") or 7)
+            ho = build_equity_odds(
+                ticker,
+                hist,
+                price=ref_px,
+                asof=asof_d,
+                horizon_days=max(1, h_days),
+                expiry=exp_d if (asset_type == "option" and exp_d and exp_d > asof_d) else None,
+                direction="long" if cand_dir == "bull" else "short",
+                stop_px=stop_for_odds if (stop_for_odds and ((cand_dir == "bull" and stop_for_odds < ref_px) or (cand_dir == "bear" and stop_for_odds > ref_px))) else None,
+                n_paths=6_000,
+            )
+            tr = ho.get("trade") or {}
+            if tr.get("p_stop_touched") is not None:
+                p_stop_touched = float(tr["p_stop_touched"])
+                if p_stop_touched >= 0.40:
+                    nf = (ho.get("noise_stop") or {}).get("long" if cand_dir == "bull" else "short")
+                    nf_s = f" (1-in-5 noise floor {float(nf) * 100:.1f}% away)" if nf is not None else ""
+                    gates.append({
+                        "level": "RED" if p_stop_touched >= 0.60 else "AMBER",
+                        "code": "STOP_IN_NOISE",
+                        "msg": f"Stop sits inside weekly noise ({p_stop_touched * 100:.0f}% touch odds >= 40%{nf_s}). Widen stop and reduce size.",
+                    })
+            if asset_type == "option" and is_credit:
+                raw_iv = payload.get("iv") if payload.get("iv") is not None else payload.get("iv_pct")
+                iv_val: Optional[float] = float(raw_iv) if (raw_iv is not None and raw_iv != "") else None
+                if iv_val is None:
+                    # Fallback to latest archived chain ATM IV (zero network)
+                    try:
+                        ch_path = repo_path("data/chain_archive.db")
+                        if os.path.exists(ch_path):
+                            con_c = sqlite3.connect(f"file:{ch_path}?mode=ro", uri=True, timeout=5.0)
+                            try:
+                                row_iv = con_c.execute(
+                                    "SELECT iv FROM chain_snapshots WHERE UPPER(symbol)=? AND iv > 0.02 AND iv < 4.0 "
+                                    "AND spot > 0 ORDER BY snap_date DESC, ABS(strike - spot) ASC LIMIT 1",
+                                    (ticker,),
+                                ).fetchone()
+                                if row_iv and row_iv[0]:
+                                    iv_val = float(row_iv[0])
+                            finally:
+                                con_c.close()
+                    except Exception:
+                        pass
+                mvm = market_vs_model_vol(ho, iv_val)
+                if mvm is not None:
+                    market_vs_model = mvm
+                    if mvm < 1.15:
+                        gates.append({
+                            "level": "RED" if mvm < 1.00 else "AMBER",
+                            "code": "CHEAP_VOL_SHORT",
+                            "msg": f"Short-vol credit spread priced cheap vs calibrated GARCH ({mvm:.2f}x < 1.15x minimum — avoid selling cheap vol).",
+                        })
+    except Exception:
+        pass
+
+    # 6. Marginal whole-book 1-in-20 bad-week risk (before vs. after across equity + crypto holdings)
+    book_impact: Dict[str, Any] = {"available": False, "reason": "Insufficient local price history for book simulation."}
+    try:
+        from src.odds.service import default_holdings, marginal_book_bad_week
+
+        base_h = default_holdings(ohlcv_db=repo_path(ohlcv_db), profile_path=profile_path)
+        cand_usd = (
+            float(sizing.get("notional_usd") or 0.0)
+            if asset_type == "stock"
+            else max(float(sizing.get("total_risk_usd") or 0.0), max_risk_per_unit)
+        )
+        if cand_usd <= 0.0:
+            cand_usd = max(100.0, float(prof.risk_budget_usd))
+        book_impact = marginal_book_bad_week(
+            base_h,
+            candidate_ticker=ticker,
+            candidate_usd=cand_usd,
+            direction=cand_dir,
+            ohlcv_db=repo_path(ohlcv_db),
+            n_paths=6_000,
+        )
+    except Exception as exc:
+        book_impact = {"available": False, "reason": str(exc) or type(exc).__name__}
+
+    is_o1_cand = ticker == "SPY" and "bull put" in strat_low
     default_struct = f"O1 {strategy} {strikes_label} {expiration}".strip() if is_o1_cand else f"{strategy} {strikes_label}".strip()
 
     return {
@@ -382,6 +531,15 @@ def build_trade_staging_ticket(
         "sizing": sizing,
         "ladder": ladder_dict,
         "broker_ticket": broker_ticket,
+        "gtc_tp50_limit_px": gtc_tp50_limit_px,
+        "stop_limit_trigger_px": stop_limit_trigger_px,
+        "stop_limit_px": stop_limit_px,
+        "walk_away_limit_px": walk_away_limit_px,
+        "exit_21dte_date": exit_21dte_date,
+        "p_stop_touched": round(p_stop_touched, 4) if p_stop_touched is not None else None,
+        "market_vs_model": market_vs_model,
+        "book_impact": book_impact,
+        "o1_verdict": o1_v,
         "o1_fill_meter": o1_progress_line(o1_v),
         "heat_status": heat["status"],
     }

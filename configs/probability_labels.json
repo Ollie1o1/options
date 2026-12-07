@@ -2,7 +2,7 @@
   "note": "Every probability the system shows, and whether it has been checked against what happened. A status with a ledger_id is read from configs/research_ledger.json each time; the rest are fixed here with the evidence for them. Read by src/odds/labels.py; listed by `opt odds labels`.",
   "labels": [
     {"id": "crypto_odds", "name": "Crypto Odds (range, stop, liquidation, target first)",
-     "where": "Crypto desk tab 7 Odds; opt crypto odds", "ledger_id": "crypto-odds-calibration",
+     "where": "Crypto desk tab 7 Odds; opt crypto odds; /decide Evaluate", "ledger_id": "crypto-odds-calibration",
      "checked_text": "Checked on 312 weeks of BTC and ETH (2020-2026): came true at the rates stated, beat counting history narrowly. SOL not checked.",
      "doc": "docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md"},
     {"id": "equity_odds_etf", "name": "ETF Odds (range, stop, spread, bad week)",
@@ -13,7 +13,7 @@
      "where": "opt odds stock; Decision Hub History odds", "ledger_id": "equity-odds-calibration", "universe": "B",
      "failed_text": "Failed its check narrowly: at one week the ranges held 47/77/94% against 50/80/95%. Beat history counting and the 20-day volatility method; passed at one month.",
      "doc": "docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md"},
-    {"id": "book_bad_week", "name": "Whole-book 1-in-20 bad week", "where": "opt odds book", "status": "descriptive",
+    {"id": "book_bad_week", "name": "Whole-book 1-in-20 bad week", "where": "opt odds book; /decide Evaluate; /desk staging", "status": "descriptive",
      "text": "Descriptive. In the check an ETF basket's joint bad week was breached in 4.0% of weeks (5% claimed).",
      "doc": "docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md"},
     {"id": "screener_pop", "name": "Screener PoP and PoT", "where": "options screener boards and tickets; dashboard",

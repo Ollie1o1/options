@@ -189,18 +189,38 @@ def _read_cache() -> Optional[dict]:
     return None
 
 
-def _write_cache(snap: RatesSnapshot) -> None:
+def _write_cache(snap: RatesSnapshot, *, cache_path: Optional[str] = None) -> None:
     try:
-        os.makedirs(os.path.dirname(_CACHE_PATH), exist_ok=True)
-        with open(_CACHE_PATH, "w") as fh:
+        target = cache_path or _CACHE_PATH
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        tmp = f"{target}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({
                 "_ts": time.time(),
                 "dgs10": snap.dgs10, "dgs2": snap.dgs2, "t10y2y": snap.t10y2y,
                 "dff": snap.dff, "vixcls": snap.vixcls, "as_of": snap.as_of,
                 "dgs3mo": snap.dgs3mo, "t10y3m": snap.t10y3m, "source": snap.source,
             }, fh)
+        os.replace(tmp, target)
     except Exception:
         pass
+
+
+def refresh_rates_cache(
+    *,
+    fetcher: Callable[[str], str] = _http_fetch,
+    yahoo_fetcher: Callable[[str], Optional[float]] = _yahoo_fetch,
+    cache_path: Optional[str] = None,
+) -> RatesSnapshot:
+    """Force a fresh macro-rates fetch and atomically update ``macro_rates_cache.json``."""
+    snap = fetch_rates_snapshot(fetcher=fetcher, use_cache=False, yahoo_fetcher=yahoo_fetcher)
+    has_any = any(
+        v is not None
+        for v in (snap.dgs10, snap.dgs2, snap.t10y2y, snap.dff, snap.vixcls, snap.dgs3mo)
+    )
+    if has_any:
+        _write_cache(snap, cache_path=cache_path)
+    return snap
 
 
 def fetch_rates_snapshot(fetcher: Callable[[str], str] = _http_fetch,

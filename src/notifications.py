@@ -30,6 +30,14 @@ from src.paths import load_project_env, repo_path
 from src.radar.schema import RadarSnapshot
 
 DEFAULT_STATE_PATH = "data/notify_state.json"
+DEFAULT_ALERT_LOG_PATH = "logs/scheduled/alerts.log"
+NIGHTLY_CACHE_PATHS: Tuple[Tuple[str, str], ...] = (
+    ("macro_plumbing", "data/macro_plumbing.json"),
+    ("macro_rates", "data/macro_rates_cache.json"),
+    ("vix_latest", "data/odds_cache/vix_latest.json"),
+    ("vol_context", "data/vol_context_archive.db"),
+    ("radar_cache", "data/radar_cache.json"),
+)
 
 # Semantic Discord embed colors (matching desk_kit / Quant Desk tokens)
 COLOR_GOOD = 0x5EC98D
@@ -42,7 +50,7 @@ COLOR_INFO = 0x82AAD2
 class AlertEvent:
     key: str
     severity: str       # "CRITICAL" | "WARN" | "INFO"
-    category: str       # "EXIT_ALERT" | "ALPHA_SETUP" | "PIPE_RED" | "REBALANCE"
+    category: str       # "EXIT_ALERT" | "ALPHA_SETUP" | "PIPE_RED" | "REBALANCE" | "SLEEVE_GUARD" | "DEADMAN"
     title: str
     body: str
     cli_cmd: str = "opt today"
@@ -52,9 +60,13 @@ def load_notify_state(path: str = DEFAULT_STATE_PATH) -> Dict[str, Any]:
     full = Path(repo_path(path))
     try:
         raw = json.loads(full.read_text(encoding="utf-8"))
-        return {"sent": dict(raw.get("sent") or {}), "last_morning": raw.get("last_morning")}
+        return {
+            "sent": dict(raw.get("sent") or {}),
+            "last_morning": raw.get("last_morning"),
+            "last_sleeve_guard_state": raw.get("last_sleeve_guard_state"),
+        }
     except (OSError, ValueError):
-        return {"sent": {}, "last_morning": None}
+        return {"sent": {}, "last_morning": None, "last_sleeve_guard_state": None}
 
 
 def save_notify_state(state: Dict[str, Any], path: str = DEFAULT_STATE_PATH) -> None:
@@ -63,6 +75,147 @@ def save_notify_state(state: Dict[str, Any], path: str = DEFAULT_STATE_PATH) -> 
     tmp = Path(str(full) + ".tmp")
     tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(tmp, full)
+
+
+def append_alert_log(
+    events: Sequence[AlertEvent],
+    *,
+    mode: str,
+    discord_sent: Optional[bool] = None,
+    desktop_sent: Optional[bool] = None,
+    note: str = "",
+    log_path: str = DEFAULT_ALERT_LOG_PATH,
+) -> str:
+    """Append a structured local audit / heartbeat line for every scheduled alert check."""
+    full = Path(repo_path(log_path))
+    full.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "mode": mode,
+        "event_count": len(events),
+        "discord_sent": discord_sent,
+        "desktop_sent": desktop_sent,
+        "events": [
+            {"severity": e.severity, "category": e.category, "key": e.key, "title": e.title, "body": e.body}
+            for e in events
+        ],
+    }
+    if note:
+        entry["note"] = note
+    with open(full, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    return str(full)
+
+
+def evaluate_deadman_switch(
+    *,
+    now: Optional[dt.datetime] = None,
+    chain_db: str = "data/chain_archive.db",
+    equity_db: str = "data/equity_ohlcv.db",
+    log_dir: Optional[str] = None,
+    cache_paths: Optional[Sequence[Tuple[str, str]]] = None,
+    max_cache_age_days: int = 4,
+) -> List[AlertEvent]:
+    """Dead-man's switch for nightly capture jobs, scheduler heartbeats, and core caches.
+
+    Fires only on genuine operational failures (failed/stale_running/interrupted/skipped capture
+    jobs, non-zero scheduled job exit codes, or missing/stale nightly caches).
+    """
+    events: List[AlertEvent] = []
+    cur = now or dt.datetime.now(dt.timezone.utc)
+    if cur.tzinfo is None:
+        cur = cur.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(dt.timezone.utc)
+    else:
+        cur = cur.astimezone(dt.timezone.utc)
+
+    # 1. Nightly chain & research capture receipts (including stale_running & interrupted)
+    try:
+        from src.capture_health import capture_health
+
+        rep = capture_health(now=cur, days=3, chain_db=chain_db, equity_db=equity_db)
+        first = rep.get("first_receipt")
+        rows = [r for r in (rep.get("sessions") or []) if first is not None and r["session"] >= first]
+        bad_jobs: List[str] = []
+        severe = False
+        for row in rows:
+            sess = str(row["session"])
+            for field, label in (("chain_job", "chain"), ("research_job", "research")):
+                st = str(row.get(field) or "")
+                if st in ("failed", "stale_running", "interrupted", "no_receipt"):
+                    bad_jobs.append(f"{sess} {label}={st}")
+                    if st in ("failed", "stale_running", "interrupted"):
+                        severe = True
+        if bad_jobs:
+            sev = "CRITICAL" if (severe or len(bad_jobs) >= 2) else "WARN"
+            events.append(
+                AlertEvent(
+                    key="deadman:capture:" + ",".join(sorted(bad_jobs)),
+                    severity=sev,
+                    category="DEADMAN",
+                    title="Nightly Capture Job Failed / Stale",
+                    body="; ".join(bad_jobs[:6]),
+                    cli_cmd="opt lab capture-health",
+                )
+            )
+    except Exception:
+        pass
+
+    # 2. Scheduled runner heartbeat exit codes (logs/scheduled/heartbeat.json)
+    try:
+        from src.scheduled_run import load_heartbeat
+
+        hb = load_heartbeat(log_dir=log_dir)
+        failed_hb: List[str] = []
+        for job_key, rec in sorted(hb.items()):
+            if not isinstance(rec, dict):
+                continue
+            code = rec.get("exit_code")
+            if isinstance(code, int) and code != 0:
+                finished = str(rec.get("finished_at") or rec.get("started_at") or "")[:16]
+                failed_hb.append(f"{job_key} exit={code} ({finished})")
+        if failed_hb:
+            events.append(
+                AlertEvent(
+                    key="deadman:heartbeat:" + ",".join(failed_hb),
+                    severity="WARN",
+                    category="DEADMAN",
+                    title="Scheduled Task Non-Zero Exit",
+                    body="; ".join(failed_hb[:6]),
+                    cli_cmd="opt lab capture-health",
+                )
+            )
+    except Exception:
+        pass
+
+    # 3. Nightly caches freshness (missing or mtime older than max_cache_age_days)
+    stale_caches: List[str] = []
+    targets = cache_paths if cache_paths is not None else NIGHTLY_CACHE_PATHS
+    max_age_s = max(1, int(max_cache_age_days)) * 86400
+    now_ts = cur.timestamp()
+    for label, rel_path in targets:
+        p = Path(repo_path(rel_path))
+        if not p.is_file():
+            stale_caches.append(f"{label}=missing")
+            continue
+        try:
+            age_s = now_ts - p.stat().st_mtime
+            if age_s > max_age_s:
+                stale_caches.append(f"{label}={age_s / 86400.0:.1f}d")
+        except OSError:
+            stale_caches.append(f"{label}=unreadable")
+    if stale_caches:
+        events.append(
+            AlertEvent(
+                key="deadman:caches:" + ",".join(sorted(stale_caches)),
+                severity="WARN",
+                category="DEADMAN",
+                title="Nightly Caches Stale / Missing",
+                body=" · ".join(stale_caches),
+                cli_cmd="python -m src.research_capture",
+            )
+        )
+
+    return events
 
 
 # ── Status Pill (Zero-Popup macOS Menu Bar / Prompt Summary) ────────────────
@@ -98,6 +251,10 @@ def detect_action_events(
     health: Dict[str, Any],
     *,
     cloud_mode: Optional[bool] = None,
+    journal_alerts: Optional[Sequence[Dict[str, Any]]] = None,
+    sleeve_guard: Optional[Dict[str, Any]] = None,
+    prev_sleeve_guard_state: Optional[str] = None,
+    deadman_events: Optional[Sequence[AlertEvent]] = None,
 ) -> List[AlertEvent]:
     """Identify genuinely actionable events worthy of pushing to Discord / macOS."""
     events: List[AlertEvent] = []
@@ -115,6 +272,57 @@ def detect_action_events(
                 cli_cmd="opt desk --tab book",
             )
         )
+
+    # 1b. Open Decision Journal Exit Triggers (stop hit, near stop, time-exit due, earnings soon)
+    for jal in journal_alerts or ():
+        if not isinstance(jal, dict):
+            continue
+        sev = str(jal.get("severity") or "INFO").upper()
+        if sev not in ("CRITICAL", "WARN"):
+            continue
+        code = str(jal.get("code") or "ALERT").upper()
+        sym = str(jal.get("symbol") or "?").upper()
+        eid = jal.get("entry_id") or ""
+        lbl = str(jal.get("label") or code)
+        det = str(jal.get("detail") or lbl)
+        events.append(
+            AlertEvent(
+                key=f"journal_exit:{code}:{sym}:{eid}",
+                severity=sev,
+                category="EXIT_ALERT",
+                title=f"Decision Journal Exit: {sym} ({lbl})",
+                body=det,
+                cli_cmd="opt decide",
+            )
+        )
+
+    # 1c. Open Paper Option 21-DTE / Expiration Exit Triggers
+    for opt in book.get("paper_options") or ():
+        if not isinstance(opt, dict):
+            continue
+        dte = opt.get("dte")
+        if dte is None:
+            continue
+        try:
+            dte_i = int(dte)
+        except (TypeError, ValueError):
+            continue
+        if dte_i <= 21:
+            sym = str(opt.get("ticker") or "?").upper()
+            eid = opt.get("entry_id") or ""
+            strat = str(opt.get("strategy_name") or "Option")
+            exp = str(opt.get("expiration") or "")[:10]
+            expired = dte_i <= 0
+            events.append(
+                AlertEvent(
+                    key=f"opt_exit:{eid}:{'expired' if expired else '21dte'}",
+                    severity="CRITICAL" if expired else "WARN",
+                    category="EXIT_ALERT",
+                    title=f"Option Exit Trigger: {sym} ({'EXPIRED' if expired else f'{dte_i} DTE'})",
+                    body=f"{sym} #{eid} {strat} exp {exp} ({dte_i} DTE) — manage/close per 21-DTE rule.",
+                    cli_cmd="opt desk --tab book",
+                )
+            )
 
     # 2. Clean TFSA-Eligible Swing / Buy-Zone Setups (no risk flags)
     for o in snap.opportunities:
@@ -163,6 +371,46 @@ def detect_action_events(
     except Exception:
         pass
 
+    # 3b. Core Sleeve Stop-Rule Guard State (state / sessions / as_of ONLY — never returns or drawdowns)
+    if isinstance(sleeve_guard, dict):
+        sg_state = str(sleeve_guard.get("state") or "").upper()
+        sg_as_of = str(sleeve_guard.get("as_of") or "n/a")
+        sg_sessions = int(sleeve_guard.get("sessions") or 0)
+        sg_rules = str(sleeve_guard.get("rules") or "docs/CORE_SLEEVE_STOP_RULES.md")
+        prev_st = str(prev_sleeve_guard_state or "").upper() or None
+        changed = bool(prev_st and sg_state and prev_st != sg_state)
+        if sg_state in ("REVIEW", "PAUSE"):
+            transition = f"{prev_st} -> {sg_state}" if changed else sg_state
+            action_note = (
+                "No new capital until reviewed."
+                if sg_state == "REVIEW"
+                else "Drawdown stop exceeded 1.5x backtest limit — pause sleeve allocation."
+            )
+            events.append(
+                AlertEvent(
+                    key=f"sleeve_guard:{transition}:{sg_as_of}",
+                    severity="CRITICAL" if sg_state == "PAUSE" else "WARN",
+                    category="SLEEVE_GUARD",
+                    title=f"Core Sleeve Guard: {transition}",
+                    body=(
+                        f"VM_OUTLOOK_TOP3 guard state={sg_state} (as of {sg_as_of}, {sg_sessions} sessions). "
+                        f"{action_note} Rules: {sg_rules}."
+                    ),
+                    cli_cmd="opt rebalance",
+                )
+            )
+        elif changed and prev_st in ("REVIEW", "PAUSE") and sg_state == "OK":
+            events.append(
+                AlertEvent(
+                    key=f"sleeve_guard:{prev_st}->{sg_state}:{sg_as_of}",
+                    severity="INFO",
+                    category="SLEEVE_GUARD",
+                    title=f"Core Sleeve Guard Cleared: {prev_st} -> OK",
+                    body=f"VM_OUTLOOK_TOP3 guard returned to OK (as of {sg_as_of}, {sg_sessions} sessions).",
+                    cli_cmd="opt rebalance",
+                )
+            )
+
     # 4. Critical Data Pipe Failures (STALE only — avoids noisy WARN flapping).
     # On ephemeral cloud dispatch runners (OPTIONS_DESK_CLOUD_DISPATCH=1), local-only
     # archives (chains/earnings) are not persisted, so only monitor OHLCV and disk there.
@@ -186,6 +434,10 @@ def detect_action_events(
                 cli_cmd="opt desk --tab lab",
             )
         )
+
+    # 4b. Dead-man's switch alerts for failed/stale nightly capture jobs and caches (local only)
+    if not is_cloud and deadman_events:
+        events.extend(deadman_events)
 
     return events
 
@@ -1250,9 +1502,20 @@ def summarize_for_macos(events: Sequence[AlertEvent]) -> Optional[Tuple[str, str
     crits = [e for e in actionable if e.severity == "CRITICAL"]
     warns = [e for e in actionable if e.severity == "WARN"]
     if crits:
-        sub = f"{len(crits)} Exit Alert" + ("s" if len(crits) > 1 else "")
+        if any(e.category == "EXIT_ALERT" for e in crits):
+            sub = f"{len(crits)} Exit Alert" + ("s" if len(crits) > 1 else "")
+        elif any(e.category == "SLEEVE_GUARD" for e in crits):
+            sub = "Core Sleeve Guard: PAUSE"
+        else:
+            sub = crits[0].title[:48]
         body = crits[0].body + (f" (+{len(actionable) - 1} more)" if len(actionable) > 1 else "")
         return sub, body[:160], True
-    sub = "Data Pipeline Check"
-    body = warns[0].body[:160]
-    return sub, body, False
+    cat_titles = {
+        "REBALANCE": "TFSA Rebalance Due",
+        "SLEEVE_GUARD": "Core Sleeve Guard",
+        "DEADMAN": "Capture Dead-Man Alert",
+        "EXIT_ALERT": "Exit Check Needed",
+    }
+    sub = cat_titles.get(warns[0].category, "Data Pipeline Check")
+    body = warns[0].body + (f" (+{len(warns) - 1} more)" if len(warns) > 1 else "")
+    return sub, body[:160], False
