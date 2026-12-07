@@ -403,8 +403,12 @@ def o1_fill_verdict(db_path: str = DEFAULT_FILLS_DB) -> Dict[str, Any]:
 
 def o1_progress_line(v: Dict[str, Any]) -> str:
     """One line for the LAB tab / web sidebar / CLI."""
-    k = "—" if v.get("mean_k") is None else f"{v['mean_k']:.2f}"
+    k_mean = "—" if v.get("mean_k") is None else f"{v['mean_k']:.2f}"
+    k_med = "—" if v.get("median_k") is None else f"{v['median_k']:.2f}"
+    att = int(v.get("attempts") or 0)
     rate = "" if v.get("fill_rate") is None else f" · fill rate {v['fill_rate']:.0%}"
     flag = " · ⚠ under half of attempts filled" if v.get("fill_rate_flag") else ""
-    return (f"TEST O1 FILLS {v['filled']}/{v['needed']} · mean k {k} (target ≤ {v['target_k']:.2f})"
-            f"{rate} · {v['verdict']}{flag}")
+    return (
+        f"TEST O1 FILLS {v['filled']}/{v['needed']} ({att} att) · med k {k_med} / mean k {k_mean} "
+        f"(target ≤ {v['target_k']:.2f}){rate} · {v['verdict']}{flag}"
+    )

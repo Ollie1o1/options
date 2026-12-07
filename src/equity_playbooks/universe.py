@@ -119,11 +119,16 @@ LIQUID_MEGA_LARGE_CAPS: Sequence[str] = (
 )
 
 
-# Known acquired/delisted/renamed tickers (Nov 2026) that should not waste Yahoo fetch slots
+# Known acquired/delisted/renamed tickers (through Dec 2026) that should not waste Yahoo fetch slots.
+# Historical bars already in data/equity_ohlcv.db (e.g. AES, VAL) are preserved for survivorship hygiene,
+# while nightly refreshes skip them rather than tripping partial-replacement or stale-stub guards.
 _DELISTED_OR_ACQUIRED = frozenset({
     "MRO", "PXD", "HES", "DFS", "FISV", "ANSS", "K", "PARA", "WBA", "ATVI", "SQ", "WRK", "CTLT", "GPS",
     "JNPR", "IPG", "SKX", "PKI", "FI", "CFLT", "CYBR", "DAY", "EXAS", "HOLX",
+    # Late-2026 delistings/acquisitions where Yahoo stopped serving full history and returned only 1-2 terminal bars:
+    "AES", "VAL", "ROKU", "KVUE", "WBD", "QRVO", "EQR", "EA",
 })
+DELISTED_OR_ACQUIRED = _DELISTED_OR_ACQUIRED
 
 
 def build_expanded_universe(

@@ -97,6 +97,13 @@ def rebalance_cmd(
         max_drift_pct=plan.max_drift_pct,
         rebalance_recommended=plan.rebalance_recommended,
     )
+    sleeve_guard = {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"}
+    try:
+        from src.outlook.sleeve_guard import evaluate_local
+
+        sleeve_guard = evaluate_local(ohlcv_db=ohlcv_db)
+    except Exception:
+        pass
 
     if apply_save:
         prof.tfsa_usd = eff_account
@@ -113,10 +120,22 @@ def rebalance_cmd(
         payload["due"] = due
         payload["due_message"] = due_msg
         payload["applied"] = apply_save
+        payload["sleeve_guard"] = sleeve_guard
         click.echo(json.dumps(payload, indent=2))
         return
 
     console = make_console(no_color=no_color)
+    sg_st = str(sleeve_guard.get("state") or "UNAVAILABLE").upper()
+    sg_col = "#5ec98d" if sg_st == "OK" else ("#e06c75" if sg_st == "PAUSE" else ("#d6a452" if sg_st == "REVIEW" else "#82aad2"))
+    sg_warn = (
+        " — STOP: no new capital until reviewed"
+        if sg_st == "REVIEW"
+        else (" — PAUSE: drawdown limit exceeded" if sg_st == "PAUSE" else "")
+    )
+    sg_line = (
+        f"Sleeve Guard: [bold {sg_col}]{sg_st}[/bold {sg_col}]{sg_warn} "
+        f"({sleeve_guard.get('sessions', 0)}d as of {sleeve_guard.get('as_of') or 'waiting'})"
+    )
     verdict = (
         f"[bold #5ec98d]REBALANCE RECOMMENDED[/bold #5ec98d] ({due_msg})"
         if plan.rebalance_recommended
@@ -128,12 +147,13 @@ def rebalance_cmd(
     console.print(
         Panel(
             f"{verdict}\n"
+            f"{sg_line}\n"
             f"Account: ${plan.account_usd:,.2f} USD · Vol Scale: {plan.vol_scale*100:.0f}%{rv_str} · "
             f"{prof.cash_etf} Reserve: ${plan.estimated_cash_after_usd:,.2f} "
             f"(~${est_yield_yr:,.0f}/yr @ {y_lbl})"
             + ("\n[bold #5ec98d]✓ Saved target holdings to data/tfsa_profile.json.[/]" if apply_save else ""),
             title="TFSA CORE REBALANCE PLAN (VALIDATED: VM_OUTLOOK_TOP3)",
-            border_style="#5ec98d" if plan.rebalance_recommended else "#82aad2",
+            border_style="#e06c75" if sg_st == "PAUSE" else ("#d6a452" if sg_st == "REVIEW" else ("#5ec98d" if plan.rebalance_recommended else "#82aad2")),
         )
     )
 

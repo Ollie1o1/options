@@ -94,7 +94,36 @@ def _window_closed(session: str, job: str, now: dt.datetime) -> bool:
     return local >= closes
 
 
-def _job_state(status: Optional[str], *, table_present: bool, closed: bool) -> str:
+def _parse_started(ts: Optional[str]) -> Optional[dt.datetime]:
+    if not ts:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=ET).astimezone(dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def _job_state(
+    status: Optional[str],
+    *,
+    table_present: bool,
+    closed: bool,
+    started_at: Optional[str] = None,
+    now: Optional[dt.datetime] = None,
+    stale_minutes: int = 60,
+) -> str:
+    if status == "running":
+        if closed:
+            return "stale_running"
+        st_utc = _parse_started(started_at)
+        if st_utc is not None and now is not None:
+            now_utc = now.replace(tzinfo=ET).astimezone(dt.timezone.utc) if now.tzinfo is None else now.astimezone(dt.timezone.utc)
+            if (now_utc - st_utc).total_seconds() >= stale_minutes * 60:
+                return "stale_running"
+        return "running"
     if status is not None:
         return status
     if not closed:
@@ -117,10 +146,16 @@ def classify(row: dict[str, Any], *, expected_equity: Optional[int]) -> dict[str
             add("skipped_job", f"{label} left no receipt{note}")
     if row["chain_job"] == "failed":
         add("provider_failure", "Chain job failed" + (f": {row['chain_detail']}" if row.get("chain_detail") else ""))
+    elif row["chain_job"] in ("stale_running", "interrupted"):
+        detail = f": {row['chain_detail']}" if row.get("chain_detail") else " (never finished)"
+        add("provider_failure", f"Chain job {row['chain_job']}{detail}")
     elif row["chain_job"] in ("partial", "window_closed") and row.get("chain_detail"):
         add("provider_failure", f"Chain symbols not saved: {row['chain_detail']}")
     if row["research_job"] == "failed":
         add("provider_failure", "Research job failed" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
+    elif row["research_job"] in ("stale_running", "interrupted"):
+        detail = f": {row['research_detail']}" if row.get("research_detail") else " (never finished)"
+        add("provider_failure", f"Research job {row['research_job']}{detail}")
     failed_attempts = {status: n for status, n in (row.get("attempts") or {}).items() if status in _PROVIDER_ATTEMPTS and n}
     if failed_attempts:
         add("provider_failure", "Symbol attempts · " + ", ".join(f"{n} {status}" for status, n in sorted(failed_attempts.items())))
@@ -147,6 +182,8 @@ def classify(row: dict[str, Any], *, expected_equity: Optional[int]) -> dict[str
 def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: str = DEFAULT_DB,
                    equity_db: str = "data/equity_ohlcv.db", study_db: str = "data/selector_study.db") -> dict[str, Any]:
     """Check scheduled runs and actual data against completed exchange sessions."""
+    from src.equity_playbooks.universe import DELISTED_OR_ACQUIRED
+
     now = now or dt.datetime.now(dt.timezone.utc)
     latest = completed_session(now)
     report: dict[str, Any] = {"latest_completed_session": latest, "sessions": [], "unavailable_tables": [],
@@ -167,17 +204,19 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
         "chain_snapshots": "SELECT snap_date, COUNT(DISTINCT symbol), COUNT(*), "
                            "SUM(spot IS NULL OR spot <= 0) FROM chain_snapshots "
                            "WHERE snap_date IN ({keys}) GROUP BY snap_date",
-        "archive_runs": "SELECT session, status, covered, requested, detail FROM archive_runs "
+        "archive_runs": "SELECT session, status, covered, requested, detail, started_at FROM archive_runs "
                         "WHERE id IN (SELECT MAX(id) FROM archive_runs WHERE session IN ({keys}) GROUP BY session)",
-        "research_runs": "SELECT session, status, price_failures, selector_state, detail FROM research_runs "
+        "research_runs": "SELECT session, status, price_failures, selector_state, detail, started_at FROM research_runs "
                          "WHERE id IN (SELECT MAX(id) FROM research_runs WHERE session IN ({keys}) GROUP BY session)",
         "archive_attempts": "SELECT snap_date, GROUP_CONCAT(status || ':' || n) FROM ("
                             "SELECT snap_date, status, COUNT(*) AS n FROM archive_attempts "
                             "WHERE snap_date IN ({keys}) GROUP BY snap_date, status) GROUP BY snap_date",
     }, sessions)
+    delisted_sql = ",".join(f"'{s}'" for s in sorted(DELISTED_OR_ACQUIRED))
+    delisted_clause = f"AND UPPER(ticker) NOT IN ({delisted_sql})" if delisted_sql else ""
     equity, absent_e = _read(equity_db, {
-        "ohlcv": "SELECT date, COUNT(DISTINCT ticker), MAX(ticker='SPY') FROM ohlcv "
-                 "WHERE date IN ({keys}) GROUP BY date",
+        "ohlcv": f"SELECT date, COUNT(DISTINCT ticker), MAX(ticker='SPY') FROM ohlcv "
+                 f"WHERE date IN ({{keys}}) {delisted_clause} GROUP BY date",
     }, sessions)
     study, absent_s = _read(study_db, {
         "marks": "SELECT mark_session, SUM(status='marked'), SUM(status!='marked' AND status!='settled') FROM marks "
@@ -199,7 +238,8 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
             with closing(_connect(equity_db)) as conn:
                 start = (dt.date.fromisoformat(sessions[-1]) - dt.timedelta(days=30)).isoformat()
                 expected_equity = conn.execute(
-                    "SELECT MAX(n) FROM (SELECT COUNT(DISTINCT ticker) AS n FROM ohlcv WHERE date BETWEEN ? AND ? GROUP BY date)",
+                    f"SELECT MAX(n) FROM (SELECT COUNT(DISTINCT ticker) AS n FROM ohlcv "
+                    f"WHERE date BETWEEN ? AND ? {delisted_clause} GROUP BY date)",
                     (start, latest),
                 ).fetchone()[0]
         except sqlite3.Error:
@@ -207,8 +247,8 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
 
     coverage: dict[str, dict[str, Any]] = {kind: {"sessions": 0, "dates": []} for kind in ISSUES}
     for session in sessions:
-        archive_run, covered, requested, chain_detail = archive.get("archive_runs", {}).get(session, (None,) * 4)
-        research_run, price_failures, selector, research_detail = archive.get("research_runs", {}).get(session, (None,) * 4)
+        archive_run, covered, requested, chain_detail, chain_started = archive.get("archive_runs", {}).get(session, (None,) * 5)
+        research_run, price_failures, selector, research_detail, research_started = archive.get("research_runs", {}).get(session, (None,) * 5)
         symbols, quotes, no_spot = archive["chain_snapshots"].get(session, (0, 0, 0)) if "chain_snapshots" in archive else (None, None, None)
         equity_symbols, spy_close = equity["ohlcv"].get(session, (0, 0)) if "ohlcv" in equity else (None, None)
         marks, gaps = study["marks"].get(session, (0, 0)) if "marks" in study else (None, None)
@@ -224,15 +264,17 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
             "price_failures": price_failures, "selector_state": selector,
             "selector_usable_marks": marks, "selector_gaps": gaps,
             "chain_job": _job_state(archive_run, table_present="archive_runs" not in absent_a,
-                                    closed=_window_closed(session, "chain", now)),
+                                    closed=_window_closed(session, "chain", now),
+                                    started_at=chain_started, now=now),
             "research_job": _job_state(research_run, table_present="research_runs" not in absent_a,
-                                       closed=_window_closed(session, "research", now)),
+                                       closed=_window_closed(session, "research", now),
+                                       started_at=research_started, now=now),
             "chain_detail": chain_detail or None, "research_detail": research_detail or None,
             "attempts": attempts, "chain_rows_without_spot": int(no_spot or 0),
             "exit_quotes": exits.get(session),
         }
         row["issues"] = classify(row, expected_equity=expected_equity)
-        pending = "pending" in (row["chain_job"], row["research_job"])
+        pending = any(st in ("pending", "running") for st in (row["chain_job"], row["research_job"]))
         row["state"] = "issues" if row["issues"] else "pending" if pending else "verified"
         if row["state"] == "verified":
             report["verified_sessions"].append(session)

@@ -19,6 +19,7 @@ def _no_real_pick_record(monkeypatch):
     monkeypatch.setattr(research_capture, "record_earnings_move_forward", lambda today: {"logged": 0})
     monkeypatch.setattr(research_capture, "record_news_volume_forward", lambda today: {"logged": 0})
     monkeypatch.setattr(research_capture, "record_vol_context", lambda snap_date: {"symbols_archived": 0})
+    monkeypatch.setattr(research_capture, "refresh_nightly_caches", lambda day: {"macro_plumbing": "ok"})
     monkeypatch.setattr(research_capture, "record_crypto_crowding", lambda today: {"logged": 0})
 
 

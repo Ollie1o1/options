@@ -145,6 +145,8 @@ class DecisionWebApp:
             return _json(self._calendar())
         if path == "/decide/api/book-risk":
             return _json(self._book_risk(None))
+        if path == "/decide/api/o1-fills":
+            return _json(self.hub.o1_fill_progress())
         return _error("Not found.", 404)
 
     def _calendar(self) -> Dict[str, Any]:
@@ -252,6 +254,8 @@ class DecisionWebApp:
             return _json(self.hub.notify_open_positions(dry_run=bool(d.get("dry_run", False))))
         if path == "/decide/api/book-risk":
             return _json(self._book_risk(d.get("holdings") if isinstance(d.get("holdings"), Mapping) else None))
+        if path == "/decide/api/log-fill":
+            return _json(self.hub.log_fill_attempt(d))
         return _error("Not found.", 404)
 
 

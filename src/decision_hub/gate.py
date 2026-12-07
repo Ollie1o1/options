@@ -528,6 +528,13 @@ def build_broker_order_ticket(
     )
 
     lines: List[str] = [f"=== ORDER TICKET ({venue}) ==="]
+    walk_px = float(ladder["p_walk"]) if ladder.get("p_walk") is not None else None
+    entry_ref_px = float(ladder["p_mid"]) if ladder.get("p_mid") is not None else None
+    gtc_tp50_limit_px: Optional[float] = None
+    stop_limit_trigger_px: Optional[float] = None
+    stop_limit_px: Optional[float] = None
+    exit_21dte_date: Optional[str] = None
+
     fields: Dict[str, Any] = {
         "venue": venue,
         "symbol": symbol,
@@ -537,7 +544,8 @@ def build_broker_order_ticket(
         "vehicle_name": str(selected_vehicle.get("name") or veh_id),
         "step1_limit_px": ladder.get("p_mid"),
         "step2_limit_px": ladder.get("p_step25"),
-        "hard_abort_px": ladder.get("p_walk"),
+        "hard_abort_px": walk_px,
+        "walk_away_limit_px": walk_px,
         "stop_px": stop_px,
         "target_px": target_px,
         "exit_date": exit_date,
@@ -551,6 +559,10 @@ def build_broker_order_ticket(
         qty = selected_vehicle.get("qty")
         margin = float(selected_vehicle.get("margin_usd") or selected_vehicle.get("capital_required_usd") or 0.0)
         mode = str(selected_vehicle.get("order_mode") or "maker_alo").upper()
+        if entry_ref_px is not None and target_px is not None:
+            gtc_tp50_limit_px = round(entry_ref_px + 0.5 * (target_px - entry_ref_px), 4)
+        stop_limit_trigger_px = round(stop_px, 4)
+        stop_limit_px = round(stop_px * (0.995 if is_bull else 1.005), 4)
         fields.update({"notional_usd": ntl, "leverage": lev, "qty": qty, "margin_usd": margin, "order_mode": mode})
         lines.append(f"Asset:      {symbol}-PERP ({side_word}) · {lev:.1f}x ISOLATED" if veh_id == "hl_perp" else f"Asset:      {symbol} ({selected_vehicle.get('name')})")
         lines.append(f"Size:       Notional ${ntl:,.0f} (Margin ${margin:,.0f}" + (f", Qty {float(qty):.4g})" if qty else ")"))
@@ -563,6 +575,11 @@ def build_broker_order_ticket(
         occ = selected_vehicle.get("contract")
         qsrc = str(selected_vehicle.get("quote_source") or "theoretical_bs")
         k_txt = f"${float(strike):g}" if isinstance(strike, (int, float)) else "ATM"
+        ref_deb = selected_vehicle.get("mid") or entry_ref_px
+        if isinstance(ref_deb, (int, float)) and float(ref_deb) > 0:
+            gtc_tp50_limit_px = round(float(ref_deb) * 1.50, 2)
+            stop_limit_trigger_px = round(float(ref_deb) * 0.55, 2)
+            stop_limit_px = round(max(0.05, float(ref_deb) * 0.50), 2)
         fields.update({"contract": occ, "expiration": exp, "strike": strike, "opt_type": ot, "contracts": n_c, "quote_source": qsrc})
         lines.append(f"Contract:   BUY TO OPEN {n_c}x {symbol} {exp} {k_txt} {ot}" + (f" [{occ}]" if occ else ""))
         b_v, a_v = selected_vehicle.get("bid"), selected_vehicle.get("ask")
@@ -578,6 +595,11 @@ def build_broker_order_ticket(
         n_c = int(selected_vehicle.get("contracts") or 1)
         qsrc = str(selected_vehicle.get("quote_source") or "theoretical_bs")
         m_v, a_v = selected_vehicle.get("mid"), selected_vehicle.get("ask")
+        ref_deb = m_v or entry_ref_px
+        if isinstance(ref_deb, (int, float)) and float(ref_deb) > 0:
+            gtc_tp50_limit_px = round(float(ref_deb) * 1.50, 2)
+            stop_limit_trigger_px = round(float(ref_deb) * 0.55, 2)
+            stop_limit_px = round(max(0.05, float(ref_deb) * 0.50), 2)
         sp_txt = (
             f"{float(kl):g}/{float(ks):g}"
             if isinstance(kl, (int, float)) and isinstance(ks, (int, float))
@@ -589,7 +611,7 @@ def build_broker_order_ticket(
             f"Quote Src:  {qsrc.upper()}"
             + (f" (Mid ${float(m_v):.2f} / Natural ${float(a_v):.2f})" if isinstance(m_v, (int, float)) and isinstance(a_v, (int, float)) else "")
         )
-    elif veh_id == "bull_put_spread" or veh_id.startswith("rank_credit_"):
+    elif veh_id == "bull_put_spread" or veh_id.startswith("rank_credit_") or bool(selected_vehicle.get("is_credit")):
         exp = str(selected_vehicle.get("expiration") or f"~{selected_vehicle.get('dte', 90)} DTE")
         ks = selected_vehicle.get("short_strike")
         kl = selected_vehicle.get("long_strike")
@@ -599,6 +621,16 @@ def build_broker_order_ticket(
         n_c = int(selected_vehicle.get("contracts") or 1)
         qsrc = str(selected_vehicle.get("quote_source") or "archived_chain")
         b_v, m_v = selected_vehicle.get("credit_cross"), selected_vehicle.get("credit_mid")
+        ref_cr = m_v or selected_vehicle.get("entry_credit") or entry_ref_px
+        if isinstance(ref_cr, (int, float)) and float(ref_cr) > 0:
+            gtc_tp50_limit_px = round(max(0.05, float(ref_cr) * 0.50), 2)
+            stop_limit_trigger_px = round(float(ref_cr) * 2.00, 2)
+            stop_limit_px = round(float(ref_cr) * 2.15, 2)
+        if len(exp) >= 10:
+            try:
+                exit_21dte_date = (dt.date.fromisoformat(exp[:10]) - dt.timedelta(days=21)).isoformat()
+            except ValueError:
+                exit_21dte_date = None
         sp_txt = (
             f"{float(ks):g}/{float(kl):g}{ot_ch}"
             if isinstance(ks, (int, float)) and isinstance(kl, (int, float))
@@ -615,16 +647,60 @@ def build_broker_order_ticket(
     else:
         qty_sh = selected_vehicle.get("shares_qty")
         cap = float(selected_vehicle.get("capital_required_usd") or 0.0)
+        if entry_ref_px is not None:
+            gtc_tp50_limit_px = (
+                round(entry_ref_px + 0.5 * (target_px - entry_ref_px), 2)
+                if target_px is not None
+                else round(entry_ref_px * (1.05 if is_bull else 0.95), 2)
+            )
+        stop_limit_trigger_px = round(stop_px, 2)
+        stop_limit_px = round(stop_px * (0.995 if is_bull else 1.005), 2)
         fields.update({"shares_qty": qty_sh, "notional_usd": cap})
         lines.append(f"Order:      {'BUY' if is_bull else 'SELL SHORT'} {float(qty_sh or 0.0):.2f} sh {symbol} (~${cap:,.0f})")
 
+    fields.update({
+        "gtc_tp50_limit_px": gtc_tp50_limit_px,
+        "stop_limit_trigger_px": stop_limit_trigger_px,
+        "stop_limit_px": stop_limit_px,
+        "exit_21dte_date": exit_21dte_date,
+    })
+
     lines.append(f"Step 1:     {ladder.get('step1_label', _fmt_px(ladder.get('p_mid')))}")
     lines.append(f"Step 2:     {ladder.get('step2_label', _fmt_px(ladder.get('p_step25')))}")
-    lines.append(f"Hard Abort: {ladder.get('abort_label', _fmt_px(ladder.get('p_walk')))}")
-    lines.append(f"Stop Loss:  {_fmt_px(stop_px)} (underlying invalidation)")
+    lines.append(f"Walk-Away:  {ladder.get('abort_label', _fmt_px(walk_px))}")
+    if gtc_tp50_limit_px is not None:
+        if veh_id == "bull_put_spread" or veh_id.startswith("rank_credit_") or bool(selected_vehicle.get("is_credit")):
+            lines.append(f"GTC TP 50%: BUY TO CLOSE @ LIMIT ${gtc_tp50_limit_px:.2f} GTC (broker-native 50% profit capture)")
+        elif is_option_vehicle_id(veh_id):
+            lines.append(f"GTC TP 50%: SELL TO CLOSE @ LIMIT ${gtc_tp50_limit_px:.2f} GTC (+50% profit target)")
+        elif asset_class == "crypto":
+            lines.append(f"GTC TP 50%: Reduce-Only LIMIT @ {_fmt_px(gtc_tp50_limit_px)} (50% target scale-out)")
+        else:
+            lines.append(f"GTC TP 50%: {'SELL' if is_bull else 'BUY TO COVER'} LIMIT @ ${gtc_tp50_limit_px:.2f} GTC (50% target scale-out)")
+    if stop_limit_trigger_px is not None and stop_limit_px is not None:
+        if veh_id == "bull_put_spread" or veh_id.startswith("rank_credit_") or bool(selected_vehicle.get("is_credit")):
+            lines.append(
+                f"Stop-Limit: Trigger ${stop_limit_trigger_px:.2f} / Limit ${stop_limit_px:.2f} GTC "
+                f"(2x credit cap; underlying invalidation {_fmt_px(stop_px)})"
+            )
+        elif is_option_vehicle_id(veh_id):
+            lines.append(
+                f"Stop-Limit: Option Trigger ${stop_limit_trigger_px:.2f} / Limit ${stop_limit_px:.2f} GTC "
+                f"(underlying invalidation {_fmt_px(stop_px)})"
+            )
+        else:
+            lines.append(
+                f"Stop-Limit: Trigger {_fmt_px(stop_limit_trigger_px)} / Limit {_fmt_px(stop_limit_px)} GTC "
+                "(0.5% collar prevents market-stop overshoot)"
+            )
+    else:
+        lines.append(f"Stop Loss:  {_fmt_px(stop_px)} (underlying invalidation)")
     if target_px is not None:
         lines.append(f"Target:     {_fmt_px(target_px)}")
-    lines.append(f"Time Exit:  {exit_date} · Pre-accepted Max Loss: ${max_loss_usd:,.0f}")
+    time_line = f"Time Exit:  {exit_date}"
+    if exit_21dte_date:
+        time_line += f" (21-DTE close: {exit_21dte_date})"
+    lines.append(f"{time_line} · Pre-accepted Max Loss: ${max_loss_usd:,.0f}")
 
     fields["plain_text"] = "\n".join(lines)
     return fields
@@ -662,6 +738,9 @@ def evaluate_prebuy_gate(
     orderbook_analysis: Optional[Mapping[str, Any]] = None,
     broker: str = "wealthsimple_usd",
     evidence: Optional[Mapping[str, Any]] = None,
+    history_odds: Optional[Mapping[str, Any]] = None,
+    market_vs_model: Optional[float] = None,
+    book_impact: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run the 4-check Pre-Buy Survival Gate plus the Tested Edge check; return verdict, Walk-Away Ladder & Ticket.
 
@@ -671,8 +750,110 @@ def evaluate_prebuy_gate(
     `total_checks` count the four survival checks only (the journal's Process Score is defined over them).
     """
     checks: List[Dict[str, Any]] = []
+    odds_brakes: List[Dict[str, Any]] = []
     veh_id = str(selected_vehicle.get("id") or "")
     is_option = is_option_vehicle_id(veh_id)
+    is_credit_spread = (
+        bool(selected_vehicle.get("is_credit"))
+        or veh_id in ("bull_put_spread", "credit_spread")
+        or veh_id.startswith("rank_credit_")
+    )
+
+    # Calibrated Odds pre-trade brakes (never fabricates odds; active only when history_odds / vol ratio exists)
+    ho = history_odds if (isinstance(history_odds, Mapping) and history_odds.get("available", True)) else None
+    ho_trade = ho.get("trade") if isinstance(ho, Mapping) and isinstance(ho.get("trade"), Mapping) else None
+    p_stop_touched: Optional[float] = None
+    p_liq_odds: Optional[float] = None
+    liq_before_stop = False
+    noise_floor_frac: Optional[float] = None
+    max_safe_lev_odds: Optional[float] = None
+
+    if ho is not None:
+        side_key = "long" if direction == "bull" else "short"
+        ns_map = ho.get("noise_stop")
+        if isinstance(ns_map, Mapping) and ns_map.get(side_key) is not None:
+            try:
+                noise_floor_frac = float(ns_map[side_key])
+            except (TypeError, ValueError):
+                noise_floor_frac = None
+        if ho_trade is not None:
+            if ho_trade.get("p_stop_touched") is not None:
+                try:
+                    p_stop_touched = float(ho_trade["p_stop_touched"])
+                except (TypeError, ValueError):
+                    p_stop_touched = None
+            if ho_trade.get("p_liq") is not None:
+                try:
+                    p_liq_odds = float(ho_trade["p_liq"])
+                except (TypeError, ValueError):
+                    p_liq_odds = None
+            liq_before_stop = bool(ho_trade.get("liq_before_stop"))
+        lev_tables = ho.get("leverage")
+        if isinstance(lev_tables, Sequence):
+            for tbl in lev_tables:
+                if isinstance(tbl, Mapping) and tbl.get("side") == side_key:
+                    msl = tbl.get("max_safe_leverage")
+                    if msl is not None:
+                        try:
+                            max_safe_lev_odds = float(msl)
+                        except (TypeError, ValueError):
+                            pass
+
+    # Brake (a): stop sits inside weekly noise (p_stop_touched >= 40%)
+    if p_stop_touched is not None and p_stop_touched >= 0.40:
+        nf_txt = f" (1-in-5 noise floor is {noise_floor_frac * 100:.1f}% away)" if noise_floor_frac is not None else ""
+        odds_brakes.append({
+            "code": "STOP_IN_NOISE",
+            "level": "red" if p_stop_touched >= 0.60 else "amber",
+            "metric": round(p_stop_touched, 4),
+            "threshold": 0.40,
+            "headline": f"Stop sits inside weekly noise ({p_stop_touched * 100:.0f}% touch chance >= 40%)",
+            "detail": f"Calibrated GARCH odds estimate a {p_stop_touched * 100:.0f}% chance of getting stopped out by normal swings{nf_txt}. Widen stop and reduce size.",
+        })
+
+    # Brake (b): crypto leverage liquidation > 5% or liquidation before stop
+    crypto_liq_brake_red = False
+    if asset_class == "crypto" and veh_id == "hl_perp":
+        if liq_before_stop:
+            crypto_liq_brake_red = True
+            safe_txt = f" Max safe leverage <= {max_safe_lev_odds:g}x." if max_safe_lev_odds is not None else ""
+            odds_brakes.append({
+                "code": "CRYPTO_LIQ_BEFORE_STOP",
+                "level": "red",
+                "metric": round(p_liq_odds, 4) if p_liq_odds is not None else None,
+                "threshold": 0.05,
+                "headline": "Liquidation triggers BEFORE your stop",
+                "detail": f"Isolated liquidation sits inside your stop distance — you get liquidated instead of stopped.{safe_txt}",
+            })
+        elif p_liq_odds is not None and p_liq_odds > 0.05:
+            crypto_liq_brake_red = True
+            safe_txt = f" Cut leverage to <= {max_safe_lev_odds:g}x to stay under 5%." if max_safe_lev_odds is not None else " Lower leverage."
+            odds_brakes.append({
+                "code": "CRYPTO_LIQ_RISK",
+                "level": "red",
+                "metric": round(p_liq_odds, 4),
+                "threshold": 0.05,
+                "headline": f"Liquidation risk too high ({p_liq_odds * 100:.1f}% > 5% cap)",
+                "detail": f"Calibrated Crypto Odds put liquidation probability at {p_liq_odds * 100:.1f}% over this window.{safe_txt}",
+            })
+
+    # Brake (c): short-vol credit spread staged while options are cheap vs calibrated GARCH vol (< 1.15x)
+    cheap_vol_short_level: Optional[str] = None
+    if is_credit_spread and market_vs_model is not None and math.isfinite(float(market_vs_model)):
+        mvm = float(market_vs_model)
+        if mvm < 1.15:
+            cheap_vol_short_level = "red" if mvm < 1.00 else "amber"
+            odds_brakes.append({
+                "code": "CHEAP_VOL_SHORT",
+                "level": cheap_vol_short_level,
+                "metric": round(mvm, 3),
+                "threshold": 1.15,
+                "headline": f"Short-vol credit spread priced cheap ({mvm:.2f}x < 1.15x GARCH vol)",
+                "detail": (
+                    f"Option-implied 80% range is only {mvm:.2f}x calibrated GARCH swings (typical SPY premium ~1.29x; "
+                    "minimum 1.15x required for short-vol edge). Avoid selling cheap options."
+                ),
+            })
 
     # 1. Cost Wall
     drag = float(selected_vehicle.get("cost_drag_pct") or 0.0)
@@ -682,15 +863,25 @@ def evaluate_prebuy_gate(
         c_st, c_head = "amber", f"Cost drag {drag:.1f}% of 1σ move (moderate)"
     else:
         c_st, c_head = "red", f"Cost wall breached ({drag:.0f}% eaten by friction/decay)"
+    c_detail = (
+        f"Estimated cost/bleed ${float(selected_vehicle.get('cost_usd') or 0.0):,.2f} vs "
+        f"+1σ payoff ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
+    )
+    if cheap_vol_short_level == "red":
+        c_st = "red"
+        c_head = f"Cheap short-vol ({float(market_vs_model or 0.0):.2f}x < 1.00x GARCH vol)"
+        c_detail = f"Options priced below calibrated GARCH swings ({float(market_vs_model or 0.0):.2f}x vs 1.15x short-vol floor). {c_detail}"
+    elif cheap_vol_short_level == "amber":
+        if c_st == "green":
+            c_st = "amber"
+            c_head = f"Thin short-vol premium ({float(market_vs_model or 0.0):.2f}x < 1.15x GARCH)"
+        c_detail = f"Option vol ratio {float(market_vs_model or 0.0):.2f}x is below 1.15x short-vol brake. {c_detail}"
     checks.append({
         "id": "cost_wall",
         "label": "Cost Wall",
         "status": c_st,
         "headline": c_head,
-        "detail": (
-            f"Estimated cost/bleed ${float(selected_vehicle.get('cost_usd') or 0.0):,.2f} vs "
-            f"+1σ payoff ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
-        ),
+        "detail": c_detail,
     })
 
     # 2. Execution Timing & Liquidity (with real option spread tiers + crypto L2 wall/air-pocket hazards)
@@ -785,9 +976,20 @@ def evaluate_prebuy_gate(
     if tfsa_blocked:
         r_st, r_head = "red", "Blocked by CRA TFSA rule"
         r_det = str(selected_vehicle.get("tfsa_note") or "Not permitted in TFSA.")
-    elif liq_trap:
-        r_st, r_head = "red", "Liquidation trap (leverage too high)"
-        r_det = "Liquidation sits within 3 stop-distances of entry. Lower leverage or switch vehicle."
+    elif liq_trap or crypto_liq_brake_red:
+        r_st = "red"
+        if liq_before_stop:
+            r_head = "Liquidation before stop (leverage too high)"
+            r_det = "Isolated liquidation triggers before your stop distance. Cut leverage or switch to 1x spot."
+        elif p_liq_odds is not None and p_liq_odds > 0.05:
+            r_head = f"Liquidation risk {p_liq_odds * 100:.1f}% > 5% cap"
+            r_det = (
+                f"Calibrated Crypto Odds put liquidation odds at {p_liq_odds * 100:.1f}%"
+                + (f" (max safe <= {max_safe_lev_odds:g}x)." if max_safe_lev_odds is not None else ".")
+            )
+        else:
+            r_head = "Liquidation trap (leverage too high)"
+            r_det = "Liquidation sits within 3 stop-distances of entry. Lower leverage or switch vehicle."
     elif heat_breach and max_portfolio_heat_pct is not None:
         r_st, r_head = "red", f"Portfolio heat cap breached ({total_heat_pct:.1f}% > {float(max_portfolio_heat_pct):.0f}%)"
         r_det = (
@@ -803,6 +1005,18 @@ def evaluate_prebuy_gate(
     else:
         r_st, r_head = "green", f"Bounded loss (${max_loss:,.0f} = {risk_pct_eq:.2f}% of equity)"
         r_det = f"Inside strict risk discipline.{heat_txt}{shock_txt}"
+
+    # Apply calibrated weekly noise-stop warning onto risk_budget (keeps total_checks=4)
+    if p_stop_touched is not None and p_stop_touched >= 0.40:
+        if r_st == "green":
+            r_st = "amber"
+            r_head = f"Stop in weekly noise ({p_stop_touched * 100:.0f}% touch)"
+        r_det = f"{r_det} NOISE STOP: {p_stop_touched * 100:.0f}% touch odds (>=40%)."
+
+    if isinstance(book_impact, Mapping) and book_impact.get("available"):
+        m_usd = book_impact.get("marginal_bad_week_usd")
+        if isinstance(m_usd, (int, float)) and math.isfinite(float(m_usd)):
+            r_det = f"{r_det} Marginal 1-in-20 book week: {float(m_usd):+,.0f}."
 
     # Tilt / Cooldown Circuit Breaker downgrade (never hides data; lets paper practice continue)
     tilt_triggered = bool(tilt_status and tilt_status.get("triggered"))
@@ -933,6 +1147,9 @@ def evaluate_prebuy_gate(
         "evidence_check": ev_check,
         "evidence": ev,
         "checks": checks,
+        "odds_brakes": odds_brakes,
+        "book_impact": dict(book_impact) if isinstance(book_impact, Mapping) else None,
+        "market_vs_model": round(float(market_vs_model), 3) if isinstance(market_vs_model, (int, float)) and math.isfinite(float(market_vs_model)) else None,
         "suggested_vehicle_id": better["id"] if verdict == "RESIZE_OR_SWITCH" and better is not None else selected_vehicle["id"],
         "tilt_status": dict(tilt_status) if tilt_status is not None else None,
         "portfolio_heat": {

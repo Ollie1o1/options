@@ -6,7 +6,7 @@ import math
 import os
 import sqlite3
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -46,9 +46,11 @@ from src.decision_hub.gate import (
     is_option_vehicle_id,
 )
 from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix
+from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_line
 from src.paths import repo_path
 from src.profile import UserProfile, load_profile
 from src.radar.live_options import options_execution_window_guidance
+from src.structure.staging import record_desk_real_fill
 from src.topdown.best_action import BestActionBundle, build_best_action
 from src.topdown.hub import DiscoveryHub, build_hub
 
@@ -63,16 +65,21 @@ class DecisionHubError(RuntimeError):
     """User-safe error returned as HTTP 400 by `DecisionWebApp`."""
 
 
-def _probability_labels() -> List[Dict[str, Any]]:
+def _probability_labels(asset_class: str = "equity") -> List[Dict[str, Any]]:
     """How far each probability and score input on the Evaluate page was checked (configs/probability_labels.json)."""
     try:
         from src.odds.labels import label
 
-        return [label(i) for i in (
-            "equity_odds_etf", "equity_odds_stock", "market_odds", "decision_hub_rv20", "analogues",
-            "screener_short_interest_bonus", "screener_macro_penalty_48h", "screener_vix_multipliers",
-            "screener_gex_score",
-        )]
+        ids = (
+            ("crypto_odds", "book_bad_week", "trade_lab_fat_tail", "analogues")
+            if asset_class == "crypto"
+            else (
+                "equity_odds_etf", "equity_odds_stock", "book_bad_week", "market_odds", "decision_hub_rv20", "analogues",
+                "screener_short_interest_bonus", "screener_macro_penalty_48h", "screener_vix_multipliers",
+                "screener_gex_score",
+            )
+        )
+        return [label(i) for i in ids]
     except Exception:
         return []
 
@@ -115,6 +122,7 @@ class DecisionHub:
         chain_db: Optional[str] = DEFAULT_CHAIN_DB,
         dolt_db: str = DEFAULT_DOLT_DB,
         journal_db: str = jmod.DEFAULT_JOURNAL_DB_PATH,
+        fills_db: str = DEFAULT_FILLS_DB,
         clock: Callable[[], float] = time.time,
         pick_log_db: Optional[str] = None,
     ) -> None:
@@ -129,10 +137,99 @@ class DecisionHub:
         self.chain_db = chain_db
         self.dolt_db = dolt_db
         self.journal_db = journal_db
+        self.fills_db = fills_db
         self.clock = clock
         self.pick_log_db = pick_log_db
         self._cached_hub: Optional[DiscoveryHub] = None
         self._cached_hub_at: float = 0.0
+
+    def o1_fill_progress(self) -> Dict[str, Any]:
+        """Return live O1 fill-experiment verdict & progress line from `fills_db`."""
+        try:
+            verdict = o1_fill_verdict(db_path=repo_path(self.fills_db))
+            return {**verdict, "progress_line": o1_progress_line(verdict)}
+        except Exception:
+            return {"attempts": 0, "filled": 0, "needed": 20, "target_k": 0.35, "verdict": "COLLECTING", "progress_line": ""}
+
+    def log_fill_attempt(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Log a 1-click limit-order attempt (filled or aborted) into `data/fills.db`."""
+        try:
+            return record_desk_real_fill(dict(payload), fills_db=self.fills_db)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DecisionHubError(str(exc)) from exc
+
+    def _base_book_holdings(
+        self,
+        *,
+        hub: Optional[DiscoveryHub],
+        prof: Optional[UserProfile],
+        open_entries: Sequence[Mapping[str, Any]],
+        crypto_desk: Optional[CryptoDesk],
+    ) -> Dict[str, float]:
+        """Assemble current signed USD exposure across equity + crypto holdings (never reads locked shadow books)."""
+        from src.odds.service import CRYPTO_BOOK_COINS, _load_open_desk_crypto_holdings
+
+        out: Dict[str, float] = {}
+        eq_usd = float(prof.tfsa_usd) if (prof and prof.tfsa_usd > 0) else 5_000.0
+        core_map = dict(prof.core_holdings) if (prof and prof.core_holdings) else {}
+        has_real_core = bool(core_map)
+
+        def _eq_last(tk: str) -> Optional[float]:
+            if hub is not None and tk in hub.ohlcv and len(hub.ohlcv[tk][1]) > 0:
+                px = float(hub.ohlcv[tk][1][-1])
+                return px if math.isfinite(px) and px > 0 else None
+            return None
+
+        for tk, sh in core_map.items():
+            px = _eq_last(tk.upper())
+            if px is not None and float(sh or 0) > 0:
+                out[tk.upper()] = out.get(tk.upper(), 0.0) + float(sh) * px
+
+        if hub is not None:
+            try:
+                for h in hub.holdings():
+                    tk = str(getattr(h, "ticker", "") or "").upper().strip()
+                    src = str(getattr(h, "source", "") or "")
+                    if not tk or (has_real_core and "core sleeve" in src.lower()):
+                        continue
+                    h_shares = getattr(h, "shares", None)
+                    h_weight = getattr(h, "weight", None)
+                    px = _eq_last(tk)
+                    if h_shares is not None and float(h_shares) > 0 and px is not None:
+                        out[tk] = out.get(tk, 0.0) + float(h_shares) * px
+                    elif h_weight is not None and float(h_weight) > 0:
+                        out[tk] = out.get(tk, 0.0) + float(h_weight) * eq_usd
+            except Exception:
+                pass
+
+        # Open journal equity + BTC/ETH/SOL positions
+        for r in open_entries:
+            ac = str(r.get("asset_class") or "").lower()
+            sym = str(r.get("symbol") or "").upper().strip()
+            if not sym or (ac == "crypto" and sym not in CRYPTO_BOOK_COINS):
+                continue
+            rk = max(0.0, float(r.get("max_risk_usd") or 0.0))
+            if rk <= 0:
+                continue
+            sgn = -1.0 if str(r.get("direction") or "bull").lower() in ("bear", "short") else 1.0
+            epx = float(r.get("entry_px") or 0.0)
+            spx = float(r["stop_px"]) if r.get("stop_px") not in (None, "") else None
+            stop_d = abs(epx - spx) / epx if (epx > 0 and spx is not None and abs(epx - spx) > 1e-9) else 0.05
+            ntl = min(rk / max(0.01, stop_d), rk * 20.0)
+            out[sym] = out.get(sym, 0.0) + sgn * ntl
+
+        # Open desk crypto book (BOOK_DESK only — never touches shadow/call research books)
+        paper_db = getattr(crypto_desk, "paper_db", None) if crypto_desk is not None else None
+        if paper_db:
+            for coin, signed_usd in _load_open_desk_crypto_holdings(
+                crypto_paper_db=str(paper_db), journal_db=""
+            ).items():
+                out[coin] = out.get(coin, 0.0) + signed_usd
+        elif self._crypto_desk_loader is None:
+            for coin, signed_usd in _load_open_desk_crypto_holdings(journal_db="").items():
+                out[coin] = out.get(coin, 0.0) + signed_usd
+
+        return {k: v for k, v in out.items() if abs(v) > 1e-6}
 
     # ── Lazy Safe Data Loaders ────────────────────────────────────────────
 
@@ -585,15 +682,21 @@ class DecisionHub:
         )
 
         # History odds: the registered move-size model (docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md)
-        from src.odds.service import decision_hub_odds
+        from src.odds.service import decision_hub_odds, marginal_book_bad_week, market_vs_model_vol
 
         history_odds = decision_hub_odds(
             ticker, direction=direction, spot_px=spot_px, horizon_days=horizon_days, stop_pct=stop_pct,
             target_pct=target_pct, vehicle=chosen_v, market_odds=market_odds, risk_budget_usd=rk,
             ohlcv_db=self.ohlcv_db,
         )
+        chosen_iv = (
+            chosen_v.get("iv")
+            or (market_odds.get("iv_surface") or {}).get("atm_iv")
+            or option_iv
+        )
+        market_vs_model = market_vs_model_vol(history_odds, chosen_iv)
 
-        # Real Equity SPY-Beta Portfolio Stress + Open Journal Heat + Tilt Circuit Breaker
+        # Real Equity SPY-Beta Portfolio Stress + Marginal Whole-Book 1-in-20 Bad Week + Open Heat + Tilt
         open_entries = jmod.list_decisions(status="open", limit=200, db_path=self.journal_db)
         open_eq_entries = [r for r in open_entries if str(r.get("asset_class") or "").lower() == "equity"]
         try:
@@ -601,17 +704,31 @@ class DecisionHub:
         except Exception:
             real_holdings = []
 
+        cand_notional = float(chosen_v.get("capital_required_usd") or rk / max(stop_pct, 0.01))
+        cand_max_loss = float(chosen_v.get("max_loss_usd") or rk)
         spy_stress = compute_equity_spy_stress(
             candidate_symbol=ticker,
             candidate_direction=direction,
-            candidate_notional_usd=float(chosen_v.get("capital_required_usd") or rk / max(stop_pct, 0.01)),
-            candidate_max_loss_usd=float(chosen_v.get("max_loss_usd") or rk),
+            candidate_notional_usd=cand_notional,
+            candidate_max_loss_usd=cand_max_loss,
             candidate_vehicle_id=str(chosen_v["id"]),
             ohlcv=hub.ohlcv,
             holdings=real_holdings,
             core_holdings=prof.core_holdings,
             open_journal_equity=open_eq_entries,
             equity_usd=total_equity_usd,
+        )
+        base_holdings = self._base_book_holdings(
+            hub=hub, prof=prof, open_entries=open_entries, crypto_desk=self._get_crypto_desk(),
+        )
+        cand_book_usd = max(cand_max_loss, cand_notional * 0.55) if is_opt_vehicle else cand_notional
+        book_impact = marginal_book_bad_week(
+            base_holdings,
+            candidate_ticker=ticker,
+            candidate_usd=cand_book_usd,
+            direction=direction,
+            ohlcv_db=self.ohlcv_db,
+            n_paths=6_000,
         )
         tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
 
@@ -651,6 +768,9 @@ class DecisionHub:
             walk_away_ladder=chosen_v.get("walk_away_ladder"),
             broker=broker,
             evidence=evidence,
+            history_odds=history_odds,
+            market_vs_model=market_vs_model,
+            book_impact=book_impact,
         )
 
         mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
@@ -679,7 +799,10 @@ class DecisionHub:
             "selected_vehicle_id": chosen_v["id"],
             "market_odds": market_odds,
             "history_odds": history_odds,
-            "labels": _probability_labels(),
+            "market_vs_model": market_vs_model,
+            "book_impact": book_impact,
+            "o1_fill_progress": self.o1_fill_progress(),
+            "labels": _probability_labels("equity"),
             "chain_ranking": chain_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
@@ -796,6 +919,69 @@ class DecisionHub:
         open_heat = max(desk_heat, journal_cr_heat)
         tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
 
+        # Calibrated Crypto Odds (GARCH(1,1) checked on BTC/ETH; powers stop-in-noise & p_liq > 5% brakes)
+        history_odds: Dict[str, Any] = {"available": False, "reason": "Insufficient daily history for calibrated Crypto Odds."}
+        if not done.empty:
+            try:
+                from src.crypto_desk.odds import HORIZONS as _CR_HORIZONS, build_odds as _build_crypto_odds
+
+                asset_obj = snap.assets.get(coin) if (snap is not None and snap.assets) else None
+                max_lev = int(getattr(asset_obj, "max_leverage", 20) or 20)
+                fund_hr = getattr(asset_obj, "funding_hourly", None)
+                eff_lev = float(pl["leverage"]) if chosen_v["id"] == "hl_perp" else 1.0
+                h_clamped = max(1, min(int(max(_CR_HORIZONS)), int(round(horizon_days))))
+                co = _build_crypto_odds(
+                    coin,
+                    done,
+                    price=float(pl["entry_px"]),
+                    now_ms=now_ms,
+                    horizon_days=h_clamped,
+                    side=side,
+                    leverage=min(float(max_lev), max(1.0, eff_lev)),
+                    stop_px=float(pl["stop_px"]),
+                    target_px=float(pl["target_px"]) if pl.get("target_px") is not None else None,
+                    max_leverage=max_lev,
+                    funding_hourly=float(fund_hr) if fund_hr is not None else None,
+                    n_paths=10_000,
+                )
+                co["available"] = True
+                history_odds = co
+            except Exception as exc:
+                history_odds = {"available": False, "reason": str(exc) or type(exc).__name__}
+
+        # Marginal whole-book 1-in-20 bad week across equity + crypto holdings
+        from src.odds.service import marginal_book_bad_week
+
+        eq_hub = self._cached_hub if self._equity_hub_loader is None else self._get_equity_hub()
+        eq_prof = None
+        try:
+            eq_prof = self._profile_loader()
+        except Exception:
+            eq_prof = None
+        base_holdings = self._base_book_holdings(
+            hub=eq_hub, prof=eq_prof, open_entries=open_entries, crypto_desk=desk,
+        )
+        cand_frames: Dict[str, Any] = {}
+        if not done.empty:
+            c_dates = [
+                dt.datetime.fromtimestamp(int(t) / 1000.0, tz=dt.timezone.utc).date().isoformat()
+                for t in done["open_time_ms"]
+            ]
+            cand_frames[coin] = pd.DataFrame({"date": c_dates, "close": done["close"].to_numpy(dtype=float)}).drop_duplicates(
+                subset=["date"], keep="last"
+            )
+        cand_book_usd = float(chosen_v.get("notional_usd") or pl.get("notional_usd") or pl.get("risk_usd") or 0.0)
+        book_impact = marginal_book_bad_week(
+            base_holdings,
+            candidate_ticker=coin,
+            candidate_usd=cand_book_usd,
+            direction=direction,
+            ohlcv_db=self.ohlcv_db,
+            crypto_db=desk.market_db,
+            crypto_frames=cand_frames or None,
+            n_paths=6_000,
+        )
+
         gate = evaluate_prebuy_gate(
             asset_class="crypto", symbol=coin, direction=direction,
             spot_px=float(pl["entry_px"]), stop_px=float(pl["stop_px"]), target_px=pl.get("target_px"),
@@ -814,6 +1000,8 @@ class DecisionHub:
             orderbook_analysis=orderbook,
             broker="hyperliquid",
             evidence=evidence,
+            history_odds=history_odds,
+            book_impact=book_impact,
         )
 
         return {
@@ -833,6 +1021,9 @@ class DecisionHub:
             "market_win_prob_ref": float(mc_zero["p_profit"]),
             "market_win_prob_note": "Uncalibrated reference: a zero-drift simulation that assumes no edge. Not a forecast.",
             "selected_vehicle_id": chosen_v["id"],
+            "history_odds": history_odds,
+            "book_impact": book_impact,
+            "labels": _probability_labels("crypto"),
             "crypto_structure_ranking": crypto_ranking,
             "steelman_redteam": steel_red,
             "scenarios": scenarios,
@@ -1066,6 +1257,11 @@ class DecisionHub:
                 gate_pass_count=int(payload.get("gate_pass_count") or 0),
                 user_win_prob=float(payload["user_win_prob"]) if payload.get("user_win_prob") not in (None, "") else None,
                 market_win_prob=float(payload["market_win_prob"]) if payload.get("market_win_prob") not in (None, "") else None,
+                odds_p_stop=float(payload["odds_p_stop"]) if payload.get("odds_p_stop") not in (None, "") else None,
+                odds_p_target_first=float(payload["odds_p_target_first"]) if payload.get("odds_p_target_first") not in (None, "") else None,
+                odds_bad_week_pct=float(payload["odds_bad_week_pct"]) if payload.get("odds_bad_week_pct") not in (None, "") else None,
+                odds_book_marginal_usd=float(payload["odds_book_marginal_usd"]) if payload.get("odds_book_marginal_usd") not in (None, "") else None,
+                odds_market_vs_model=float(payload["odds_market_vs_model"]) if payload.get("odds_market_vs_model") not in (None, "") else None,
                 now_ms=int(self.clock() * 1000),
                 db_path=self.journal_db,
             )

@@ -94,6 +94,15 @@ CREATE INDEX IF NOT EXISTS idx_decisions_asset ON decisions(asset_class, symbol)
 """
 
 
+_ODDS_MIGRATION_COLS: Tuple[Tuple[str, str], ...] = (
+    ("odds_p_stop", "REAL"),
+    ("odds_p_target_first", "REAL"),
+    ("odds_bad_week_pct", "REAL"),
+    ("odds_book_marginal_usd", "REAL"),
+    ("odds_market_vs_model", "REAL"),
+)
+
+
 def _resolve(db_path: str) -> str:
     p = Path(db_path)
     return str(p) if p.is_absolute() else str(repo_path(db_path))
@@ -110,6 +119,10 @@ def _connect(db_path: str = DEFAULT_JOURNAL_DB_PATH) -> Iterator[sqlite3.Connect
     try:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA)
+        existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(decisions)").fetchall()}
+        for col, ctype in _ODDS_MIGRATION_COLS:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE decisions ADD COLUMN {col} {ctype}")
         yield conn
         conn.commit()
     finally:
@@ -161,6 +174,11 @@ def log_decision(
     gate_pass_count: int = 0,
     user_win_prob: Optional[float] = None,
     market_win_prob: Optional[float] = None,
+    odds_p_stop: Optional[float] = None,
+    odds_p_target_first: Optional[float] = None,
+    odds_bad_week_pct: Optional[float] = None,
+    odds_book_marginal_usd: Optional[float] = None,
+    odds_market_vs_model: Optional[float] = None,
     now_ms: Optional[int] = None,
     db_path: str = DEFAULT_JOURNAL_DB_PATH,
 ) -> Dict[str, Any]:
@@ -210,6 +228,12 @@ def log_decision(
         if math.isfinite(mp) and 0.0 <= mp <= 1.0:
             m_prob = mp
 
+    def _opt_finite(v: Optional[float]) -> Optional[float]:
+        if v is None:
+            return None
+        fv = float(v)
+        return fv if math.isfinite(fv) else None
+
     ts = int(now_ms if now_ms is not None else time.time() * 1000)
     g_cnt = max(0, min(4, int(gate_pass_count)))
 
@@ -219,8 +243,10 @@ def log_decision(
             INSERT INTO decisions (
                 created_ms, status, mode, asset_class, symbol, direction, vehicle, source,
                 thesis_tag, conviction, thesis, entry_px, stop_px, target_px, exit_date,
-                max_risk_usd, gate_verdict, gate_pass_count, user_win_prob, market_win_prob
-            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                max_risk_usd, gate_verdict, gate_pass_count, user_win_prob, market_win_prob,
+                odds_p_stop, odds_p_target_first, odds_bad_week_pct, odds_book_marginal_usd,
+                odds_market_vs_model
+            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts, m_norm, ac, sym, d, veh, src, tag, conv, th, epx,
@@ -228,6 +254,11 @@ def log_decision(
                 float(target_px) if target_px is not None else None,
                 str(exit_date) if exit_date else None,
                 risk, str(gate_verdict or ""), g_cnt, u_prob, m_prob,
+                _opt_finite(odds_p_stop),
+                _opt_finite(odds_p_target_first),
+                _opt_finite(odds_bad_week_pct),
+                _opt_finite(odds_book_marginal_usd),
+                _opt_finite(odds_market_vs_model),
             ),
         )
         new_id = int(cur.lastrowid or 0)

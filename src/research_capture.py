@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from src.breakout.refresh import completed_session, refresh_universe
 from src.breakout import sector_forward
-from src.chain_archive import DEFAULT_DB, ensure_db
+from src.chain_archive import DEFAULT_DB, ensure_db, reap_stale_runs
 from src.daily_archive import check_database_path, receipt
 from src.maintenance import _selector_study_enabled
 from src.paths import repo_path
@@ -100,6 +100,19 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         note = f"vol context: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), vol_context="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Unified nightly caches: macro_plumbing, macro_rates_cache, fred_cache, vix_latest, radar_cache.
+    try:
+        caches = refresh_nightly_caches(day)
+        result["nightly_caches"] = caches
+        failed_caches = [k for k, v in caches.items() if isinstance(v, str) and v.startswith("failed:")]
+        if failed_caches:
+            note = f"nightly caches failed: {', '.join(failed_caches)}"
+            result.update(status=_worse(result["status"], "partial"),
+                          detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    except Exception as exc:
+        note = f"nightly caches: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), nightly_caches="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     # Nightly crypto crowding, L2 depth, Deribit surface & ETF flow forward logger (locked until 2027-06-01).
     try:
         result["crypto_crowding"] = record_crypto_crowding(now.astimezone(dt.timezone.utc).date())
@@ -173,6 +186,67 @@ def record_vol_context(snap_date: str) -> dict[str, Any]:
     return record(snap_date)
 
 
+def refresh_nightly_caches(day: str, *, ohlcv_db: str = "data/equity_ohlcv.db") -> dict[str, str]:
+    """Failure-isolated nightly refresh of macro, rates, VIX, FRED, and unified radar caches.
+
+    Order matters: macro_plumbing + macro_rates + FRED run first so ``vix_latest.json`` and
+    ``radar_cache.json`` immediately pick up the freshly updated curve, rates, and vol context.
+    """
+    from src.paths import load_project_env
+
+    load_project_env()
+    statuses: dict[str, str] = {}
+
+    try:
+        from src.alpha.macro_plumbing import refresh_macro_plumbing
+
+        plumb = refresh_macro_plumbing()
+        statuses["macro_plumbing"] = (
+            f"partial:{len(plumb.errors)}_errors" if plumb.errors else "ok"
+        )
+    except Exception as exc:
+        statuses["macro_plumbing"] = f"failed:{type(exc).__name__}"
+
+    try:
+        from src.macro_rates import refresh_rates_cache
+
+        snap = refresh_rates_cache()
+        has_any = any(
+            v is not None
+            for v in (snap.dgs10, snap.dgs2, snap.t10y2y, snap.dff, snap.vixcls, snap.dgs3mo)
+        )
+        statuses["macro_rates"] = f"ok:{snap.source}" if has_any else "empty"
+    except Exception as exc:
+        statuses["macro_rates"] = f"failed:{type(exc).__name__}"
+
+    try:
+        from src.topdown.macro import refresh_fred_cache
+
+        fred_st = refresh_fred_cache()
+        ok_n = sum(1 for v in fred_st.values() if v == "ok")
+        statuses["fred_cache"] = f"ok:{ok_n}/{len(fred_st)}" if ok_n else "failed:empty"
+    except Exception as exc:
+        statuses["fred_cache"] = f"failed:{type(exc).__name__}"
+
+    try:
+        from src.odds.service import refresh_vix_cache
+
+        vix_pt = refresh_vix_cache()
+        statuses["vix_latest"] = f"ok:{vix_pt[1]:.2f}" if vix_pt else "unavailable"
+    except Exception as exc:
+        statuses["vix_latest"] = f"failed:{type(exc).__name__}"
+
+    try:
+        from src.radar.engine import run_radar
+
+        rad = run_radar(ohlcv_db=ohlcv_db)
+        statuses["radar_cache"] = f"ok:{len(rad.opportunities)}_opps:{day}"
+    except Exception as exc:
+        statuses["radar_cache"] = f"failed:{type(exc).__name__}"
+
+    return statuses
+
+
 def record_crypto_crowding(today_utc: dt.date) -> dict[str, Any]:
     """Nightly BTC/ETH/SOL crowding, L2 depth, Deribit surface & ETF flow forward log."""
     from src.crypto_desk.crowding_forward import record
@@ -215,6 +289,7 @@ def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, A
         return {"status": "outside_window", "session": None}
     db_path = repo_path(db_path)
     ensure_db(db_path)
+    reap_stale_runs(db_path, now=now, tables=("research_runs",))
     with closing(sqlite3.connect(db_path)) as conn, conn:
         run_id = conn.execute(
             "INSERT INTO research_runs (session,started_at,status) VALUES (?,?,?)",

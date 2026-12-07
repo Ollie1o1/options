@@ -124,20 +124,27 @@ def vol_regime(*, base_dir: str = CBOE_DIR, today: Optional[dt.date] = None, sta
             if os.path.exists(plumb_path):
                 with open(plumb_path, encoding="utf-8") as fh:
                     plumb = json.load(fh)
-                if isinstance(plumb, dict) and plumb.get("vix_spot") is not None:
-                    v_spot = float(plumb["vix_spot"])
-                    p_date = str(plumb.get("as_of") or today.isoformat())[:10]
-                    out["vix"] = round(v_spot, 2)
-                    out["vix_as_of"] = p_date
-                    last_dates.append(p_date)
-                    if plumb.get("vix_3m") is not None:
-                        out["vix3m"] = round(float(plumb["vix_3m"]), 2)
-                        out["vix3m_as_of"] = p_date
-                    if plumb.get("vix_9d") is not None:
-                        out["vix9d"] = round(float(plumb["vix_9d"]), 2)
-                    if plumb.get("vix_6m") is not None:
-                        out["vix6m"] = round(float(plumb["vix_6m"]), 2)
-                    out["source"] = "Cboe 4-pt VIX curve (data/macro_plumbing.json)"
+                if isinstance(plumb, dict):
+                    raw_curve = plumb.get("vix_curve")
+                    curve: Dict[str, Any] = raw_curve if isinstance(raw_curve, dict) else {}
+                    raw_vix = curve.get("vix") if curve.get("vix") is not None else plumb.get("vix_spot")
+                    if raw_vix is not None:
+                        v_spot = float(raw_vix)
+                        p_date = str(plumb.get("updated_at") or plumb.get("as_of") or today.isoformat())[:10]
+                        out["vix"] = round(v_spot, 2)
+                        out["vix_as_of"] = p_date
+                        last_dates.append(p_date)
+                        raw_v3m = curve.get("vix3m") if curve.get("vix3m") is not None else plumb.get("vix_3m")
+                        if raw_v3m is not None:
+                            out["vix3m"] = round(float(raw_v3m), 2)
+                            out["vix3m_as_of"] = p_date
+                        raw_v9d = curve.get("vix9d") if curve.get("vix9d") is not None else plumb.get("vix_9d")
+                        if raw_v9d is not None:
+                            out["vix9d"] = round(float(raw_v9d), 2)
+                        raw_v6m = curve.get("vix6m") if curve.get("vix6m") is not None else plumb.get("vix_6m")
+                        if raw_v6m is not None:
+                            out["vix6m"] = round(float(raw_v6m), 2)
+                        out["source"] = "Cboe 4-pt VIX curve (data/macro_plumbing.json)"
         except Exception:
             pass
 

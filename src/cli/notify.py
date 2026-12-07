@@ -10,10 +10,12 @@ import click
 
 from src.notifications import (
     DEFAULT_STATE_PATH,
+    append_alert_log,
     build_events_embed,
     build_morning_embed,
     build_options_embed,
     detect_action_events,
+    evaluate_deadman_switch,
     filter_good_option_alerts,
     filter_unsent_events,
     format_status_pill,
@@ -214,7 +216,39 @@ def notify_cmd(
 
     today = dt.date.today().isoformat()
     state = load_notify_state(DEFAULT_STATE_PATH)
-    result: Dict[str, Any] = {"mode": "morning" if morning else "check", "dry_run": dry_run}
+    ohlcv_db = (ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db")
+    is_cloud = os.environ.get("OPTIONS_DESK_CLOUD_DISPATCH", "").strip().lower() in ("1", "true", "yes")
+
+    # Gather local exit alerts (Decision Journal), Core Sleeve Guard state (state/sessions only!),
+    # and dead-man's switch capture/cache checks cleanly without ever breaking the main dispatch.
+    journal_alerts: list[dict[str, Any]] = []
+    try:
+        from src.decision_hub.engine import DecisionHub
+
+        journal_alerts = list(DecisionHub(ohlcv_db=ohlcv_db).open_position_alerts() or [])
+    except Exception:
+        journal_alerts = []
+
+    sleeve_guard_info: Dict[str, Any] = {}
+    try:
+        from src.outlook.sleeve_guard import evaluate_local
+
+        sleeve_guard_info = evaluate_local(ohlcv_db=ohlcv_db)
+    except Exception:
+        sleeve_guard_info = {}
+
+    deadman_events = (
+        []
+        if is_cloud
+        else evaluate_deadman_switch(equity_db=ohlcv_db)
+    )
+
+    result: Dict[str, Any] = {
+        "mode": "morning" if morning else "check",
+        "dry_run": dry_run,
+        "sleeve_guard": sleeve_guard_info,
+        "deadman_count": len(deadman_events),
+    }
 
     if morning:
         from src.topdown.best_action import build_best_action, format_morning_brief_lines
@@ -224,7 +258,7 @@ def notify_cmd(
         brief_lines: list[str] = []
         try:
             hub = build_hub(
-                ohlcv_db=(ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db"),
+                ohlcv_db=ohlcv_db,
                 cache_path=(ctx.obj or {}).get("cache_path", "data/radar_cache.json"),
                 own_picks_db=(ctx.obj or {}).get("own_picks_db", "data/own_picks.db"),
                 snapshot=snap,
@@ -242,7 +276,15 @@ def notify_cmd(
             return
 
         embed = build_morning_embed(snap, book, health, best_action=ba_bundle)
-        events = detect_action_events(snap, book, health)
+        events = detect_action_events(
+            snap,
+            book,
+            health,
+            journal_alerts=journal_alerts,
+            sleeve_guard=sleeve_guard_info or None,
+            prev_sleeve_guard_state=state.get("last_sleeve_guard_state"),
+            deadman_events=deadman_events,
+        )
         mac = summarize_for_macos(events)
         result["brief_lines"] = brief_lines
         result["discord_embed"] = embed
@@ -258,19 +300,36 @@ def notify_cmd(
                 result["macos_sent"] = False
                 result["macos_note"] = "Suppressed (zero exits or pipe failures — keeping macOS quiet)"
             state["last_morning"] = today
+            if sleeve_guard_info.get("state"):
+                state["last_sleeve_guard_state"] = sleeve_guard_info["state"]
             save_notify_state(state, DEFAULT_STATE_PATH)
+            result["alert_log"] = append_alert_log(
+                events,
+                mode="morning",
+                discord_sent=bool(result.get("discord_sent")),
+                desktop_sent=bool(result.get("macos_sent")),
+            )
     else:
-        all_events = detect_action_events(snap, book, health)
+        all_events = detect_action_events(
+            snap,
+            book,
+            health,
+            journal_alerts=journal_alerts,
+            sleeve_guard=sleeve_guard_info or None,
+            prev_sleeve_guard_state=state.get("last_sleeve_guard_state"),
+            deadman_events=deadman_events,
+        )
         unsent = filter_unsent_events(all_events, state, today=today)
         result["events_total"] = len(all_events)
         result["events_new"] = [e.title for e in unsent]
+        has_webhook = bool(os.environ.get("DISCORD_WEBHOOK_URL", "").strip())
         if unsent:
             embed = build_events_embed(unsent)
             mac = summarize_for_macos(unsent)
             result["discord_embed"] = embed
             result["macos_banner"] = mac
             if not dry_run:
-                result["discord_sent"] = send_discord_embed(embed)
+                result["discord_sent"] = send_discord_embed(embed) if has_webhook else False
                 if mac is not None:
                     sub, body, snd = mac
                     ok_m, bk = send_desktop_notification("Options Desk", body, subtitle=sub, sound=snd)
@@ -278,7 +337,20 @@ def notify_cmd(
                     result["macos_backend"] = bk
                 for e in unsent:
                     state["sent"][e.key] = today
+                if sleeve_guard_info.get("state"):
+                    state["last_sleeve_guard_state"] = sleeve_guard_info["state"]
                 save_notify_state(state, DEFAULT_STATE_PATH)
+        elif not dry_run and sleeve_guard_info.get("state") and sleeve_guard_info.get("state") != state.get("last_sleeve_guard_state"):
+            state["last_sleeve_guard_state"] = sleeve_guard_info["state"]
+            save_notify_state(state, DEFAULT_STATE_PATH)
+        if not dry_run:
+            result["alert_log"] = append_alert_log(
+                unsent,
+                mode="check",
+                discord_sent=result.get("discord_sent"),
+                desktop_sent=result.get("macos_sent"),
+                note="" if has_webhook else "local_only_no_discord_webhook",
+            )
 
     if use_json or dry_run:
         click.echo(json.dumps(result, indent=2, default=str))
@@ -288,7 +360,8 @@ def notify_cmd(
         click.echo(f"Notify ({result['mode']}): discord={'sent' if d_ok else 'skipped'} · macos={'sent' if m_ok else 'quiet'}")
 
     if not dry_run and "discord_sent" in result and not result.get("discord_sent"):
-        raise SystemExit(1)
+        if morning or bool(os.environ.get("DISCORD_WEBHOOK_URL", "").strip()):
+            raise SystemExit(1)
 
 
 def _notify_crypto(*, dry_run: bool, use_json: bool) -> None:
