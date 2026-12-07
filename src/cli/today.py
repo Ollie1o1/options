@@ -61,7 +61,7 @@ def today_cmd(ctx: click.Context, refresh: bool, as_json: bool) -> None:
     ohlcv_db = (ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db")
     own_picks_db = (ctx.obj or {}).get("own_picks_db", "data/own_picks.db")
 
-    snap = None if refresh else load_cached_radar(cache_path)
+    snap = None if refresh else load_cached_radar(cache_path, ohlcv_db=ohlcv_db)
     if snap is None:
         snap = run_radar(ohlcv_db=ohlcv_db, cache_path=cache_path)
 

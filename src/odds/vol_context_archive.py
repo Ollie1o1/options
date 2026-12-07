@@ -397,18 +397,26 @@ def record(
                             parsed["gex_flip_price"], parsed["put_25d_skew"], parsed["wings_bf"],
                         ))
 
-    with closing(sqlite3.connect(out_db)) as con, con:
-        con.execute(
-            "INSERT OR REPLACE INTO market_vol_daily VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                day, vix9d, vix, vix3m, vix6m, vvix, skew, vix_term_ratio,
-                hy_oas, ig_oas, dgs10, dgs2, dff,
-                kalshi_info.get("fomc_entropy"), kalshi_info.get("fomc_max_prob"),
-                kalshi_info.get("cpi_entropy"), kalshi_info.get("cpi_max_prob"),
-                json.dumps(kalshi_info.get("brackets") or {}, sort_keys=True),
-                fetched_at,
-            ),
+    market_fields_present = sum(
+        v is not None for v in (
+            vix9d, vix, vix3m, vix6m, vvix, skew, hy_oas, ig_oas, dgs10, dgs2, dff,
+            kalshi_info.get("fomc_entropy"), kalshi_info.get("fomc_max_prob"),
+            kalshi_info.get("cpi_entropy"), kalshi_info.get("cpi_max_prob"),
         )
+    )
+    with closing(sqlite3.connect(out_db)) as con, con:
+        if market_fields_present > 0:
+            con.execute(
+                "INSERT OR REPLACE INTO market_vol_daily VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    day, vix9d, vix, vix3m, vix6m, vvix, skew, vix_term_ratio,
+                    hy_oas, ig_oas, dgs10, dgs2, dff,
+                    kalshi_info.get("fomc_entropy"), kalshi_info.get("fomc_max_prob"),
+                    kalshi_info.get("cpi_entropy"), kalshi_info.get("cpi_max_prob"),
+                    json.dumps(kalshi_info.get("brackets") or {}, sort_keys=True),
+                    fetched_at,
+                ),
+            )
         if chain_summary_rows:
             con.executemany(
                 "INSERT OR REPLACE INTO symbol_chain_structure VALUES (?,?,?,?,?,?,?,?,?,?,?)",

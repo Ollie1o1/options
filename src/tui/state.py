@@ -71,7 +71,7 @@ class DeskDataProvider:
         if refresh:
             self._dossier_cache.clear()
             self._hub = None
-        snap = None if refresh else load_cached_radar(self.cache_path)
+        snap = None if refresh else load_cached_radar(self.cache_path, ohlcv_db=self.ohlcv_db)
         if snap is None:
             snap = run_radar(
                 ohlcv_db=self.ohlcv_db,

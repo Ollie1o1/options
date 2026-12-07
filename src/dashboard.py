@@ -35,6 +35,7 @@ from src.cli.guide import (
     plain_english_vehicle_verdict,
 )
 from src.equity_playbooks.rebalance import compute_tfsa_rebalance, parse_holdings_spec
+from src.profile import load_profile
 from src.probability_lab.view import apply_view
 from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
 from src.structure.chain_data import load_chain_for_horizon
@@ -478,7 +479,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
                             on_review=start_review, on_example=start_example)
         st.markdown("### Your Plain-English Daily Action Plan")
         for step in plain_english_action_plan(snap):
-            st.markdown(f"- {step}")
+            st.markdown(md_dollars(f"- {step}"))
 
         col_alloc, col_reb = st.columns([1, 1.3])
         with col_alloc:
@@ -502,8 +503,12 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
 
         with col_reb:
             st.markdown("#### Interactive TFSA Rebalance Calculator")
+            try:
+                _prof_default = float(load_profile().tfsa_usd or 5000.0)
+            except Exception:
+                _prof_default = 5000.0
             r_c1, r_c2, r_c3 = st.columns([1, 1.4, 0.8])
-            acct_usd = r_c1.number_input("TFSA Core USD ($)", min_value=100.0, value=5000.0, step=250.0)
+            acct_usd = r_c1.number_input("TFSA Core USD ($)", min_value=100.0, value=max(100.0, _prof_default), step=250.0)
             cur_spec = r_c2.text_input("Current Shares (optional)", placeholder="e.g. XLE:10,XLV:5")
             frac = r_c3.toggle("Fractional", value=True)
             if snap.core_allocation:
@@ -514,7 +519,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
                     fractional=bool(frac),
                 )
                 if plan.rebalance_recommended:
-                    st.success(f"Rebalance recommended — max drift {plan.max_drift_pct:.1f}% · Cash/SGOV after: ${plan.estimated_cash_after_usd:,.2f}")
+                    st.success(md_dollars(f"Rebalance recommended — max drift {plan.max_drift_pct:.1f}% · Cash/SGOV after: ${plan.estimated_cash_after_usd:,.2f}"))
                 else:
                     st.info(f"On target — max drift {plan.max_drift_pct:.1f}% (< {plan.drift_threshold_pct:.0f}% threshold).")
                 ord_df = pd.DataFrame(
@@ -633,7 +638,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
             if dos.headlines:
                 st.markdown("**Recent Headlines:**")
                 for h in dos.headlines[:2]:
-                    st.markdown(f"- {h['title']} _({h.get('date', '')})_")
+                    st.markdown(md_dollars(f"- {h['title']} _({h.get('date', '')})_"))
 
     # ── TAB 3: SHARES VS OPTIONS EXPRESS WORKBENCH ───────────────────────────
     with tab_wb:
@@ -711,7 +716,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
                                 exit_price=float(cp_px),
                                 notes=cp_note or None,
                             )
-                            st.success(f"Closed pick #{sel_p['pick_id']} ({sel_p['ticker']}) @ ${cp_px:.2f}.")
+                            st.success(md_dollars(f"Closed pick #{sel_p['pick_id']} ({sel_p['ticker']}) @ ${cp_px:.2f}."))
                             st.rerun()
                     else:
                         st.caption("No OPEN picks to close.")

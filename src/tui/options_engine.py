@@ -1901,7 +1901,16 @@ def analyze_custom_legs(
     iv_mult = max(0.25, 1.0 + iv_shock_pct / 100.0)
     eff_elapsed = max(0, min(days_elapsed, max(0, min_dte - 1)))
 
+    # Anchor small BS vs market-mid residual (e.g. r/q convention) so T+0 at (dP=0, dIv=0) starts at $0
+    # and tapers linearly to 0 at expiration so terminal payoff equals exact intrinsic - mid.
+    leg_t0_resid: List[float] = []
     for lg in leg_list:
+        T0 = max(lg.dte, 1) / 365.0
+        sig = max(0.05, lg.iv or 0.25)
+        bs_t0 = float(bs_price(lg.opt_type, spot, lg.strike, T0, r, sig, q_yield))
+        leg_t0_resid.append(bs_t0 - lg.mid)
+
+    for lg, t0_resid in zip(leg_list, leg_t0_resid):
         sq = lg.signed_qty * 100.0
         sig = max(0.05, lg.iv or 0.25)
         # Value at earliest leg's expiry
@@ -1914,19 +1923,15 @@ def analyze_custom_legs(
 
         # Value at T + days_elapsed with IV shock
         rem_t = max(1, lg.dte - eff_elapsed) / 365.0
+        rem_frac = max(0.0, (lg.dte - eff_elapsed) / max(lg.dte, 1))
         val_shk = np.asarray(bs_price(lg.opt_type, grid, lg.strike, rem_t, r, sig * iv_mult, q_yield), dtype=float)
-        shk_pnl += sq * (val_shk - lg.mid)
+        shk_pnl += sq * (val_shk - (lg.mid + rem_frac * t0_resid))
 
-    # Breakevens where expiry P&L crosses zero
-    breakevens: List[float] = []
-    for i in range(1, len(grid)):
-        y0, y1 = float(exp_pnl[i - 1]), float(exp_pnl[i])
-        if (y0 < 0 <= y1) or (y0 > 0 >= y1):
-            frac = abs(y0) / max(abs(y1 - y0), 1e-9)
-            breakevens.append(round(float(grid[i - 1] + frac * (grid[i] - grid[i - 1])), 2))
-
-    # Max risk & max profit over wide domain
-    wide = np.linspace(max(0.01, spot * 0.25), spot * 2.25, 160)
+    # Dense, strike-inclusive domain for exact expiry breakevens, max risk/profit, and lognormal PoP
+    strike_pts = [float(lg.strike) for lg in leg_list if lg.strike > 0]
+    lo_dom = min(max(0.01, spot * 0.25), *(k * 0.85 for k in strike_pts)) if strike_pts else max(0.01, spot * 0.25)
+    hi_dom = max(spot * 2.25, *(k * 1.15 for k in strike_pts)) if strike_pts else spot * 2.25
+    wide = np.unique(np.concatenate([np.linspace(max(0.01, lo_dom), hi_dom, 1200), np.asarray(strike_pts, dtype=float)]))
     wide_pnl = np.zeros_like(wide)
     for lg in leg_list:
         sq = lg.signed_qty * 100.0
@@ -1937,20 +1942,34 @@ def analyze_custom_legs(
             val = np.asarray(bs_price(lg.opt_type, wide, lg.strike, rem_exp, r, max(0.05, lg.iv or 0.25), q_yield), dtype=float)
         wide_pnl += sq * (val - lg.mid)
 
+    # Exact breakevens where expiry P&L crosses zero (piecewise linear between strikes)
+    breakevens: List[float] = []
+    for i in range(1, len(wide)):
+        y0, y1 = float(wide_pnl[i - 1]), float(wide_pnl[i])
+        if (y0 < 0.0 <= y1) or (y0 > 0.0 >= y1):
+            frac = abs(y0) / max(abs(y1 - y0), 1e-9)
+            be = round(float(wide[i - 1] + frac * (wide[i] - wide[i - 1])), 2)
+            if not breakevens or abs(be - breakevens[-1]) > 0.02:
+                breakevens.append(be)
+
     min_pnl = float(np.min(wide_pnl))
     max_pnl = float(np.max(wide_pnl))
     max_risk_usd = round(max(1.0, -min_pnl), 0)
     has_unbounded_upside = sum(lg.signed_qty for lg in leg_list if lg.opt_type == "call") > 0
     max_profit_usd = None if has_unbounded_upside else round(max(0.0, max_pnl), 0)
 
-    # Lognormal market-implied PoP at expiry evaluated over the full wide domain (captures tails)
+    # Lognormal market-implied PoP at expiry via dx-weighted midpoint integration over non-uniform strike-inclusive grid
     avg_iv = float(np.mean([max(0.05, lg.iv or 0.25) for lg in leg_list])) if leg_list else 0.25
     T_exp = min_dte / 365.0
     sd = max(avg_iv * math.sqrt(T_exp), 0.02)
     mu = math.log(spot) + (r - q_yield - 0.5 * avg_iv * avg_iv) * T_exp
-    pdf_w = np.exp(-0.5 * ((np.log(wide) - mu) / sd) ** 2) / (wide * sd * math.sqrt(2.0 * math.pi))
-    weights_w = pdf_w / max(float(np.sum(pdf_w)), 1e-12)
-    pop_mkt = float(np.sum(weights_w[wide_pnl > 0]))
+    mid_s = 0.5 * (wide[:-1] + wide[1:])
+    dx = np.diff(wide)
+    mid_pnl = 0.5 * (wide_pnl[:-1] + wide_pnl[1:])
+    pdf_m = np.exp(-0.5 * ((np.log(mid_s) - mu) / sd) ** 2) / (mid_s * sd * math.sqrt(2.0 * math.pi))
+    cell_mass = pdf_m * dx
+    tot_mass = float(np.sum(cell_mass))
+    pop_mkt = float(np.sum(cell_mass[mid_pnl > 0.0]) / max(tot_mass, 1e-12))
 
     # 2D Price x IV Shock P&L grid (9 price cols x 5 IV rows, fast vectorized)
     p_shocks = [-0.15, -0.10, -0.06, -0.03, 0.0, 0.03, 0.06, 0.10, 0.15]
@@ -1960,12 +1979,13 @@ def analyze_custom_legs(
     for iv_s in iv_shocks:
         row_pnl = np.zeros_like(S_vec)
         mult = max(0.25, 1.0 + iv_s)
-        for lg in leg_list:
+        for lg, t0_resid in zip(leg_list, leg_t0_resid):
             sq = lg.signed_qty * 100.0
             rem_t = max(1, lg.dte - eff_elapsed) / 365.0
+            rem_frac = max(0.0, (lg.dte - eff_elapsed) / max(lg.dte, 1))
             sig = max(0.05, (lg.iv or 0.25) * mult)
             val = np.asarray(bs_price(lg.opt_type, S_vec, lg.strike, rem_t, r, sig, q_yield), dtype=float)
-            row_pnl += sq * (val - lg.mid)
+            row_pnl += sq * (val - (lg.mid + rem_frac * t0_resid))
         grid_2d.append([round(float(x), 0) for x in row_pnl])
 
     # Spread-cost-honest Walk-Away Ladder (never fabricate an arbitrary +10% debit EV edge)

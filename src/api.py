@@ -606,13 +606,9 @@ async def desk_api_close_option(body: Dict[str, Any] = Body(...)):
 
 @app.get("/desk/reports", response_class=HTMLResponse)
 async def desk_reports_hub():
-    from pathlib import Path as _Path
-    from .paths import repo_path as _rp
+    from .web_terminal import build_reports_index_html
 
-    rp = _Path(_rp("reports/index.html"))
-    if rp.is_file():
-        return HTMLResponse(content=rp.read_text(encoding="utf-8", errors="replace"))
-    return HTMLResponse(content="<h3>No reports/index.html generated yet.</h3>", status_code=404)
+    return HTMLResponse(content=build_reports_index_html())
 
 
 # ── Option B crypto desk (`/crypto`, ring-fenced) ──────────────────────────

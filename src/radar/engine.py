@@ -5,6 +5,7 @@ import concurrent.futures
 import datetime as dt
 import json
 import os
+import sqlite3
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional
 
@@ -180,16 +181,45 @@ def save_radar_cache(snapshot: RadarSnapshot, cache_path: str = DEFAULT_CACHE_PA
     return full
 
 
-def load_cached_radar(cache_path: str = DEFAULT_CACHE_PATH) -> Optional[RadarSnapshot]:
+def _latest_ohlcv_date(ohlcv_db: str) -> Optional[str]:
+    """Fast indexed lookup of the newest trading session stored in `equity_ohlcv.db`."""
+    full = repo_path(ohlcv_db)
+    if not os.path.exists(full):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT MAX(date) FROM ohlcv WHERE ticker = 'SPY'").fetchone()
+            if not row or not row[0]:
+                row = con.execute("SELECT MAX(date) FROM ohlcv").fetchone()
+            return str(row[0])[:10] if (row and row[0]) else None
+        finally:
+            con.close()
+    except Exception:
+        return None
+
+
+def load_cached_radar(
+    cache_path: str = DEFAULT_CACHE_PATH,
+    *,
+    ohlcv_db: Optional[str] = None,
+) -> Optional[RadarSnapshot]:
     full = repo_path(cache_path)
     if not os.path.exists(full):
         return None
     try:
         with open(full, encoding="utf-8") as fh:
             raw = json.load(fh)
-        return RadarSnapshot.from_dict(raw, from_cache=True)
+        snap = RadarSnapshot.from_dict(raw, from_cache=True)
     except Exception:
         return None
+    # Auto-invalidate when equity_ohlcv.db has a newer completed session than the cache.
+    if ohlcv_db:
+        latest_db = _latest_ohlcv_date(ohlcv_db)
+        cached_as_of = str(snap.ohlcv_as_of or "")[:10]
+        if latest_db and (not cached_as_of or latest_db > cached_as_of):
+            return None
+    return snap
 
 
 def run_radar(

@@ -867,11 +867,11 @@ function _parseSortVal(txt) {
   const s = String(txt || '').trim();
   if (!s || s === '—' || s === '-' || s.toLowerCase() === 'n/a') return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return Date.parse(s.slice(0, 10)) || s;
-  const m = s.replace(/,/g, '').match(/^([+-]?\$?\s*[+-]?\d+(?:\.\d+)?)([BMK%xR]?)/i);
+  const m = s.replace(/,/g, '').match(/^([+-]?\$?\s*[+-]?\d+(?:\.\d+)?)([BMK](?![a-z])|[%xR])?/);
   if (m) {
     let v = parseFloat(m[1].replace(/[$\s]/g, ''));
     if (isFinite(v)) {
-      const suf = (m[2] || '').toUpperCase();
+      const suf = m[2] || '';
       if (suf === 'B') v *= 1e9;
       else if (suf === 'M') v *= 1e6;
       else if (suf === 'K') v *= 1e3;

@@ -1424,24 +1424,60 @@ def compute_regime_header(
             posture = "NEUTRAL"
         spy_rv20 = round(rv20 * 100.0, 1)
 
-    # Real Cboe VIX / VIX3M (archived daily histories); fallback to FRED VIXCLS when Cboe CSV is missing/stale.
+    # Real Cboe VIX / VIX3M (archived daily histories); fall back to the freshest dated local VIX cache
+    # across FRED VIXCLS, macro_rates_cache.json, and odds_cache/vix_latest.json so every desk agrees.
     vix_as_of: Optional[str] = None
     try:
         from src.topdown.macro import load_fred_cache, vol_regime
 
+        candidates: List[Tuple[str, float, Optional[float], str]] = []
         vr = vol_regime()
         if vr.get("vix") is not None and not vr.get("stale"):
-            vix, vix_3m = vr.get("vix"), vr.get("vix3m")
-            vix_term = str(vr.get("term") or "UNKNOWN")
-            vix_as_of = vr.get("as_of")
-        else:
-            fred_cache = load_fred_cache()
-            vix_obs = (fred_cache.get("VIXCLS") or {}).get("obs") or []
-            if vix_obs:
-                vd, vv = vix_obs[-1]
-                vix = round(float(vv), 2)
-                vix_as_of = str(vd)[:10]
-                vix_term = "FRED"
+            candidates.append((
+                str(vr.get("as_of") or "")[:10],
+                round(float(vr["vix"]), 2),
+                round(float(vr["vix3m"]), 2) if vr.get("vix3m") is not None else None,
+                str(vr.get("term") or "UNKNOWN"),
+            ))
+        fred_cache = load_fred_cache()
+        vix_obs = (fred_cache.get("VIXCLS") or {}).get("obs") or []
+        if vix_obs:
+            vd, vv = vix_obs[-1]
+            if vv is not None and math.isfinite(float(vv)):
+                candidates.append((str(vd)[:10], round(float(vv), 2), None, "FRED"))
+        for rel_path, date_fn, val_fn, lbl in (
+            (
+                "data/macro_rates_cache.json",
+                lambda d: (d.get("as_of") or {}).get("VIXCLS"),
+                lambda d: d.get("vixcls"),
+                "FRED",
+            ),
+            (
+                "data/odds_cache/vix_latest.json",
+                lambda d: d.get("date"),
+                lambda d: d.get("vix"),
+                "FRED",
+            ),
+        ):
+            fp = repo_path(rel_path)
+            if os.path.exists(fp):
+                try:
+                    with open(fp, encoding="utf-8") as fh:
+                        raw_v = json.load(fh)
+                    vd_raw = date_fn(raw_v)
+                    vv_raw = val_fn(raw_v)
+                    if vd_raw and vv_raw is not None and math.isfinite(float(vv_raw)) and float(vv_raw) > 0:
+                        candidates.append((str(vd_raw)[:10], round(float(vv_raw), 2), None, lbl))
+                except Exception:
+                    pass
+        if candidates:
+            # Prefer newest observation date; on ties prefer a source with VIX3M term structure.
+            candidates.sort(key=lambda c: (c[0], 1 if c[2] is not None else 0))
+            best_d, best_v, best_3m, best_term = candidates[-1]
+            vix = best_v
+            vix_3m = best_3m
+            vix_term = best_term
+            vix_as_of = best_d or None
     except Exception:
         pass
 

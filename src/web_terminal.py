@@ -845,6 +845,52 @@ def run_desk_close_option(payload: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def build_reports_index_html() -> str:
+    """Return `reports/index.html` when built, or a clean live index of local report artifacts."""
+    import datetime as _dt
+    import html as _html
+    from pathlib import Path as _Path
+    from src.paths import repo_path as _rp
+
+    rep_dir = _Path(_rp("reports"))
+    idx_file = rep_dir / "index.html"
+    if idx_file.is_file():
+        return idx_file.read_text(encoding="utf-8", errors="replace")
+
+    rows: List[str] = []
+    if rep_dir.is_dir():
+        files = sorted(
+            (p for p in rep_dir.iterdir() if p.is_file() and p.suffix.lower() in (".md", ".html", ".svg", ".json", ".tsv")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for p in files[:60]:
+            st = p.stat()
+            ts = _dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
+            kb = f"{st.st_size / 1024:.1f} KB"
+            rows.append(
+                f"<tr><td><code>{_html.escape(p.name)}</code></td>"
+                f"<td style='color:var(--muted)'>{_html.escape(ts)}</td>"
+                f"<td style='text-align:right;color:var(--muted)'>{_html.escape(kb)}</td></tr>"
+            )
+    body_rows = "".join(rows) or "<tr><td colspan='3' style='color:var(--muted)'>No report files found in reports/.</td></tr>"
+    return (
+        "<!doctype html><html lang='en' data-theme='dark'><head><meta charset='utf-8'/>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+        "<title>Options Desk — Local Reports</title>"
+        f"<style>{SHARED_CSS}</style></head><body>"
+        "<main class='wrap'><div class='box'>"
+        "<div style='display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px'>"
+        "<h2 style='margin:0'>Local Reports &amp; Track Record Artifacts</h2>"
+        "<div style='display:flex;gap:8px'><a class='btn' href='/desk'>Back to Stocks Desk</a>"
+        "<a class='btn' href='/guide#stocks'>Methodology Guide</a></div></div>"
+        "<p class='muted'>No pre-built <code>reports/index.html</code> was found; showing local files in <code>reports/</code>. "
+        "Open Markdown or JSON reports directly from your workspace, or rebuild the track record via <code>opt lab health</code>.</p>"
+        "<table><thead><tr><th>File</th><th>Updated</th><th style='text-align:right'>Size</th></tr></thead>"
+        f"<tbody>{body_rows}</tbody></table></div></main></body></html>"
+    )
+
+
 def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Zero-dependency stdlib ThreadingHTTPServer serving `/desk` and all live JSON endpoints."""
 
@@ -991,14 +1037,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
             if path == "/desk/reports":
-                from pathlib import Path as _Path
-                from src.paths import repo_path as _rp
-
-                rp = _Path(_rp("reports/index.html"))
-                if rp.is_file():
-                    self._send(200, rp.read_bytes(), "text/html; charset=utf-8")
-                else:
-                    self._send(404, b"<h3>No reports/index.html built yet.</h3>", "text/html; charset=utf-8")
+                self._send(200, build_reports_index_html().encode("utf-8"), "text/html; charset=utf-8")
                 return
             if path.startswith("/desk/api/card/"):
                 tk = urllib.parse.unquote(path.split("/desk/api/card/", 1)[1]).strip()

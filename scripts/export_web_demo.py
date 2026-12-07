@@ -134,6 +134,29 @@ def _sanitize_desk_overview(raw: Dict[str, Any]) -> Dict[str, Any]:
     sf["trades_ytd"] = 0
     sf["cra_status"] = "SAFE_INVESTOR"
     sf["room_remaining_cad"] = 7000.0
+    # Scrub machine-specific capture tracebacks from public demo telemetry while keeping dates honest.
+    hlth = d.get("health")
+    if isinstance(hlth, dict):
+        pipes = hlth.get("pipes")
+        if isinstance(pipes, dict) and isinstance(pipes.get("capture"), dict):
+            cap_p = pipes["capture"]
+            if "NaN" in str(cap_p.get("detail") or "") or "failed" in str(cap_p.get("detail") or "").lower():
+                cap_p["detail"] = "archived snapshot · static demo"
+    for cap_obj in (hlth.get("capture") if isinstance(hlth, dict) else None, d.get("capture_health")):
+        if isinstance(cap_obj, dict):
+            for sess in cap_obj.get("sessions") or []:
+                if not isinstance(sess, dict):
+                    continue
+                if "NaN" in str(sess.get("research_detail") or ""):
+                    sess["research_detail"] = "archived snapshot"
+                iss = sess.get("issues")
+                if isinstance(iss, dict):
+                    for k_iss, vals in list(iss.items()):
+                        if isinstance(vals, list):
+                            iss[k_iss] = [x for x in vals if "NaN" not in str(x)]
+            for bk in ("provider_failure", "issues"):
+                if isinstance(cap_obj.get(bk), list):
+                    cap_obj[bk] = [x for x in cap_obj[bk] if "NaN" not in str(x)]
     return d
 
 
@@ -815,7 +838,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
     data_dir.mkdir(parents=True, exist_ok=True)
 
     print("1/6 Collecting desk overview & sanitized telemetry...")
-    raw_desk = _safe("desk_overview", lambda: build_desk_overview(refresh=False), {"snapshot": {}, "action_plan": []})
+    raw_desk = _safe("desk_overview", lambda: build_desk_overview(refresh=True), {"snapshot": {}, "action_plan": []})
     desk_overview = _sanitize_desk_overview(raw_desk)
     snap_date = str(
         desk_overview.get("snapshot", {}).get("ohlcv_as_of")
@@ -890,27 +913,50 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         if ex:
             express_map[sym] = ex
 
-    # Collect compact daily returns (260d) for live client-side Cross-Asset Book Risk simulator
+    # Collect date-keyed daily closes (~650 sessions) for exact date-aligned client-side Cross-Asset Book Risk
     returns_260d: Dict[str, List[float]] = {}
+    dated_closes: Dict[str, Dict[str, List[Any]]] = {}
     try:
-        from src.tui.state import DeskDataProvider
-        prov = DeskDataProvider()
-        hub_eq = prov.get_hub(refresh=False)
-        for sym in ("SPY", "QQQ", "NVDA", "AAPL", "MSFT", "AMD", "XLV", "XLE", "XLP", "IWM", "TLT", "GLD"):
-            tup = (hub_eq.ohlcv or {}).get(sym)
+        from src.radar.scanners import load_local_ohlcv_safe
+
+        eq_syms = ("SPY", "QQQ", "NVDA", "AAPL", "MSFT", "AMD", "XLV", "XLE", "XLP", "IWM", "TLT", "GLD")
+        eq_ohlcv = load_local_ohlcv_safe("data/equity_ohlcv.db", symbols=eq_syms, lookback_days=1000)
+        for sym in eq_syms:
+            tup = eq_ohlcv.get(sym)
             if tup and len(tup) >= 2:
-                cs = [float(x) for x in tup[1][-261:] if math.isfinite(float(x)) and float(x) > 0]
-                if len(cs) >= 40:
-                    returns_260d[sym] = [round((cs[i] / cs[i - 1]) - 1.0, 5) for i in range(1, len(cs))]
-                    spot_map.setdefault(sym, cs[-1])
+                ds_raw, cs_raw = tup[0], tup[1]
+                pairs = [
+                    (str(d)[:10], round(float(c), 4))
+                    for d, c in zip(ds_raw, cs_raw)
+                    if math.isfinite(float(c)) and float(c) > 0
+                ][-650:]
+                if len(pairs) >= 40:
+                    dated_closes[sym] = {"d": [p[0] for p in pairs], "c": [p[1] for p in pairs]}
+                    cs_261 = [p[1] for p in pairs[-261:]]
+                    returns_260d[sym] = [round((cs_261[i] / cs_261[i - 1]) - 1.0, 5) for i in range(1, len(cs_261))]
+                    spot_map.setdefault(sym, pairs[-1][1])
     except Exception as exc:
-        print(f"  [warn] returns_260d skipped: {exc}")
-    for c_sym in CRYPTO_MAJOR_COINS:
-        c_det = crypto_heavy["coins"].get(c_sym)
-        if c_det and len(c_det.get("candles") or []) >= 40:
-            cs = [float(k["c"]) for k in c_det["candles"]]
-            returns_260d[c_sym] = [round((cs[i] / cs[i - 1]) - 1.0, 5) for i in range(1, len(cs))]
-            spot_map[c_sym] = cs[-1]
+        print(f"  [warn] dated_closes equities skipped: {exc}")
+    try:
+        c_daily, _, _ = _load_crypto_db_frames(ROOT / "data" / "crypto_market.db")
+        for c_sym in CRYPTO_MAJOR_COINS:
+            df_c = c_daily.get(c_sym)
+            if df_c is not None and len(df_c) >= 40:
+                pairs_c = [
+                    (
+                        _dt.datetime.fromtimestamp(int(ts) / 1000.0, tz=_dt.timezone.utc).date().isoformat(),
+                        round(float(cl), 4),
+                    )
+                    for ts, cl in zip(df_c["open_time_ms"].tolist(), df_c["close"].tolist())
+                    if math.isfinite(float(cl)) and float(cl) > 0
+                ][-900:]
+                if len(pairs_c) >= 40:
+                    dated_closes[c_sym] = {"d": [p[0] for p in pairs_c], "c": [p[1] for p in pairs_c]}
+                    cs_261 = [p[1] for p in pairs_c[-261:]]
+                    returns_260d[c_sym] = [round((cs_261[i] / cs_261[i - 1]) - 1.0, 5) for i in range(1, len(cs_261))]
+                    spot_map[c_sym] = pairs_c[-1][1]
+    except Exception as exc:
+        print(f"  [warn] dated_closes crypto skipped: {exc}")
 
     print("5/6 Collecting Options Hub Scanner, Archived Chains (GEX/Smile/Term), Flow Intel & Discovery (650+)...")
     opt_scan = _safe(
@@ -963,6 +1009,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "cards": cards,
         "express": express_map,
         "returns_260d": returns_260d,
+        "dated_closes": dated_closes,
         "spots": spot_map,
     })
     options_payload = _clean_obj({
