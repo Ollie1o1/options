@@ -104,6 +104,35 @@ DECIDE_HTML = r"""<!doctype html>
 .bbar-fill { height:100%; border-radius:999px; transition:width .3s ease; }
 .bstack { display:flex; height:12px; border-radius:999px; overflow:hidden; border:1px solid var(--line); background:var(--bg); margin:8px 0 6px; }
 .finder-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:14px; }
+.regime-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:10px; margin:10px 0 12px; }
+.regime-col { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 12px; font-size:12px; }
+.regime-col ul { margin:5px 0 0; padding-left:17px; }
+.regime-col li { margin:3px 0; }
+.thesis-form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 12px; padding:10px 12px; background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+.thesis-form input[name=prompt] { flex:2 1 260px; padding:6px 9px; background:var(--surface); border:1px solid var(--line); border-radius:4px; }
+.thesis-form input[name=symbol] { width:86px; padding:6px 8px; background:var(--surface); border:1px solid var(--line); border-radius:4px; text-transform:uppercase; }
+.thesis-form select { padding:6px 8px; background:var(--surface); border:1px solid var(--line); border-radius:4px; }
+.thesis-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(460px,1fr)); gap:14px; }
+@media (max-width:560px){ .thesis-grid{grid-template-columns:1fr} }
+.regime-mini { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; border-radius:var(--radius); background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--blue); margin-bottom:14px; box-shadow:var(--shadow); }
+.regime-mini.bad { border-left-color:var(--bad); } .regime-mini.good { border-left-color:var(--good); } .regime-mini.warn { border-left-color:var(--amber); }
+.prompt-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.prompt-chip { padding:3px 9px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--muted); font-size:11.5px; cursor:pointer; }
+.prompt-chip:hover { border-color:var(--amber); color:var(--strong); }
+.thesis-ctx-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:9px 13px; border-radius:6px; background:color-mix(in srgb,var(--blue) 10%,var(--surface)); border:1px solid color-mix(in srgb,var(--blue) 45%,var(--line)); border-left:4px solid var(--blue); margin-bottom:12px; font-size:12.5px; }
+.tcard { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--amber); border-radius:var(--radius); padding:14px 16px; display:flex; flex-direction:column; gap:8px; box-shadow:var(--shadow); min-width:0; }
+.tcard.custom { border-left-color:var(--blue); background:color-mix(in srgb,var(--blue) 4%,var(--surface)); }
+.coa-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:8px; font-size:11.5px; }
+.coa-box { background:var(--surface); border:1px solid var(--line); border-radius:5px; padding:7px 9px; }
+.ripple-list { display:grid; gap:5px; margin:3px 0; }
+.ripple-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:5px 8px; background:var(--surface); border:1px solid var(--line); border-radius:4px; font-size:11.5px; }
+.branch-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; margin-top:6px; font-size:11.5px; }
+.branch-box { background:var(--surface); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:5px; padding:7px 9px; }
+.branch-box.b-neg { border-left-color:var(--bad); } .branch-box.b-mid { border-left-color:var(--amber); } .branch-box.b-pos { border-left-color:var(--good); }
+.vg-pill { display:inline-block; padding:2px 7px; border-radius:4px; font-size:10.5px; font-weight:700; border:1px solid var(--line); background:var(--panel); }
+.vg-good { color:var(--good); border-color:color-mix(in srgb,var(--good) 55%,var(--line)); }
+.vg-bad { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 55%,var(--line)); }
+.vg-warn { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); }
 @media (prefers-reduced-motion:no-preference){ .busy { animation:pulse 1.3s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
 </style>
 </head>
@@ -128,8 +157,9 @@ DECIDE_HTML = r"""<!doctype html>
     </div>
     <nav class="tabs" role="tablist" id="tabs">
       <button role="tab" data-tab="finder">1 Find for Me</button>
-      <button role="tab" data-tab="evaluate">2 Evaluate My Idea</button>
-      <button role="tab" data-tab="scorecard">3 My Scorecard</button>
+      <button role="tab" data-tab="thesis">2 Catalyst &amp; Thesis</button>
+      <button role="tab" data-tab="evaluate">3 Evaluate My Idea</button>
+      <button role="tab" data-tab="scorecard">4 My Scorecard</button>
     </nav>
   </div>
 </header>
@@ -142,6 +172,7 @@ DECIDE_HTML = r"""<!doctype html>
   <div id="action-banner"></div>
   <div id="notices"></div>
   <section id="tab-finder" class="tab" role="tabpanel"></section>
+  <section id="tab-thesis" class="tab" role="tabpanel"></section>
   <section id="tab-evaluate" class="tab" role="tabpanel"></section>
   <section id="tab-scorecard" class="tab" role="tabpanel"></section>
 </main>
@@ -158,12 +189,22 @@ const S = {
   actionAlerts: [],
   refreshingData: false,
   evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', signal_id:null, refresh_live_quotes:false },
+  evalThesisCtx: null,
   evalRes: null,
   evalBusy: false,
   evalErr: '',
   evalSeq: 0,
   journal: null,
   calendar: null,
+  theses: null,
+  thesisFilter: 'all',
+  customThesis: null,
+  thesisBusy: false,
+  thesisErr: '',
+  thesisPrompt: '',
+  thesisSym: '',
+  thesisDir: '',
+  thesisAi: false,
   bookRisk: null,
   bookInput: '',
   bookBusy: false
@@ -349,6 +390,280 @@ async function loadBookRisk(customHoldings) {
   }
 }
 
+/* ── Macro Regime Router & Catalyst Thesis Radar ──────────────────────── */
+function _postureBadgeClass(p) {
+  const s = String(p || '');
+  if (s === 'RISK_ON_QUIET') return 'b-green';
+  if (s === 'EVENT_SHOCK_BACKWARDATION' || s === 'MACRO_HEADWIND_DEFENSIVE') return 'b-red';
+  if (s === 'TREND_ELEVATED_VOL') return 'b-amber';
+  return 'b-blue';
+}
+
+function ifThenTreeHtml(tree) {
+  if (!tree || !Array.isArray(tree.branches) || !tree.branches.length) return '';
+  const bCls = id => id === 'shock_negative' ? 'b-neg' : (id === 'relief_positive' ? 'b-pos' : 'b-mid');
+  return `<div style="margin-top:6px">
+    <div style="font-size:11.5px;margin-bottom:4px"><b style="color:var(--strong)">${esc(tree.event_name || '')}</b> ${tree.event_date ? `<span class="badge b-blue">${esc(tree.event_date)}${ok(tree.days_away) ? ' · ' + tree.days_away + 'd' : ''}</span>` : ''} <span class="muted">${esc(tree.pre_event_rule || '')}</span></div>
+    <div class="branch-grid">${tree.branches.map(br => `<div class="branch-box ${bCls(br.id)}">
+      <b>${esc(br.label || '')}</b>
+      <div class="muted" style="margin:3px 0">${esc(br.trigger || '')}</div>
+      <div><b>TFSA:</b> ${esc(br.tfsa_action || '')}</div>
+      <div><b>Options:</b> ${esc(br.taxable_options_action || '')}</div>
+      <div><b>Crypto:</b> ${esc(br.crypto_action || '')}</div>
+    </div>`).join('')}</div>
+  </div>`;
+}
+
+function thesisCardHtml(tc, idx, isCustom) {
+  const pi = tc.priced_in_check || {};
+  const coa = tc.course_of_action || {};
+  const tr = tc.transmission || {};
+  const stance = String(pi.vol_stance || 'UNAVAILABLE');
+  const stanceCls = stance === 'OVERPRICED_PANIC' || stance === 'CROWDED_PRICED_IN' || stance === 'INVERTED_EVENT_VOL' ? 'b-red' : (stance === 'CHEAP_CONVEXITY' || stance === 'FLUSHED_ATTRACTIVE' ? 'b-green' : 'b-muted');
+  const mvmTxt = ok(pi.market_vs_model) ? `IV/GARCH ${num(pi.market_vs_model,2)}x` : (ok(pi.funding_apr) ? `Funding ${pi.funding_apr>=0?'+':''}${num(pi.funding_apr,1)}%/yr` : '');
+  const bene = (tr.beneficiaries || []).map(x => `<span class="good mono">${esc(x)}</span>`).join(' ');
+  const pres = (tr.pressured || []).map(x => `<span class="bad mono">${esc(x)}</span>`).join(' ');
+  const tKey = isCustom ? 'custom' : String(idx);
+  const rips = Array.isArray(tc.ripple_opportunities) ? tc.ripple_opportunities : [];
+  const ripplesHtml = rips.length ? `<div class="ripple-list">
+    <div class="muted" style="font-size:11px;font-weight:700">UNPRICED 2ND-ORDER RIPPLE EXPRESSIONS (ranked by cheap IV/RV + clean trend)</div>
+    ${rips.map(rp => {
+      const rPayload = [rp.symbol, rp.asset_class, rp.direction, tc.horizon_days || 21].join('|');
+      const ivTxt = ok(rp.iv_vs_rv) ? `IV/RV ${num(rp.iv_vs_rv,2)}x` : 'no chain';
+      return `<div class="ripple-row">
+        <b class="mono">${esc(rp.symbol)}</b>
+        <span class="${rp.direction === 'bull' ? 'good' : 'bad'}">${esc(String(rp.direction || '').toUpperCase())}</span>
+        <span class="badge ${rp.unpriced_label === 'CHEAP VOL / UNPRICED' ? 'b-green' : 'b-muted'}">${esc(rp.unpriced_label || '')} · ${esc(ivTxt)}</span>
+        <span class="muted mono">${ok(rp.ret_5d_pct) ? (rp.ret_5d_pct >= 0 ? '+' : '') + num(rp.ret_5d_pct,1) + '% 5d' : ''}</span>
+        <span class="muted" style="flex:1 1 160px">${esc(rp.rationale || '')}${rp.flow_note ? ' · ' + esc(rp.flow_note) : ''}</span>
+        <button type="button" class="btn" data-reval="${esc(rPayload)}">Evaluate →</button>
+      </div>`;
+    }).join('')}
+  </div>` : '';
+  const ifThenHtml = tc.if_then_playbook
+    ? `<details style="font-size:12px"><summary class="muted" style="cursor:pointer">3-Branch If-Then Conditional Playbook</summary>${ifThenTreeHtml(tc.if_then_playbook)}</details>`
+    : '';
+  return `<div class="tcard ${isCustom ? 'custom' : ''}">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;flex:1 1 220px">
+        <b class="mono" style="color:var(--strong);font-size:14px">${esc(tc.primary_symbol)}</b>
+        <span class="badge b-amber">${esc(tc.evidence_badge || 'UNTESTED · PAPER ONLY')}</span>
+        <span class="badge b-blue">${esc(words(tc.trigger_type || ''))}</span>
+        <span class="badge ${stanceCls}">${esc(words(stance))}${mvmTxt ? ' · ' + esc(mvmTxt) : ''}</span>
+      </div>
+      <button type="button" class="btn go" data-teval="${esc(tKey)}">Evaluate &amp; Gate →</button>
+    </div>
+    <div style="font-weight:700;color:var(--strong)">${esc(tc.title)} <span class="muted mono" style="font-weight:400;font-size:11.5px">${ok(tc.ref_px) ? px(tc.ref_px) + ' · ' : ''}${esc(tc.direction)} · ${tc.horizon_days || 14}d${tc.narrative_source === 'ai' ? ' · AI polished' : ''}</span></div>
+    <div style="font-size:12.5px">${esc(tc.what_changed)}</div>
+    <div class="honest-bar" style="margin:2px 0"><b>What's Priced In:</b> ${esc(pi.note || 'Check Evaluate for live chain pricing.')}</div>
+    <div style="font-size:11.5px;display:flex;flex-wrap:wrap;gap:6px 14px" class="muted">
+      ${bene ? `<span>Tailwinds: ${bene}</span>` : ''}
+      ${pres ? `<span>Headwinds: ${pres}</span>` : ''}
+      <span>Noise-safe stop: <b class="mono">${ok(coa.suggested_stop_pct) ? pct(coa.suggested_stop_pct,1) : na}</b></span>
+    </div>
+    ${ripplesHtml}
+    <div class="coa-grid">
+      <div class="coa-box"><b>TFSA Plan</b><div class="muted" style="margin-top:3px">${esc(coa.tfsa_action || '')}</div></div>
+      <div class="coa-box"><b>Taxable Options Plan</b><div class="muted" style="margin-top:3px">${esc(coa.taxable_options_action || '')}</div></div>
+      <div class="coa-box"><b>Crypto Plan</b><div class="muted" style="margin-top:3px">${esc(coa.crypto_action || '')}</div></div>
+    </div>
+    ${ifThenHtml}
+    <details style="font-size:12px">
+      <summary class="muted" style="cursor:pointer">Steelman vs. Devil's Advocate &amp; Kill Criteria</summary>
+      <div class="two" style="margin-top:6px">
+        <div class="why-box"><b class="good">For thesis</b><ul>${(tc.steelman_for || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+        <div class="why-box"><b class="bad">Devil's advocate (against)</b><ul>${(tc.devil_advocate_against || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      </div>
+      <p class="muted" style="margin:6px 0 0"><b>Kill switch:</b> ${esc(tc.kill_criteria || '')} · ${esc(coa.execution_timing || '')}</p>
+    </details>
+  </div>`;
+}
+
+function _thesisMatchesFilter(tc, filt) {
+  if (!filt || filt === 'all') return true;
+  const tr = String(tc.trigger_type || '').toUpperCase();
+  if (filt === 'policy') return tr === 'POLICY_ODDS_SHOCK' || tr === 'ACTIVE_POLICY_EVENT' || tr === 'FEDERAL_REGISTER_POLICY';
+  if (filt === 'flow') return tr === 'FORCED_FLOW_CONVERGENCE' || tr === 'NEWS_VOLUME_SPIKE';
+  if (filt === 'vol') return tr === 'VOL_DISLOCATION';
+  if (filt === 'drift') return tr === 'POST_CATALYST_DRIFT';
+  if (filt === 'crypto') return String(tc.asset_class || '').toLowerCase() === 'crypto' || tr === 'CRYPTO_UNLOCK_EVENT' || tr === 'CRYPTO_CROWDING_TIMING' || tr === 'PREDMARKET_RND_GAP';
+  return true;
+}
+
+function regimeMiniStripHtml() {
+  const th = S.theses, reg = (th && th.regime) || null;
+  if (!reg) return '';
+  const p = String(reg.posture || 'MIXED_NEUTRAL');
+  const cls = p === 'RISK_ON_QUIET' ? 'good' : (p === 'EVENT_SHOCK_BACKWARDATION' || p === 'MACRO_HEADWIND_DEFENSIVE' ? 'bad' : 'warn');
+  const optPb = reg.options_playbook || {}, crPb = reg.crypto_playbook || {};
+  const nTh = (th.theses || []).length;
+  const nPb = (th.upcoming_event_playbooks || []).length;
+  return `<div class="regime-mini ${cls}">
+    <span class="badge ${_postureBadgeClass(p)}">${esc(words(p))}</span>
+    <b style="color:var(--strong);font-size:12.5px">${esc(reg.headline || '')}</b>
+    <span class="muted" style="font-size:12px">Options ${ok(optPb.size_multiplier) ? num(optPb.size_multiplier,2) + 'x' : ''} · Crypto ${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x' : ''} · ${nTh} thesis card${nTh === 1 ? '' : 's'} · ${nPb} event playbook${nPb === 1 ? '' : 's'}</span>
+    <button type="button" class="btn go" data-tab="thesis" style="margin-left:auto">Open Catalyst &amp; Thesis Desk →</button>
+  </div>`;
+}
+
+function renderThesisTab() {
+  const el = $('tab-thesis'); if (!el) return;
+  const th = S.theses;
+  const reg = (th && th.regime) || null;
+  const examples = [
+    'US raises tariffs on China semiconductors',
+    'Fed cuts 25bps and guides dovish',
+    'SEC approves spot Solana ETF',
+    'OPEC cuts crude oil supply',
+    'Hot CPI delays rate cuts',
+  ];
+  const formBox = `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">Plan Any News, Political or Macro Thesis</h2>
+      <span class="badge b-amber">UNTESTED · PAPER ONLY</span>
+      <span class="muted" style="font-size:12px">Maps transmission, checks what options/funding already priced in, finds unpriced 2nd-order ripples &amp; builds a 3-branch If-Then plan.</span>
+    </div>
+    <form id="f-thesis-plan" class="thesis-form" style="margin-bottom:8px">
+      <input name="prompt" value="${esc(S.thesisPrompt)}" placeholder="Type any political, macro, regulatory, or ticker catalyst…" required/>
+      <input name="symbol" value="${esc(S.thesisSym)}" placeholder="Ticker?" title="Optional ticker/coin override"/>
+      <select name="direction" title="Optional direction override">
+        <option value="" ${!S.thesisDir ? 'selected' : ''}>Auto dir</option>
+        <option value="bull" ${S.thesisDir === 'bull' ? 'selected' : ''}>Bull / Long</option>
+        <option value="bear" ${S.thesisDir === 'bear' ? 'selected' : ''}>Bear / Short</option>
+        <option value="neutral_vol" ${S.thesisDir === 'neutral_vol' ? 'selected' : ''}>Harvest Vol</option>
+      </select>
+      <label class="chk-inline" title="Optional OpenRouter AI narrative polish on top of verified numbers"><input type="checkbox" name="use_ai" ${S.thesisAi ? 'checked' : ''}/> AI polish</label>
+      <button type="submit" class="btn go" ${S.thesisBusy ? 'disabled' : ''}>${S.thesisBusy ? 'Planning…' : 'Plan Thesis'}</button>
+    </form>
+    <div class="prompt-chips">
+      <span class="muted" style="font-size:11px;align-self:center">Try:</span>
+      ${examples.map(q => `<button type="button" class="prompt-chip" data-tprompt="${esc(q)}">${esc(q)}</button>`).join('')}
+    </div>
+    ${S.thesisErr ? `<p class="err">${esc(S.thesisErr)}</p>` : ''}
+    ${S.customThesis && S.customThesis.card ? `<div style="margin-top:10px">${thesisCardHtml(S.customThesis.card, 0, true)}</div>` : ''}
+  </div>`;
+
+  if (!th || !reg) {
+    el.innerHTML = `<div class="grid">${formBox}<div class="c12 box"><p class="muted busy">Loading Cross-Asset Regime Router, Forced Flows, Crypto Unlocks &amp; Catalyst Theses…</p></div></div>`;
+    return;
+  }
+
+  const mac = reg.macro || {}, eq = reg.equity || {}, cr = reg.crypto || {};
+  const optPb = reg.options_playbook || {}, crPb = reg.crypto_playbook || {};
+  const chips = [
+    ok(mac.vix) ? `VIX ${num(mac.vix,1)} (${esc(mac.vix_term_label || 'n/a')})` : null,
+    ok(mac.hy_oas) ? `HY OAS ${num(mac.hy_oas,2)}%` : null,
+    ok(mac.fed_liq_chg_4w_b) ? `Fed Liq 4w ${mac.fed_liq_chg_4w_b >= 0 ? '+' : ''}${num(mac.fed_liq_chg_4w_b,0)}B` : null,
+    eq.spy_above_200 !== null && eq.spy_above_200 !== undefined ? `SPY ${eq.spy_above_200 ? '> 200d' : '< 200d'}` : null,
+    cr.btc_lean && cr.btc_lean !== 'unavailable' ? `BTC lean ${esc(String(cr.btc_lean).toUpperCase())}` : null,
+    cr.crowding_state && cr.crowding_state !== 'UNAVAILABLE' ? `Crypto ${esc(words(cr.crowding_state))}` : null,
+  ].filter(Boolean).map(c => `<span class="cal-pill">${c}</span>`).join('');
+
+  const allList = th.theses || [];
+  const filtered = allList.filter(c => _thesisMatchesFilter(c, S.thesisFilter));
+  const fCounts = k => allList.filter(c => _thesisMatchesFilter(c, k)).length;
+  const fBtns = [
+    ['all', 'All'], ['policy', 'Policy'], ['flow', 'Forced Flow'], ['vol', 'Vol Edge'], ['drift', 'Post-Drift'], ['crypto', 'Crypto'],
+  ].map(([k, lbl]) => `<button type="button" class="${S.thesisFilter === k ? 'on' : ''}" data-tf="${k}">${lbl} (${fCounts(k)})</button>`).join('');
+
+  const cardsHtml = filtered.length
+    ? `<div class="thesis-grid">${filtered.map(c => thesisCardHtml(c, allList.indexOf(c), false)).join('')}</div>`
+    : '<p class="muted">No active cards in this filter right now. Switch filter to All or plan any custom catalyst above.</p>';
+
+  const playbooks = Array.isArray(th.upcoming_event_playbooks) ? th.upcoming_event_playbooks : [];
+  const hasImminent = playbooks.some(p => ok(p.days_away) && p.days_away <= 7);
+  const fflows = Array.isArray(th.forced_flows) ? th.forced_flows : [];
+  const unlocks = Array.isArray(th.crypto_unlocks) ? th.crypto_unlocks : [];
+  const audit = th.forward_audit || null;
+  const logMeta = th.forward_log || {};
+  const logTxt = logMeta.total_logged ? `Forward log: ${logMeta.total_logged} snapshots across ${logMeta.unique_days || 1}d` : 'Forward log ready';
+
+  el.innerHTML = `<div class="grid">
+    <div class="c12 box" id="thesis-radar-card">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <h2 style="margin:0">Cross-Asset Regime Posture &amp; Direction Playbook</h2>
+        <span class="badge ${_postureBadgeClass(reg.posture)}">${esc(words(reg.posture))}</span>
+        <span class="badge b-muted">CONTEXT · UNCHECKED</span>
+        <span class="muted mono" style="margin-left:auto;font-size:11.5px">As of ${esc(reg.as_of || '')} · ${esc(logTxt)}</span>
+      </div>
+      <p style="margin:2px 0 8px"><b style="color:var(--strong)">${esc(reg.headline || '')}</b></p>
+      ${chips ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${chips}</div>` : ''}
+      <div class="regime-strip">
+        <div class="regime-col">
+          <div style="display:flex;align-items:center;gap:6px"><b>Options &amp; Equities Playbook</b><span class="badge b-blue">${esc(optPb.bias || '')}</span><span class="muted mono" style="margin-left:auto">${ok(optPb.size_multiplier) ? num(optPb.size_multiplier,2) + 'x size' : ''}</span></div>
+          <ul>${(optPb.do || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+          ${(optPb.avoid || []).length ? `<div class="bad" style="margin-top:5px;font-size:11.5px"><b>Avoid:</b> ${esc((optPb.avoid || []).join(' · '))}</div>` : ''}
+        </div>
+        <div class="regime-col">
+          <div style="display:flex;align-items:center;gap:6px"><b>Crypto Playbook (Option B / Spot ETF)</b><span class="badge b-blue">${esc(crPb.bias || '')}</span><span class="muted mono" style="margin-left:auto">${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x size' : ''}</span></div>
+          <ul>${(crPb.do || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+          ${cr.crowding_note ? `<div class="muted" style="margin-top:5px;font-size:11.5px"><b>Crowding:</b> ${esc(cr.crowding_note)}</div>` : ''}
+          ${cr.etf_execution_note ? `<div class="good" style="margin-top:4px;font-size:11.5px"><b>TFSA Spot ETF route:</b> ${esc(cr.etf_execution_note)}</div>` : ''}
+        </div>
+      </div>
+    </div>
+    ${formBox}
+    <div class="c12">
+      <div class="finder-bar" style="margin-bottom:10px">
+        <h2 style="margin:0">Active Catalyst Theses (${filtered.length})</h2>
+        <div class="seg" role="group" aria-label="Catalyst trigger filter">${fBtns}</div>
+      </div>
+      ${cardsHtml}
+    </div>
+    ${playbooks.length ? `<div class="c12 box">
+      <details ${hasImminent ? 'open' : ''}>
+        <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2 style="margin:0;display:inline">Upcoming Binary Event If-Then Playbooks (${playbooks.length})</h2>
+          ${hasImminent ? '<span class="badge b-amber">IMMINENT &lt;= 7D</span>' : '<span class="badge b-muted">NEXT 14D</span>'}
+          <span class="muted" style="font-size:12px;margin-left:auto">Pre-commit all 3 branches calmly before the release</span>
+        </summary>
+        ${playbooks.map(ifThenTreeHtml).join('')}
+      </details>
+    </div>` : ''}
+    <div class="c6 box">
+      <h2>Forced-Flow Convergence &amp; Crypto Unlocks</h2>
+      ${(fflows.length || unlocks.length) ? `<div class="ripple-list">
+        ${fflows.slice(0, 6).map(ff => `<div class="ripple-row"><b class="mono">${esc(ff.symbol)}</b><span class="${ff.direction==='bull'?'good':'bad'}">${esc(String(ff.direction||'').toUpperCase())}</span><span class="badge b-blue">${ff.convergence_count || 1} src</span><span class="muted" style="flex:1 1 170px">${esc((ff.signals || []).join(' · '))}</span><button type="button" class="btn" data-reval="${esc(ff.symbol + '|equity|' + (ff.direction || 'bull') + '|21')}">Evaluate →</button></div>`).join('')}
+        ${unlocks.slice(0, 5).map(ul => `<div class="ripple-row"><b class="mono">${esc(ul.coin)}</b><span class="badge ${ul.phase==='POST_UNLOCK_RELIEF'?'b-green':'b-amber'}">${esc(words(ul.phase))}</span><span class="muted mono">${esc(ul.unlock_date || '')} (${ul.days_away >= 0 ? '+' : ''}${ul.days_away}d)</span><span class="muted" style="flex:1 1 160px">${esc(ul.summary || '')}</span><button type="button" class="btn" data-reval="${esc(ul.coin + '|crypto|' + (ul.direction || 'bull') + '|14')}">Evaluate →</button></div>`).join('')}
+      </div>` : '<p class="muted">No active EDGAR 13D/spinoff, OCC UOA, FINRA block, or discrete crypto cliff unlock in the current window.</p>'}
+    </div>
+    <div class="c6 box">
+      <h2>Forward-Log Accountability (${audit ? (audit.graded_count || 0) : 0} matured · ${audit ? (audit.pending_count || 0) : 0} pending)</h2>
+      <p class="muted" style="font-size:12px;margin-top:0">${esc((audit && audit.diagnostic) || 'Auto-logs every generated thesis snapshot for honest post-horizon grading.')}</p>
+      ${audit && (audit.by_trigger || []).length ? `<div class="scroll"><table><thead><tr><th>Trigger Type</th><th class="n">Matured</th><th class="n">Hit Rate</th><th class="n">Avg Move</th><th>Verdict</th></tr></thead><tbody>
+        ${audit.by_trigger.map(b => `<tr><td>${esc(words(b.key))}</td><td class="n">${b.n}</td><td class="n">${pct(b.hit_rate,0)}</td><td class="n ${sgn(b.avg_ret_pct)}">${b.avg_ret_pct >= 0 ? '+' : ''}${num(b.avg_ret_pct,2)}%</td><td><span class="badge ${b.verdict.startsWith('KEEP')?'b-green':(b.verdict.startsWith('REVIEW')?'b-red':'b-muted')}">${esc(b.verdict)}</span></td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    </div>
+    <div class="c12"><p class="muted" style="font-size:11.5px;margin:0">${esc(th.honest_note || '')}</p></div>
+  </div>`;
+}
+
+async function loadTheses(refresh) {
+  try {
+    S.theses = await api('theses' + (refresh ? '?refresh=1' : ''));
+    if (S.tab === 'thesis') renderThesisTab();
+    else if (S.tab === 'finder' && S.finder) renderFinder();
+  } catch (err) {
+    S.thesisErr = err.message;
+    if (S.tab === 'thesis') renderThesisTab();
+  }
+}
+
+async function runThesisPlan(prompt, symbol, direction, useAi) {
+  S.thesisBusy = true; S.thesisErr = '';
+  S.thesisPrompt = prompt; S.thesisSym = symbol; S.thesisDir = direction; S.thesisAi = !!useAi;
+  renderThesisTab();
+  try {
+    S.customThesis = await api('thesis/plan', { prompt, symbol: symbol || null, direction: direction || null, account_type: S.evalReq.account_type || 'tfsa', use_ai: !!useAi });
+    showHudToast('Thesis plan generated (PAPER ONLY)', 'good');
+  } catch (err) {
+    S.thesisErr = err.message;
+  } finally {
+    S.thesisBusy = false;
+    renderThesisTab();
+  }
+}
+
 /* ── Tab 1: Find for Me ───────────────────────────────────────────────── */
 function finderCard(it, tierCls) {
   const bCls = tierCls === 't1' ? 'b-green' : tierCls === 't2' ? 'b-amber' : 'b-blue';
@@ -389,7 +704,7 @@ function renderFinder() {
   const w = d.execution_window || {};
   if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
-  $('tab-finder').innerHTML = filtBar + `<div class="grid">
+  $('tab-finder').innerHTML = regimeMiniStripHtml() + filtBar + `<div class="grid">
     ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
     ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
@@ -1018,7 +1333,11 @@ function paintEvalResult() {
     ? historyOddsHtml(d.history_odds) + marketOddsHtml(d.market_odds) + trustHtml
     : cryptoOddsHtml(d.history_odds) + trustHtml;
   const rkHtml = d.asset_class === 'equity' ? chainRankingHtml(d.chain_ranking, d.selected_vehicle_id) : cryptoRankingHtml(d.crypto_structure_ranking, d.selected_vehicle_id);
-  el.innerHTML = `<div class="grid">${stripHtml}${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
+  const tctx = S.evalThesisCtx;
+  const ctxBar = (tctx && tctx.catalyst_trigger)
+    ? `<div class="c12 thesis-ctx-bar"><span class="badge b-blue">CATALYST THESIS</span><b>${esc(tctx.catalyst_trigger)}</b>${tctx.invalidation_note ? `<span class="muted">Kill switch pre-loaded for Journal</span>` : ''}<button type="button" class="btn" id="b-clear-tctx" style="margin-left:auto">Clear</button></div>`
+    : '';
+  el.innerHTML = `<div class="grid">${ctxBar}${stripHtml}${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
 
 function renderEvaluate() {
@@ -1136,7 +1455,7 @@ function renderScorecard() {
     ? '<p class="muted">No open journal entries. Evaluate an idea and click "Log decision to journal" before buying.</p>'
     : `<div class="scroll"><table><thead><tr><th>Symbol</th><th>Vehicle</th><th class="n">Entry</th><th class="n">Live Mark</th><th class="n">Unrealized $</th><th class="n">Live R</th><th class="n">% to Stop</th><th class="n">Days Left</th><th>Action Required</th><th></th></tr></thead><tbody>
       ${j.open.map(r => {
-        const pills = (r.alerts || []).map(a => `<span class="pill pill-${esc(a.severity)}" title="${esc(a.detail || '')}">${esc(a.title)}</span>`).join('') || '<span class="muted">ok</span>';
+        const pills = (r.alerts || []).map(a => `<span class="pill pill-${esc(a.severity)}" title="${esc(a.detail || '')}">${esc(a.title || a.label || a.code)}</span>`).join('') || '<span class="muted">ok</span>';
         const dStop = ok(r.dist_to_stop_pct) ? spct(r.dist_to_stop_pct, 1) : na;
         const dCls = ok(r.dist_to_stop_pct) && r.dist_to_stop_pct <= 0.015 ? 'bad' : '';
         const dExit = ok(r.days_to_exit) ? `${r.days_to_exit}d` : na;
@@ -1158,9 +1477,27 @@ function renderScorecard() {
       }).join('')}
       </tbody></table></div>`;
 
+  const tv = sc.thesis_vs_vehicle || null;
+  const vgCls = g => g === 'CAPTURED_EDGE' || g === 'VOL_CARRY_WIN' ? 'vg-good' : (g === 'VEHICLE_LEAK' || g === 'RISK_OVERSHOOT' ? 'vg-bad' : 'vg-warn');
+  const tvCard = tv ? `<div class="c12 box">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0">Thesis Accuracy vs. Vehicle Execution (Two-Layer Grading)</h2>
+      <span class="badge ${tv.vehicle_leak_count > 0 ? 'b-red' : 'b-blue'}">${tv.n_graded || 0} graded · ${tv.vehicle_leak_count || 0} vehicle leak(s)</span>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><span>Direction hit rate</span><b>${ok(tv.thesis_hit_rate) ? pct(tv.thesis_hit_rate,0) + ' (' + (tv.n_right || 0) + '/' + (tv.n_directional || 0) + ')' : na}</b></div>
+      <div class="kpi"><span>Capture when right</span><b class="${ok(tv.capture_rate_when_right) && tv.capture_rate_when_right >= 0.75 ? 'good' : 'amber'}">${ok(tv.capture_rate_when_right) ? pct(tv.capture_rate_when_right,0) : na}</b></div>
+      <div class="kpi"><span>Vehicle leaks (right dir, lost $)</span><b class="${tv.vehicle_leak_count > 0 ? 'bad' : 'good'}">${tv.vehicle_leak_count || 0} (${susd(tv.vehicle_leak_usd || 0, 0)})</b></div>
+      <div class="kpi"><span>Risk overshoots (&gt; 1R loss)</span><b class="${tv.risk_overshoot_count > 0 ? 'bad' : 'good'}">${tv.risk_overshoot_count || 0}</b></div>
+    </div>
+    <p class="muted">${esc(tv.diagnostic || '')}</p>
+    <p class="muted" style="font-size:11.5px;margin-top:4px"><b>Vehicle Leak</b> = underlying moved in your direction, but IV crush, DTE decay, tight noise stop, or perp funding turned it into a loss.</p>
+  </div>` : '';
+
   $('tab-scorecard').innerHTML = `<div class="grid">
     ${tiltCard}
     ${sprintCard}
+    ${tvCard}
     <div class="c12 box">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
         <h2 style="margin:0">Manage what I own — Open decisions (${j.open.length})</h2>
@@ -1181,11 +1518,15 @@ function renderScorecard() {
       <p class="muted">${esc(cal.note)} (${cal.n_calibrated}/${cal.min_n} calibrated predictions logged.)</p>
     </div>
     ${breakdownTable('By Source (System vs Your Idea)', sc.by_source)}
+    ${breakdownTable('By Thesis Type (Policy / Vol / Drift / Trend)', sc.by_thesis_type || [])}
     ${breakdownTable('By Conviction (1 / 2 / 3)', sc.by_conviction)}
     ${breakdownTable('By Thesis Tag', sc.by_thesis_tag)}
     ${breakdownTable('By Vehicle', sc.by_vehicle)}
-    <div class="c12 box"><h2>Closed decisions (${j.closed.length})</h2>${!j.closed.length ? '<p class="muted">Closed decisions and lessons appear here.</p>' : `<div class="scroll"><table><thead><tr><th>Symbol</th><th>Vehicle</th><th>Source</th><th class="n">PnL</th><th class="n">R</th><th class="n">Process</th><th>Lesson</th></tr></thead><tbody>
-      ${j.closed.map(r => `<tr><td><b>${esc(r.symbol)}</b> <span class="muted">${esc(r.direction)}</span></td><td>${words(r.vehicle)}</td><td>${words(r.source)}</td><td class="n ${sgn(r.pnl_usd)}">${susd(r.pnl_usd,2)}</td><td class="n ${sgn(r.r_multiple)}">${ok(r.r_multiple)?num(r.r_multiple,2)+'R':na}</td><td class="n"><b>${ok(r.process_score_pct)?num(r.process_score_pct,0)+'%':na}</b></td><td>${esc(r.lesson || r.thesis)}</td></tr>`).join('')}
+    <div class="c12 box"><h2>Closed decisions (${j.closed.length})</h2>${!j.closed.length ? '<p class="muted">Closed decisions and lessons appear here.</p>' : `<div class="scroll"><table><thead><tr><th>Symbol</th><th>Vehicle</th><th>Source</th><th class="n">PnL</th><th class="n">R</th><th class="n">Process</th><th>Thesis vs. Vehicle</th><th>Lesson</th></tr></thead><tbody>
+      ${j.closed.map(r => {
+        const vg = r.vehicle_grade && r.vehicle_grade !== 'UNGRADED' ? `<span class="vg-pill ${vgCls(r.vehicle_grade)}">${esc(words(r.vehicle_grade))}</span>` : '<span class="muted">ungraded</span>';
+        return `<tr><td><b>${esc(r.symbol)}</b> <span class="muted">${esc(r.direction)}</span></td><td>${words(r.vehicle)}</td><td>${words(r.source)}</td><td class="n ${sgn(r.pnl_usd)}">${susd(r.pnl_usd,2)}</td><td class="n ${sgn(r.r_multiple)}">${ok(r.r_multiple)?num(r.r_multiple,2)+'R':na}</td><td class="n"><b>${ok(r.process_score_pct)?num(r.process_score_pct,0)+'%':na}</b></td><td>${vg}</td><td>${esc(r.lesson || r.thesis)}</td></tr>`;
+      }).join('')}
       </tbody></table></div>`}</div>
   </div>`;
 }
@@ -1228,10 +1569,15 @@ function openLogModal() {
   const d = S.evalRes; if (!d) return;
   const g = d.gate, wp = g.walk_away_plan;
   const os = _oddsSnapshot(d);
-  const defTag = _defaultThesisTag(d);
+  const tctx = S.evalThesisCtx || {};
+  const defTag = tctx.thesis_type === 'policy_macro' ? 'policy_macro' : (tctx.thesis_type === 'post_catalyst_drift' ? 'post_catalyst_drift' : _defaultThesisTag(d));
   const defMode = g.verdict === 'PROCEED' ? 'live' : 'paper';
   const topPro = ((d.steelman_redteam && d.steelman_redteam.for_side) || [])[0];
-  const defThesis = [d.symbol, d.direction, 'via', words(d.selected_vehicle_id), '(stop ' + px(wp.invalidation_stop_px) + ', exit ' + (wp.exit_date || '') + ')'].join(' ') + (topPro && topPro.text ? ' — ' + String(topPro.text).slice(0, 140) : '');
+  const topCon = ((d.steelman_redteam && d.steelman_redteam.against_side) || [])[0];
+  const defThesis = (tctx.catalyst_trigger ? String(tctx.catalyst_trigger) + ' — ' : '') + [d.symbol, d.direction, 'via', words(d.selected_vehicle_id), '(stop ' + px(wp.invalidation_stop_px) + ', exit ' + (wp.exit_date || '') + ')'].join(' ') + (topPro && topPro.text ? ' — ' + String(topPro.text).slice(0, 120) : '');
+  const defInv = tctx.invalidation_note || (`Close past ${px(wp.invalidation_stop_px)} or exit by ${wp.exit_date || 'time stop'}`);
+  const defCounter = tctx.counter_thesis || (topCon && topCon.text ? String(topCon.text).slice(0, 180) : '');
+  const defType = tctx.thesis_type || (defTag === 'skew_vol' ? 'vol_mispricing' : (defTag === 'trend' || defTag === 'pullback' ? 'trend_pullback' : (defTag === 'catalyst' ? 'earnings_catalyst' : 'custom')));
   const probRef = ok(os.pTgt) ? os.pTgt : d.market_win_prob_ref;
   const oddsChips = [
     ok(os.pStop) ? `P(stop) ${pct(os.pStop,0)}` : null,
@@ -1247,7 +1593,8 @@ function openLogModal() {
       <label class="f" style="margin-bottom:10px">One-sentence thesis (required)<textarea name="thesis" rows="2" required>${esc(defThesis)}</textarea></label>
       <div class="two">
         <label class="f">Source<select name="source"><option value="my_idea" ${S.evalReq.source==='my_idea'?'selected':''}>My own idea</option><option value="tier1_proven" ${S.evalReq.source==='tier1_proven'?'selected':''}>System Tier 1 (Proven)</option><option value="tier2_confluence" ${S.evalReq.source==='tier2_confluence'?'selected':''}>System Tier 2 (Confluence)</option></select></label>
-        <label class="f">Thesis tag<select name="thesis_tag">${['trend','pullback','catalyst','carry','skew_vol','mean_reversion','value','hedge','other'].map(t => `<option value="${t}" ${defTag===t?'selected':''}>${esc(words(t))}</option>`).join('')}</select></label>
+        <label class="f">Thesis tag<select name="thesis_tag">${['trend','pullback','catalyst','policy_macro','post_catalyst_drift','carry','skew_vol','mean_reversion','value','hedge','other'].map(t => `<option value="${t}" ${defTag===t?'selected':''}>${esc(words(t))}</option>`).join('')}</select></label>
+        <label class="f">Thesis type<select name="thesis_type">${['policy_macro','vol_mispricing','post_catalyst_drift','crypto_crowding','trend_pullback','earnings_catalyst','custom'].map(t => `<option value="${t}" ${defType===t?'selected':''}>${esc(words(t))}</option>`).join('')}</select></label>
         <label class="f">Conviction<select name="conviction"><option value="1">1 — Exploratory</option><option value="2" selected>2 — Solid setup</option><option value="3">3 — High conviction</option></select></label>
         <label class="f">Mode<select name="mode"><option value="paper" ${defMode==='paper'?'selected':''}>Paper</option><option value="live" ${defMode==='live'?'selected':''}>Live</option></select></label>
         <label class="f">Entry ref ($)<input name="entry_px" type="number" step="any" required value="${ok(d.spot_px)?Number(d.spot_px.toPrecision(6)):''}"/></label>
@@ -1256,6 +1603,10 @@ function openLogModal() {
         <label class="f">Exit date<input name="exit_date" type="date" value="${esc(wp.exit_date || '')}"/></label>
         <label class="f">Your win prob % (for Brier score)<input name="user_win_pct" type="number" min="1" max="99" step="1" value="${ok(probRef)?Math.round(probRef*100):''}" placeholder="${ok(probRef)?Math.round(probRef*100):'50'}" title="${esc(d.market_win_prob_note||'')}"/></label>
         <label class="f">Max risk ($)<input name="max_risk_usd" type="number" step="any" required value="${num(wp.max_loss_usd,2)}"/></label>
+      </div>
+      <div class="two" style="margin-top:8px">
+        <label class="f">Kill criteria (what proves this wrong)<input name="invalidation_note" maxlength="280" value="${esc(defInv)}"/></label>
+        <label class="f">Devil's advocate / pre-mortem<input name="counter_thesis" maxlength="280" value="${esc(defCounter)}"/></label>
       </div>
       <div style="margin-top:14px"><button class="btn go">Commit to journal</button></div>
       <p class="err" id="dlg-err" role="alert"></p>
@@ -1276,6 +1627,7 @@ function openCloseModal(id, useMark) {
       <div class="two">
         <label class="f">Realized PnL ($)<input name="pnl_usd" type="number" step="any" required value="${esc(prePnl)}" placeholder="+120 or -95"/></label>
         <label class="f">Exit price (optional)<input name="exit_px" type="number" step="any" value="${esc(prePx)}"/></label>
+        <label class="f">Underlying spot at exit ($, grades Thesis vs Vehicle)<input name="underlying_exit_px" type="number" step="any" value="${ok(row.mark_px) ? esc(String(row.mark_px)) : ''}" placeholder="Underlying stock/coin price"/></label>
       </div>
       <div style="margin:10px 0;display:grid;gap:6px">
         <label><input type="checkbox" name="used_limit" checked/> Used a disciplined limit order (+20 process)</label>
@@ -1357,6 +1709,7 @@ function show(tab) {
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
   try { localStorage.setItem('decision-hub-tab', tab); } catch {}
   if (tab === 'finder') { renderFinder(); if (!S.finder) loadFinder(); }
+  else if (tab === 'thesis') { renderThesisTab(); if (!S.theses) loadTheses(false); }
   else if (tab === 'evaluate') { renderEvaluate(); requestAnimationFrame(fitFans); }
   else if (tab === 'scorecard') { renderScorecard(); loadJournal(); }
 }
@@ -1367,9 +1720,46 @@ document.addEventListener('click', async e => {
   if (ds.tab) show(ds.tab);
   else if (ds.dref) triggerDataRefresh(ds.dref);
   else if (ds.af) { S.assetFilter = ds.af; S.finder = null; renderFinder(); loadFinder(); }
+  else if (ds.tf) { S.thesisFilter = ds.tf; renderThesisTab(); }
+  else if (ds.tprompt) { runThesisPlan(ds.tprompt, '', '', S.thesisAi); }
+  else if (t.id === 'b-clear-tctx') { S.evalThesisCtx = null; paintEvalResult(); }
   else if (ds.eval) {
     const [sym, ac, dir, hd, sp, src, sig, acct, vid] = ds.eval.split('|');
+    S.evalThesisCtx = null;
     S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, account_type:acct||S.evalReq.account_type, vehicle_id:vid||null, source:src||'tier2_confluence', signal_id:sig||null};
+    show('evaluate'); runEvaluate();
+  }
+  else if (ds.teval !== undefined) {
+    const tc = ds.teval === 'custom' ? (S.customThesis && S.customThesis.card) : ((S.theses && S.theses.theses) || [])[+ds.teval];
+    if (tc && tc.evaluate_params) {
+      const ep = tc.evaluate_params;
+      S.evalThesisCtx = {
+        thesis_type: ep.thesis_type || tc.thesis_type || 'policy_macro',
+        catalyst_trigger: ep.catalyst_trigger || tc.title || '',
+        invalidation_note: ep.invalidation_note || tc.kill_criteria || '',
+        counter_thesis: ep.counter_thesis || '',
+        regime_at_entry: ep.regime_at_entry || tc.regime_posture || ''
+      };
+      S.evalReq = {
+        ...S.evalReq,
+        symbol: ep.symbol || tc.primary_symbol,
+        asset_class: ep.asset_class || tc.asset_class || 'auto',
+        direction: ep.direction || 'bull',
+        horizon_days: +ep.horizon_days || 14,
+        stop_pct: ok(ep.stop_pct) ? +(ep.stop_pct * 100).toFixed(1) : 5,
+        target_pct: ok(ep.target_pct) ? +(ep.target_pct * 100).toFixed(1) : '',
+        account_type: ep.account_type || S.evalReq.account_type,
+        vehicle_id: ep.vehicle_id || null,
+        source: 'my_idea',
+        signal_id: null
+      };
+      show('evaluate'); runEvaluate();
+    }
+  }
+  else if (ds.reval) {
+    const [sym, ac, dir, hd] = ds.reval.split('|');
+    S.evalThesisCtx = { thesis_type: 'policy_macro', catalyst_trigger: `RIPPLE/FLOW: ${sym} ${dir}`, regime_at_entry: (S.theses && S.theses.regime && S.theses.regime.posture) || '' };
+    S.evalReq = {...S.evalReq, symbol: sym, asset_class: ac || 'auto', direction: dir || 'bull', horizon_days: +hd || 21, vehicle_id: null, source: 'my_idea', signal_id: null};
     show('evaluate'); runEvaluate();
   }
   else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea', signal_id:null}; syncEvalForm(); runEvaluate(); }
@@ -1432,7 +1822,7 @@ document.addEventListener('click', async e => {
     loadBookRisk(parseHoldingsInput(ds.bpreset));
   }
   else if (ds.cmdrun) { $('cmd-dlg').close(); executeCommand(ds.cmdrun); }
-  else if (t.id === 'b-refresh') { loadFreshness(); loadCalendar(); if (S.tab==='finder') { loadFinder(); loadBookRisk(parseHoldingsInput(S.bookInput)); } else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
+  else if (t.id === 'b-refresh') { loadFreshness(); loadCalendar(); if (S.tab==='finder') { loadFinder(); loadTheses(true); loadBookRisk(parseHoldingsInput(S.bookInput)); } else if (S.tab==='thesis') { loadTheses(true); } else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
 });
 
 document.addEventListener('input', e => {
@@ -1457,6 +1847,9 @@ document.addEventListener('submit', async e => {
     const raw = String(new FormData(f).get('holdings') || '').trim();
     S.bookInput = raw;
     loadBookRisk(parseHoldingsInput(raw));
+  } else if (f.id === 'f-thesis-plan') {
+    const fd = new FormData(f);
+    runThesisPlan(String(fd.get('prompt') || '').trim(), String(fd.get('symbol') || '').trim().toUpperCase(), String(fd.get('direction') || '').trim(), fd.has('use_ai'));
   } else if (f.id === 'ev-form') {
     const fd = new FormData(f), v = Object.fromEntries(fd);
     const sym = v.symbol.trim().toUpperCase();
@@ -1467,10 +1860,17 @@ document.addEventListener('submit', async e => {
     const d = S.evalRes; if (!d) return;
     const v = Object.fromEntries(new FormData(f)), wp = d.gate.walk_away_plan;
     const os = _oddsSnapshot(d);
+    const tctx = S.evalThesisCtx || {};
+    const regPosture = tctx.regime_at_entry || (S.theses && S.theses.regime && S.theses.regime.posture) || '';
     try {
       await api('journal/log', {
         asset_class:d.asset_class, symbol:d.symbol, direction:d.direction, vehicle:d.selected_vehicle_id,
-        source:v.source, thesis_tag:v.thesis_tag, conviction:+v.conviction, thesis:v.thesis,
+        source:v.source, thesis_tag:v.thesis_tag, thesis_type:v.thesis_type || tctx.thesis_type || null,
+        conviction:+v.conviction, thesis:v.thesis,
+        invalidation_note:v.invalidation_note || tctx.invalidation_note || null,
+        counter_thesis:v.counter_thesis || tctx.counter_thesis || null,
+        regime_at_entry:regPosture || null,
+        catalyst_trigger:tctx.catalyst_trigger || null,
         entry_px:v.entry_px ? +v.entry_px : d.spot_px,
         stop_px:v.stop_px ? +v.stop_px : wp.invalidation_stop_px,
         target_px:v.target_px ? +v.target_px : wp.target_px,
@@ -1487,6 +1887,7 @@ document.addEventListener('submit', async e => {
     try {
       await api('journal/close', {
         id:+f.dataset.id, pnl_usd:+fd.get('pnl_usd'), exit_px:fd.get('exit_px') ? +fd.get('exit_px') : null,
+        underlying_exit_px:fd.get('underlying_exit_px') ? +fd.get('underlying_exit_px') : null,
         used_limit:fd.has('used_limit'), honored_stop:fd.has('honored_stop'), honored_time:fd.has('honored_time'),
         chased_fomo:fd.has('chased_fomo'), lesson:String(fd.get('lesson') || '')
       });
@@ -1511,6 +1912,7 @@ const CMD_DEFAULTS = [
   {q:'BTC 7d', desc:'Evaluate Bitcoin 7-day odds & L2 hazards'},
   {q:'ETH 7d', desc:'Evaluate Ethereum 7-day odds & leverage'},
   {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
+  {q:'thesis', desc:'Jump to Macro Regime Router & Catalyst Thesis Planner'},
   {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
   {q:'crypto', desc:'Switch to [B] Crypto & Leverage Desk'},
   {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
@@ -1560,6 +1962,10 @@ function executeCommand(raw) {
   if (low === 'density') { toggleDensity(); return; }
   if (low === 'finder') { show('finder'); return; }
   if (low === 'scorecard') { show('scorecard'); return; }
+  if (low === 'thesis') {
+    show('thesis');
+    return;
+  }
   if (low === 'book') {
     show('finder');
     setTimeout(() => { const el = $('book-risk-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
@@ -1582,7 +1988,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdPalette(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key === '/') { e.preventDefault(); openCmdPalette(); return; }
-  const tabs = ['finder','evaluate','scorecard'];
+  const tabs = ['finder','thesis','evaluate','scorecard'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key === 'a') location.href = '/desk';
   else if (e.key === 'b') location.href = '/crypto';
@@ -1596,10 +2002,16 @@ $('b-density').onclick = toggleDensity;
 if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target === $('cmd-dlg')) $('cmd-dlg').close(); });
 loadFreshness();
 loadCalendar();
+loadTheses(false);
 loadBookRisk(null);
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').innerHTML = w.lines.map(esc).join('<br/>'); } catch {} })();
-let first = 'finder'; try { first = localStorage.getItem('decision-hub-tab') || 'finder'; } catch {}
-show(['finder','evaluate','scorecard'].includes(first) ? first : 'finder');
+let first = 'finder';
+try {
+  const qpTab = new URLSearchParams(location.search).get('tab');
+  const hTab = (location.hash || '').replace(/^#(?:tab=)?/, '');
+  first = qpTab || hTab || localStorage.getItem('decision-hub-tab') || 'finder';
+} catch {}
+show(['finder','thesis','evaluate','scorecard'].includes(first) ? first : 'finder');
 </script>
 </body>
 </html>

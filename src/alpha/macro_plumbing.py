@@ -27,13 +27,37 @@ DEFAULT_PLUMBING_CACHE = "data/macro_plumbing.json"
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
 FRED_API_URL = "https://api.stlouisfed.org/fred/series/observations"
 CBOE_IDX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
-POLYMARKET_URL = "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=40&order=volume24hr&ascending=false"
+POLYMARKET_URL = "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=80&order=volume24hr&ascending=false"
 CFTC_COT_URL = "https://publicreporting.cftc.gov/resource/6dca-aqww.json?$order=report_date_as_yyyy_mm_dd%20DESC&$limit=120"
 
 MACRO_KEYWORDS = (
     "fed", "fomc", "rate", "cpi", "inflation", "recession", "tariff", "gdp",
     "treasury", "powell", "cut", "hike", "oil", "gold", "s&p", "nasdaq",
+    "sec", "etf", "shutdown", "debt ceiling", "sanction", "opec", "bitcoin",
+    "crypto", "stablecoin", "china", "trade", "election", "senate", "congress",
+    "supreme court", "ceasefire", "war", "tax", "semiconductor", "chip",
+    "energy", "executive order", "interest rate", "central bank",
 )
+
+
+def classify_policy_theme(question: str) -> str:
+    """Map a macro/political/crypto prediction market question to a canonical transmission theme."""
+    q = f" {(question or '').lower()} "
+    theme_rules: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+        ("trade_tariffs", ("tariff", "trade war", "trade deal", "export control", "import dut", "china")),
+        ("crypto_policy", ("bitcoin", "btc", "ethereum", "eth", "solana", "crypto", "stablecoin", "sec ", "etf approval", "strategic reserve")),
+        ("fed_rates", ("fed ", "fomc", "powell", "rate cut", "rate hike", "interest rate", "fed funds", "central bank", "treasury")),
+        ("inflation", ("inflation", "cpi", "pce", "ppi", "deflation")),
+        ("fiscal_policy", ("shutdown", "debt ceiling", "tax ", "congress", "senate", "supreme court", "executive order", "budget", "election")),
+        ("energy", ("oil", "opec", "crude", "natural gas", "energy")),
+        ("geopolitics", ("war", "ceasefire", "sanction", "missile", "invasion", "nato", "taiwan", "middle east", "ukraine", "iran", "israel")),
+        ("earnings_tech", ("semiconductor", "chip", "ai ", "nvidia", "nasdaq", "s&p")),
+        ("recession_growth", ("recession", "gdp", "unemployment", "payroll", "jobs")),
+    )
+    for theme, keys in theme_rules:
+        if any(k in q for k in keys):
+            return theme
+    return "macro_other"
 
 
 @dataclass
@@ -278,9 +302,22 @@ def parse_polymarket_macro(
     markets: List[Dict[str, Any]],
     *,
     max_spread: float = 0.05,
-    limit: int = 6,
+    limit: int = 12,
+    prior_markets: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Filter Polymarket active markets to liquid macro catalysts enforcing `spread <= max_spread`."""
+    """Filter Polymarket active markets to liquid macro/policy/crypto catalysts enforcing `spread <= max_spread`."""
+    prior_by_q: Dict[str, float] = {}
+    for pm in prior_markets or []:
+        pq = str(pm.get("question") or "").strip().lower()
+        pp = pm.get("prob_pct")
+        if pq and pp is not None:
+            try:
+                pf = float(pp)
+                if 0.0 <= pf <= 100.0:
+                    prior_by_q[pq] = pf
+            except (TypeError, ValueError):
+                pass
+
     out: List[Dict[str, Any]] = []
     for m in markets or []:
         q = str(m.get("question") or "").strip()
@@ -297,16 +334,35 @@ def parse_polymarket_macro(
             continue
         mid_pct = round(0.5 * (bid + ask) * 100.0, 1)
         vol24 = float(m.get("volume24hr") or 0.0)
+        shift_pts: Optional[float] = None
+        raw_chg = m.get("oneDayPriceChange")
+        if raw_chg is not None:
+            try:
+                fv = float(raw_chg)
+                if -1.0 <= fv <= 1.0:
+                    shift_pts = round(fv * 100.0, 1)
+            except (TypeError, ValueError):
+                shift_pts = None
+        if shift_pts is None:
+            prev_p = prior_by_q.get(q[:85].lower()) or prior_by_q.get(ql)
+            if prev_p is not None:
+                delta = round(mid_pct - prev_p, 1)
+                if abs(delta) >= 0.1:
+                    shift_pts = delta
+        end_raw = str(m.get("endDate") or m.get("end_date") or "")[:10]
         out.append(
             {
-                "question": q[:85],
+                "question": q[:110],
                 "prob_pct": mid_pct,
                 "spread_pts": round((ask - bid) * 100.0, 1),
                 "volume_24h": round(vol24, 0),
+                "shift_24h_pts": shift_pts,
+                "theme": classify_policy_theme(q),
+                "end_date": end_raw if len(end_raw) == 10 else None,
                 "source": "Polymarket",
             }
         )
-    out.sort(key=lambda x: -x["volume_24h"])
+    out.sort(key=lambda x: (-abs(float(x["shift_24h_pts"] or 0.0)) if abs(float(x["shift_24h_pts"] or 0.0)) >= 8.0 else 0.0, -float(x["volume_24h"])))
     return out[:limit]
 
 
@@ -459,11 +515,11 @@ def refresh_macro_plumbing(
             snap.fed_liq_chg_13w_b = prior.fed_liq_chg_13w_b
             snap.fed_liq_as_of = prior.fed_liq_as_of
 
-    # 3. Polymarket Macro Odds (honest spread guard)
+    # 3. Polymarket Macro & Policy Odds (honest spread guard + 24h odds-shift delta)
     try:
         raw_pm = json.loads(get(POLYMARKET_URL))
         if isinstance(raw_pm, list):
-            snap.polymarket_macro = parse_polymarket_macro(raw_pm)
+            snap.polymarket_macro = parse_polymarket_macro(raw_pm, prior_markets=prior.polymarket_macro)
     except Exception as exc:
         snap.errors.append(f"polymarket: {exc}")
         if prior.polymarket_macro:

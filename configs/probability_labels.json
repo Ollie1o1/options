@@ -81,6 +81,14 @@
     {"id": "macro_day_flag", "name": "Macro release calendar flag (FOMC, CPI, NFP)",
      "where": "opt odds stock; opt crypto odds; Decision Hub History odds", "status": "descriptive",
      "text": "Display-only event flag. On 1994-2015 SPY/QQQ/IWM, macro days moved ~1.08x ordinary sessions, baseline GARCH already held on macro windows, and an event multiplier failed touch-skill promotion (+0.11% [-0.03%, +0.25%]).",
-     "doc": "docs/RESULT_MACRO_DAYS_ODDS_20261205.md"}
+     "doc": "docs/RESULT_MACRO_DAYS_ODDS_20261205.md"},
+    {"id": "cross_asset_regime_router", "name": "Cross-asset macro, vol & trend regime router",
+     "where": "/decide Finder; /desk posture bar; /crypto desk; opt thesis", "status": "descriptive",
+     "text": "Descriptive context overlay mapping VIX term structure, Fed net liquidity, credit spreads, SPY trend, and BTC/ETH tested trend + crowding into account-aware playbooks. Not a tested timing signal.",
+     "doc": "src/regime_router.py"},
+    {"id": "catalyst_thesis_engine", "name": "Catalyst Thesis Engine & Post-Catalyst Drift radar",
+     "where": "/decide Find for Me (Catalyst Thesis Radar); opt thesis", "status": "unchecked",
+     "text": "Unchecked hypothesis generator translating prediction-market shifts, vol dislocations, post-catalyst drift, and user news prompts into PAPER ONLY action plans. Auto-logged to data/thesis_forward_log.db; never overrides PICK_TRUST.md gates.",
+     "doc": "src/decision_hub/thesis_engine.py"}
   ]
 }

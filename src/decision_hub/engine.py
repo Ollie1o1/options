@@ -1174,6 +1174,64 @@ class DecisionHub:
 
         return eq_marks, cr_marks, earn_map, macro_posture
 
+    def _collect_thesis_health_context(
+        self,
+        open_rows: Sequence[Mapping[str, Any]],
+        *,
+        crypto_desk: Optional[CryptoDesk],
+    ) -> Tuple[Optional[str], List[Dict[str, Any]], Dict[str, float], Dict[str, float]]:
+        """Collect offline regime posture, policy markets, crypto funding & symbol IV ratios for Thesis Health alerts."""
+        cur_regime: Optional[str] = None
+        policy_markets: List[Dict[str, Any]] = []
+        cr_funding: Dict[str, float] = {}
+        iv_ratios: Dict[str, float] = {}
+
+        if not open_rows:
+            return cur_regime, policy_markets, cr_funding, iv_ratios
+
+        try:
+            from src.regime_router import build_cross_asset_regime
+
+            xr = build_cross_asset_regime(ohlcv_db=self.ohlcv_db or DEFAULT_OHLCV_DB)
+            cur_regime = str(xr.get("posture") or "") or None
+            policy_markets = list(xr.get("policy_markets") or [])
+            cr_st = xr.get("crypto") or {}
+            if cr_st.get("btc_funding_apr") is not None:
+                cr_funding["BTC"] = float(cr_st["btc_funding_apr"])
+            if cr_st.get("eth_funding_apr") is not None:
+                cr_funding["ETH"] = float(cr_st["eth_funding_apr"])
+        except Exception:
+            pass
+
+        if crypto_desk is not None and crypto_desk.last is not None:
+            for coin, asset in (crypto_desk.last.assets or {}).items():
+                f_apr = getattr(asset, "funding_apr_simple", None)
+                if f_apr is not None and math.isfinite(float(f_apr)):
+                    cr_funding[str(coin).upper()] = float(f_apr) * 100.0 if abs(float(f_apr)) < 3.0 else float(f_apr)
+
+        # Latest front_iv / rv20 ratio for open equity option rows (offline local DBs)
+        opt_syms = sorted({
+            str(r["symbol"]).upper()
+            for r in open_rows
+            if str(r.get("asset_class") or "").lower() == "equity"
+            and str(r.get("vehicle") or "").lower() in jmod.OPTION_JOURNAL_VEHICLES
+        })
+        if opt_syms:
+            try:
+                from src.decision_hub.thesis_engine import _load_latest_ohlcv_snapshot, _load_symbol_chain_vol
+
+                for sym in opt_syms:
+                    ch = _load_symbol_chain_vol(sym)
+                    sn = _load_latest_ohlcv_snapshot(sym, ohlcv_db=self.ohlcv_db or DEFAULT_OHLCV_DB)
+                    fiv = ch.get("front_iv")
+                    rv = sn.get("rv20")
+                    if fiv is not None and rv is not None and float(rv) > 0.02:
+                        iv_ratios[sym] = round(float(fiv) / float(rv), 3)
+            except Exception:
+                pass
+
+        return cur_regime, policy_markets, cr_funding, iv_ratios
+
     def open_position_alerts(
         self,
         *,
@@ -1186,6 +1244,9 @@ class DecisionHub:
         eq_marks, cr_marks, earn_map, macro_posture = self._collect_open_marks(
             open_rows, equity_hub=equity_hub, crypto_desk=crypto_desk
         )
+        cur_reg, pm_list, cr_fund, iv_map = self._collect_thesis_health_context(
+            open_rows, crypto_desk=crypto_desk
+        )
         today = dt.datetime.fromtimestamp(self.clock(), tz=dt.timezone.utc).date()
         _, alerts = jmod.mark_open_decisions(
             open_rows,
@@ -1193,6 +1254,10 @@ class DecisionHub:
             crypto_marks=cr_marks,
             earnings_days_by_symbol=earn_map,
             crypto_macro_posture=macro_posture,
+            current_regime_posture=cur_reg,
+            policy_markets=pm_list,
+            crypto_funding_by_coin=cr_fund,
+            symbol_iv_ratio_by_ticker=iv_map,
             today=today,
         )
         return alerts
@@ -1204,6 +1269,9 @@ class DecisionHub:
         eq_marks, cr_marks, earn_map, macro_posture = self._collect_open_marks(
             open_rows, equity_hub=hub, crypto_desk=desk
         )
+        cur_reg, pm_list, cr_fund, iv_map = self._collect_thesis_health_context(
+            open_rows, crypto_desk=desk
+        )
         now_ts = self.clock()
         today = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc).date()
         marked_open, alerts = jmod.mark_open_decisions(
@@ -1212,6 +1280,10 @@ class DecisionHub:
             crypto_marks=cr_marks,
             earnings_days_by_symbol=earn_map,
             crypto_macro_posture=macro_posture,
+            current_regime_posture=cur_reg,
+            policy_markets=pm_list,
+            crypto_funding_by_coin=cr_fund,
+            symbol_iv_ratio_by_ticker=iv_map,
             today=today,
         )
         return {
@@ -1222,6 +1294,7 @@ class DecisionHub:
             "meta": {
                 "sources": list(jmod.VALID_SOURCES),
                 "thesis_tags": list(jmod.VALID_THESIS_TAGS),
+                "thesis_types": list(jmod.VALID_THESIS_TYPES),
                 "vehicles": list(jmod.VALID_VEHICLES),
             },
         }
@@ -1262,6 +1335,11 @@ class DecisionHub:
                 odds_bad_week_pct=float(payload["odds_bad_week_pct"]) if payload.get("odds_bad_week_pct") not in (None, "") else None,
                 odds_book_marginal_usd=float(payload["odds_book_marginal_usd"]) if payload.get("odds_book_marginal_usd") not in (None, "") else None,
                 odds_market_vs_model=float(payload["odds_market_vs_model"]) if payload.get("odds_market_vs_model") not in (None, "") else None,
+                thesis_type=str(payload.get("thesis_type") or "") or None,
+                invalidation_note=str(payload.get("invalidation_note") or "") or None,
+                counter_thesis=str(payload.get("counter_thesis") or "") or None,
+                regime_at_entry=str(payload.get("regime_at_entry") or "") or None,
+                catalyst_trigger=str(payload.get("catalyst_trigger") or "") or None,
                 now_ms=int(self.clock() * 1000),
                 db_path=self.journal_db,
             )
@@ -1276,6 +1354,11 @@ class DecisionHub:
                 int(payload["id"]),
                 pnl_usd=float(payload["pnl_usd"]),
                 exit_px=float(payload["exit_px"]) if payload.get("exit_px") not in (None, "") else None,
+                underlying_exit_px=(
+                    float(payload["underlying_exit_px"])
+                    if payload.get("underlying_exit_px") not in (None, "")
+                    else None
+                ),
                 used_limit=bool(payload.get("used_limit", True)),
                 honored_stop=bool(payload.get("honored_stop", True)),
                 honored_time=bool(payload.get("honored_time", True)),
@@ -1286,6 +1369,58 @@ class DecisionHub:
             )
             return {"row": row, "scorecard": jmod.compute_scorecard(db_path=self.journal_db, now_ms=now_ms)}
         except (KeyError, TypeError, ValueError) as exc:
+            raise DecisionHubError(str(exc)) from exc
+
+    def catalyst_theses(self, *, use_ai: bool = False) -> Dict[str, Any]:
+        """Cross-asset Macro/Vol/Trend Regime Router + Catalyst Thesis Radar (offline-safe)."""
+        from src.decision_hub.thesis_engine import build_catalyst_theses
+
+        prof_acct = "tfsa"
+        try:
+            prof = self._profile_loader()
+            prof_acct = str(getattr(prof, "account_type", "tfsa") or "tfsa")
+        except Exception:
+            pass
+
+        pred_divs: List[Dict[str, Any]] = []
+        try:
+            desk = self._get_crypto_desk()
+            snap = desk.last if desk is not None else None
+            pb = getattr(snap, "pred_bridge", None) if snap is not None else None
+            if pb is not None:
+                for d in getattr(pb, "divergences", ()) or ():
+                    pred_divs.append({
+                        "coin": getattr(d, "coin", "BTC"),
+                        "question": getattr(d, "question", ""),
+                        "divergence_pts": getattr(d, "divergence_pts", None),
+                    })
+        except Exception:
+            pass
+
+        return build_catalyst_theses(
+            ohlcv_db=self.ohlcv_db or DEFAULT_OHLCV_DB,
+            account_type=prof_acct,
+            pred_bridge_divergences=pred_divs or None,
+            use_ai=bool(use_ai),
+        )
+
+    def plan_thesis(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        """Turn any user news/political/macro catalyst prompt into a structured 5-part Thesis Card."""
+        from src.decision_hub.thesis_engine import plan_custom_thesis
+
+        try:
+            raw_h = payload.get("horizon_days")
+            h_days = int(float(raw_h)) if (raw_h is not None and raw_h != "") else None
+            return plan_custom_thesis(
+                prompt=str(payload.get("prompt") or ""),
+                symbol=str(payload.get("symbol") or "") or None,
+                direction=str(payload.get("direction") or "") or None,
+                horizon_days=h_days,
+                account_type=str(payload.get("account_type") or "tfsa"),
+                use_ai=bool(payload.get("use_ai", False)),
+                ohlcv_db=self.ohlcv_db or DEFAULT_OHLCV_DB,
+            )
+        except ValueError as exc:
             raise DecisionHubError(str(exc)) from exc
 
 

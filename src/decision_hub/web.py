@@ -18,6 +18,8 @@ from src.decision_hub.engine import DecisionHub, DecisionHubError
 
 _WEATHER_TTL_S = 3600.0
 _weather_cache: Dict[str, Any] = {}
+_THESIS_TTL_S = 300.0
+_thesis_cache: Dict[str, Any] = {}
 
 
 def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
@@ -147,7 +149,22 @@ class DecisionWebApp:
             return _json(self._book_risk(None))
         if path == "/decide/api/o1-fills":
             return _json(self.hub.o1_fill_progress())
+        if path == "/decide/api/theses":
+            use_ai = str((qs.get("ai") or ["0"])[0]).lower() in ("1", "true", "yes")
+            refresh = str((qs.get("refresh") or ["0"])[0]).lower() in ("1", "true", "yes")
+            return _json(self._theses(use_ai=use_ai, refresh=refresh))
         return _error("Not found.", 404)
+
+    def _theses(self, *, use_ai: bool = False, refresh: bool = False) -> Dict[str, Any]:
+        import time as _t
+
+        key = f"theses:{int(use_ai)}"
+        hit = _thesis_cache.get(key)
+        if not refresh and hit is not None and (_t.time() - hit[0]) < _THESIS_TTL_S:
+            return dict(hit[1])
+        val = self.hub.catalyst_theses(use_ai=use_ai)
+        _thesis_cache[key] = (_t.time(), val)
+        return dict(val)
 
     def _calendar(self) -> Dict[str, Any]:
         """Upcoming 14-day macro + OpEx + Deribit expiry timeline and latest vol-structure context."""
@@ -256,6 +273,8 @@ class DecisionWebApp:
             return _json(self._book_risk(d.get("holdings") if isinstance(d.get("holdings"), Mapping) else None))
         if path == "/decide/api/log-fill":
             return _json(self.hub.log_fill_attempt(d))
+        if path == "/decide/api/thesis/plan":
+            return _json(self.hub.plan_thesis(d))
         return _error("Not found.", 404)
 
 

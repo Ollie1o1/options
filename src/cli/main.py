@@ -20,6 +20,7 @@ from .notify import notify_cmd
 from .profile import profile_cmd
 from .radar import radar_cmd
 from .rebalance import rebalance_cmd
+from .thesis import thesis_cmd
 from .today import today_cmd
 
 
@@ -288,6 +289,7 @@ cli.add_command(lab_group)
 cli.add_command(notify_cmd)
 cli.add_command(crypto_group)
 cli.add_command(odds_group)
+cli.add_command(thesis_cmd)
 
 
 if __name__ == "__main__":
