@@ -81,9 +81,33 @@
     return { delta, gamma, thetaDay: thetaAnn / 365, vega1pct };
   }
 
+  function twoBarrierProbs(a, b, sd) {
+    // Exact continuous-time zero-drift Brownian first-passage on (-a, +b) with W_T ~ N(0, sd^2).
+    // Uses killed-density reflection images plus Optional Stopping Theorem: b*pWin - a*pLoss + E[W_T * 1_{stay}] = 0.
+    const ea = Math.max(1e-6, a), eb = Math.max(1e-6, b), s = Math.max(1e-5, sd);
+    const L = ea + eb;
+    let pStay = 0, ewStay = 0;
+    const intXNorm = (m) => {
+      const zb = (eb - m) / s, za = (-ea - m) / s;
+      return m * (normCdf(zb) - normCdf(za)) - s * (normPdf(zb) - normPdf(za));
+    };
+    for (let k = -8; k <= 8; k++) {
+      const mPos = 2 * k * L;
+      const mNeg = 2 * eb + 2 * k * L;
+      pStay += (normCdf((eb - mPos) / s) - normCdf((-ea - mPos) / s))
+             - (normCdf((eb - mNeg) / s) - normCdf((-ea - mNeg) / s));
+      ewStay += intXNorm(mPos) - intXNorm(mNeg);
+    }
+    pStay = Math.max(0, Math.min(1, pStay));
+    const pExit = Math.max(0, 1 - pStay);
+    const pWin = Math.max(0, Math.min(pExit, (ea * pExit - ewStay) / L));
+    const pLoss = Math.max(0, Math.min(pExit, pExit - pWin));
+    return { pWin, pLoss, pStay };
+  }
+
   // Export math helpers for automated Node verification tests
   if (typeof window !== 'undefined') {
-    window.__DEMO_BS = { normCdf, normPdf, bsPrice, bsGreeks };
+    window.__DEMO_BS = { normCdf, normPdf, bsPrice, bsGreeks, twoBarrierProbs };
   }
 
   // ── Lazy JSON Chunk Loader ───────────────────────────────────────────────
@@ -173,27 +197,38 @@
   function analyzeLegsClient(body) {
     const spot = Number(body.spot || 100);
     const legs = Array.isArray(body.legs) ? body.legs : [];
-    const daysElapsed = Number(body.days_elapsed || 0);
+    const daysElapsed = Math.max(0, Number(body.days_elapsed || 0));
     const ivShock = Number(body.iv_shock_pct || 0) / 100;
     const r = 0.043;
     if (!legs.length) return { ok: false, error: 'At least one leg required' };
 
+    const minDte = Math.max(1, Math.min(...legs.map(l => Math.max(1, Number(l.dte || 30)))));
+    const effElapsed = Math.max(0, Math.min(daysElapsed, Math.max(0, minDte - 1)));
+
     let netMid = 0, netCross = 0, deltaD = 0, thetaD = 0, vegaD = 0;
+    const legMeta = [];
     for (const lg of legs) {
       const sign = String(lg.side || 'BUY').toUpperCase() === 'SELL' ? -1 : 1;
       const qty = Math.max(1, Number(lg.qty || 1));
       const dte = Math.max(1, Number(lg.dte || 30));
-      const T = Math.max(1 / 365, (dte - daysElapsed) / 365);
-      const iv = Math.max(0.05, Number(lg.iv || 0.25) * (1 + ivShock));
-      const mid = Number(lg.mid || bsPrice(lg.opt_type, spot, Number(lg.strike), T, r, iv));
+      const K = Number(lg.strike);
+      const baseIv = Math.max(0.05, Number(lg.iv || 0.25));
+      const T0 = Math.max(1 / 365, dte / 365);
+      const bsT0 = bsPrice(lg.opt_type, spot, K, T0, r, baseIv);
+      const hasMid = lg.mid != null && isFinite(Number(lg.mid)) && Number(lg.mid) > 0;
+      const mid = hasMid ? Number(lg.mid) : bsT0;
+      const t0Resid = hasMid ? (bsT0 - mid) : 0;
       const bid = Number(lg.bid != null ? lg.bid : mid * 0.96);
       const ask = Number(lg.ask != null ? lg.ask : mid * 1.04);
       netMid += sign * qty * mid;
       netCross += sign * qty * (sign > 0 ? ask : bid);
-      const g = bsGreeks(lg.opt_type, spot, Number(lg.strike), T, r, iv);
+      const curT = Math.max(1 / 365, (dte - effElapsed) / 365);
+      const curIv = Math.max(0.05, baseIv * Math.max(0.25, 1 + ivShock));
+      const g = bsGreeks(lg.opt_type, spot, K, curT, r, curIv);
       deltaD += sign * qty * g.delta * 100 * spot;
       thetaD += sign * qty * g.thetaDay * 100;
       vegaD += sign * qty * g.vega1pct * 100;
+      legMeta.push({ lg, sign, qty, dte, K, baseIv, mid, t0Resid, g });
     }
 
     const isCredit = netMid < 0;
@@ -201,49 +236,78 @@
     const spreadCost = Math.abs(netCross - netMid);
     const fricPct = Math.min(0.95, spreadCost / absMid);
 
-    // Build 5 x 7 Price x IV Risk Surface ($)
+    // Build 5 x 7 Price x IV Risk Surface ($), anchored cleanly so (dP=0, dIv=0, T+0) starts at $0
     const pShocks = [-0.15, -0.10, -0.05, 0.0, 0.05, 0.10, 0.15];
     const ivShocks = [-0.20, -0.10, 0.0, 0.10, 0.20];
-    const entryCostUsd = netMid * 100; // + = debit paid, - = credit received
     const gridPnl = ivShocks.map(dIv => pShocks.map(dP => {
       const sNew = spot * (1 + dP);
-      let valUsd = 0;
-      for (const lg of legs) {
-        const sign = String(lg.side || 'BUY').toUpperCase() === 'SELL' ? -1 : 1;
-        const qty = Math.max(1, Number(lg.qty || 1));
-        const dte = Math.max(1, Number(lg.dte || 30));
-        const T = Math.max(1 / 365, (dte - daysElapsed) / 365);
-        const iv = Math.max(0.05, Number(lg.iv || 0.25) * (1 + ivShock + dIv));
-        valUsd += sign * qty * bsPrice(lg.opt_type, sNew, Number(lg.strike), T, r, iv) * 100;
+      let pnlUsd = 0;
+      for (const m of legMeta) {
+        const remT = Math.max(1 / 365, (m.dte - effElapsed) / 365);
+        const remFrac = Math.max(0, (m.dte - effElapsed) / Math.max(1, m.dte));
+        const iv = Math.max(0.05, m.baseIv * Math.max(0.25, 1 + ivShock + dIv));
+        const val = bsPrice(m.lg.opt_type, sNew, m.K, remT, r, iv);
+        pnlUsd += m.sign * m.qty * (val - (m.mid + remFrac * m.t0Resid)) * 100;
       }
-      return Math.round(valUsd - entryCostUsd);
+      return Math.round(pnlUsd);
     }));
 
-    // Estimate max risk & breakevens across a wide expiration price sweep
+    // Dense strike-inclusive expiration grid for exact breakevens, max risk, and dx-weighted lognormal PoP
+    const strikes = legMeta.map(m => m.K).filter(k => k > 0);
+    const loDom = Math.max(0.01, Math.min(spot * 0.35, ...strikes.map(k => k * 0.85)));
+    const hiDom = Math.max(spot * 2.0, ...strikes.map(k => k * 1.15));
+    const xSet = new Set(strikes);
+    const N = 400;
+    for (let i = 0; i <= N; i++) xSet.add(loDom + (i / N) * (hiDom - loDom));
+    const xs = Array.from(xSet).sort((a, b) => a - b);
+    const expPnls = xs.map(px => {
+      let pnl = 0;
+      for (const m of legMeta) {
+        const remExp = Math.max(0, m.dte - minDte) / 365;
+        let val;
+        if (remExp <= 1e-5) {
+          const isC = String(m.lg.opt_type).toLowerCase().startsWith('c');
+          val = isC ? Math.max(0, px - m.K) : Math.max(0, m.K - px);
+        } else {
+          val = bsPrice(m.lg.opt_type, px, m.K, remExp, r, m.baseIv);
+        }
+        pnl += m.sign * m.qty * (val - m.mid) * 100;
+      }
+      return pnl;
+    });
+
     let minExpPnl = 0;
-    const expGrid = [];
-    for (let i = 0; i <= 80; i++) {
-      const px = spot * (0.55 + (i / 80) * 0.90);
-      let v = 0;
-      for (const lg of legs) {
-        const sign = String(lg.side || 'BUY').toUpperCase() === 'SELL' ? -1 : 1;
-        const qty = Math.max(1, Number(lg.qty || 1));
-        const isC = String(lg.opt_type).toLowerCase().startsWith('c');
-        const intr = isC ? Math.max(0, px - Number(lg.strike)) : Math.max(0, Number(lg.strike) - px);
-        v += sign * qty * intr * 100;
-      }
-      const pnl = v - entryCostUsd;
-      if (pnl < minExpPnl) minExpPnl = pnl;
-      expGrid.push([px, pnl]);
-    }
     const breakevens = [];
-    for (let i = 1; i < expGrid.length; i++) {
-      const [x0, y0] = expGrid[i - 1], [x1, y1] = expGrid[i];
-      if ((y0 <= 0 && y1 > 0) || (y0 >= 0 && y1 < 0)) {
-        const t = Math.abs(y0) / Math.max(1e-6, Math.abs(y0) + Math.abs(y1));
-        breakevens.push(Number((x0 + t * (x1 - x0)).toFixed(2)));
+    for (let i = 0; i < xs.length; i++) {
+      if (expPnls[i] < minExpPnl) minExpPnl = expPnls[i];
+      if (i > 0) {
+        const y0 = expPnls[i - 1], y1 = expPnls[i];
+        if ((y0 < 0 && y1 >= 0) || (y0 > 0 && y1 <= 0)) {
+          const t = Math.abs(y0) / Math.max(1e-9, Math.abs(y1 - y0));
+          const be = Number((xs[i - 1] + t * (xs[i] - xs[i - 1])).toFixed(2));
+          if (!breakevens.length || Math.abs(be - breakevens[breakevens.length - 1]) > 0.02) {
+            breakevens.push(be);
+          }
+        }
       }
     }
+
+    // Lognormal dx-weighted midpoint integration for market-implied PoP
+    const avgIv = legMeta.reduce((a, m) => a + m.baseIv, 0) / legMeta.length;
+    const tExp = minDte / 365;
+    const sdExp = Math.max(0.02, avgIv * Math.sqrt(tExp));
+    const muExp = Math.log(spot) + (r - 0.5 * avgIv * avgIv) * tExp;
+    let totMass = 0, posMass = 0;
+    for (let i = 1; i < xs.length; i++) {
+      const midS = 0.5 * (xs[i - 1] + xs[i]);
+      const dx = xs[i] - xs[i - 1];
+      const z = (Math.log(midS) - muExp) / sdExp;
+      const mass = (normPdf(z) / (midS * sdExp)) * dx;
+      totMass += mass;
+      if (0.5 * (expPnls[i - 1] + expPnls[i]) > 0) posMass += mass;
+    }
+    const popMkt = totMass > 1e-12 ? Math.max(0.01, Math.min(0.99, posMass / totMass)) : 0.5;
+
     const hasShort = legs.some(l => String(l.side).toUpperCase() === 'SELL');
     const tfsaLegal = !hasShort && legs.length === 1;
     const structureName = legs.length === 1
@@ -252,10 +316,6 @@
     const lim1 = absMid.toFixed(2);
     const lim2 = Math.max(0.01, absMid + (isCredit ? -1 : 1) * spreadCost * 0.25).toFixed(2);
     const abort = Math.max(0.01, absMid + (isCredit ? -1 : 1) * spreadCost * 0.35).toFixed(2);
-    const shortLeg = legs.find(l => String(l.side).toUpperCase() === 'SELL');
-    const popMkt = shortLeg
-      ? Math.max(0.05, Math.min(0.95, 1 - Math.abs(Number(shortLeg.delta || 0.25))))
-      : Math.max(0.10, Math.min(0.90, Math.abs(Number(legs[0].delta || 0.45))));
 
     return {
       ok: true,
@@ -306,32 +366,49 @@
     const iv = Math.max(0.08, Math.min(1.5, ivPct / 100));
     const T = days / 365;
     const r = 0.043;
-    const effMove = dir === 'BEARISH' ? -Math.abs(tgtPct) / 100 : (dir === 'NEUTRAL' ? 0 : tgtPct / 100);
+    const effMove = dir === 'BEARISH' ? -Math.min(0.85, Math.abs(tgtPct) / 100) : (dir === 'NEUTRAL' ? 0 : Math.min(3.0, tgtPct / 100));
     const targetPx = Number((spot * (1 + effMove)).toFixed(2));
-    const sd = iv * Math.sqrt(T);
-    const loX = Math.max(spot * 0.4, spot * Math.exp(-2.6 * sd));
-    const hiX = spot * Math.exp(2.6 * sd);
-    const N = 41;
-    const prices = [], pdfRaw = [];
+    const sd = Math.max(0.02, iv * Math.sqrt(T));
+    const viewMeanLog = Math.log(Math.max(0.1, 1 + effMove)) - 0.5 * sd * sd;
+
+    // View-tilted lognormal integration grid covering both market and view-shifted mass
+    const loX = Math.max(spot * 0.25, Math.min(spot, targetPx) * Math.exp(-3.0 * sd));
+    const hiX = Math.max(spot, targetPx) * Math.exp(3.0 * sd);
+    const N = 61;
+    const prices = [], pdfMktRaw = [], pdfViewRaw = [];
     for (let i = 0; i < N; i++) {
       const p = loX + (i / (N - 1)) * (hiX - loX);
       prices.push(Number(p.toFixed(2)));
-      const z = (Math.log(p / spot) + 0.5 * iv * iv * T) / Math.max(1e-4, sd);
-      pdfRaw.push(normPdf(z) / (p * Math.max(1e-4, sd)));
+      const lr = Math.log(p / spot);
+      const zMkt = (lr + 0.5 * sd * sd) / sd;
+      const zView = (lr - viewMeanLog) / sd;
+      pdfMktRaw.push(normPdf(zMkt) / (p * sd));
+      pdfViewRaw.push(normPdf(zView) / (p * sd));
     }
-    const maxPdf = Math.max(1e-9, ...pdfRaw);
-    const pdfNorm = pdfRaw.map(v => Number((v / maxPdf).toFixed(4)));
+    const maxPdf = Math.max(1e-9, ...pdfMktRaw);
+    const pdfNorm = pdfMktRaw.map(v => Number((v / maxPdf).toFixed(4)));
+    const sumView = Math.max(1e-12, pdfViewRaw.reduce((a, v) => a + v, 0));
+    const wView = pdfViewRaw.map(v => v / sumView);
+    const integratePayoff = (payoffs) => {
+      let ev = 0, pop = 0;
+      for (let i = 0; i < payoffs.length; i++) {
+        ev += wView[i] * payoffs[i];
+        if (payoffs[i] > 0) pop += wView[i];
+      }
+      return { ev: Math.round(ev), pop: Number(Math.max(0.01, Math.min(0.99, pop)).toFixed(3)) };
+    };
 
     const stepK = spot >= 200 ? 5 : (spot >= 50 ? 1 : 0.5);
     const roundK = x => Math.max(stepK, Math.round(x / stepK) * stepK);
     const optType = dir === 'BEARISH' ? 'put' : 'call';
 
-    // Vehicle 1: Shares (always TFSA OK for bullish; short shares taxable only)
+    // Vehicle 1: Shares (always TFSA OK for bullish/neutral; short shares taxable only)
     const stopFrac = Math.max(0.04, Math.min(0.12, sd * 0.8));
     const stopPx = Number((spot * (dir === 'BEARISH' ? 1 + stopFrac : 1 - stopFrac)).toFixed(2));
     const shQty = Math.max(1, Math.round(risk / Math.max(0.01, spot * stopFrac)));
     const shSign = dir === 'BEARISH' ? -1 : 1;
     const shPayoff = prices.map(p => Number(((p - spot) * shSign * shQty).toFixed(1)));
+    const shStat = integratePayoff(shPayoff);
 
     // Vehicle 2: Single Option (~60-90d to reduce theta burn)
     const dteSingle = Math.max(days + 21, 45);
@@ -344,11 +421,14 @@
       const val = bsPrice(optType, p, kSingle, remT, r, iv);
       return Number(((val - pxSingle) * 100 * qtySingle).toFixed(1));
     });
+    const sgStat = integratePayoff(singlePayoff);
 
     // Vehicle 3: Debit Vertical Spread (Taxable only)
     const kLong = roundK(spot);
     const kShort = roundK(spot * (dir === 'BEARISH' ? 0.94 : 1.06));
     const pxDeb = Math.max(0.10, bsPrice(optType, spot, kLong, T, r, iv) - bsPrice(optType, spot, kShort, T, r, iv));
+    const gDebL = bsGreeks(optType, spot, kLong, T, r, iv);
+    const gDebS = bsGreeks(optType, spot, kShort, T, r, iv);
     const qtyDeb = Math.max(1, Math.floor(risk / (pxDeb * 100)));
     const debPayoff = prices.map(p => {
       const intr = optType === 'call'
@@ -356,51 +436,61 @@
         : Math.max(0, kLong - p) - Math.max(0, kShort - p);
       return Number(((intr - pxDeb) * 100 * qtyDeb).toFixed(1));
     });
+    const debStat = integratePayoff(debPayoff);
 
     // Vehicle 4: Covered Call (if owns 100sh, TFSA OK) OR Wide Credit Spread (Taxable)
     let v4, v4Payoff;
     if (owns) {
       const kCC = roundK(spot * 1.05);
       const pxCC = Math.max(0.10, bsPrice('call', spot, kCC, T, r, iv));
+      const gCC = bsGreeks('call', spot, kCC, T, r, iv);
       v4Payoff = prices.map(p => Number((((p - spot) + pxCC - Math.max(0, p - kCC)) * 100).toFixed(1)));
+      const ccStat = integratePayoff(v4Payoff);
       v4 = {
         vehicle: 'Covered Call', tfsa_legal: true, recommended: dir === 'NEUTRAL',
         description: `Own 100sh + Sell ${days}d $${kCC}C @ $${pxCC.toFixed(2)} cr`,
-        capital_at_risk_usd: Math.round(spot * 100 * 0.15), friction_pct_of_reward: 3.2,
-        ev_view_net_usd: Number(((pxCC + Math.min(kCC - spot, targetPx - spot)) * 100 * 0.55).toFixed(0)),
-        pop_view: 0.72, delta_dollars: Math.round(spot * 68), theta_per_day_usd: Number((pxCC * 100 / days).toFixed(2)),
+        capital_at_risk_usd: Math.round(Math.max(100, (spot - pxCC) * 100)), friction_pct_of_reward: 3.2,
+        ev_view_net_usd: ccStat.ev, pop_view: ccStat.pop,
+        delta_dollars: Math.round((1 - gCC.delta) * 100 * spot),
+        theta_per_day_usd: Number((-gCC.thetaDay * 100).toFixed(2)),
         walk_away_steps: [`Step 1: Post SELL LIMIT $${kCC}C @ $${pxCC.toFixed(2)}`, 'Step 2: Never sell below mid - 35% half-spread'],
       };
     } else {
       const kSpS = roundK(spot * (dir === 'BEARISH' ? 1.05 : 0.95));
       const kSpL = roundK(spot * (dir === 'BEARISH' ? 1.10 : 0.90));
       const spType = dir === 'BEARISH' ? 'call' : 'put';
-      const cr = Math.max(0.15, bsPrice(spType, spot, kSpS, Math.max(T, 60 / 365), r, iv) - bsPrice(spType, spot, kSpL, Math.max(T, 60 / 365), r, iv));
+      const dteSp = Math.max(days, 60);
+      const cr = Math.max(0.15, bsPrice(spType, spot, kSpS, dteSp / 365, r, iv) - bsPrice(spType, spot, kSpL, dteSp / 365, r, iv));
+      const gSpS = bsGreeks(spType, spot, kSpS, dteSp / 365, r, iv);
+      const gSpL = bsGreeks(spType, spot, kSpL, dteSp / 365, r, iv);
       const width = Math.max(1, Math.abs(kSpS - kSpL));
       const maxL = Math.max(50, (width - cr) * 100);
       v4Payoff = prices.map(p => {
-        const intr = spType === 'put' ? Math.max(0, kSpS - p) - Math.max(0, kSpL - p) : Math.max(0, p - kSpS) - Math.max(0, p - kSpL);
-        return Number(((cr - intr) * 100).toFixed(1));
+        const remT = Math.max(1 / 365, (dteSp - days) / 365);
+        const val = days >= dteSp
+          ? (spType === 'put' ? Math.max(0, kSpS - p) - Math.max(0, kSpL - p) : Math.max(0, p - kSpS) - Math.max(0, p - kSpL))
+          : (bsPrice(spType, p, kSpS, remT, r, iv) - bsPrice(spType, p, kSpL, remT, r, iv));
+        return Number(((cr - val) * 100).toFixed(1));
       });
+      const spStat = integratePayoff(v4Payoff);
       v4 = {
-        vehicle: 'Wide Credit Spread', tfsa_legal: false, recommended: false,
-        description: `~60d ${spType === 'put' ? 'Bull Put' : 'Bear Call'} ${kSpS}/${kSpL} @ $${cr.toFixed(2)} cr`,
+        vehicle: 'Wide Credit Spread', tfsa_legal: false, recommended: acct === 'taxable' && dir === 'NEUTRAL',
+        description: `~${dteSp}d ${spType === 'put' ? 'Bull Put' : 'Bear Call'} ${kSpS}/${kSpL} @ $${cr.toFixed(2)} cr`,
         capital_at_risk_usd: Math.round(maxL), friction_pct_of_reward: 9.8,
-        ev_view_net_usd: Math.round(cr * 100 * 0.45), pop_view: 0.76,
-        delta_dollars: Math.round(spot * (dir === 'BEARISH' ? -22 : 22)), theta_per_day_usd: Number((cr * 100 / 60).toFixed(2)),
+        ev_view_net_usd: spStat.ev, pop_view: spStat.pop,
+        delta_dollars: Math.round((gSpL.delta - gSpS.delta) * 100 * spot),
+        theta_per_day_usd: Number(((gSpL.thetaDay - gSpS.thetaDay) * 100).toFixed(2)),
         walk_away_steps: [`Step 1: Post CREDIT LIMIT @ $${cr.toFixed(2)}`, 'HARD ABORT if fill requires k > 0.35'],
         caution: acct === 'tfsa' ? 'Blocked in Canadian TFSA (spreads require Taxable / IBKR).' : '',
       };
     }
 
-    const shEv = Math.round(((targetPx - spot) * shSign * shQty) * 0.52);
-    const sgTgtIdx = prices.reduce((b, p, i) => Math.abs(p - targetPx) < Math.abs(prices[b] - targetPx) ? i : b, 0);
     const vehicles = [
       {
-        vehicle: 'Shares', tfsa_legal: dir !== 'BEARISH', recommended: acct === 'tfsa' && dir !== 'BEARISH',
+        vehicle: 'Shares', tfsa_legal: dir !== 'BEARISH', recommended: acct === 'tfsa' && dir !== 'BEARISH' && !owns,
         description: `${dir === 'BEARISH' ? 'Short' : 'Buy'} ${shQty} sh @ $${spot.toFixed(2)} (stop $${stopPx.toFixed(2)})`,
         capital_at_risk_usd: Math.round(shQty * spot * stopFrac), friction_pct_of_reward: 0.5,
-        ev_view_net_usd: shEv, pop_view: 0.54,
+        ev_view_net_usd: shStat.ev, pop_view: shStat.pop,
         delta_dollars: Math.round(shQty * spot * shSign), theta_per_day_usd: 0,
         walk_away_steps: [`Step 1: Post ${dir === 'BEARISH' ? 'SELL' : 'BUY'} LIMIT @ $${spot.toFixed(2)} ($0 Wealthsimple comm)`, `Step 2: Set stop alert @ $${stopPx.toFixed(2)}`],
         caution: dir === 'BEARISH' && acct === 'tfsa' ? 'Shorting shares is blocked in TFSA.' : '',
@@ -409,18 +499,20 @@
         vehicle: 'Single Option', tfsa_legal: true, recommended: acct === 'tfsa' && dir === 'BEARISH',
         description: `Buy ${qtySingle}x ${dteSingle}d $${kSingle}${optType[0].toUpperCase()} @ $${pxSingle.toFixed(2)} BS mid`,
         capital_at_risk_usd: Math.round(pxSingle * 100 * qtySingle), friction_pct_of_reward: 3.4,
-        ev_view_net_usd: Math.round(singlePayoff[sgTgtIdx] * 0.45), pop_view: 0.48,
+        ev_view_net_usd: sgStat.ev, pop_view: sgStat.pop,
         delta_dollars: Math.round(gSingle.delta * 100 * qtySingle * spot), theta_per_day_usd: Number((gSingle.thetaDay * 100 * qtySingle).toFixed(2)),
         walk_away_steps: [`Step 1: Post BUY LIMIT @ $${pxSingle.toFixed(2)}`, `HARD ABORT above $${(pxSingle * 1.03).toFixed(2)}`],
+        caution: dir === 'NEUTRAL' ? 'Single options lose to time decay on a flat/neutral view.' : '',
       },
       {
         vehicle: 'Debit Vertical', tfsa_legal: false, recommended: acct === 'taxable' && dir !== 'NEUTRAL',
         description: `${days}d ${kLong}/${kShort} ${optType === 'call' ? 'Call' : 'Put'} Debit @ $${pxDeb.toFixed(2)}`,
         capital_at_risk_usd: Math.round(pxDeb * 100 * qtyDeb), friction_pct_of_reward: 5.1,
-        ev_view_net_usd: Math.round(debPayoff[sgTgtIdx] * 0.48), pop_view: 0.51,
-        delta_dollars: Math.round(spot * 28 * qtyDeb * (dir === 'BEARISH' ? -1 : 1)), theta_per_day_usd: Number((-pxDeb * 100 * qtyDeb / (days * 2.5)).toFixed(2)),
+        ev_view_net_usd: debStat.ev, pop_view: debStat.pop,
+        delta_dollars: Math.round((gDebL.delta - gDebS.delta) * 100 * qtyDeb * spot),
+        theta_per_day_usd: Number(((gDebL.thetaDay - gDebS.thetaDay) * 100 * qtyDeb).toFixed(2)),
         walk_away_steps: [`Step 1: Post DEBIT LIMIT @ $${pxDeb.toFixed(2)}`],
-        caution: acct === 'tfsa' ? 'Spreads are Taxable-only under CRA TFSA rules.' : '',
+        caution: acct === 'tfsa' ? 'Spreads are Taxable-only under CRA TFSA rules.' : (dir === 'NEUTRAL' ? 'Debit verticals require a directional move to clear debit.' : ''),
       },
       v4,
     ];
@@ -442,49 +534,98 @@
   function computeBookRiskClient(holdings, evalData, fallbackBook) {
     const entries = Object.entries(holdings || {}).filter(([, v]) => Number(v) > 0);
     if (!entries.length) return fallbackBook;
-    const rets = (evalData && evalData.returns_260d) || {};
-    const avail = entries.filter(([k]) => Array.isArray(rets[k]) && rets[k].length >= 40);
-    if (!avail.length) {
-      return { available: false, reason: 'Enter symbols from the demo universe (e.g. SPY=5000, QQQ=3000, NVDA=2000, BTC=2000).' };
-    }
-    const minLen = Math.min(...avail.map(([k]) => rets[k].length));
-    const total = avail.reduce((a, [, v]) => a + Number(v), 0);
+
+    const dated = (evalData && evalData.dated_closes) || {};
+    const retsFallback = (evalData && evalData.returns_260d) || {};
     const q05 = arr => {
       const s = arr.slice().sort((a, b) => a - b);
       return s[Math.max(0, Math.floor(0.05 * s.length))];
     };
+    const std = arr => {
+      if (arr.length < 2) return 0;
+      const m = arr.reduce((a, x) => a + x, 0) / arr.length;
+      return Math.sqrt(arr.reduce((a, x) => a + (x - m) * (x - m), 0) / (arr.length - 1));
+    };
+
+    // Prefer exact date-aligned closes (handles trading-day equities + 7d crypto cleanly)
+    const availDated = entries.filter(([k]) => dated[k] && Array.isArray(dated[k].d) && dated[k].d.length >= 40);
+    let commonLen = 0, asofDate = (window.__DEMO_META && window.__DEMO_META.snapshotDate) || 'snapshot';
+    const avail = availDated.length ? availDated : entries.filter(([k]) => Array.isArray(retsFallback[k]) && retsFallback[k].length >= 40);
+    if (!avail.length) {
+      return { available: false, reason: 'Enter symbols from the demo universe (e.g. SPY=5000, QQQ=3000, NVDA=2000, BTC=2000).' };
+    }
+
+    const alignedRets = {};
+    if (availDated.length === avail.length) {
+      const maps = avail.map(([tk]) => {
+        const mp = new Map();
+        const ds = dated[tk].d, cs = dated[tk].c;
+        for (let i = 0; i < ds.length; i++) mp.set(ds[i], Number(cs[i]));
+        return mp;
+      });
+      let commonDates = dated[avail[0][0]].d.filter(d => maps.every(mp => mp.has(d)));
+      if (commonDates.length < 30) {
+        return { available: false, reason: 'Too few overlapping trading dates across those symbols.' };
+      }
+      asofDate = commonDates[commonDates.length - 1];
+      commonLen = commonDates.length - 1;
+      avail.forEach(([tk], idx) => {
+        const mp = maps[idx];
+        const rs = [];
+        for (let i = 1; i < commonDates.length; i++) {
+          const p0 = mp.get(commonDates[i - 1]), p1 = mp.get(commonDates[i]);
+          rs.push(p0 > 0 ? (p1 / p0) - 1 : 0);
+        }
+        alignedRets[tk] = rs;
+      });
+    } else {
+      commonLen = Math.min(...avail.map(([k]) => retsFallback[k].length));
+      for (const [tk] of avail) {
+        const rs = retsFallback[tk];
+        alignedRets[tk] = rs.slice(rs.length - commonLen);
+      }
+    }
+
+    // Current-regime vol scaling per asset (clamped) to match GARCH conditional scaling
+    const volScale = {};
+    for (const [tk] of avail) {
+      const rs = alignedRets[tk];
+      const fullS = std(rs);
+      const recS = std(rs.slice(-20));
+      volScale[tk] = (fullS > 1e-6 && recS > 1e-6) ? Math.max(0.75, Math.min(2.2, recS / fullS)) : 1.0;
+    }
+
+    const total = avail.reduce((a, [, v]) => a + Number(v), 0);
     const ownUsd = {};
     const port5d = [];
-    for (let i = 4; i < minLen; i++) {
+    const perAsset5d = Object.fromEntries(avail.map(([tk]) => [tk, []]));
+    for (let i = 4; i < commonLen; i++) {
       let pnl = 0;
       for (const [tk, amt] of avail) {
-        const rs = rets[tk].slice(rets[tk].length - minLen);
-        let prod = 1;
-        for (let j = i - 4; j <= i; j++) prod *= (1 + rs[j]);
-        pnl += Number(amt) * (prod - 1);
+        const rs = alignedRets[tk];
+        const sc = volScale[tk];
+        let logSum = 0;
+        for (let j = i - 4; j <= i; j++) logSum += Math.log(Math.max(0.05, 1 + rs[j]));
+        const wRet = Math.exp(logSum * sc) - 1;
+        const aPnl = Number(amt) * wRet;
+        perAsset5d[tk].push(aPnl);
+        pnl += aPnl;
       }
       port5d.push(pnl);
     }
-    for (const [tk, amt] of avail) {
-      const rs = rets[tk].slice(rets[tk].length - minLen);
-      const w5 = [];
-      for (let i = 4; i < minLen; i++) {
-        let prod = 1;
-        for (let j = i - 4; j <= i; j++) prod *= (1 + rs[j]);
-        w5.push(Number(amt) * (prod - 1));
-      }
-      ownUsd[tk] = Math.round(Math.max(1, -q05(w5)));
+    for (const [tk] of avail) {
+      ownUsd[tk] = Math.round(Math.max(1, -q05(perAsset5d[tk])));
     }
     const joint = Math.round(Math.max(1, -q05(port5d)));
     const sumOwn = Object.values(ownUsd).reduce((a, v) => a + v, 0);
     // Top 25% absolute-move weeks as stressed sample
-    const stressed = port5d.slice().sort((a, b) => Math.abs(b) - Math.abs(a)).slice(0, Math.max(10, Math.floor(port5d.length * 0.25)));
+    const stressed = port5d.slice().sort((a, b) => Math.abs(b) - Math.abs(a)).slice(0, Math.max(12, Math.floor(port5d.length * 0.25)));
     const stressVal = Math.round(Math.max(joint, -q05(stressed)));
     const divPct = sumOwn > 0 ? Math.round((1 - joint / sumOwn) * 100) : 0;
     return {
       available: true,
-      asof: (window.__DEMO_META && window.__DEMO_META.snapshotDate) || 'snapshot',
-      common_sessions: minLen,
+      asof: asofDate,
+      common_sessions: commonLen,
       total_usd: Math.round(total),
       holdings: Object.fromEntries(avail.map(([k, v]) => [k, Math.round(Number(v))])),
       own_bad_week_usd: ownUsd,
@@ -493,12 +634,122 @@
       sum_of_own_usd: sumOwn,
       stress_bad_week_usd: stressVal,
       stress_bad_week_pct: stressVal / total,
-      text: `Computed live across ${minLen} aligned sessions: diversification cuts the naive sum by ~${Math.max(0, divPct)}%.`,
-      stress_text: `In top-quartile volatility weeks, the 1-in-20 loss widens to -$${stressVal.toLocaleString()}.`,
+      text: `1 week in 20 across ${commonLen} date-aligned sessions, these holdings together lose about $${joint.toLocaleString()} (${((joint / total) * 100).toFixed(1)}%) or more. Adding up each one's own bad week gives $${sumOwn.toLocaleString()} (${Math.max(0, divPct)}% diversification offset).`,
+      stress_text: `In top-quartile volatility weeks, correlations tighten and the joint 1-in-20 loss widens to about $${stressVal.toLocaleString()} (${((stressVal / total) * 100).toFixed(1)}%) [DESCRIPTIVE].`,
     };
   }
 
   // ── Live Decide Evaluate Adaptation (/decide/api/evaluate) ───────────────
+  function buildScenarioMatrixClient(sym, spot, rv20, dir, hDays, riskUsd, stopFrac, acct, isCrypto) {
+    const sign = dir === 'bear' ? -1 : 1;
+    const annDenom = isCrypto ? 365 : 252;
+    const sdH = Math.max(0.015, rv20 * Math.sqrt(Math.max(1, hDays) / annDenom));
+    const colSpecs = [
+      { label: 'Wrong -2σ', z: -2 },
+      { label: 'Wrong -1σ', z: -1 },
+      { label: 'Flat', z: 0 },
+      { label: 'Right +1σ', z: 1 },
+      { label: 'Right +2σ', z: 2 },
+    ];
+    const columns = colSpecs.map(c => {
+      const moveFrac = Math.exp(sign * c.z * sdH) - 1;
+      return { label: c.label, price: Number((spot * (1 + moveFrac)).toFixed(2)), move_frac: Number(moveFrac.toFixed(4)) };
+    });
+    const d1 = 1, dMid = Math.max(2, Math.round(hDays / 2)), dEnd = Math.max(dMid + 1, Math.round(hDays));
+    const checkpoints = [
+      { label: `Day ${d1}`, frac: d1 / Math.max(1, dEnd) },
+      { label: `Day ${dMid}`, frac: dMid / Math.max(1, dEnd) },
+      { label: `Day ${dEnd}`, frac: 1.0 },
+    ];
+
+    const qty = Number((riskUsd / Math.max(0.01, spot * stopFrac)).toFixed(2));
+    const capShares = Number((qty * spot).toFixed(2));
+    const shareCost = Number((capShares * 0.0006).toFixed(2));
+    const shareGrid = checkpoints.map(ck => columns.map(col => {
+      const effMove = col.move_frac * Math.sqrt(ck.frac);
+      return Number((sign * qty * spot * effMove - shareCost).toFixed(2));
+    }));
+
+    const vehicles = [];
+    if (isCrypto) {
+      const lev = 2.0;
+      const notional = Math.min(10000 * lev, riskUsd / Math.max(0.01, stopFrac));
+      const feeCost = Number((notional * 0.0007).toFixed(2));
+      const perpGrid = checkpoints.map(ck => columns.map(col => {
+        const effMove = col.move_frac * Math.sqrt(ck.frac);
+        return Number((sign * notional * effMove - feeCost).toFixed(2));
+      }));
+      vehicles.push({
+        id: 'perp_safe', vehicle_kind: 'perp',
+        name: `${dir === 'bear' ? 'Short' : 'Long'} ${sym} Perp (${lev}x isolated)`,
+        available: true, tfsa_blocked: false, tfsa_note: '',
+        capital_required_usd: Number((notional / lev).toFixed(2)),
+        max_loss_usd: Number((riskUsd + feeCost).toFixed(2)),
+        cost_usd: feeCost,
+        cost_drag_pct: Number(((feeCost / Math.max(1, Math.abs(perpGrid[2][3]))) * 100).toFixed(2)),
+        breakeven_px: Number((spot * (1 + sign * 0.0007)).toFixed(2)),
+        breakeven_move_frac: Number((sign * 0.0007).toFixed(4)),
+        right_1sd_usd: perpGrid[2][3], wrong_1sd_usd: perpGrid[2][1], chop_loss_usd: perpGrid[2][2],
+        grid: perpGrid,
+      });
+    } else {
+      const shBlocked = acct === 'tfsa' && dir === 'bear';
+      vehicles.push({
+        id: 'shares', vehicle_kind: 'shares',
+        name: `${dir === 'bear' ? 'Short' : 'Long'} shares (${qty.toFixed(1)} sh)`,
+        available: !shBlocked, tfsa_blocked: shBlocked,
+        tfsa_note: shBlocked ? 'Shorting shares is not permitted in a Canadian TFSA.' : '',
+        capital_required_usd: capShares,
+        max_loss_usd: Number((riskUsd + shareCost).toFixed(2)),
+        cost_usd: shareCost,
+        cost_drag_pct: Number(((shareCost / Math.max(1, Math.abs(shareGrid[2][3]))) * 100).toFixed(2)),
+        breakeven_px: Number((spot * (1 + sign * 0.0006)).toFixed(2)),
+        breakeven_move_frac: Number((sign * 0.0006).toFixed(4)),
+        right_1sd_usd: shareGrid[2][3], wrong_1sd_usd: shareGrid[2][1], chop_loss_usd: shareGrid[2][2],
+        grid: shareGrid,
+      });
+      // Add ~84 DTE single option (always TFSA legal, primary vehicle for bearish TFSA views)
+      const optType = dir === 'bear' ? 'put' : 'call';
+      const stepK = spot >= 200 ? 5 : (spot >= 50 ? 1 : 0.5);
+      const strike = Math.max(stepK, Math.round(spot / stepK) * stepK);
+      const dteOpt = Math.max(Math.round(hDays) + 30, 84);
+      const r = 0.043;
+      const optPx = Math.max(0.25, bsPrice(optType, spot, strike, dteOpt / 365, r, rv20));
+      const optCost = Number((optPx * 100).toFixed(2));
+      const optSpread = Number((optCost * 0.025).toFixed(2));
+      const optGrid = checkpoints.map(ck => columns.map(col => {
+        const sNew = spot * (1 + col.move_frac * Math.sqrt(ck.frac));
+        const remT = Math.max(1 / 365, (dteOpt - Math.round(hDays * ck.frac)) / 365);
+        const vNew = bsPrice(optType, sNew, strike, remT, r, rv20) * 100;
+        return Number((vNew - optCost - optSpread).toFixed(2));
+      }));
+      vehicles.push({
+        id: 'long_option_90d', vehicle_kind: 'long_option',
+        name: `Long ${strike} ${optType} (~${dteOpt} DTE, 1x BS)`,
+        available: true, tfsa_blocked: false, tfsa_note: '',
+        capital_required_usd: optCost,
+        max_loss_usd: optCost,
+        cost_usd: optSpread,
+        cost_drag_pct: Number(((optSpread / Math.max(1, Math.abs(optGrid[2][3]))) * 100).toFixed(2)),
+        breakeven_px: Number((optType === 'call' ? strike + optPx : strike - optPx).toFixed(2)),
+        breakeven_move_frac: Number(((optType === 'call' ? (strike + optPx) / spot - 1 : (strike - optPx) / spot - 1)).toFixed(4)),
+        right_1sd_usd: optGrid[2][3], wrong_1sd_usd: optGrid[2][1], chop_loss_usd: optGrid[2][2],
+        grid: optGrid,
+      });
+    }
+
+    const selId = isCrypto ? 'perp_safe' : ((acct === 'tfsa' && dir === 'bear') ? 'long_option_90d' : 'shares');
+    return {
+      scenarios: {
+        symbol: sym, asset_class: isCrypto ? 'crypto' : 'equity', direction: dir,
+        horizon_days: hDays, spot_px: spot, sigma_annual: rv20,
+        columns, checkpoints, recommended_id: selId, vehicles,
+      },
+      selectedId: selId,
+      qty,
+    };
+  }
+
   function evaluateClient(body, evalData, optData, cryptoData) {
     const sym = String(body.symbol || 'SPY').trim().toUpperCase() || 'SPY';
     const dir = String(body.direction || 'bull').toLowerCase();
@@ -509,122 +760,117 @@
     const vehId = body.vehicle_id || null;
 
     const pre = evalData && evalData.evaluations && evalData.evaluations[sym];
-    if (pre) {
+    const matchesSeed = Boolean(pre) && dir === 'bull' && Math.abs(hDays - 14) < 0.5
+      && Math.abs(riskUsd - 150) < 1 && Math.abs(stopFrac - 0.05) < 0.002 && acct === 'tfsa' && !body.target_pct;
+    if (matchesSeed) {
       const res = JSON.parse(JSON.stringify(pre));
-      const spot = Number(res.spot_px || 100);
-      res.direction = dir;
-      res.horizon_days = hDays;
-      res.account_type = acct;
       if (vehId) res.selected_vehicle_id = vehId;
-      const wp = res.gate && res.gate.walk_away_plan;
-      if (wp) {
-        const stopPx = Number((spot * (dir === 'bear' ? 1 + stopFrac : 1 - stopFrac)).toFixed(2));
-        const tgtFrac = body.target_pct ? Number(body.target_pct) : stopFrac * 2;
-        const tgtPx = Number((spot * (dir === 'bear' ? 1 - tgtFrac : 1 + tgtFrac)).toFixed(2));
-        wp.invalidation_stop_px = stopPx;
-        wp.target_px = tgtPx;
-        wp.max_loss_usd = Number(riskUsd.toFixed(2));
-        const sh = Number((riskUsd / Math.max(0.01, spot * stopFrac)).toFixed(2));
-        wp.ticket_text =
-          `=== PAPER ONLY — interactive demo ticket (${acct.toUpperCase()}) ===\n` +
-          `Order:      ${dir === 'bear' ? 'SELL' : 'BUY'} ${sh} sh ${sym} (~$${Math.round(sh * spot).toLocaleString()})\n` +
-          `Entry Ref:  $${spot.toFixed(2)} · Stop: $${stopPx.toFixed(2)} (${(stopFrac * 100).toFixed(1)}%)\n` +
-          `Target:     $${tgtPx.toFixed(2)} · Horizon: ${hDays}d · Max Risk: $${riskUsd.toFixed(0)}`;
-      }
-      if (res.history_odds && res.history_odds.available) {
-        const ho = res.history_odds;
-        const annVol = Number((res.gate && res.gate.walk_away_plan && res.gate.walk_away_plan.rv20) || 0.22);
-        const sdH = annVol * Math.sqrt(hDays / 252);
-        const pTouch = Math.min(0.98, Math.max(0.02, 2 * normCdf(-stopFrac / Math.max(0.005, sdH))));
-        ho.trade = ho.trade || {};
-        ho.trade.stop_px = Number((spot * (dir === 'bear' ? 1 + stopFrac : 1 - stopFrac)).toFixed(2));
-        ho.trade.p_stop_touched = Number(pTouch.toFixed(3));
-        if (ho.sizing) ho.sizing.max_position_usd = Math.round(riskUsd / stopFrac);
-      }
       return res;
     }
 
-    // Dynamic fallback for ANY ticker from the 650+ screener or crypto universe!
     const crCoin = cryptoData && cryptoData.coins && cryptoData.coins[sym];
     const scrRow = (optData && optData.discover && optData.discover.screener_rows || []).find(r => r.ticker === sym);
     const isCrypto = Boolean(crCoin) || String(body.asset_class || '').toLowerCase() === 'crypto';
-    const spot = Number((crCoin && crCoin.mark_px) || (scrRow && scrRow.spot) || (evalData && evalData.spots && evalData.spots[sym]) || 100);
-    const rv20 = Number((crCoin && crCoin.rv20) || (scrRow && scrRow.rv20_pct != null ? scrRow.rv20_pct / 100 : 0.28));
+    const spot = Number((pre && pre.spot_px) || (crCoin && crCoin.mark_px) || (scrRow && scrRow.spot) || (evalData && evalData.spots && evalData.spots[sym]) || 100);
+    const rv20 = Number((pre && pre.rv20) || (crCoin && crCoin.rv20) || (scrRow && scrRow.rv20_pct != null ? scrRow.rv20_pct / 100 : 0.28));
     const stopPx = Number((spot * (dir === 'bear' ? 1 + stopFrac : 1 - stopFrac)).toFixed(2));
-    const tgtPx = Number((spot * (dir === 'bear' ? 1 - stopFrac * 2 : 1 + stopFrac * 2)).toFixed(2));
-    const sdH = rv20 * Math.sqrt(hDays / (isCrypto ? 365 : 252));
-    const qty = Number((riskUsd / Math.max(0.01, spot * stopFrac)).toFixed(2));
+    const tgtFrac = body.target_pct ? Math.abs(Number(body.target_pct)) : stopFrac * 2;
+    const tgtPx = Number((spot * (dir === 'bear' ? 1 - tgtFrac : 1 + tgtFrac)).toFixed(2));
+    const sdH = Math.max(0.015, rv20 * Math.sqrt(hDays / (isCrypto ? 365 : 252)));
+    const pStop = Math.min(0.98, Math.max(0.01, 2 * normCdf(-Math.abs(Math.log(stopPx / spot)) / sdH)));
     const exitDate = new Date(Date.now() + hDays * 86400000).toISOString().slice(0, 10);
+
+    const built = buildScenarioMatrixClient(sym, spot, rv20, dir, hDays, riskUsd, stopFrac, acct, isCrypto);
+    const selId = vehId && built.scenarios.vehicles.some(v => v.id === vehId) ? vehId : built.selectedId;
+    const selVeh = built.scenarios.vehicles.find(v => v.id === selId) || built.scenarios.vehicles[0];
+    const effMaxLoss = Number(selVeh.max_loss_usd || riskUsd);
+    const heatBreach = effMaxLoss > 1500;
+    const ticketText =
+      `=== PAPER ONLY — interactive demo ticket (${acct.toUpperCase()}) ===\n` +
+      `Vehicle:    ${selVeh.name}\n` +
+      `Entry Ref:  $${spot.toFixed(2)} · Stop: $${stopPx.toFixed(2)} (${(stopFrac * 100).toFixed(1)}%)\n` +
+      `Target:     $${tgtPx.toFixed(2)} · Horizon: ${hDays}d · Max Loss: $${effMaxLoss.toFixed(0)}`;
+
+    // Reuse pre-computed analogues/tape/market_odds when evaluating a flagship symbol with custom params
+    const histOdds = (pre && pre.history_odds && pre.history_odds.available)
+      ? (() => {
+          const ho = JSON.parse(JSON.stringify(pre.history_odds));
+          ho.sessions = Math.max(1, Math.round(hDays * (isCrypto ? 1 : 5 / 7)));
+          ho.trade = Object.assign({}, ho.trade || {}, {
+            direction: dir === 'bear' ? 'short' : 'long',
+            stop_px: stopPx, stop_dist: stopFrac, target_px: tgtPx,
+            p_stop_touched: Number(pStop.toFixed(3)),
+          });
+          if (ho.sizing) ho.sizing.max_position_usd = Math.round(riskUsd / stopFrac);
+          return ho;
+        })()
+      : { available: false, reason: 'Select SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, or XLE for full GARCH fan cones.' };
+
     return {
       symbol: sym,
       asset_class: isCrypto ? 'crypto' : 'equity',
       direction: dir,
       horizon_days: hDays,
       spot_px: spot,
+      rv20: rv20,
       account_type: acct,
-      quote_source: 'theoretical_bs',
-      quote_as_of: (window.__DEMO_META && window.__DEMO_META.snapshotDate) || 'snapshot',
-      selected_vehicle_id: isCrypto ? 'perp_safe' : 'shares',
+      broker: isCrypto ? 'hyperliquid' : 'wealthsimple_usd',
+      commission_per_contract: 0,
+      deep_link: isCrypto ? './crypto.html' : './desk.html',
+      quote_source: pre ? pre.quote_source : 'theoretical_bs',
+      quote_as_of: (pre && pre.quote_as_of) || (window.__DEMO_META && window.__DEMO_META.snapshotDate) || 'snapshot',
+      selected_vehicle_id: selId,
       market_win_prob_ref: 0.50,
       market_win_prob_note: 'Theoretical 50% zero-drift baseline',
       gate: {
-        verdict: 'PAPER_ONLY',
-        pass_count: 3,
-        headline: 'Paper only — dynamically computed from archived screener stats (no pre-registered tested edge).',
+        verdict: heatBreach ? 'PASS' : 'PAPER_ONLY',
+        pass_count: heatBreach ? 2 : 3,
+        headline: heatBreach
+          ? `Pass — ${selVeh.name} max loss ($${effMaxLoss.toFixed(0)}) breaches the 10% demo heat cap ($1,500).`
+          : `Paper only — dynamically computed for ${sym} ${dir.toUpperCase()} (${hDays}d, ${acct.toUpperCase()}); no tested edge.`,
         checks: [
-          { name: 'Cost Wall', status: 'green', headline: 'Bounded theoretical friction', detail: `RV20 ${(rv20 * 100).toFixed(0)}% · 1σ over ${hDays}d ≈ ±${(sdH * 100).toFixed(1)}%.` },
-          { name: 'Timing & Liquidity', status: 'amber', headline: 'Archived snapshot demo', detail: 'Use pre-evaluated symbols (SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, XLE) for full archived chain SVI fits.' },
-          { name: 'Catalyst & Regime', status: 'green', headline: 'No earnings landmine flagged in snapshot', detail: scrRow ? `Sector ${scrRow.sector_etf} (${scrRow.sector_posture}) · 12-1m ${scrRow.mom_12_1_pct ?? '—'}%.` : 'Archived snapshot data.' },
-          { name: 'Max Loss & Account', status: 'green', headline: `Bounded loss ($${riskUsd.toFixed(0)} = ${(riskUsd / 150).toFixed(1)}% of $15k demo)`, detail: `Stop at $${stopPx.toFixed(2)} (${(stopFrac * 100).toFixed(1)}%).` },
-          { name: 'Tested Edge', status: 'red', headline: 'No tested edge for arbitrary idea', detail: 'Unproven symbol/direction stays PAPER ONLY by research-ledger rule.' },
+          { id: 'cost_wall', label: 'Cost Wall', status: selVeh.cost_drag_pct <= 10 ? 'green' : 'amber', headline: `Cost drag ${selVeh.cost_drag_pct.toFixed(1)}% of 1σ move`, detail: `RV20 ${(rv20 * 100).toFixed(0)}% · 1σ over ${hDays}d ≈ ±${(sdH * 100).toFixed(1)}%.` },
+          { id: 'timing', label: 'Timing & Liquidity', status: 'amber', headline: 'Archived snapshot demo', detail: pre ? 'Dynamically repriced from archived snapshot parameters.' : 'Using archived screener volatility and BS repricing.' },
+          { id: 'catalyst', label: 'Catalyst & Regime', status: 'green', headline: 'No imminent earnings landmine in snapshot', detail: scrRow ? `Sector ${scrRow.sector_etf} (${scrRow.sector_posture}) · 12-1m ${scrRow.mom_12_1_pct ?? '—'}%.` : 'Archived snapshot data.' },
+          { id: 'risk_cap', label: 'Max Loss & Account', status: heatBreach ? 'red' : 'green', headline: heatBreach ? `Heat cap breached ($${effMaxLoss.toFixed(0)} > $1,500)` : `Bounded loss ($${effMaxLoss.toFixed(0)} = ${((effMaxLoss / 15000) * 100).toFixed(1)}% of $15k demo)`, detail: `Stop at $${stopPx.toFixed(2)} (${(stopFrac * 100).toFixed(1)}%).` },
+          { id: 'edge', label: 'Tested Edge', status: 'red', headline: 'No tested edge for this exact idea', detail: 'Unproven symbol/direction stays PAPER ONLY by research-ledger rule.' },
         ],
         walk_away_plan: {
+          symbol: sym, direction: dir, vehicle: selVeh.name,
           entry_ref_px: spot,
           walk_away_limit_px: Number((spot * (dir === 'bear' ? 0.998 : 1.002)).toFixed(2)),
           invalidation_stop_px: stopPx,
           target_px: tgtPx,
           exit_date: exitDate,
-          max_loss_usd: riskUsd,
-          rv20: rv20,
-          spy_shock_pct: -0.01,
-          broker_fee_label: isCrypto ? 'Hyperliquid maker ALO' : 'wealthsimple usd ($0.00/ct)',
-          hard_abort_text: 'HARD ABORT: Cancel if not filled within 25 bps of reference.',
-          ladder_steps: [
-            `1. Step 1 (0-3m): Post ${dir === 'bear' ? 'SELL' : 'BUY'} LIMIT @ $${spot.toFixed(2)}`,
-            `2. Step 2 (3-6m): Step at most 8 bps if unfilled`,
-            `3. HARD ABORT: Walk away past 25 bps`,
-          ],
-          ticket_text: `=== PAPER ONLY — ${sym} (${acct.toUpperCase()}) ===\nOrder: ${dir === 'bear' ? 'SELL' : 'BUY'} ${qty} ${sym} @ $${spot.toFixed(2)}\nStop: $${stopPx.toFixed(2)} · Target: $${tgtPx.toFixed(2)} · Exit: ${exitDate}`,
+          max_loss_usd: effMaxLoss,
+          rule: `Cancel if entry moves >25 bps away; exit at stop $${stopPx.toFixed(2)} or by ${exitDate}.`,
+        },
+        walk_away_ladder: {
+          available: true, calibrated_k: 0.35, quote_source: 'bs_client_live',
+          step1_label: `Step 1 (0-3m): Post ${dir === 'bear' ? 'SELL' : 'BUY'} LIMIT @ $${spot.toFixed(2)}`,
+          step2_label: 'Step 2 (3-6m): Step at most 8 bps if unfilled',
+          abort_label: 'HARD ABORT: Walk away past 25 bps',
+        },
+        order_ticket: {
+          mode: 'PAPER',
+          venue: isCrypto ? 'Hyperliquid (paper)' : 'Wealthsimple USD (paper)',
+          plain_text: ticketText,
         },
       },
       steelman_redteam: {
         for_side: [
-          { text: scrRow ? `12-1m momentum ${scrRow.mom_12_1_pct ?? 'n/a'}% · vs 200d SMA ${scrRow.dist_sma200_pct ?? 'n/a'}%.` : `Archived spot $${spot.toFixed(2)} with ${(rv20 * 100).toFixed(0)}% realized vol.`, source: 'screener', tag: 'trend' },
+          { text: scrRow ? `${dir.toUpperCase()} view on ${sym}: 12-1m momentum ${scrRow.mom_12_1_pct ?? 'n/a'}% · vs 200d SMA ${scrRow.dist_sma200_pct ?? 'n/a'}%.` : `Archived spot $${spot.toFixed(2)} with ${(rv20 * 100).toFixed(0)}% realized vol.`, source: 'screener', tag: 'trend' },
         ],
         against_side: [
           { text: 'No pre-registered out-of-sample test backs this discretionary setup; stays paper only.', source: 'research_ledger', tag: 'evidence' },
-          { text: `A ${(stopFrac * 100).toFixed(1)}% stop faces ~${Math.round(Math.min(0.95, 2 * normCdf(-stopFrac / Math.max(0.005, sdH))) * 100)}% touch probability over ${hDays}d at current vol.`, source: 'vol_model', tag: 'noise' },
+          { text: `A ${(stopFrac * 100).toFixed(1)}% stop faces ~${Math.round(pStop * 100)}% touch probability over ${hDays}d at ${(rv20 * 100).toFixed(0)}% vol.`, source: 'vol_model', tag: 'noise' },
         ],
       },
-      scenarios: {
-        timeframes: ['Day 1', `Day ${Math.max(2, Math.round(hDays / 2))}`, `Day ${hDays}`],
-        moves: ['-2σ', '-1σ', 'Flat', '+1σ', '+2σ'],
-        vehicles: [
-          {
-            id: isCrypto ? 'perp_safe' : 'shares',
-            name: isCrypto ? `${sym} Perp (2x isolated)` : `${sym} Shares (${qty} sh)`,
-            tfsa_legal: !isCrypto && dir !== 'bear',
-            max_loss_usd: riskUsd,
-            cost_drag_pct: 0.6,
-            quote_source: 'theoretical_bs',
-            matrix: [-2, -1, 0, 1, 2].map(sig => [0.25, 0.65, 1.0].map(tf => Math.round(qty * spot * (dir === 'bear' ? -1 : 1) * sig * sdH * Math.sqrt(tf)))),
-          },
-        ],
-      },
-      analogues: { available: false, reason: 'Full analogue history is pre-computed for flagship tickers (SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, XLE, XLP, LLY).' },
-      history_odds: { available: false, reason: 'Select SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, or XLE for full GARCH fan cones.' },
-      market_odds: { available: false, unavailable_reason: 'Archived SVI smile fits are loaded for flagship symbols (SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, XLE).' },
-      labels: [],
+      scenarios: built.scenarios,
+      analogues: (pre && pre.analogues) || { available: false, reason: 'Full analogue history is pre-computed for flagship tickers (SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, XLE, XLP, LLY).' },
+      history_odds: histOdds,
+      market_odds: (pre && pre.market_odds) || { available: false, unavailable_reason: 'Archived SVI smile fits are loaded for flagship symbols (SPY, QQQ, NVDA, AMD, AAPL, MSFT, XLV, XLE).' },
+      labels: (pre && pre.labels) || [],
     };
   }
 
@@ -646,20 +892,27 @@
       const mmr = 0.0125;
       const liqDist = lev > 1 ? Math.max(0.005, (1 / lev) - mmr) : null;
       const liqPx = liqDist != null ? Number((px * (side === 'long' ? 1 - liqDist : 1 + liqDist)).toFixed(2)) : null;
-      const volH = Number((res.regime && res.regime.vol_daily) || 0.03) * Math.sqrt(Number(res.horizon_days || 7));
-      const pStop = Math.min(0.99, Math.max(0.01, 2 * normCdf(-stopDist / Math.max(0.005, volH))));
-      const pLiq = liqDist != null ? Math.min(0.99, Math.max(0.001, 2 * normCdf(-liqDist / Math.max(0.005, volH)))) : 0;
+      const volH = Math.max(0.005, Number((res.regime && res.regime.vol_daily) || 0.03) * Math.sqrt(Number(res.horizon_days || 7)));
+      const aLog = Math.max(1e-5, Math.abs(Math.log(Math.max(1e-6, stopPx) / px)));
+      const liqLog = liqPx != null ? Math.max(1e-5, Math.abs(Math.log(Math.max(1e-6, liqPx) / px))) : null;
+      const effLossLog = (liqLog != null && liqLog < aLog) ? liqLog : aLog;
+      const pStop = Math.min(0.995, Math.max(0.001, 2 * normCdf(-aLog / volH)));
+      const pLiq = liqLog != null ? Math.min(0.995, Math.max(0.001, 2 * normCdf(-liqLog / volH))) : 0;
       const tgtDist = tgtPx ? Math.abs(tgtPx - px) / px : null;
+      const bLog = tgtPx ? Math.max(1e-5, Math.abs(Math.log(Math.max(1e-6, tgtPx) / px))) : null;
       const fairWin = tgtDist ? stopDist / (stopDist + tgtDist) : null;
-      const pWin = fairWin != null ? fairWin * Math.min(0.95, pStop + 0.25) : null;
-      const pLoss = pWin != null ? (1 - fairWin) * Math.min(0.95, pStop + 0.25) : null;
+      const pTgtTouch = bLog != null ? Math.min(0.995, Math.max(0.001, 2 * normCdf(-bLog / volH))) : null;
+      const tb = bLog != null ? twoBarrierProbs(effLossLog, bLog, volH) : null;
+      const pWin = tb ? tb.pWin : null;
+      const pLoss = tb ? tb.pLoss : null;
+      const pNeither = tb ? tb.pStay : null;
       const costMargin = (0.0007 + 0.0003 * Number(res.horizon_days || 7)) * lev;
       res.trade = {
         side, leverage: lev, stop_px: stopPx, target_px: tgtPx, liq_px: liqPx,
-        stop_dist: stopDist, p_stop_touched: pStop, p_liq: pLiq,
+        stop_dist: stopDist, p_stop_touched: pStop, p_target_touched: pTgtTouch, p_liq: pLiq,
         liq_before_stop: liqDist != null && liqDist <= stopDist,
         p_win_first: pWin, p_loss_first: pLoss,
-        p_neither: pWin != null ? Math.max(0, 1 - pWin - pLoss) : null,
+        p_neither: pNeither,
         fair_win_rate: fairWin, cost_on_margin: costMargin,
         ev_on_margin: -costMargin, worst_5pct_on_margin: -Math.min(1, stopDist * lev + costMargin),
       };
@@ -931,10 +1184,17 @@
       const ov = getSess('demo-desk-overview', core.desk_overview);
       const list = ov.portfolio_heat.open_options || [];
       const idx = list.findIndex(x => x.entry_id === Number(body.entry_id));
-      const row = idx >= 0 ? list.splice(idx, 1)[0] : { ticker: 'SPY', entry_price: 1 };
+      const row = idx >= 0 ? list.splice(idx, 1)[0] : { ticker: 'SPY', entry_price: 1, quantity: 1, strategy_name: '' };
       setSess('demo-desk-overview', ov);
-      const pnl = (Number(row.entry_price || 1) - Number(body.exit_price || 0.5)) * 100;
-      return jsonReply({ ok: true, entry_id: body.entry_id, ticker: row.ticker, pnl_usd: pnl, pnl_pct: 50 });
+      const entry = Math.max(0.01, Number(row.entry_price || 1));
+      const exit = Number(body.exit_price != null ? body.exit_price : entry);
+      const qty = Math.max(1, Number(row.quantity || 1));
+      const sName = String(row.strategy_name || '').toLowerCase();
+      const isCredit = /bull put|bear call|iron|short|credit|covered/.test(sName);
+      const pnl = Number(((isCredit ? (entry - exit) : (exit - entry)) * 100 * qty).toFixed(2));
+      const denom = Math.max(1, entry * 100 * qty);
+      const pnlPct = Number(((pnl / denom) * 100).toFixed(1));
+      return jsonReply({ ok: true, entry_id: body.entry_id, ticker: row.ticker, pnl_usd: pnl, pnl_pct: pnlPct });
     }
     if (path === '/desk/api/log-fill') {
       const bid = Number(body.bid || 1), ask = Number(body.ask || 1.1), mid = (bid + ask) / 2, half = Math.max(0.005, (ask - bid) / 2);

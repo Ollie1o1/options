@@ -196,7 +196,7 @@ def compute_tfsa_rebalance(
             target_shares=round(est_cash_after, 2),
             delta_shares=0.0,
             delta_usd=round(est_cash_after - max(0.0, account_usd - cur_etf_total), 2),
-            target_usd=round(account_usd * cash_target_w, 2),
+            target_usd=round(est_cash_after, 2),
         )
     )
 

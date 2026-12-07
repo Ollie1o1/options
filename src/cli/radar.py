@@ -38,7 +38,7 @@ def radar_cmd(
     cache_path = (ctx.obj or {}).get("cache_path", "data/radar_cache.json")
     ohlcv_db = (ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db")
 
-    snap = None if refresh else load_cached_radar(cache_path)
+    snap = None if refresh else load_cached_radar(cache_path, ohlcv_db=ohlcv_db)
     if snap is None:
         snap = run_radar(ohlcv_db=ohlcv_db, cache_path=cache_path)
 

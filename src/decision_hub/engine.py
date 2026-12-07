@@ -387,7 +387,7 @@ class DecisionHub:
             raise DecisionHubError(f"Insufficient price history for {ticker} ({len(closes)} bars).")
 
         spot_px = float(closes[-1])
-        log_rets = np.diff(np.log(np.maximum(closes[-22:], 1e-9)))
+        log_rets = np.diff(np.log(np.maximum(closes[-21:], 1e-9)))
         rv20 = float(np.std(log_rets, ddof=1) * math.sqrt(252.0)) if len(log_rets) >= 5 else 0.30
         rv20 = max(0.08, min(2.50, rv20))
 

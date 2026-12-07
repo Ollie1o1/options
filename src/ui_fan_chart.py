@@ -12,6 +12,7 @@ FAN_JS = r"""
 // ---- shared fan chart (src/ui_fan_chart.py) ----
 const FAN_SRC = new Map();
 let fanSeq = 0;
+let fanGradSeq = 0;
 const FAN_FONT = 10.5, FAN_CHAR = FAN_FONT * 0.62, FAN_GAP = 13;
 const fanTextW = s => String(s).length * FAN_CHAR;
 const fpx = v => '$' + Number(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -219,7 +220,7 @@ function fanSvg(spec, W) {
     `<text x="${nowX.toFixed(1)}" y="${yLab}" text-anchor="end" style="fill:var(--strong)">${esc(nowText)}</text>` +
     (narrow ? `<text x="${x1}" y="${yLab}" text-anchor="end">${esc(endDate)}</text>` : `<text x="${x1 + 6}" y="${yLab}">${esc(endDate)}</text>`);
 
-  const gid = 'fhg' + fanSeq;
+  const gid = 'fhg' + (++fanGradSeq);
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-x0="${x0}" data-pw="${plotW}" data-hn="${histN}" data-sl="${slots}" data-yt="${yTop}" data-ph="${plotH}" data-ymin="${yMin}" data-ymax="${yMax}" style="cursor:crosshair" role="img" aria-label="${esc(spec.aria || 'Price history and probability cone')}">
       <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${spec.lineColor}" stop-opacity="0.22"/><stop offset="100%" stop-color="${spec.lineColor}" stop-opacity="0.01"/></linearGradient></defs>
       ${grid}

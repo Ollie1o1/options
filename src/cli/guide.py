@@ -237,7 +237,7 @@ def guide_cmd(ctx: click.Context) -> None:
     own_picks_db = (ctx.obj or {}).get("own_picks_db", "data/own_picks.db")
     console = make_console(no_color=no_color)
 
-    snap = load_cached_radar(cache_path) or run_radar(ohlcv_db=ohlcv_db, cache_path=cache_path)
+    snap = load_cached_radar(cache_path, ohlcv_db=ohlcv_db) or run_radar(ohlcv_db=ohlcv_db, cache_path=cache_path)
 
     while True:
         plan_lines = plain_english_action_plan(snap)

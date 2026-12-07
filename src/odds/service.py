@@ -244,7 +244,7 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
             if ratio >= 1.6:
                 note = "more nervous than usual"
             elif ratio <= 1.05:
-                note = "less than usual: options are pricing about what history suggests, not more"
+                note = "less than usual — options are pricing about what history suggests, not more"
             else:
                 note = "about the usual premium"
             text += (f" Options (VIX {v[1]:.1f}) price the next month about {ratio:.1f}x as wide as history suggests "

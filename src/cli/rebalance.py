@@ -69,7 +69,7 @@ def rebalance_cmd(
     eff_frac = prof.fractional_shares if fractional is None else bool(fractional)
     eff_drift = float(drift_threshold) if drift_threshold is not None else prof.drift_threshold_pct
 
-    snap = None if refresh else load_cached_radar(cache_path)
+    snap = None if refresh else load_cached_radar(cache_path, ohlcv_db=ohlcv_db)
     if snap is None:
         snap = run_radar(ohlcv_db=ohlcv_db, cache_path=cache_path)
 
