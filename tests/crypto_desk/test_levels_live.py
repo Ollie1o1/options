@@ -69,3 +69,8 @@ def test_unknown_coin_is_refused(env: Dict[str, Any]) -> None:  # noqa: F811
     wire(env)
     with pytest.raises(DeskError):
         env["desk"].coin_levels("NOPE")
+
+
+def test_lower_case_coin_is_found(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    assert env["desk"].coin_levels("aaa", with_map=False)["coin"] == "AAA"

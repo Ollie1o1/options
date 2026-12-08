@@ -991,15 +991,23 @@ function ladderSvg(r) {
     g += `<line x1="64" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-opacity=".35"/><text x="58" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${esc(axp(v))}</text>`;
   }
   const maxV = Math.max(1, ...bins.map(b => b.value_usd));
+  const barW = b => Math.max(2, b.value_usd / maxV * 240);
   bins.forEach(b => {
-    const y1 = Y(b.hi_px), y2 = Y(b.lo_px), w = Math.max(2, b.value_usd / maxV * 240);
+    const y1 = Y(b.hi_px), y2 = Y(b.lo_px), w = barW(b);
     g += `<rect x="${(W - 8 - w).toFixed(1)}" y="${y1.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1.5, y2 - y1 - 1).toFixed(1)}" fill="var(--crimson)" fill-opacity="${b.cluster ? 0.75 : 0.28}"><title>${esc(b.side === 'long' ? 'Longs' : 'Shorts')} liquidated: ${esc(big(b.value_usd))} near ${esc(axp(b.px))}${b.cluster ? ' (cluster)' : ''}</title></rect>`;
-    if (b.cluster) g += `<text x="${(W - 12 - w).toFixed(1)}" y="${((y1 + y2) / 2 + 4).toFixed(1)}" text-anchor="end" fill="var(--crimson)">${esc(big(b.value_usd))} ${b.side === 'long' ? 'longs' : 'shorts'}</text>`;
+  });
+  /* label the biggest clusters first, skipping any label that would overlap one already drawn */
+  const taken = [];
+  bins.filter(b => b.cluster).sort((a, b) => b.value_usd - a.value_usd).forEach(b => {
+    const yc = (Y(b.hi_px) + Y(b.lo_px)) / 2 + 4;
+    if (taken.some(t => Math.abs(t - yc) < 13)) return;
+    taken.push(yc);
+    g += `<text x="${(W - 12 - barW(b)).toFixed(1)}" y="${yc.toFixed(1)}" text-anchor="end" fill="var(--crimson)">${esc(big(b.value_usd))} ${b.side === 'long' ? 'longs' : 'shorts'}</text>`;
   });
   if (plan) {
     g += `<rect x="64" y="${Math.min(Y(plan.limit), Y(plan.stop)).toFixed(1)}" width="${LX - 64}" height="${Math.abs(Y(plan.limit) - Y(plan.stop)).toFixed(1)}" fill="var(--risk)" fill-opacity=".55"/>`;
     [[plan.limit, 'entry', 'var(--amber)'], [plan.stop, 'stop', 'var(--strong)'], [plan.target, 'target', 'var(--good)']].forEach(([v, l, c]) => {
-      g += `<line x1="64" x2="${LX}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${c}" stroke-dasharray="5,4" stroke-width="1.5"/><text x="${LX - 4}" y="${(Y(v) - 3).toFixed(1)}" text-anchor="end" fill="${c}">plan ${l} ${esc(axp(v))}</text>`;
+      g += `<line x1="64" x2="${LX}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${c}" stroke-dasharray="5,4" stroke-width="1.5"/><text x="${LX - 4}" y="${(Y(v) + 12).toFixed(1)}" text-anchor="end" fill="${c}">plan ${l} ${esc(axp(v))}</text>`;
     });
   }
   (r.levels || []).forEach(x => {

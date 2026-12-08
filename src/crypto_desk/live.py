@@ -1307,9 +1307,14 @@ class CryptoDesk:
         from src.crypto_desk.db import insert_liq_map_snapshot, liq_map_snapshot_counts
 
         coin = str(coin).strip()
-        coin = coin.upper() if coin.upper() in cc.COINS else coin
         now_ms = int(self.clock() * 1000)
-        asset = self._fresh_asset(coin)
+        try:
+            asset = self._fresh_asset(coin)
+        except DeskError:
+            if coin.upper() == coin:
+                raise
+            coin = coin.upper()                     # "hype" means HYPE; mixed-case names (kPEPE) must be typed as listed
+            asset = self._fresh_asset(coin)
         price = float(asset.mark_px)
         try:
             daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)

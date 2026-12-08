@@ -28,7 +28,7 @@ LEADERBOARD_URL = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard"
 TOP_VALUE, TOP_VOLUME = 300, 900
 STATE_WEIGHT = 2.0
 MAX_READS_PER_SEC = 5.0          # 600 weight a minute, leaving room under Hyperliquid's 1,200 for the desk's own reads
-WORKERS = 4
+WORKERS = 8                      # enough threads that an occasional slow reply does not stall the 5-a-second pace
 BIN_ATR, MAX_ATR = 0.25, 6.0
 CLUSTER_OI_SHARE, CLUSTER_MIN_USD = 0.01, 250_000.0
 
