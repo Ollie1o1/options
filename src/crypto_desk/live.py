@@ -18,6 +18,7 @@ import pandas as pd
 
 from src.crypto_desk import feeds as feeds_mod
 from src.crypto_desk import intermarket as im
+from src.crypto_desk import liq_map as liq_map_mod
 from src.crypto_desk import paper_book as pb
 from src.crypto_desk import pred_bridge as bridge
 from src.crypto_desk.decision import btc_correlation
@@ -113,6 +114,8 @@ SHADOW_ADVANCE_SEC: float = 1800.0       # shadow positions are marked less ofte
 OI_RECORD_SEC: float = 1800.0
 OI_RECORD_MIN_USD: float = 1_000_000.0
 UNIVERSE_LIMIT: int = 60
+LIQ_SWEEP_TTL_SEC: float = 1800.0        # a liquidation map is re-read after 30 minutes
+LIQ_ACCOUNTS_TTL_SEC: int = 86_400       # the leaderboard sample is re-picked daily
 DAILY_LOOKBACK_DAYS: int = 260
 HOURLY_LOOKBACK_DAYS: float = 3.0
 # Thirty days of hourly funding costs about 90 weight a coin, so it is read only where a signal could need it: coins
@@ -317,6 +320,13 @@ class CryptoDesk:
             c: _Cached(f"Deribit {c}", 600.0, 1800.0) for c in ("BTC", "ETH")
         }
         self._oi: Dict[str, _Cached] = {}
+        # Levels: Hyperliquid liquidation map, read in the background (src/crypto_desk/liq_map.py)
+        self.liq_leaderboard_fetch: Callable[[], List[Dict[str, Any]]] = liq_map_mod.fetch_leaderboard
+        self.liq_run_async: Callable[[Callable[[], None]], None] = (
+            lambda fn: threading.Thread(target=fn, daemon=True, name="liq-map").start())
+        self._liq_lock = threading.Lock()
+        self._liq_sweep: Optional[liq_map_mod.Sweep] = None
+        self._liq_state: Dict[str, Any] = {"status": "idle", "progress": [0, 0], "error": ""}
 
     @property
     def last(self) -> Optional[DeskSnapshot]:
@@ -1201,6 +1211,167 @@ class CryptoDesk:
             "spread_bps": ((book.best_ask - book.best_bid) / book.mid_px * 10_000.0)
             if book is not None and book.best_ask and book.best_bid and book.mid_px else None,
         }
+
+    # ── Levels: key highs and lows, liquidation clusters, walls, pullback plan ──
+
+    def _liq_accounts(self, now_ms: int) -> List[str]:
+        """The registered leaderboard sample, re-picked once a day (only the addresses are cached, never shown)."""
+        from src.crypto_desk import liq_map as lm
+        from src.crypto_desk.db import cache_get, cache_put
+
+        now_s = int(now_ms // 1000)
+        got = cache_get("liq_map", "accounts", ttl_override=LIQ_ACCOUNTS_TTL_SEC, now_ts=now_s, db_path=self.market_db)
+        if isinstance(got, list) and got:
+            return [str(a) for a in got]
+        accounts = lm.pick_accounts(self.liq_leaderboard_fetch())
+        if accounts:
+            cache_put("liq_map", "accounts", accounts, ttl_sec=LIQ_ACCOUNTS_TTL_SEC, now_ts=now_s,
+                      db_path=self.market_db)
+        return accounts
+
+    def start_liq_sweep(self, *, force: bool = False) -> bool:
+        """Read the sampled accounts' positions in the background (about four minutes).
+
+        False when a read is already running, or the last one is under 30 minutes old and `force` is not set.
+        """
+        from src.crypto_desk import liq_map as lm
+
+        with self._liq_lock:
+            if self._liq_state["status"] == "reading":
+                return False
+            last = self._liq_sweep
+            if not force and last is not None and self.clock() - last.asof_ms / 1000.0 < LIQ_SWEEP_TTL_SEC:
+                return False
+            self._liq_state = {"status": "reading", "progress": [0, 0], "error": ""}
+
+        def progress(done: int, total: int) -> None:
+            with self._liq_lock:
+                self._liq_state["progress"] = [done, total]
+
+        def work() -> None:
+            try:
+                now_ms = int(self.clock() * 1000)
+                accounts = self._liq_accounts(now_ms)
+                if not accounts:
+                    raise DeskError("The Hyperliquid leaderboard returned no accounts.")
+                client = self.feeds.client
+                swept = lm.sweep(
+                    accounts,
+                    lambda a: client.post_info_weighted({"type": "clearinghouseState", "user": a},
+                                                        weight=lm.STATE_WEIGHT),
+                    now_ms=now_ms, progress=progress,
+                )
+                if swept.read == 0:
+                    raise DeskError("No Hyperliquid account could be read.")
+                with self._liq_lock:
+                    self._liq_sweep = swept
+                    self._liq_state = {"status": "ready", "progress": [swept.accounts, swept.accounts], "error": ""}
+            except Exception as exc:  # noqa: BLE001 - the map is optional; the screen says it failed
+                with self._liq_lock:
+                    self._liq_state = {"status": "failed", "progress": [0, 0], "error": str(exc)}
+
+        self.liq_run_async(work)
+        return True
+
+    def liq_status(self) -> Dict[str, Any]:
+        """The background account read: idle, reading (with progress), ready or failed."""
+        with self._liq_lock:
+            return {**self._liq_state, "progress": list(self._liq_state["progress"])}
+
+    def _liq_view(self, coin: str, price: float, atr: float, oi_usd: Optional[float]) -> Dict[str, Any]:
+        from src.crypto_desk import liq_map as lm
+
+        with self._liq_lock:
+            state = dict(self._liq_state)
+            swept = self._liq_sweep
+        out: Dict[str, Any] = {"status": state["status"], "progress": list(state["progress"]),
+                               "error": state.get("error", "")}
+        if swept is not None:
+            out.update({
+                "map": lm.build_map(coin, swept.for_coin(coin), price=price, atr=atr, oi_usd=oi_usd),
+                "accounts": swept.accounts, "accounts_read": swept.read, "sweep_ms": swept.asof_ms,
+                "age_sec": max(0.0, self.clock() - swept.asof_ms / 1000.0),
+            })
+        return out
+
+    def coin_levels(self, coin: str, *, with_map: bool = True) -> Dict[str, Any]:
+        """Key highs and lows, Hyperliquid's liquidation clusters, book walls and the pullback plan for one coin.
+
+        Touch chances come from the registered Odds model for BTC, ETH and SOL only. The day's first screen with a
+        ready map is stored for the forward study (counts only until 2027-06-01).
+        """
+        from src.crypto_desk import levels as lv
+        from src.crypto_desk import levels_screen as lsc
+        from src.crypto_desk import odds as od
+        from src.crypto_desk import odds_model as om
+        from src.crypto_desk.db import insert_liq_map_snapshot, liq_map_snapshot_counts
+
+        coin = str(coin).strip()
+        coin = coin.upper() if coin.upper() in cc.COINS else coin
+        now_ms = int(self.clock() * 1000)
+        asset = self._fresh_asset(coin)
+        price = float(asset.mark_px)
+        try:
+            daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+        except Exception as exc:
+            raise DeskError(f"No price history for {coin}: {exc}") from exc
+        today = now_ms // DAY_MS
+        bars = lv.Bars.from_frame(daily)
+        part = daily[pd.to_numeric(daily["open_time_ms"]) // DAY_MS == today] if not daily.empty else daily
+        live_high = float(part["high"].max()) if not part.empty else None
+        live_low = float(part["low"].min()) if not part.empty else None
+        atr = lv.atr(bars.upto(today))
+        if atr is None:
+            raise DeskError(f"{coin} needs more daily history to place levels.")
+
+        paths: Optional[om.Paths] = None
+        odds_ev: Optional[Dict[str, Any]] = None
+        if coin in cc.COINS:
+            try:
+                fc = om.forecast(self._odds_history(coin, now_ms), now_ms, horizon_days=lsc.HORIZON,
+                                 seed=om.seed_for(coin, today * DAY_MS))
+                if fc is not None:
+                    paths = fc[1]
+                    odds_ev = od.evidence(coin, lsc.HORIZON)
+            except Exception:  # noqa: BLE001 - levels stand without touch chances
+                paths = None
+
+        liq: Dict[str, Any] = {"status": "off"}
+        if with_map:
+            self.start_liq_sweep()
+            liq = self._liq_view(coin, price, atr, float(asset.open_interest_usd or 0.0) or None)
+
+        walls: List[Dict[str, Any]] = []
+        try:
+            fine, macro = self.fetch_dual_books(coin)
+            book = analyze_order_book(fine, macro, asof_ms=now_ms)
+            walls = [*book.get("bid_walls", []), *book.get("ask_walls", [])]
+        except Exception:  # noqa: BLE001
+            walls = []
+
+        profile = self.profile()
+        state = self._book_state(profile, now_ms)
+        try:
+            out = lsc.build_screen(
+                coin, bars, price=price, now_ms=now_ms, live_high=live_high, live_low=live_low, paths=paths,
+                odds_evidence=odds_ev, liq=liq, walls=walls, equity_usd=max(1.0, float(state.equity_usd)),
+                risk_pct=float(profile.risk_per_trade_pct), max_leverage=int(asset.max_leverage),
+                leverage_cap=float(profile.max_leverage_cap),
+            )
+        except lsc.ScreenError as exc:
+            raise DeskError(str(exc)) from exc
+        out["snapshot_stored"] = False
+        snap = lsc.snapshot_payload(out, paths)
+        if snap is not None:
+            try:
+                out["snapshot_stored"] = insert_liq_map_snapshot(coin, now_ms, snap, db_path=self.market_db)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            out["forward"] = liq_map_snapshot_counts(db_path=self.market_db)
+        except Exception:  # noqa: BLE001
+            out["forward"] = None
+        return out
 
     # ── Trade Lab simulation ──────────────────────────────────────────────
 

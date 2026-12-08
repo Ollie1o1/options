@@ -195,6 +195,35 @@ def odds_cmd(ctx: click.Context, coin: str, days: int, side: Optional[str], leve
     _show(ctx, o, r.odds_panel(o))
 
 
+@crypto_group.command("levels")
+@click.argument("coin")
+@click.option("--no-map", "no_map", is_flag=True, help="Skip the Hyperliquid liquidation map (it takes about four minutes).")
+@click.pass_context
+def levels_cmd(ctx: click.Context, coin: str, no_map: bool) -> None:
+    """Key highs and lows, Hyperliquid liquidation clusters, book walls and the pullback plan for one coin.
+
+    e.g. `opt crypto levels BTC`. Touch chances are volatility only (BTC, ETH, SOL); no direction is forecast.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    desk = _desk()
+    if not no_map:
+        desk.start_liq_sweep()
+        while desk.liq_status()["status"] == "reading":
+            done, total = desk.liq_status()["progress"]
+            click.echo(f"\rReading Hyperliquid accounts: {done} of {total or '...'}   ", nl=False, err=True)
+            time.sleep(2.0)
+        click.echo("", err=True)
+    try:
+        o = desk.coin_levels(coin, with_map=not no_map)
+    except DeskError as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.levels_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")

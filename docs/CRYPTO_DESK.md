@@ -121,6 +121,41 @@ time. Rare big moves happened a little more often than said. SOL was not part of
 checked; other horizons use the same model, unchecked. A forward re-check on weeks from 2026-12-07 may be run on
 2027-06-01.
 
+## Levels: key highs and lows, liquidations and the pullback plan
+
+Open **8 Levels** in the web cockpit (press `8`, or click **Levels** on BTC, ETH or SOL), or run `opt crypto levels BTC`
+(`--no-map` skips the liquidation map). Any Hyperliquid coin works; touch chances cover BTC, ETH and SOL only.
+
+One price ladder, to scale, with the current price across it:
+
+- **Key highs and lows** from the daily chart: yesterday's, last week's and last month's high and low, swing highs and
+  lows from the last 90 days, and equal highs or lows (two swings within a quarter of a day's range), all still
+  unswept. Each shows the Odds model's chance of being touched this week. That chance is volatility only.
+- **Hyperliquid's liquidations.** Hyperliquid publishes every account's positions, so this is a count, not the guess other
+  venues' heatmaps make. The desk reads 1,200 accounts from the public leaderboard (the 300 largest and the 900 most
+  active, about 45% of open interest) in the background. That takes about four minutes and is repeated at most every
+  30 minutes. A **cluster** is a quarter-ATR slice holding at least 1% of the coin's open interest. Binance and Bybit
+  positions are invisible.
+- **Order book walls** from the existing book analyzer: green bids, amber asks; "easy to pull" means one to three
+  orders.
+- **The pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
+  at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
+  the target, and a 7-day hold. The card gives target-first and stop-first odds if filled, the size at your risk per
+  trade, and the leverage that keeps liquidation three stop-distances away.
+
+**What the tests found** (`docs/RESULT_CRYPTO_LEVELS_20261208.md`, Binance perps 2023-06 to 2024-04, run once):
+
+- **Key highs and lows did not draw price.** They were touched as often as volatility alone says (+0.2 points, t 0.66, on
+  35,000 levels), and once touched they did not turn price back more often than other prices did. Read them as where
+  stops sit, not where price must go.
+- **The long pullback passed, narrowly (LEAD):** +0.24 R a trade over 1,153 trades, t 2.37, positive at double costs.
+  Almost all of it came in the November 2023 to March 2024 rally, and the stops were wide (median 21% from entry), so the
+  position was small. It may give nothing in a flat or falling market, and it says nothing about tight-stop, high-leverage
+  entries.
+- **The short pullback failed.** Its plan is shown with risk capped at 0.5%.
+- **Liquidation clusters are unchecked.** The day's first map per coin is stored for a forward check that reads on
+  2027-06-01 (`docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md`); until then only counts are shown.
+
 ## What is clear to trade
 
 The web Desk tab answers it in one place: longs, shorts and no trade, ranked by tier and then by expected

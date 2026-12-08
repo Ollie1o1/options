@@ -1,0 +1,71 @@
+"""The desk's Levels screen with fake feeds: the background account read, the map, walls and the forward snapshot."""
+from __future__ import annotations
+
+from typing import Any, Dict
+
+import pytest
+
+from src.crypto_desk.live import DeskError
+from tests.crypto_desk.test_live import env  # noqa: F401 - pytest fixture
+
+ADDRS = ["0x" + f"{i:040x}" for i in range(1, 4)]
+
+
+def wire(e: Dict[str, Any], *, board_fails: bool = False) -> None:
+    desk, client = e["desk"], e["client"]
+    px = client.assets["AAA"].mark_px
+
+    def board() -> Any:
+        if board_fails:
+            raise RuntimeError("leaderboard down")
+        return [{"ethAddress": a, "accountValue": "100", "windowPerformances": [["week", {"vlm": "5"}]]} for a in ADDRS]
+
+    def state(payload: Dict[str, Any], *, weight: float) -> Any:
+        assert payload["type"] == "clearinghouseState" and weight == 2.0
+        return {"assetPositions": [
+            {"position": {"coin": "AAA", "szi": "100", "positionValue": "5000000", "liquidationPx": str(px * 0.97)}},
+            {"position": {"coin": "AAA", "szi": "-100", "positionValue": "300000", "liquidationPx": str(px * 1.05)}},
+        ]}
+
+    client.post_info_weighted = state
+    desk.liq_leaderboard_fetch = board
+    desk.liq_run_async = lambda fn: fn()
+
+
+def test_levels_screen_with_map_walls_and_one_snapshot_a_day(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    out = env["desk"].coin_levels("AAA")
+    assert out["coin"] == "AAA" and out["levels"]
+    liq = out["liq"]
+    assert liq["status"] == "ready" and liq["accounts_read"] == 3
+    m = liq["map"]
+    assert m["sampled_usd"] == pytest.approx(3 * 5_300_000)
+    assert m["clusters"], "15M of longs against the fake open interest is a cluster"
+    assert out["walls"] is not None
+    assert all(x["p_touch"] is None for x in out["levels"]), "touch chances cover BTC, ETH and SOL only"
+    assert out["snapshot_stored"] is True
+    assert out["forward"]["snapshots"] == 1
+    again = env["desk"].coin_levels("AAA")
+    assert again["snapshot_stored"] is False and again["forward"]["snapshots"] == 1
+
+
+def test_a_failed_account_read_leaves_the_levels_standing(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env, board_fails=True)
+    out = env["desk"].coin_levels("AAA")
+    assert out["liq"]["status"] == "failed" and "leaderboard down" in out["liq"]["error"]
+    assert out["levels"] and out["snapshot_stored"] is False
+
+
+def test_sweep_is_not_repeated_within_thirty_minutes(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    desk = env["desk"]
+    assert desk.start_liq_sweep() is True
+    assert desk.start_liq_sweep() is False
+    env["clock"]["t"] += 1801
+    assert desk.start_liq_sweep() is True
+
+
+def test_unknown_coin_is_refused(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    with pytest.raises(DeskError):
+        env["desk"].coin_levels("NOPE")

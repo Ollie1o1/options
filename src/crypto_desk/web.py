@@ -196,6 +196,10 @@ class CryptoWebApp:
         if path.startswith("/crypto/api/call/"):
             call = self.desk.coin_call(urllib.parse.unquote(path.rsplit("/", 1)[1]))
             return _json(call_payload(call, logged=pb.call_log_count(db_path=self.desk.paper_db)))
+        if path == "/crypto/api/levels-status":
+            return _json(self.desk.liq_status())
+        if path.startswith("/crypto/api/levels/"):
+            return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":
             return _json(_cached_weather("crypto", self._weather))
         if path == "/crypto/api/profile":
@@ -269,6 +273,8 @@ class CryptoWebApp:
                 view_drift_pct=0.0 if v_drift is None else v_drift,
                 view_vol_mult=1.0 if v_vol is None else v_vol,
             ))
+        if path == "/crypto/api/levels-map":
+            return _json({"started": self.desk.start_liq_sweep(force=True)})
         if path == "/crypto/api/odds":
             days = _opt_float(d, "days")
             lev = _opt_float(d, "leverage")

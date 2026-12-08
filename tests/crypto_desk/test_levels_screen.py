@@ -1,0 +1,113 @@
+"""The Levels screen payload: levels with touch chances, the map, walls, the pullback plan and its sentences."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from src.crypto_desk import levels as lv
+from src.crypto_desk import levels_screen as ls
+from src.crypto_desk import liq_map as lm
+from src.crypto_desk import odds_model as om
+
+DAY_MS = lv.DAY_MS
+TODAY = 20_430  # 2025-12-08, a Monday
+
+
+def trend_bars(n=260, drift=0.01, amp=0.12, period=16.0, start_px=50.0):
+    i = np.arange(n)
+    c = start_px * np.exp(drift * i) * (1.0 + amp * np.sin(i * 2 * np.pi / period))
+    o = np.r_[c[0], c[:-1]]
+    return lv.Bars(day=np.arange(TODAY - n, TODAY, dtype=np.int64), open=o, high=np.maximum(o, c) * 1.01,
+                   low=np.minimum(o, c) * 0.99, close=c)
+
+
+def paths():
+    fit = om.GarchFit(0.1, 0.85, 0.0, 0.0009, 0.0009, np.array([-1.0, 1.0]), False, 1000)
+    return om.simulate(fit, 7, n_paths=2000, seed=3)
+
+
+def screen(**kw):
+    b = trend_bars()
+    price = float(b.close[-1])
+    base = dict(price=price, now_ms=TODAY * DAY_MS + 3_600_000, paths=paths(), equity_usd=10_000.0, risk_pct=1.0,
+                max_leverage=20, leverage_cap=10.0)
+    base.update(kw)
+    return ls.build_screen("SYN", b, **base)
+
+
+def test_levels_have_labels_distances_and_touch_chances():
+    s = screen()
+    assert s["levels"], "a swinging trend leaves unswept highs and lows"
+    for x in s["levels"]:
+        assert x["dist_atr"] <= 6.0 + 1e-9
+        assert 0.0 <= x["p_touch"] <= 1.0
+        assert x["label"]
+        assert (x["price"] > s["price"]) == x["above"]
+
+
+def test_no_paths_means_no_touch_chances():
+    s = screen(paths=None)
+    assert all(x["p_touch"] is None for x in s["levels"])
+    assert not any("model's paths" in line for line in s["lines"][1:3])
+
+
+def test_lean_long_plan_uses_lead_risk_and_safe_leverage():
+    s = screen()
+    assert s["lean"]["side"] == "long"
+    p = s["plan"]
+    if p is None:
+        pytest.skip("no fresh leg on this synthetic day")
+    assert p["tier"] == "LEAD" and p["risk_pct"] == 1.0 and not p["risk_capped"]
+    assert p["stop"] < p["limit"] < p["target"]
+    assert p["max_safe_leverage"] is None or p["max_safe_leverage"] >= 1.0
+    assert p["notional_usd"] == pytest.approx(10_000 * 0.01 / p["stop_frac"])
+
+
+def test_short_plan_risk_is_capped(monkeypatch):
+    leg = lv.Leg("short", 120.0, TODAY - 15, 100.0, TODAY - 3, 110.0, 122.0, 20.0, 4.0)
+    p = ls.pullback_plan(leg, price=105.0, paths=paths(), seed=1, equity_usd=10_000.0, risk_pct=2.0, max_leverage=20,
+                         leverage_cap=None)
+    assert p["tier"] == "FAILED" and p["risk_pct"] == 0.5 and p["risk_capped"]
+    assert p["state"] == "waiting"
+    assert p["p_target_first"] is not None and p["p_stop_first"] is not None
+
+
+def test_liquidation_clusters_get_touch_chances_and_a_sentence():
+    b = trend_bars()
+    price = float(b.close[-1])
+    a = lv.atr(b.upto(TODAY)) or 1.0
+    m = lm.build_map("SYN", [lm.Position("SYN", True, 5e6, price - a), lm.Position("SYN", False, 4e6, price + 2 * a)],
+                     price=price, atr=a, oi_usd=1e8)
+    s = screen(liq={"status": "ready", "map": m, "accounts": 1200, "accounts_read": 1190})
+    cl = s["liq"]["map"]["clusters"]
+    assert len(cl) == 2 and all(c["p_touch"] is not None for c in cl)
+    assert any("Hyperliquid liquidations" in line and "of longs" in line and "of shorts" in line for line in s["lines"])
+    snap = ls.snapshot_payload(s, paths())
+    assert snap is not None and len(snap["clusters"]) == 2 and snap["controls"]
+    assert all(set(c) == {"px", "p"} for c in snap["controls"])
+
+
+def test_snapshot_needs_a_map_and_reading_status_is_said():
+    s = screen(liq={"status": "reading", "progress": [300, 1200]})
+    assert ls.snapshot_payload(s, paths()) is None
+    assert any("300 of 1200" in line for line in s["lines"])
+
+
+def test_walls_outside_reach_are_dropped():
+    s = screen(walls=[{"px": 1e12, "side": "ask", "usd": 1e6, "classification": "structural_shelf"},
+                      {"px": float(trend_bars().close[-1]) * 1.001, "side": "ask", "usd": 2e6,
+                       "classification": "concentrated_spoofable"}])
+    assert len(s["walls"]) == 1
+    assert any("easy to pull" in line for line in s["lines"])
+
+
+def test_evidence_sentences_follow_the_registered_readings():
+    s = screen()
+    assert "not touched more often than volatility alone says" in s["evidence"]["h1_text"]
+    assert s["lines"][-1].startswith("Direction is never forecast")
+
+
+def test_too_little_history_raises():
+    b = trend_bars(n=20)
+    with pytest.raises(ls.ScreenError):
+        ls.build_screen("SYN", b, price=float(b.close[-1]), now_ms=TODAY * DAY_MS)

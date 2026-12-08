@@ -303,6 +303,25 @@ def read(
     return out
 
 
+def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL")) -> Dict[str, Any]:
+    """The nightly Levels snapshot for docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md (first per coin per UTC day).
+
+    Reads the liquidation map in the foreground (about four minutes), then stores each coin's screen. Counts only.
+    """
+    from src.crypto_desk.live import CryptoDesk
+
+    desk = CryptoDesk(record_shadow=False)
+    desk.liq_run_async = lambda fn: fn()
+    desk.start_liq_sweep(force=True)
+    out: Dict[str, Any] = {"map": desk.liq_status()["status"]}
+    for coin in coins:
+        try:
+            out[coin] = {"stored": bool(desk.coin_levels(coin).get("snapshot_stored"))}
+        except Exception as exc:  # noqa: BLE001
+            out[coin] = {"error": str(exc)}
+    return out
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     cmd = args[0] if args else "counts"
@@ -310,7 +329,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(counts(), indent=2))
         return 0
     if cmd == "record":
-        print(json.dumps(record(), indent=2))
+        out = record()
+        try:
+            out["levels"] = record_levels()
+        except Exception as exc:  # noqa: BLE001 - the levels snapshot must never break the crowding capture
+            out["levels"] = {"error": str(exc)}
+        print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "read":
         try:

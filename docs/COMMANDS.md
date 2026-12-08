@@ -228,6 +228,8 @@ The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto`
 | `opt odds validate [--run]` | Audit the stock and ETF odds check. The registered `--run` is done and a second is refused |
 | `opt crypto odds BTC [--days 7 --side long --leverage 5 --stop 42000 --target 50000]` | Odds of how far and how fast: range, stop and liquidation chance by leverage, target before stop, options market. Never direction. Checked at 7 days |
 | `opt crypto validate-odds [--run]` | Audit the 2020 to 2026 Bitstamp weeks for the odds check. The registered `--run` is done (passed for BTC and ETH) and a second is refused |
+| `opt crypto levels BTC [--no-map]` | Key highs and lows, Hyperliquid liquidation clusters (about four minutes to read 1,200 accounts), book walls and the momentum pullback plan on one ladder, with volatility-only touch chances. Never direction |
+| `opt crypto validate-levels [--run --db data/crypto_archive.db]` | Count the 2023-24 Binance window for the levels test. The registered `--run` is done (draws and holds no difference, long pullback LEAD, short FAILED) and a second is refused |
 | `opt crypto validate-call [--coin ETH] [--run]` | Audit the Bitcoin 2014 to 2019 or ETH 2016 to 2019 history. Both registered `--run`s are done and a second is refused |
 | `opt crypto validate-stock-carry [--download] [--run]` | Audit the stock-perp carry data. The one registered `--run` is done (failed) and a second is refused |
 | `opt crypto high-risk [COIN --side long --open]` | Volatile longs and shorts as fixed $100 paper bets, at most three open, closed after 72 hours. Directions are unproven |
