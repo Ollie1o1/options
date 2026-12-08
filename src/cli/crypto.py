@@ -484,6 +484,36 @@ def validate_call_cmd(coin: str, do_run: bool) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-levels")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+@click.option("--db", "db_path", default=None, help="Binance archive (default data/crypto_archive.db).")
+def validate_levels_cmd(do_run: bool, db_path: Optional[str]) -> None:
+    """Key highs and lows, draws and pullbacks on unread 2023-06..2024-04 Binance perps: count, or with --run read once."""
+    from pathlib import Path
+
+    from src.crypto_desk import idea_study
+    from src.crypto_desk import levels_study as study
+    from src.crypto_desk.archive import DB_PATH, _EXCLUDED
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_levels_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_LEVELS_20261208.md.")
+    db = db_path or str(repo_path(DB_PATH))
+    if not Path(db).exists():
+        _fail(f"No Binance archive at {db}.")
+    panels = study.panels_from(idea_study.load_coins(db_path=db), excluded=_EXCLUDED)
+    click.echo(json.dumps(study.coverage(panels), indent=2))
+    if not do_run:
+        return
+    out = study.evaluate(panels, progress=lambda m: click.echo(m, err=True))
+    path = Path(repo_path(f"reports/crypto_levels_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    shown = {k: v for k, v in out.items() if k != "h2"} | {"h2": {k: v for k, v in out["h2"].items() if k != "trades"}}
+    click.echo(json.dumps(shown, indent=2, default=float))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("validate-odds")
 @click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
 def validate_odds_cmd(do_run: bool) -> None:

@@ -127,3 +127,18 @@ threshold above was written before any of the window's prices was read and is co
 
 **Estimator:** `src/crypto_desk/levels_study.py` (`opt crypto validate-levels`, then `--run` once).
 **Result:** `docs/RESULT_CRYPTO_LEVELS_20261208.md`.
+
+## Pre-run note (2026-12-08, committed before the estimator ran)
+
+Definitions, dates, costs and thresholds are unchanged. Conventions the text above left open, fixed in the estimator and
+its tests before any holdout price was read:
+
+- **Leg ties:** when the 20-day extreme is set on more than one day, the most recent day is the leg's extreme.
+- **One order or position per coin:** a coin with an unfilled order takes no new signal until the day after the order's
+  third day; a coin with a position takes none until the day after its exit.
+- **Funding window:** prints after 00:00 UTC of the fill day, through 00:00 of the exit day for an exit at the open, 12:00
+  for a stop or target inside a day, and the end of the day for an exit at the close (time exits and missing days).
+- **Mondays:** the 47 origins are every Monday from 2023-06-05 to 2024-04-22. **H2 weeks:** every Monday-to-Sunday week
+  from the one holding 2023-06-01 to the one holding 2024-04-29 (the last day an order can fill).
+- **No-lean variant (reported only):** the long leg is checked before the short leg on the same day.
+- The run uses `opt crypto validate-levels --run --db data/crypto_archive.db`; its JSON report goes to `reports/`.
