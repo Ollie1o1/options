@@ -6,7 +6,9 @@ for deterministic offline tests. Missing feeds stay NULL (never interpolated or 
 """
 from __future__ import annotations
 
+import csv
 import datetime as dt
+import io
 import json
 import math
 import re
@@ -39,6 +41,10 @@ DEFILLAMA_STABLES_URL = "https://stablecoins.llama.fi/stablecoins?includePrices=
 MEMPOOL_FEES_URL = "https://mempool.space/api/v1/fees/recommended"
 FARSIDE_BTC_URL = "https://farside.co.uk/btc/"
 FARSIDE_ETH_URL = "https://farside.co.uk/eth/"
+STOOQ_DAILY_URL = "https://stooq.com/q/d/l/?s={ticker}&i=d"
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=6mo&interval=1d"
+CBOE_VIX_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
+EQUITY_MACRO_SYMBOLS: Tuple[str, ...] = ("QQQ", "SPY", "VIX")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS crypto_daily_snapshot (
@@ -76,6 +82,26 @@ CREATE TABLE IF NOT EXISTS crypto_daily_snapshot (
 );
 CREATE INDEX IF NOT EXISTS idx_crypto_snap_coin_date
     ON crypto_daily_snapshot (coin, snap_date DESC);
+
+CREATE TABLE IF NOT EXISTS etf_daily_flow (
+    flow_date TEXT NOT NULL,
+    coin TEXT NOT NULL,
+    net_flow_usd_m REAL NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (flow_date, coin)
+);
+CREATE INDEX IF NOT EXISTS idx_etf_flow_coin_date
+    ON etf_daily_flow (coin, flow_date DESC);
+
+CREATE TABLE IF NOT EXISTS equity_macro_daily (
+    trade_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    close REAL NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (trade_date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_eq_macro_sym_date
+    ON equity_macro_daily (symbol, trade_date DESC);
 """
 
 GetJson = Callable[[str], Any]
@@ -251,32 +277,160 @@ def parse_stablecoin_depeg(payload: Mapping[str, Any]) -> Tuple[Optional[float],
     return worst_bps, worst_sym
 
 
-def parse_farside_latest_total(html: str) -> Optional[float]:
-    """Extract the most recent daily total net flow ($M) from a Farside ETF flow table."""
-    if not html:
-        return None
+def _parse_iso_date(raw: str) -> Optional[str]:
+    s = raw.strip()
+    for fmt in ("%Y-%m-%d", "%d %b %Y", "%m/%d/%Y"):
+        try:
+            return dt.datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_farside_recent_totals(html: str, limit: int = 15) -> List[Tuple[str, float]]:
+    """Extract up to `limit` most recent `(YYYY-MM-DD, net_flow_usd_m)` rows from a Farside ETF table (newest first)."""
+    if not html or limit <= 0:
+        return []
     rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.IGNORECASE | re.DOTALL)
+    out: List[Tuple[str, float]] = []
+    seen: set[str] = set()
     for row in reversed(rows):
         cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.I | re.S)]
         if len(cells) < 3:
             continue
         first = cells[0]
-        # Data rows start with a date like "04 Dec 2026" or "2026-12-04".
         if not re.match(r"^(\d{1,2}\s+[A-Za-z]{3}\s+\d{4}|\d{4}-\d{2}-\d{2})$", first):
             continue
-        total_raw = cells[-1].replace(",", "").strip()
-        if total_raw in ("", "-", "0.0"):
-            if total_raw == "0.0":
-                return 0.0
+        iso = _parse_iso_date(first)
+        if iso is None or iso in seen:
             continue
-        neg = total_raw.startswith("(") and total_raw.endswith(")")
-        cleaned = total_raw.strip("()")
+        total_raw = cells[-1].replace(",", "").strip()
+        if total_raw in ("", "-"):
+            continue
+        if total_raw == "0.0":
+            seen.add(iso)
+            out.append((iso, 0.0))
+        else:
+            neg = total_raw.startswith("(") and total_raw.endswith(")")
+            cleaned = total_raw.strip("()")
+            try:
+                val = float(cleaned)
+            except ValueError:
+                continue
+            if not math.isfinite(val):
+                continue
+            seen.add(iso)
+            out.append((iso, round(-val if neg else val, 2)))
+        if len(out) >= limit:
+            break
+    out.sort(key=lambda r: r[0], reverse=True)
+    return out
+
+
+def parse_farside_latest_total(html: str) -> Optional[float]:
+    """Extract the most recent daily total net flow ($M) from a Farside ETF flow table."""
+    recent = parse_farside_recent_totals(html, limit=1)
+    return recent[0][1] if recent else None
+
+
+def parse_stooq_daily_csv(raw: str, limit: int = 120) -> List[Tuple[str, float]]:
+    """Parse Stooq daily CSV (`Date,Open,High,Low,Close,...`) into newest-first `(YYYY-MM-DD, close)` rows."""
+    if not raw or "Close" not in raw:
+        return []
+    by_date: Dict[str, float] = {}
+    for row in csv.DictReader(io.StringIO(raw)):
+        d_raw = row.get("Date") or row.get("DATE") or ""
+        c_raw = row.get("Close") or row.get("CLOSE") or ""
+        iso = _parse_iso_date(str(d_raw))
+        if iso is None or not str(c_raw).strip():
+            continue
         try:
-            val = float(cleaned)
-            return round(-val if neg else val, 2)
+            val = float(c_raw)
         except ValueError:
             continue
-    return None
+        if math.isfinite(val) and val > 0.0:
+            by_date[iso] = round(val, 4)
+    ordered = sorted(by_date.items(), key=lambda kv: kv[0], reverse=True)
+    return ordered[: max(0, int(limit))]
+
+
+def parse_cboe_vix_csv(raw: str, limit: int = 120) -> List[Tuple[str, float]]:
+    """Parse CBOE VIX history CSV (`DATE,OPEN,HIGH,LOW,CLOSE`) into newest-first `(YYYY-MM-DD, close)` rows."""
+    if not raw or "CLOSE" not in raw.upper():
+        return []
+    by_date: Dict[str, float] = {}
+    for row in csv.DictReader(io.StringIO(raw)):
+        d_raw = row.get("DATE") or row.get("Date") or row.get("date") or ""
+        c_raw = row.get("CLOSE") or row.get("Close") or row.get("close") or ""
+        iso = _parse_iso_date(str(d_raw))
+        if iso is None or str(c_raw).strip() in ("", "."):
+            continue
+        try:
+            val = float(c_raw)
+        except ValueError:
+            continue
+        if math.isfinite(val) and val > 0.0:
+            by_date[iso] = round(val, 4)
+    ordered = sorted(by_date.items(), key=lambda kv: kv[0], reverse=True)
+    return ordered[: max(0, int(limit))]
+
+
+def parse_yahoo_chart_closes(payload: Mapping[str, Any], limit: int = 120) -> List[Tuple[str, float]]:
+    """Parse Yahoo Finance v8 chart JSON into newest-first `(YYYY-MM-DD, close)` rows."""
+    results = ((payload.get("chart") or {}).get("result") or []) if isinstance(payload, Mapping) else []
+    if not isinstance(results, list) or not results or not isinstance(results[0], Mapping):
+        return []
+    r0 = results[0]
+    ts_list = r0.get("timestamp")
+    quote_list = ((r0.get("indicators") or {}).get("quote") or [])
+    if not isinstance(ts_list, list) or not isinstance(quote_list, list) or not quote_list:
+        return []
+    closes = quote_list[0].get("close") if isinstance(quote_list[0], Mapping) else None
+    if not isinstance(closes, list):
+        return []
+    by_date: Dict[str, float] = {}
+    for ts, px in zip(ts_list, closes):
+        if not _ok(ts) or not _ok(px) or float(px) <= 0.0:
+            continue
+        iso = dt.datetime.fromtimestamp(float(ts), tz=dt.timezone.utc).date().isoformat()
+        by_date[iso] = round(float(px), 4)
+    ordered = sorted(by_date.items(), key=lambda kv: kv[0], reverse=True)
+    return ordered[: max(0, int(limit))]
+
+
+def _fetch_equity_macro_closes(
+    asof: dt.date,
+    get_text: GetText,
+    get_json: GetJson,
+    limit: int = 120,
+) -> Dict[str, List[Tuple[str, float]]]:
+    """Best-effort zero-key daily closes for QQQ, SPY and VIX strictly up to `asof`."""
+    cutoff = asof.isoformat()
+    out: Dict[str, List[Tuple[str, float]]] = {}
+    for sym, stooq_ticker in (("QQQ", "qqq.us"), ("SPY", "spy.us")):
+        rows: List[Tuple[str, float]] = []
+        try:
+            rows = parse_stooq_daily_csv(get_text(STOOQ_DAILY_URL.format(ticker=stooq_ticker)), limit=limit)
+        except Exception:  # noqa: BLE001
+            rows = []
+        if not rows:
+            try:
+                payload = get_json(YAHOO_CHART_URL.format(symbol=sym))
+                if isinstance(payload, Mapping):
+                    rows = parse_yahoo_chart_closes(payload, limit=limit)
+            except Exception:  # noqa: BLE001
+                rows = []
+        filtered = [(d, px) for d, px in rows if d <= cutoff]
+        if filtered:
+            out[sym] = filtered
+    try:
+        vix_rows = parse_cboe_vix_csv(get_text(CBOE_VIX_URL), limit=limit)
+        filtered_vix = [(d, px) for d, px in vix_rows if d <= cutoff]
+        if filtered_vix:
+            out["VIX"] = filtered_vix
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def _fetch_hl_state(post_json: PostJson) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, float]]:
@@ -379,14 +533,25 @@ def record(
         pass
 
     etf_flows: Dict[str, Optional[float]] = {}
+    etf_history_rows: List[Tuple[str, str, float, str]] = []
+    fetched_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for etf_coin, url in (("BTC", FARSIDE_BTC_URL), ("ETH", FARSIDE_ETH_URL)):
         if etf_coin in [c.upper() for c in coins]:
             try:
-                etf_flows[etf_coin] = parse_farside_latest_total(gtext(url))
+                recent = [r for r in parse_farside_recent_totals(gtext(url), limit=20) if r[0] <= day]
+                etf_flows[etf_coin] = recent[0][1] if recent else None
+                for flow_date, val in recent:
+                    etf_history_rows.append((flow_date, etf_coin, val, fetched_at))
             except Exception:  # noqa: BLE001
                 etf_flows[etf_coin] = None
 
-    fetched_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    eq_macro = _fetch_equity_macro_closes(asof, gtext, gjson, limit=120)
+    eq_rows_to_write: List[Tuple[str, str, float, str]] = [
+        (trade_date, sym, close_px, fetched_at)
+        for sym, series in eq_macro.items()
+        for trade_date, close_px in series
+    ]
+
     written = 0
     rows_to_write: List[Tuple[Any, ...]] = []
 
@@ -478,8 +643,24 @@ def record(
             + ",".join(["?"] * 30) + ")",
             rows_to_write,
         )
+        if etf_history_rows:
+            con.executemany(
+                "INSERT OR REPLACE INTO etf_daily_flow VALUES (?,?,?,?)",
+                etf_history_rows,
+            )
+        if eq_rows_to_write:
+            con.executemany(
+                "INSERT OR REPLACE INTO equity_macro_daily VALUES (?,?,?,?)",
+                eq_rows_to_write,
+            )
 
-    return {"snap_date": day, "coins_written": written, "depeg_bps": depeg_bps}
+    return {
+        "snap_date": day,
+        "coins_written": written,
+        "depeg_bps": depeg_bps,
+        "etf_rows_written": len(etf_history_rows),
+        "equity_rows_written": len(eq_rows_to_write),
+    }
 
 
 def load_coin_history(
@@ -496,6 +677,52 @@ def load_coin_history(
             cur = con.execute(
                 "SELECT * FROM crypto_daily_snapshot WHERE coin = ? ORDER BY snap_date DESC LIMIT ?",
                 (coin.upper(), int(limit)),
+            )
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+        except sqlite3.Error:
+            return []
+
+
+def load_etf_flow_history(
+    coin: str,
+    *,
+    db_path: Optional[str] = None,
+    limit: int = 30,
+) -> List[Dict[str, Any]]:
+    """Load newest-first daily US spot ETF net flows (`flow_date`, `coin`, `net_flow_usd_m`)."""
+    path = Path(db_path or repo_path(DEFAULT_DB))
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        try:
+            cur = con.execute(
+                "SELECT flow_date, coin, net_flow_usd_m, fetched_at FROM etf_daily_flow "
+                "WHERE coin = ? ORDER BY flow_date DESC LIMIT ?",
+                (coin.upper(), int(limit)),
+            )
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+        except sqlite3.Error:
+            return []
+
+
+def load_equity_macro_history(
+    symbol: str,
+    *,
+    db_path: Optional[str] = None,
+    limit: int = 120,
+) -> List[Dict[str, Any]]:
+    """Load newest-first daily equity/VIX closes (`trade_date`, `symbol`, `close`) from the crypto archive."""
+    path = Path(db_path or repo_path(DEFAULT_DB))
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        try:
+            cur = con.execute(
+                "SELECT trade_date, symbol, close, fetched_at FROM equity_macro_daily "
+                "WHERE symbol = ? ORDER BY trade_date DESC LIMIT ?",
+                (symbol.upper(), int(limit)),
             )
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]

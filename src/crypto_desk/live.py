@@ -7,6 +7,7 @@ until it is too old to trust, and is then treated as unavailable.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import math
 import threading
 import time
@@ -16,6 +17,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import pandas as pd
 
 from src.crypto_desk import feeds as feeds_mod
+from src.crypto_desk import intermarket as im
 from src.crypto_desk import paper_book as pb
 from src.crypto_desk import pred_bridge as bridge
 from src.crypto_desk.decision import btc_correlation
@@ -289,12 +291,14 @@ class CryptoDesk:
         clock: Callable[[], float] = time.time,
         record_shadow: bool = True,
         evidence_path: Optional[str] = DEFAULT_EVIDENCE_PATH,
+        crowding_db: Optional[str] = None,
     ) -> None:
         self.feeds = feeds if feeds is not None else DeskFeeds.production(market_db)
         self.market_db, self.paper_db, self.profile_path = market_db, paper_db, profile_path
         self.clock = clock
         self.record_shadow = record_shadow
         self.evidence_path = evidence_path
+        self.crowding_db = crowding_db
         self.odds_history_fetch: Callable[[str, int, int], pd.DataFrame] = download_daily
         self._lock = threading.RLock()
         self._last: Optional[DeskSnapshot] = None
@@ -892,6 +896,32 @@ class CryptoDesk:
             return None
         return surface if surface.slices else None
 
+    def _intermarket_snapshot(
+        self,
+        coin: str,
+        *,
+        now_ms: int,
+        btc_daily: Optional[pd.DataFrame],
+        asset: PerpAssetContext,
+    ) -> Optional[Dict[str, Any]]:
+        """Read-only local equities + institutional spot-flow + wick-risk snapshot; never stalls on network."""
+        try:
+            asof_utc = dt.datetime.fromtimestamp(now_ms / 1000.0, tz=dt.timezone.utc).date()
+            oracle = float(asset.oracle_px)
+            mark = float(asset.mark_px)
+            basis_bps = ((mark - oracle) / oracle) * 10_000.0 if (math.isfinite(oracle) and oracle > 0.0 and math.isfinite(mark)) else None
+            return im.load_intermarket_snapshot(
+                coin,
+                asof_date=asof_utc,
+                asof_ms=now_ms,
+                btc_daily=btc_daily,
+                archive_db=self.crowding_db,
+                live_funding_ann=float(asset.funding_apr_simple),
+                live_mark_oracle_bps=basis_bps,
+            )
+        except Exception:  # noqa: BLE001 - local context must never break core desk views
+            return None
+
     def coin_call(self, coin: str) -> cc.CoinCall:
         """Lean, size and exit for BTC, ETH or SOL at live prices. Only completed daily bars decide the lean."""
         if coin not in cc.COINS:
@@ -903,9 +933,17 @@ class CryptoDesk:
         except Exception as exc:
             raise DeskError(f"No price history for {coin}: {exc}") from exc
         state = self._book_state(self.profile(), now_ms)
+        btc_daily: Optional[pd.DataFrame] = daily if coin == "BTC" else None
+        if btc_daily is None:
+            try:
+                btc_daily = load_perp_candles("BTC", "1d", start_ms=int(now_ms - 90 * DAY_MS), db_path=self.market_db)
+            except Exception:  # noqa: BLE001
+                btc_daily = None
+        intermarket = self._intermarket_snapshot(coin, now_ms=now_ms, btc_daily=btc_daily, asset=asset)
         return cc.build_call(
             coin, daily, asset, now_ms=now_ms, surface=self._call_surface(coin, asset.oracle_px, now_ms),
             held=[(e.coin, e.side) for e in state.exposures], bankroll_usd=max(1.0, float(state.equity_usd)),
+            intermarket=intermarket,
         )
 
     # ── Odds ──────────────────────────────────────────────────────────────
@@ -962,13 +1000,27 @@ class CryptoDesk:
         except od.OddsError as exc:
             raise DeskError(str(exc)) from exc
         try:
-            import datetime as _dt
             from src.crypto_desk.odds_context import build_crypto_odds_context
 
-            asof_utc = _dt.datetime.fromtimestamp(now_ms / 1000, tz=_dt.timezone.utc).date()
-            ctx = build_crypto_odds_context(coin, asof=asof_utc, horizon_days=int(horizon_days))
+            asof_utc = dt.datetime.fromtimestamp(now_ms / 1000, tz=dt.timezone.utc).date()
+            btc_df: Optional[pd.DataFrame] = daily if coin == "BTC" else None
+            if btc_df is None:
+                try:
+                    btc_df = load_perp_candles("BTC", "1d", start_ms=int(now_ms - 90 * DAY_MS), db_path=self.market_db)
+                except Exception:  # noqa: BLE001
+                    btc_df = None
+            ctx = build_crypto_odds_context(
+                coin,
+                asof=asof_utc,
+                horizon_days=int(horizon_days),
+                archive_db=self.crowding_db,
+                side=side,
+                btc_daily=btc_df,
+                asof_ms=now_ms,
+            )
             out["context_flags"] = ctx["flags"]
             out["crowding"] = ctx["crowding"]
+            out["intermarket"] = ctx.get("intermarket")
             out["macro_events"] = ctx["macro_events"]
             if ctx["lines"] and isinstance(out.get("lines"), list) and out["lines"]:
                 out["lines"] = [*out["lines"][:-1], *ctx["lines"], out["lines"][-1]]
@@ -1350,6 +1402,8 @@ class CryptoDesk:
             beta_val, _ = tl.estimate_btc_beta(c_df, btc_daily, asof_ms=now_ms)
             pos_betas[pos.coin] = beta_val
 
+        intermarket = self._intermarket_snapshot(coin_key, now_ms=now_ms, btc_daily=btc_daily, asset=asset)
+
         result = tl.simulate_trade_lab(
             asset=asset,
             profile=profile,
@@ -1386,6 +1440,7 @@ class CryptoDesk:
             existing_positions=existing,
             position_betas=pos_betas,
             fee_schedule=fees,
+            intermarket=intermarket,
         )
         ob_row = l2_depth_snapshot_row(result.get("orderbook") or {}, ts_ms=now_ms)
         if ob_row is not None:

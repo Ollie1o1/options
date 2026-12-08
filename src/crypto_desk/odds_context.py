@@ -10,8 +10,11 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
+
 from src.crypto_desk import crowding_archive as ca
 from src.crypto_desk import crowding_forward as cf
+from src.crypto_desk import intermarket as im
 from src.odds import macro_calendar as mc
 
 DEPEG_WARN_BPS = 25.0
@@ -28,6 +31,9 @@ def build_crypto_odds_context(
     horizon_days: int,
     archive_db: Optional[str] = None,
     calendar_path: Optional[str] = None,
+    side: Optional[str] = None,
+    btc_daily: Optional[pd.DataFrame] = None,
+    asof_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Assemble non-directional crowding, surface, macro & tail-risk warnings for Crypto Odds."""
     c = coin.upper()
@@ -129,10 +135,74 @@ def build_crypto_odds_context(
             flags.append({"id": "chain_congestion", "severity": "warning", "fee": fee, "text": txt})
             lines.append(txt)
 
+    # 3. Cross-asset US equities regime & multi-day institutional spot-vs-perp flow context
+    intermarket = im.load_intermarket_snapshot(
+        c,
+        asof_date=asof,
+        asof_ms=asof_ms,
+        btc_daily=btc_daily,
+        archive_db=archive_db,
+    )
+    eq = intermarket["equities"]
+    if eq.get("available"):
+        if eq.get("stressed"):
+            txt = (
+                f"Warning: US equities stress ({eq['summary']}) — "
+                "cross-asset risk-off spillover can widen crypto wicks [CONTEXT]."
+            )
+            flags.append({
+                "id": "equities_stress",
+                "severity": "warning",
+                "vix_level": eq.get("vix_level"),
+                "qqq_ret_5d": eq.get("qqq_ret_5d"),
+                "text": txt,
+            })
+            lines.append(txt)
+        if side:
+            eq_chk = im.check_equity_conflict(side, eq)
+            if eq_chk is not None and eq_chk["status"] == "conflict":
+                flags.append({
+                    "id": "equities_conflict",
+                    "severity": "warning",
+                    "regime": eq_chk["regime"],
+                    "benchmark": eq_chk["benchmark"],
+                    "corr_30d": eq_chk["corr_30d"],
+                    "text": eq_chk["text"],
+                })
+                lines.append(eq_chk["text"])
+
+    flow = intermarket["spot_flow"]
+    if flow.get("available") and flow.get("regime") in (
+        "spot_absorbing", "spot_distributing", "spot_inflows", "spot_outflows",
+    ):
+        flow_chk = im.check_spot_flow_alignment(side, flow) if side else None
+        if flow_chk is not None:
+            sev = flow_chk["severity"]
+            txt = flow_chk["text"]
+        else:
+            regime_lbl = {
+                "spot_absorbing": "Spot absorbing perp selling",
+                "spot_distributing": "Spot distributing into perp longs",
+                "spot_inflows": "Persistent spot inflows",
+                "spot_outflows": "Persistent spot outflows",
+            }[str(flow["regime"])]
+            sev = "info"
+            txt = f"Institutional spot flow: {regime_lbl} ({flow['summary']}) [CONTEXT]."
+        flags.append({
+            "id": "spot_perp_flow",
+            "severity": sev,
+            "regime": flow["regime"],
+            "etf_5d_sum_usd_m": flow.get("etf_5d_sum_usd_m"),
+            "cb_prem_5d_avg_bps": flow.get("cb_prem_5d_avg_bps"),
+            "text": txt,
+        })
+        lines.append(txt)
+
     return {
         "asof": asof.isoformat(),
         "snapshot_date": latest["snap_date"] if latest else None,
         "crowding": crowd,
+        "intermarket": intermarket,
         "flags": flags,
         "lines": lines,
         "macro_events": [e.to_dict() for e in macro_ev],
