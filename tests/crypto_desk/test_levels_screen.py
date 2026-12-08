@@ -111,3 +111,26 @@ def test_too_little_history_raises():
     b = trend_bars(n=20)
     with pytest.raises(ls.ScreenError):
         ls.build_screen("SYN", b, price=float(b.close[-1]), now_ms=TODAY * DAY_MS)
+
+
+def test_k_prefixed_coin_preserves_canonical_case():
+    for raw in ("kPEPE", "kpepe", "KPEPE"):
+        s = ls.build_screen(raw, trend_bars(), price=float(trend_bars().close[-1]), now_ms=TODAY * DAY_MS + 3_600_000)
+        assert s["coin"] == "kPEPE"
+
+
+def test_pullback_plan_uses_tiered_margin_table_and_waiting_vol_wording():
+    from src.crypto_desk.pricing import MarginTable, MarginTier
+
+    leg = lv.Leg("long", 90.0, TODAY - 15, 110.0, TODAY - 3, 100.0, 95.0, 20.0, 4.0)
+    strict = MarginTable(1, "strict", (MarginTier(0.0, 20), MarginTier(50_000.0, 3)))
+    flat = MarginTable.from_max_leverage(20)
+    p_flat = ls.pullback_plan(leg, price=105.0, paths=paths(), seed=1, equity_usd=500_000.0, risk_pct=1.0,
+                              max_leverage=20, leverage_cap=None, margin_table=flat)
+    p_strict = ls.pullback_plan(leg, price=105.0, paths=paths(), seed=1, equity_usd=500_000.0, risk_pct=1.0,
+                                max_leverage=20, leverage_cap=None, margin_table=strict)
+    assert p_flat["max_safe_leverage"] > p_strict["max_safe_leverage"]
+    # Verify plain_lines notes today's volatility when still waiting for entry
+    s = screen()
+    if s["plan"] and s["plan"]["state"] == "waiting":
+        assert any("today's volatility" in line for line in s["lines"])

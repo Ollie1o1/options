@@ -157,9 +157,13 @@ def build_map(coin: str, positions: Iterable[Position], *, price: float, atr: fl
     n_bins = int(round(MAX_ATR / BIN_ATR))
     width = BIN_ATR * atr
     bins: Dict[Tuple[str, int], List[Position]] = {}
-    sampled = beyond_long = beyond_short = no_liq = wrong = 0.0
+    sampled = sampled_long = sampled_short = beyond_long = beyond_short = no_liq = wrong = 0.0
     for p in positions:
         sampled += p.value_usd
+        if p.long:
+            sampled_long += p.value_usd
+        else:
+            sampled_short += p.value_usd
         if p.liq_px is None:
             no_liq += p.value_usd
             continue
@@ -189,6 +193,7 @@ def build_map(coin: str, positions: Iterable[Position], *, price: float, atr: fl
     within = {s: sum(r["value_usd"] for r in rows if r["side"] == s) for s in ("long", "short")}
     return {
         "coin": coin, "price": price, "atr": atr, "oi_usd": oi_usd, "sampled_usd": sampled,
+        "sampled_by_side": {"long": sampled_long, "short": sampled_short},
         "coverage": (sampled / oi_usd) if oi_usd else None,
         "cluster_floor_usd": floor if oi_usd else None,
         "bins": rows, "clusters": [r for r in rows if r["cluster"]],

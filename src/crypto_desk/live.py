@@ -1304,17 +1304,25 @@ class CryptoDesk:
         from src.crypto_desk import levels_screen as lsc
         from src.crypto_desk import odds as od
         from src.crypto_desk import odds_model as om
-        from src.crypto_desk.db import insert_liq_map_snapshot, liq_map_snapshot_counts
+        from src.crypto_desk.db import canonical_coin_key, insert_liq_map_snapshot, liq_map_snapshot_counts
 
-        coin = str(coin).strip()
+        raw_coin = str(coin).strip()
         now_ms = int(self.clock() * 1000)
-        try:
-            asset = self._fresh_asset(coin)
-        except DeskError:
-            if coin.upper() == coin:
-                raise
-            coin = coin.upper()                     # "hype" means HYPE; mixed-case names (kPEPE) must be typed as listed
-            asset = self._fresh_asset(coin)
+        candidates: List[str] = []
+        for cand in (raw_coin, canonical_coin_key(raw_coin), raw_coin.upper()):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+        asset = None
+        last_err: Optional[DeskError] = None
+        for cand in candidates:
+            try:
+                asset = self._fresh_asset(cand)
+                break
+            except DeskError as exc:
+                last_err = exc
+        if asset is None:
+            raise last_err or DeskError(f"Unknown coin: {raw_coin}")
+        coin = asset.coin
         price = float(asset.mark_px)
         try:
             daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
@@ -1361,7 +1369,7 @@ class CryptoDesk:
                 coin, bars, price=price, now_ms=now_ms, live_high=live_high, live_low=live_low, paths=paths,
                 odds_evidence=odds_ev, liq=liq, walls=walls, equity_usd=max(1.0, float(state.equity_usd)),
                 risk_pct=float(profile.risk_per_trade_pct), max_leverage=int(asset.max_leverage),
-                leverage_cap=float(profile.max_leverage_cap),
+                leverage_cap=float(profile.max_leverage_cap), margin_table=asset.margin_table,
             )
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc

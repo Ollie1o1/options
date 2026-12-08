@@ -46,6 +46,8 @@ def test_build_map_bins_clusters_and_coverage():
     ]
     m = lm.build_map("BTC", ps, price=50_000.0, atr=2_000.0, oi_usd=100_000_000.0)
     assert m["sampled_usd"] == pytest.approx(5_500_000)
+    assert m["sampled_by_side"]["long"] == pytest.approx(4_600_000)
+    assert m["sampled_by_side"]["short"] == pytest.approx(900_000)
     assert m["coverage"] == pytest.approx(0.055)
     assert m["cluster_floor_usd"] == pytest.approx(1_000_000)
     longs = [b for b in m["bins"] if b["side"] == "long"]

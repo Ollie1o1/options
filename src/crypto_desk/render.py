@@ -393,6 +393,13 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
         rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)"), "", x["p_touch"]))
     m = (o.get("liq") or {}).get("map")
     if isinstance(m, Mapping):
+        wi = m.get("within_usd") or {}
+        if wi.get("long") or wi.get("short"):
+            parts.append(Text(
+                f"Hyperliquid within 6 ATR: {_compact(wi.get('long', 0))} longs below · "
+                f"{_compact(wi.get('short', 0))} shorts above.",
+                style=MUTED,
+            ))
         for c in m.get("clusters") or []:
             who = "longs" if c["side"] == "long" else "shorts"
             rows.append((c["px"], f"Hyperliquid {who} liquidated ({_compact(c['value_usd'])})", "liq", c.get("p_touch")))

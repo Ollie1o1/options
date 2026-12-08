@@ -128,7 +128,8 @@ def tier_text(side: str) -> str:
 
 
 def pullback_plan(leg: lv.Leg, *, price: float, paths: Optional[om.Paths], seed: int, equity_usd: float,
-                  risk_pct: float, max_leverage: int, leverage_cap: Optional[float]) -> Dict[str, Any]:
+                  risk_pct: float, max_leverage: int, leverage_cap: Optional[float],
+                  margin_table: Any = None) -> Dict[str, Any]:
     """The registered pullback order as a plan: entry, stop, target, odds if filled now, size and safe leverage."""
     from src.crypto_desk.pricing import isolated_liquidation_price, max_safe_leverage
 
@@ -145,10 +146,11 @@ def pullback_plan(leg: lv.Leg, *, price: float, paths: Optional[om.Paths], seed:
     liq_px = None
     try:
         safe = max_safe_leverage(stop_frac, leg.side, liq_buffer=3.0, notional_usd=max(notional, 1.0),
-                                 max_leverage=int(max_leverage), user_leverage_cap=leverage_cap)
+                                 margin_table=margin_table, max_leverage=int(max_leverage),
+                                 user_leverage_cap=leverage_cap)
         if safe and safe >= 1.0:
             liq_px = isolated_liquidation_price(entry, leg.side, safe, notional_usd=max(notional, 1.0),
-                                                max_leverage=int(max_leverage)).liq_px
+                                                margin_table=margin_table, max_leverage=int(max_leverage)).liq_px
     except (ValueError, ZeroDivisionError):
         safe = None
     first: Dict[str, Optional[float]] = {"target": None, "stop": None, "neither": None}
@@ -188,9 +190,12 @@ def build_screen(
     live_low: Optional[float] = None, paths: Optional[om.Paths] = None, odds_evidence: Optional[Mapping[str, Any]] = None,
     liq: Optional[Mapping[str, Any]] = None, walls: Sequence[Mapping[str, Any]] = (), equity_usd: float = 10_000.0,
     risk_pct: float = 1.0, max_leverage: int = 20, leverage_cap: Optional[float] = None,
+    margin_table: Any = None,
 ) -> Dict[str, Any]:
     """The whole screen as data plus plain sentences. `liq` is {"status": ..., "map": build_map(...) or None, ...}."""
-    coin = coin.upper()
+    from src.crypto_desk.db import canonical_coin_key
+
+    coin = canonical_coin_key(coin) or str(coin).strip().upper()
     if not (math.isfinite(price) and price > 0):
         raise ScreenError("No usable price.")
     asof_day = int(now_ms) // lv.DAY_MS
@@ -212,7 +217,8 @@ def build_screen(
     seed = om.seed_for(coin, asof_day * lv.DAY_MS) + 7
     leg = lv.find_leg(b, side, atr_=a, asof_day=asof_day) if side else None
     plan = pullback_plan(leg, price=price, paths=paths, seed=seed, equity_usd=equity_usd, risk_pct=risk_pct,
-                         max_leverage=max_leverage, leverage_cap=leverage_cap) if leg else None
+                         max_leverage=max_leverage, leverage_cap=leverage_cap,
+                         margin_table=margin_table) if leg else None
 
     liq_out: Dict[str, Any] = dict(liq or {"status": "off"})
     m = liq_out.get("map")
@@ -320,7 +326,9 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
         if plan["state"] in ("waiting", "in_zone"):
             odds = ""
             if plan["p_target_first"] is not None:
-                odds = (f" Within the 7-day hold the target comes first in {_pct(plan['p_target_first'], 0)} of the "
+                lead = ("At today's volatility if filled at entry, within the 7-day hold"
+                        if plan["state"] == "waiting" else "Within the 7-day hold")
+                odds = (f" {lead} the target comes first in {_pct(plan['p_target_first'], 0)} of the "
                         f"model's paths, the stop in {_pct(plan['p_stop_first'], 0)}, neither in "
                         f"{_pct(plan['p_neither'] or 0, 0)} (then it exits at the 7th day's close); between stop and "
                         f"target alone, breaking even needs {_pct(plan['fair_win_rate'] or 0, 0)}.")

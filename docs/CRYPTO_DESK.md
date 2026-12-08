@@ -136,12 +136,13 @@ One price ladder, to scale, with the current price across it:
   active, about 45% of open interest) in the background. That takes about four minutes and is repeated at most every
   30 minutes. A **cluster** is a quarter-ATR slice holding at least 1% of the coin's open interest. Binance and Bybit
   positions are invisible.
-- **Order book walls** from the existing book analyzer: green bids, amber asks; "easy to pull" means one to three
-  orders.
+- **Order book walls** from the existing book analyzer: green bids, amber asks; hollow markers ("easy to pull") mean one
+  to three orders, solid markers mean deeper multi-order shelves.
 - **The pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
   at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
-  the target, and a 7-day hold. The card gives target-first and stop-first odds if filled, the size at your risk per
-  trade, and the leverage that keeps liquidation three stop-distances away.
+  the target, and a 7-day hold. The card gives target-first and stop-first odds (at today's volatility if still waiting for
+  a fill), the size at your risk per trade, and the leverage that keeps liquidation three stop-distances away, plus one-click
+  links into **2 Trade Lab** and **7 Odds**.
 
 **What the tests found** (`docs/RESULT_CRYPTO_LEVELS_20261208.md`, Binance perps 2023-06 to 2024-04, run once):
 

@@ -74,3 +74,15 @@ def test_unknown_coin_is_refused(env: Dict[str, Any]) -> None:  # noqa: F811
 def test_lower_case_coin_is_found(env: Dict[str, Any]) -> None:  # noqa: F811
     wire(env)
     assert env["desk"].coin_levels("aaa", with_map=False)["coin"] == "AAA"
+
+
+def test_k_prefixed_coin_resolves_from_any_case(env: Dict[str, Any]) -> None:  # noqa: F811
+    import dataclasses
+
+    client = env["client"]
+    client.candles["kPEPE"] = client.candles["AAA"].copy()
+    client.assets["kPEPE"] = dataclasses.replace(client.assets["AAA"], coin="kPEPE")
+    wire(env)
+    for raw in ("kPEPE", "kpepe", "KPEPE"):
+        out = env["desk"].coin_levels(raw, with_map=False)
+        assert out["coin"] == "kPEPE" and out["levels"]
