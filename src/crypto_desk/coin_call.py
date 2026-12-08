@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
 
+from src.crypto_desk import intermarket as im
 from src.crypto_desk.hyperliquid import PerpAssetContext
 from src.crypto_desk.pred_bridge import DeribitSurface, gbm_one_touch_lower, gbm_one_touch_upper
 from src.crypto_desk.scanners import compute_atr
@@ -157,6 +158,7 @@ def _pct(x: float, d: int = 0) -> str:
 def build_call(
     coin: str, daily: pd.DataFrame, asset: PerpAssetContext, *, now_ms: int, surface: Optional[DeribitSurface],
     held: Sequence[Tuple[str, str]], bankroll_usd: float,
+    intermarket: Optional[Mapping[str, Any]] = None,
 ) -> CoinCall:
     price = float(asset.mark_px)
     bars = _completed(daily, now_ms)
@@ -202,6 +204,21 @@ def build_call(
             con.append(f"options price a {win * 100:.0f}% chance of finishing {'lower' if side == 'short' else 'higher'} in a week")
         if flip is not None and sign * (price - flip) <= 0.0:
             con.append("price is already past the level where the lean ends; wait for today's close")
+        if intermarket is not None:
+            eq_ctx = intermarket.get("equities") or {}
+            eq_chk = im.check_equity_conflict(side, eq_ctx)
+            if eq_chk is not None:
+                (con if eq_chk["status"] == "conflict" else pro).append(eq_chk["text"])
+            elif eq_ctx.get("available") and eq_ctx.get("stressed"):
+                con.append(f"US equities stress flagged ({eq_ctx.get('summary', '')}) — spillover volatility elevated [CONTEXT].")
+            flow_ctx = intermarket.get("spot_flow") or {}
+            flow_chk = im.check_spot_flow_alignment(side, flow_ctx)
+            if flow_chk is not None:
+                (con if flow_chk["status"] == "conflict" else pro).append(flow_chk["text"])
+            wick_warns = intermarket.get("wick_warnings") or []
+            if wick_warns:
+                tags = ", ".join(str(w.get("id", "")).replace("_", " ") for w in wick_warns if w.get("id"))
+                con.append(f"elevated stop-wick risk in local archive ({tags}) [UNCHECKED].")
         con.append("no test shows the direction is right more often than not today")
         others = sorted({c for c, s in held if s == side and c != coin and c in COINS})
         if others:

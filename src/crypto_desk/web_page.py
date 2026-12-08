@@ -666,9 +666,12 @@ function paintSimOutput() {
   const cmp = d.compass, cnt = cmp.counts;
   const tagLbl = t => t === 'historical_test' ? 'old history test' : t === 'structural_cost' ? 'structural cost' : 'market context';
 
+  const chkList = Array.isArray(d.call_checks) ? d.call_checks : [];
+  const chkHtml = chkList.length ? `<div style="margin-top:10px">${chkList.map(c => `<div class="${c.severity === 'warning' ? 'warn' : 'muted'}" style="margin-top:4px">${c.severity === 'warning' ? '▲ ' : '● '}${esc(c.text)}</div>`).join('')}</div>` : '';
+
   const compassHtml = `<div class="c12 box"><h2>Directional evidence compass <span class="muted" style="font-weight:400">(${cnt.long} long · ${cnt.short} short · ${cnt.neutral} neutral${cnt.unavailable ? ' · ' + cnt.unavailable + ' n/a' : ''})</span></h2>
     <div class="compass">${cmp.pillars.map(x => `<div class="pillar ${esc(x.lean)}" data-tip="${esc(x.detail)}"><div class="ptop"><span>${esc(x.label)}</span><span class="${x.lean === 'long' ? 'lean-long' : x.lean === 'short' ? 'lean-short' : 'muted'}">${esc(x.lean)}</span></div>
-      <div class="pval">${esc(x.value)}</div><span class="tag">${esc(tagLbl(x.evidence_tag))}</span></div>`).join('')}</div></div>`;
+      <div class="pval">${esc(x.value)}</div><span class="tag">${esc(tagLbl(x.evidence_tag))}</span></div>`).join('')}</div>${chkHtml}</div>`;
 
   const gatesTxt = (pl.gates || []).length ? `<p class="liq" style="margin-top:8px">Gates: ${pl.gates.map(g => esc(words(g))).join(' · ')}</p>` : '';
   const warnTxt = (pl.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('');
@@ -721,11 +724,16 @@ function paintSimOutput() {
     </tbody></table></div>` : `<p class="muted">${esc(veh.reason || 'Deribit options unavailable for this coin.')}</p>`}</div>`;
 
   const st = d.portfolio_stress || {shocks:[]};
+  const eqSt = d.portfolio_equity_stress || {available:false, shocks:[]};
+  const eqStressHtml = eqSt.available ? `<h3 style="margin-top:14px">Cross-asset ${esc(eqSt.benchmark || 'QQQ')} shock (30d BTC beta ${num(eqSt.btc_equity_beta, 2)}${ok(eqSt.btc_equity_corr) ? ', corr ' + num(eqSt.btc_equity_corr, 2) : ''})</h3>
+    <div class="scroll"><table><thead><tr><th class="n">${esc(eqSt.benchmark || 'QQQ')} shock</th><th class="n">Implied BTC</th><th class="n">Existing book</th><th class="n">Proposed trade</th><th class="n">Combined PnL</th><th>Triggered</th></tr></thead><tbody>
+    ${eqSt.shocks.map(r => `<tr class="row"><td class="n ${sgn(r.equity_shock_pct)}">${spct(r.equity_shock_pct, 0)}</td><td class="n muted">${spct(r.implied_btc_shock_pct, 1)}</td><td class="n ${sgn(r.existing_pnl_usd)}">${susd(r.existing_pnl_usd, 2)}</td><td class="n ${sgn(r.new_trade_pnl_usd)}">${susd(r.new_trade_pnl_usd, 2)}</td><td class="n ${sgn(r.combined_pnl_usd)}"><b>${susd(r.combined_pnl_usd, 2)}</b></td><td>${r.events.map(ev => `<span class="${ev.event.includes('liq') ? 'liq' : 'warn'}">${esc(ev.coin)} ${esc(ev.event)}</span>`).join(', ') || '<span class="muted">none</span>'}</td></tr>`).join('')}
+    </tbody></table></div>` : '';
   const stressHtml = `<div class="c12 box"><h2>Portfolio correlated BTC shock</h2>
     <p class="muted">${esc(d.coin)} 30d beta to BTC: <b>${ok(st.candidate_btc_beta) ? num(st.candidate_btc_beta, 2) : na}</b> · ${st.existing_positions_count || 0} open book positions included.${st.unmodeled_coins && st.unmodeled_coins.length ? ' Unmodeled: ' + st.unmodeled_coins.map(esc).join(', ') + '.' : ''}</p>
     <div class="scroll"><table><thead><tr><th class="n">BTC shock</th><th class="n">Existing book</th><th class="n">Proposed trade</th><th class="n">Combined PnL</th><th class="n">Equity impact</th><th>Triggered</th></tr></thead><tbody>
     ${st.shocks.map(r => `<tr class="row"><td class="n ${sgn(r.btc_shock_pct)}">${spct(r.btc_shock_pct, 0)}</td><td class="n ${sgn(r.existing_pnl_usd)}">${susd(r.existing_pnl_usd, 2)}</td><td class="n ${sgn(r.new_trade_pnl_usd)}">${susd(r.new_trade_pnl_usd, 2)}</td><td class="n ${sgn(r.combined_pnl_usd)}"><b>${susd(r.combined_pnl_usd, 2)}</b></td><td class="n ${sgn(r.combined_equity_pct)}">${spct(r.combined_equity_pct, 2)}</td><td>${r.events.map(ev => `<span class="${ev.event.includes('liq') ? 'liq' : 'warn'}">${esc(ev.coin)} ${esc(ev.event)}</span>`).join(', ') || '<span class="muted">none</span>'}</td></tr>`).join('')}
-    </tbody></table></div></div>`;
+    </tbody></table></div>${eqStressHtml}</div>`;
 
   const obHtml = orderbookHtml(d.orderbook);
   const notesHtml = `<div class="c12"><p class="muted">${(d.notes || []).map(esc).join(' ')}</p></div>`;
@@ -854,6 +862,14 @@ function cryptoFlagLabel(fl) {
   if (id === 'deribit_put_skew') return `PUT SKEW ${ok(fl.rr_25d) ? (fl.rr_25d*100).toFixed(1) : ''}vp`;
   if (id === 'etf_flow_shock') return `ETF FLOW ${ok(fl.etf_net_flow_usd_m) ? (fl.etf_net_flow_usd_m>=0?'+':'-')+'$'+Math.abs(fl.etf_net_flow_usd_m).toFixed(0)+'M' : ''}`;
   if (id === 'coinbase_basis') return `CB BASIS ${ok(fl.coinbase_premium_bps) ? (fl.coinbase_premium_bps>=0?'+':'')+fl.coinbase_premium_bps.toFixed(0)+'bp' : ''}`;
+  if (id === 'equities_stress') return `EQUITIES STRESS${ok(fl.vix_level) ? ' · VIX ' + Number(fl.vix_level).toFixed(0) : ''}`;
+  if (id === 'equities_conflict') return `EQUITIES CONFLICT (${String(fl.benchmark || 'QQQ')})`;
+  if (id === 'spot_perp_flow') {
+    const m = {spot_absorbing:'SPOT ABSORBING', spot_distributing:'SPOT DISTRIBUTING', spot_inflows:'5D SPOT INFLOWS', spot_outflows:'5D SPOT OUTFLOWS'};
+    const lbl = m[String(fl.regime || '')] || 'SPOT FLOW';
+    const amt = ok(fl.etf_5d_sum_usd_m) ? ` ${(fl.etf_5d_sum_usd_m>=0?'+':'-')}$${Math.abs(fl.etf_5d_sum_usd_m)>=1000?(Math.abs(fl.etf_5d_sum_usd_m)/1000).toFixed(1)+'B':Math.abs(fl.etf_5d_sum_usd_m).toFixed(0)+'M'}` : '';
+    return lbl + amt;
+  }
   if (id === 'stablecoin_depeg') return `${fl.symbol || 'STABLE'} DEPEG ${ok(fl.depeg_bps) ? fl.depeg_bps.toFixed(0)+'bp' : ''}`;
   if (id === 'chain_congestion') return 'CHAIN CONGESTED';
   if (id === 'crypto_macro_event') return (fl.events || []).map(e => `${e.kind} ${String(e.date).slice(5)}`).join(' · ') || 'MACRO';

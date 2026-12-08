@@ -17,6 +17,7 @@ import pandas as pd
 from scipy.optimize import brentq, minimize_scalar
 from scipy.stats import norm
 
+from src.crypto_desk import intermarket as im
 from src.crypto_desk.coin_call import lean as trend_lean
 from src.crypto_desk.decision import btc_correlation
 from src.crypto_desk.features import MicroFeatures
@@ -67,6 +68,7 @@ FRONTIER_ATR_MULTS: Tuple[float, ...] = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)
 FRONTIER_PCT_FALLBACK: Tuple[float, ...] = (0.02, 0.04, 0.06, 0.08, 0.12, 0.16)
 FRONTIER_HORIZONS_H: Tuple[float, ...] = (12.0, 24.0, 72.0, 168.0)
 BTC_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
+EQUITY_SHOCK_GRID: Tuple[float, ...] = (-0.05, -0.03, 0.03, 0.05)
 RAIL_PDF_POINTS: int = 72
 
 
@@ -1259,8 +1261,9 @@ def build_evidence_compass(
     rv20: Optional[float],
     divergence: Optional[DivergenceScanReport],
     orderbook: Optional[Mapping[str, Any]] = None,
+    intermarket: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Six transparent, non-fabricated structural/market pillars comparing Long vs Short context."""
+    """Transparent, non-fabricated structural/market pillars comparing Long vs Short context."""
     pillars: List[Dict[str, Any]] = []
 
     # 1. Trend (28d return & 100d SMA — identical rule to coin_call.py)
@@ -1496,6 +1499,69 @@ def build_evidence_compass(
         "detail": opt_detail,
     })
 
+    if intermarket is not None:
+        # 7. Cross-Asset US Equities Risk Regime (QQQ / SPY / VIX)
+        eq = intermarket.get("equities") or {}
+        if eq.get("available"):
+            eq_regime = str(eq.get("regime") or "mixed")
+            eq_lean = str(eq.get("lean") or "neutral")
+            corr_val = eq.get("btc_qqq_corr_30d") if eq.get("benchmark") == "QQQ" else eq.get("btc_spy_corr_30d")
+            decoupled = corr_val is not None and float(corr_val) < im.MIN_MEANINGFUL_CORR
+            if decoupled:
+                eq_lean = "neutral"
+            eq_detail = (
+                f"Equities {eq_regime.replace('_', '-')} ({eq.get('summary', '')}). "
+                + ("BTC-equities 30d correlation is low; treated as neutral." if decoupled
+                   else "Macro risk-asset context; unproven directional filter.")
+            )
+            pillars.append({
+                "id": "equities_macro",
+                "label": "Equities macro (QQQ / VIX)",
+                "value": str(eq.get("summary") or eq_regime),
+                "lean": eq_lean,
+                "evidence_tag": "market_context",
+                "detail": eq_detail,
+            })
+        else:
+            pillars.append({
+                "id": "equities_macro",
+                "label": "Equities macro (QQQ / VIX)",
+                "value": "unavailable",
+                "lean": "unavailable",
+                "evidence_tag": "market_context",
+                "detail": str(eq.get("summary") or "US equities daily archive is missing or stale."),
+            })
+
+        # 8. Multi-Day Institutional Spot Flow (US ETF + Coinbase Basis vs. Perp)
+        flow = intermarket.get("spot_flow") or {}
+        if flow.get("available"):
+            f_regime = str(flow.get("regime") or "mixed")
+            f_lean_val = str(flow.get("lean") or "neutral")
+            f_desc = {
+                "spot_absorbing": "Spot ETF/Coinbase bid absorbing pessimistic perp positioning.",
+                "spot_distributing": "Spot ETF/Coinbase outflows selling into crowded perp longs.",
+                "spot_inflows": "Multi-day institutional spot inflows supporting bids.",
+                "spot_outflows": "Multi-day institutional spot outflows weighing on bids.",
+                "mixed": "Spot flows and Coinbase basis are balanced or mixed.",
+            }.get(f_regime, "Institutional spot flow snapshot.")
+            pillars.append({
+                "id": "spot_inst_flow",
+                "label": "Institutional spot flow",
+                "value": str(flow.get("summary") or f_regime),
+                "lean": f_lean_val,
+                "evidence_tag": "market_context",
+                "detail": f"{f_desc} Context only; unproven directional edge.",
+            })
+        else:
+            pillars.append({
+                "id": "spot_inst_flow",
+                "label": "Institutional spot flow",
+                "value": "unavailable",
+                "lean": "unavailable",
+                "evidence_tag": "market_context",
+                "detail": str(flow.get("summary") or "No ETF flow or Coinbase spot basis archive for this coin."),
+            })
+
     counts = {
         "long": sum(1 for p in pillars if p["lean"] == "long"),
         "short": sum(1 for p in pillars if p["lean"] == "short"),
@@ -1697,6 +1763,108 @@ class BookPositionInput:
     liq_px: Optional[float] = None
 
 
+def _shock_one_position(
+    coin: str,
+    side: str,
+    qty: float,
+    mark_px: float,
+    margin_usd: float,
+    stop_px: Optional[float],
+    liq_px: Optional[float],
+    btc_shock: float,
+    source: str,
+    betas: Mapping[str, Optional[float]],
+) -> Tuple[float, Optional[Dict[str, str]], bool]:
+    if side == "carry":
+        # Delta-neutral carry has negligible directional PnL unless short perp liquidates
+        beta = 1.0 if coin == "BTC" else betas.get(coin)
+        if beta is None or mark_px <= 0.0:
+            return 0.0, None, beta is None
+        proj_px = mark_px * max(0.05, 1.0 + beta * btc_shock)
+        if liq_px is not None and liq_px > 0.0 and proj_px >= liq_px:
+            return -margin_usd, {"coin": coin, "source": source, "event": "carry_short_liq"}, False
+        return 0.0, None, False
+
+    beta = 1.0 if coin == "BTC" else betas.get(coin)
+    if beta is None or mark_px <= 0.0 or qty <= 0.0:
+        return 0.0, None, beta is None
+
+    sign = 1.0 if side == "long" else -1.0
+    move = max(-0.95, beta * btc_shock)
+    proj_px = mark_px * (1.0 + move)
+    event: Optional[Dict[str, str]] = None
+
+    hit_liq = liq_px is not None and liq_px > 0.0 and (
+        (side == "long" and proj_px <= liq_px) or (side == "short" and proj_px >= liq_px)
+    )
+    hit_stop = stop_px is not None and stop_px > 0.0 and (
+        (side == "long" and proj_px <= stop_px) or (side == "short" and proj_px >= stop_px)
+    )
+    stop_before_liq = (
+        hit_stop
+        and stop_px is not None
+        and (
+            not hit_liq
+            or liq_px is None
+            or (side == "long" and stop_px > liq_px)
+            or (side == "short" and stop_px < liq_px)
+        )
+    )
+
+    if stop_before_liq and stop_px is not None:
+        pnl = sign * qty * (stop_px - mark_px)
+        event = {"coin": coin, "source": source, "event": "stop"}
+    elif hit_liq:
+        pnl = -abs(margin_usd)
+        event = {"coin": coin, "source": source, "event": "liq"}
+    else:
+        pnl = sign * qty * (proj_px - mark_px)
+
+    if liq_px is not None and liq_px > 0.0:
+        pnl = max(pnl, -abs(margin_usd))
+    return float(pnl), event, False
+
+
+def _eval_btc_shock_row(
+    plan: TradePlan,
+    *,
+    existing: Sequence[BookPositionInput],
+    betas: Mapping[str, Optional[float]],
+    btc_shock: float,
+    eq: float,
+    unmodeled: List[str],
+) -> Dict[str, Any]:
+    exist_pnl = 0.0
+    events: List[Dict[str, str]] = []
+    for pos in existing:
+        p_usd, ev, missing = _shock_one_position(
+            pos.coin, pos.side, pos.qty, pos.mark_px, pos.margin_usd, pos.stop_px, pos.liq_px, btc_shock, pos.source, betas
+        )
+        if missing and pos.coin not in unmodeled:
+            unmodeled.append(pos.coin)
+        exist_pnl += p_usd
+        if ev is not None:
+            events.append(ev)
+
+    new_pnl, new_ev, new_missing = _shock_one_position(
+        plan.coin, plan.side, plan.qty, plan.entry_px, plan.margin_usd, plan.stop_px, plan.liq_px, btc_shock, "proposed", betas
+    )
+    if new_missing and plan.coin not in unmodeled:
+        unmodeled.append(plan.coin)
+    if new_ev is not None:
+        events.append(new_ev)
+
+    comb = exist_pnl + new_pnl
+    return {
+        "btc_shock_pct": btc_shock,
+        "existing_pnl_usd": exist_pnl,
+        "new_trade_pnl_usd": new_pnl,
+        "combined_pnl_usd": comb,
+        "combined_equity_pct": comb / eq,
+        "events": events,
+    }
+
+
 def portfolio_btc_stress(
     plan: TradePlan,
     *,
@@ -1706,103 +1874,55 @@ def portfolio_btc_stress(
 ) -> Dict[str, Any]:
     """Stress-test existing open positions + the proposed trade across correlated BTC shocks."""
     eq = max(1.0, float(equity_usd))
-
-    def _shock_one(
-        coin: str,
-        side: str,
-        qty: float,
-        mark_px: float,
-        margin_usd: float,
-        stop_px: Optional[float],
-        liq_px: Optional[float],
-        btc_shock: float,
-        source: str,
-    ) -> Tuple[float, Optional[Dict[str, str]], bool]:
-        if side == "carry":
-            # Delta-neutral carry has negligible directional PnL unless short perp liquidates
-            beta = 1.0 if coin == "BTC" else betas.get(coin)
-            if beta is None or mark_px <= 0.0:
-                return 0.0, None, beta is None
-            proj_px = mark_px * max(0.05, 1.0 + beta * btc_shock)
-            if liq_px is not None and liq_px > 0.0 and proj_px >= liq_px:
-                return -margin_usd, {"coin": coin, "source": source, "event": "carry_short_liq"}, False
-            return 0.0, None, False
-
-        beta = 1.0 if coin == "BTC" else betas.get(coin)
-        if beta is None or mark_px <= 0.0 or qty <= 0.0:
-            return 0.0, None, beta is None
-
-        sign = 1.0 if side == "long" else -1.0
-        move = max(-0.95, beta * btc_shock)
-        proj_px = mark_px * (1.0 + move)
-        event: Optional[Dict[str, str]] = None
-
-        hit_liq = liq_px is not None and liq_px > 0.0 and (
-            (side == "long" and proj_px <= liq_px) or (side == "short" and proj_px >= liq_px)
-        )
-        hit_stop = stop_px is not None and stop_px > 0.0 and (
-            (side == "long" and proj_px <= stop_px) or (side == "short" and proj_px >= stop_px)
-        )
-        stop_before_liq = (
-            hit_stop
-            and stop_px is not None
-            and (
-                not hit_liq
-                or liq_px is None
-                or (side == "long" and stop_px > liq_px)
-                or (side == "short" and stop_px < liq_px)
-            )
-        )
-
-        if stop_before_liq and stop_px is not None:
-            pnl = sign * qty * (stop_px - mark_px)
-            event = {"coin": coin, "source": source, "event": "stop"}
-        elif hit_liq:
-            pnl = -abs(margin_usd)
-            event = {"coin": coin, "source": source, "event": "liq"}
-        else:
-            pnl = sign * qty * (proj_px - mark_px)
-
-        if liq_px is not None and liq_px > 0.0:
-            pnl = max(pnl, -abs(margin_usd))
-        return float(pnl), event, False
-
     unmodeled: List[str] = []
-    rows: List[Dict[str, Any]] = []
-    for shock in BTC_SHOCK_GRID:
-        exist_pnl = 0.0
-        events: List[Dict[str, str]] = []
-        for pos in existing:
-            p_usd, ev, missing = _shock_one(
-                pos.coin, pos.side, pos.qty, pos.mark_px, pos.margin_usd, pos.stop_px, pos.liq_px, shock, pos.source
-            )
-            if missing and pos.coin not in unmodeled:
-                unmodeled.append(pos.coin)
-            exist_pnl += p_usd
-            if ev is not None:
-                events.append(ev)
-
-        new_pnl, new_ev, new_missing = _shock_one(
-            plan.coin, plan.side, plan.qty, plan.entry_px, plan.margin_usd, plan.stop_px, plan.liq_px, shock, "proposed"
-        )
-        if new_missing and plan.coin not in unmodeled:
-            unmodeled.append(plan.coin)
-        if new_ev is not None:
-            events.append(new_ev)
-
-        comb = exist_pnl + new_pnl
-        rows.append({
-            "btc_shock_pct": shock,
-            "existing_pnl_usd": exist_pnl,
-            "new_trade_pnl_usd": new_pnl,
-            "combined_pnl_usd": comb,
-            "combined_equity_pct": comb / eq,
-            "events": events,
-        })
-
+    rows = [
+        _eval_btc_shock_row(plan, existing=existing, betas=betas, btc_shock=shock, eq=eq, unmodeled=unmodeled)
+        for shock in BTC_SHOCK_GRID
+    ]
     cand_beta = 1.0 if plan.coin == "BTC" else betas.get(plan.coin)
     return {
         "candidate_btc_beta": cand_beta,
+        "existing_positions_count": len(existing),
+        "unmodeled_coins": unmodeled,
+        "shocks": rows,
+    }
+
+
+def portfolio_equity_stress(
+    plan: TradePlan,
+    *,
+    existing: Sequence[BookPositionInput],
+    betas: Mapping[str, Optional[float]],
+    equity_usd: float,
+    btc_equity_beta: Optional[float],
+    benchmark: str = "QQQ",
+    btc_equity_corr: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Project US equity shocks (`QQQ`/`SPY`) through 30d BTC-to-equity beta into crypto stops and PnL."""
+    if btc_equity_beta is None or not math.isfinite(btc_equity_beta) or btc_equity_beta <= 0.0:
+        return {
+            "available": False,
+            "benchmark": benchmark,
+            "btc_equity_beta": btc_equity_beta,
+            "btc_equity_corr": btc_equity_corr,
+            "existing_positions_count": len(existing),
+            "unmodeled_coins": [],
+            "shocks": [],
+        }
+    eq = max(1.0, float(equity_usd))
+    unmodeled: List[str] = []
+    rows: List[Dict[str, Any]] = []
+    for eq_shock in EQUITY_SHOCK_GRID:
+        implied_btc = max(-0.85, min(1.50, eq_shock * float(btc_equity_beta)))
+        row = _eval_btc_shock_row(plan, existing=existing, betas=betas, btc_shock=implied_btc, eq=eq, unmodeled=unmodeled)
+        row["equity_shock_pct"] = eq_shock
+        row["implied_btc_shock_pct"] = round(implied_btc, 4)
+        rows.append(row)
+    return {
+        "available": True,
+        "benchmark": benchmark,
+        "btc_equity_beta": round(float(btc_equity_beta), 3),
+        "btc_equity_corr": round(float(btc_equity_corr), 3) if (btc_equity_corr is not None and math.isfinite(btc_equity_corr)) else None,
         "existing_positions_count": len(existing),
         "unmodeled_coins": unmodeled,
         "shocks": rows,
@@ -2096,6 +2216,7 @@ def simulate_trade_lab(
     existing_positions: Sequence[BookPositionInput] = (),
     position_betas: Optional[Mapping[str, Optional[float]]] = None,
     fee_schedule: Optional[FeeSchedule] = None,
+    intermarket: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Complete Crypto Trade Lab analysis for one coin, with optional mirror-side comparison."""
     v_drift = float(view_drift_pct)
@@ -2222,6 +2343,7 @@ def simulate_trade_lab(
         rv20=rv20,
         divergence=divergence,
         orderbook=orderbook_analysis,
+        intermarket=intermarket,
     )
 
     frontier = survival_frontier(
@@ -2256,6 +2378,47 @@ def simulate_trade_lab(
         p_plan, existing=existing_positions, betas=betas, equity_usd=eq
     )
 
+    eq_ctx = (intermarket or {}).get("equities") or {}
+    flow_ctx = (intermarket or {}).get("spot_flow") or {}
+    wick_warns = list((intermarket or {}).get("wick_warnings") or [])
+    eq_bench = str(eq_ctx.get("benchmark") or "QQQ")
+    eq_beta = eq_ctx.get("btc_qqq_beta_30d") if eq_bench == "QQQ" else eq_ctx.get("btc_spy_beta_30d")
+    eq_corr = eq_ctx.get("btc_qqq_corr_30d") if eq_bench == "QQQ" else eq_ctx.get("btc_spy_corr_30d")
+    equity_stress = portfolio_equity_stress(
+        p_plan,
+        existing=existing_positions,
+        betas=betas,
+        equity_usd=eq,
+        btc_equity_beta=float(eq_beta) if eq_beta is not None else None,
+        benchmark=eq_bench,
+        btc_equity_corr=float(eq_corr) if eq_corr is not None else None,
+    )
+
+    call_checks: List[Dict[str, Any]] = []
+    if intermarket is not None:
+        eq_chk = im.check_equity_conflict(p_plan.side, eq_ctx)
+        if eq_chk is not None:
+            call_checks.append({"id": "equities_macro", **eq_chk})
+        elif eq_ctx.get("available") and eq_ctx.get("stressed"):
+            call_checks.append({
+                "id": "equities_stress",
+                "status": "warning",
+                "severity": "warning",
+                "text": f"US equities stress ({eq_ctx.get('summary', '')}) — cross-asset risk-off spillover elevated [CONTEXT].",
+            })
+        flow_chk = im.check_spot_flow_alignment(p_plan.side, flow_ctx)
+        if flow_chk is not None:
+            call_checks.append({"id": "spot_inst_flow", **flow_chk})
+        for w in wick_warns:
+            call_checks.append({"id": str(w.get("id") or "wick_risk"), "status": "warning", "severity": "warning", "text": str(w.get("text") or "")})
+        if wick_warns and vehicles.get("available"):
+            call_checks.append({
+                "id": "wick_vehicle_hint",
+                "status": "warning",
+                "severity": "info",
+                "text": "Elevated stop-wick risk flagged in local archive — compare the defined-risk Deribit option or a wider stop below [UNCHECKED].",
+            })
+
     return {
         "coin": asset.coin,
         "asof_ms": int(asof_ms),
@@ -2272,10 +2435,12 @@ def simulate_trade_lab(
         "mirror": mirror_res,
         "mirror_summary": mirror_sum,
         "compass": compass,
+        "call_checks": call_checks,
         "orderbook": orderbook_analysis,
         "survival_frontier": frontier,
         "vehicles": vehicles,
         "portfolio_stress": stress,
+        "portfolio_equity_stress": equity_stress,
         "notes": [
             "Probabilities come from transparent models (history, fat-tailed paths, and option prices), not directional forecasts.",
             "Without a real edge, expected value is negative by fees, slippage, and any funding you pay.",
@@ -2286,6 +2451,7 @@ def simulate_trade_lab(
 __all__ = [
     "BTC_SHOCK_GRID",
     "BookPositionInput",
+    "EQUITY_SHOCK_GRID",
     "FRONTIER_ATR_MULTS",
     "FRONTIER_HORIZONS_H",
     "KELLY_RISK_GRID",
@@ -2301,6 +2467,7 @@ __all__ = [
     "gbm_one_touch_shifted",
     "kelly_growth_curve",
     "portfolio_btc_stress",
+    "portfolio_equity_stress",
     "simulate_trade_lab",
     "solve_breakeven_drift",
     "survival_frontier",
