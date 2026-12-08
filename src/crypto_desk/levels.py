@@ -192,7 +192,7 @@ def period_levels(bars: Bars, *, asof_day: int, live_high: Optional[float] = Non
     d = b.day
     ws = week_start(asof_day)
     this_month = _month(asof_day)
-    months = d.astype("datetime64[D]").astype("datetime64[M]")
+    months: np.ndarray = d.astype("datetime64[D]").astype("datetime64[M]")
     out: List[Level] = []
     out += _period(b, d == int(asof_day) - 1, ("pdh", "pdl"), live_high, live_low)
     out += _period(b, (d >= ws - 7) & (d < ws), ("pwh", "pwl"), live_high, live_low)
@@ -228,7 +228,7 @@ def zones(levels: Sequence[Level], *, price: float, atr: float, tol_atr: float =
             continue
         swing_kind = "swing_high" if above else "swing_low"
         swings = [i for i, lv in enumerate(side) if lv.kind == swing_kind]
-        equal = set()
+        equal: set[int] = set()
         for g in _groups([side[i].price for i in swings], tol):
             if len(g) >= 2:
                 equal.update(swings[j] for j in g)

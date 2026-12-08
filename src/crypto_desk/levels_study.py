@@ -203,6 +203,14 @@ H1B_LABELS = ("HOLDS", "BREAKS", "NO DIFFERENCE")
 TAGS = ("swing_high", "swing_low", "equal_highs", "equal_lows", "pdh", "pdl", "pwh", "pwl", "pmh", "pml")
 
 
+def _has_tag(tag: str) -> Callable[[Inst], bool]:
+    return lambda x: tag in x.tags
+
+
+def _lean_is(rel: str) -> Callable[[Inst], bool]:
+    return lambda x: x.lean_rel == rel
+
+
 def summarize_h1(insts: Sequence[Inst]) -> Dict[str, Any]:
     lev = [x for x in insts if x.is_level]
     ctl = [x for x in insts if not x.is_level]
@@ -221,9 +229,9 @@ def summarize_h1(insts: Sequence[Inst]) -> Dict[str, Any]:
         "controls_touched": float(np.mean([x.touched for x in ctl])) if ctl else None,
         "controls_model_p": float(np.mean([x.p for x in ctl])) if ctl else None,
         "all": block(),
-        "by_tag": {tag: block(lambda x, tg=tag: tg in x.tags) for tag in TAGS},
+        "by_tag": {tag: block(_has_tag(tag)) for tag in TAGS},
         "by_side": {"above": block(lambda x: x.above), "below": block(lambda x: not x.above)},
-        "by_lean": {rel: block(lambda x, r=rel: x.lean_rel == r) for rel in ("with", "against", "none")},
+        "by_lean": {rel: block(_lean_is(rel)) for rel in ("with", "against", "none")},
     }
 
 
