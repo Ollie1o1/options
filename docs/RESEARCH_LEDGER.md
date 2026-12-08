@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**3 validated · 5 lead · 12 locked · 5 inconclusive · 9 null · 24 closed · 3 recorded** across 61 questions.
+**3 validated · 5 lead · 14 locked · 5 inconclusive · 9 null · 24 closed · 3 recorded** across 63 questions.
 
 ## Status meanings
 
@@ -28,6 +28,8 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | LEAD | SPY 60–120 DTE 5%-wide bull put (O1) after realistic fills | Crossed fills failed by 27 bps; limit fills at k = 0.35 passed. Tracked by the forward fill experiment. | — | [PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124](PREREG_OPTIONS_DTE_AND_PRE_EARNINGS_20261124.md) | [RESULT_ODX_WIDE_60_120_20261124](RESULT_ODX_WIDE_60_120_20261124.md) |
 | LOCKED until 2028-01-03 | Do weekly BTC, ETH and SOL coin calls point the right way? | Forward log; counts only. Descriptive: far too few independent calls to establish a hit rate. | — | [PREREG_CRYPTO_BTC_TREND_20261130](PREREG_CRYPTO_BTC_TREND_20261130.md) | — |
 | LOCKED until 2027-06-01 | Does extreme Hyperliquid perpetual crowding precede 7-day moves outside the Crypto Odds ranges more often in either direction? | Forward log from nightly zero-key crypto snapshotter (src/crypto_desk/crowding_forward.py) for BTC, ETH and SOL starting 2026-12-07. Counts only until 2027-06-01. | — | [PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205](PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205.md) | — |
+| LOCKED | On unread 2023-06..2024-04 Binance perps, are unswept daily highs and lows touched more often than volatility alone says, do they turn price back, and do momentum pullbacks toward them earn after costs? | Registered; the estimator has not been run. | — | [PREREG_CRYPTO_LEVELS_20261208](PREREG_CRYPTO_LEVELS_20261208.md) | — |
+| LOCKED until 2027-06-01 | Going forward, are Hyperliquid liquidation clusters (and key highs and lows) touched more often than volatility alone says? | Forward log of the Levels screen's liquidation map, draws and book walls. Counts only until 2027-06-01 and 12 weeks with clusters. | — | [PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208](PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-06-01 | Do the Decision Hub's Tier 1 and Tier 2 picks earn over their benchmarks going forward? | Counts only until 26 recorded weeks; BTC/ETH trend picks stay out until 2028-01-03. Amended 2026-12-03 before the first row: the evening research job also records stock picks (flagged), graded alone for context only. | — | [PREREG_DECISION_HUB_PICKS_FORWARD_20261202](PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
