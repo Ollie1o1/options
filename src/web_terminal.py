@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 
 from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
+from src.web_vendor import vendor_asset
 
 
 def _clean_json(v: Any) -> Any:
@@ -937,7 +938,8 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             for name, value in (extra or {}).items():
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if "Cache-Control" not in (extra or {}):
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -979,6 +981,10 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             if self._crypto("GET") or self._decide("GET"):
                 return
             parsed = urllib.parse.urlparse(self.path)
+            asset = vendor_asset(parsed.path)
+            if asset is not None:
+                self._send(200, asset.body, asset.content_type, asset.headers)
+                return
             path = parsed.path.rstrip("/") or "/"
             qs = urllib.parse.parse_qs(parsed.query)
             if path in ("/", "/desk"):

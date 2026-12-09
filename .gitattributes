@@ -1,0 +1,2 @@
+# Vendored third-party files are kept byte-identical to their release (checksums are pinned in tests).
+src/vendor/*.js -text
