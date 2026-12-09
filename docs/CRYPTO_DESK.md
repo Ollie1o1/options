@@ -121,12 +121,20 @@ time. Rare big moves happened a little more often than said. SOL was not part of
 checked; other horizons use the same model, unchecked. A forward re-check on weeks from 2026-12-07 may be run on
 2027-06-01.
 
-## Levels: key highs and lows, liquidations and the pullback plan
+## Levels: unified interactive cockpit, liquidations, GEX, session Odds and sweeps
 
 Open **8 Levels** in the web cockpit (press `8`, or click **Levels** on BTC, ETH or SOL), or run `opt crypto levels BTC`
 (`--no-map` skips the liquidation map). Any Hyperliquid coin works; touch chances cover BTC, ETH and SOL only.
 
-One price ladder, to scale, with the current price across it:
+The web cockpit opens with a **5-tile executive KPI bento bar** (active UTC session & 24h 20%-noise stop floor, Deribit GEX
+regime & expiry pin countdown, Hyperliquid cohort divergence & HLP lean, intraday funding/basis flow status, and live actionable
+sweeps/pullback state with a direct **Trade Lab** launch), plus a non-blocking **Sweep Radar** status pill that scans majors
+in the background.
+
+One unified interactive price ladder, to scale, with layer toggles (`Levels`, `HL Liqs`, `GEX Walls`, `Pain Zones`, `24h Range`,
+`Sweeps`, `Book Walls`), hover HUD tooltips, and **click-to-inspect** stop analysis (clicking any level, wall, GEX marker, pain
+zone, or liquidation cluster populates the **Stop & Level Inspector** with distance %, `4h`/`24h` wick-hit risk via
+`/crypto/api/intraday-odds/<coin>`, implied max safe leverage at 3 stop-distances, and a 1-click **Test in Trade Lab** button):
 
 - **Key highs and lows** from the daily chart: yesterday's, last week's and last month's high and low, swing highs and
   lows from the last 90 days, and equal highs or lows (two swings within a quarter of a day's range), all still
@@ -135,31 +143,36 @@ One price ladder, to scale, with the current price across it:
   venues' heatmaps make. The desk reads 1,200 accounts from the public leaderboard (the 300 largest by equity and the 900 most
   active by weekly volume, about 45% of open interest) plus the HLP protocol vault and its child strategy sub-vaults in the background.
   That takes about four minutes and is repeated at most every 30 minutes. A **cluster** is a quarter-ATR slice holding at least 1%
-  of the coin's open interest. Alongside liquidations, the screen splits **whales (top 300)** vs. **active traders (top 900)**,
-  flags concentrated **trapped underwater entries** (breakeven supply/cover zones), and displays live **HLP vault inventory** (all unchecked context).
-  Binance and Bybit positions are invisible.
+  of the coin's open interest. Alongside liquidations, the **HL Positioning & Pain** card plots split Long-vs-Short tug-of-war bars for
+  **whales (top 300)**, **active traders (top 900)**, and live **HLP vault inventory**, plus clickable **trapped underwater entry**
+  pain-zone chips (breakeven supply/cover zones, all unchecked context). Binance and Bybit positions are invisible.
 - **Order book walls** from the existing book analyzer: green bids, amber asks; hollow markers ("easy to pull") mean one
   to three orders, solid markers mean deeper multi-order shelves.
 - **Intraday Sweep & Reclaim (`15m` / `1h`, UNTESTED).** Watches completed `15m` and `1h` bars for a wick through an unswept
   daily level or Hyperliquid liquidation cluster followed by a close back inside within 1–3 bars, checking volume spikes,
   coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
   (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
-  Scan the majors quickly with `opt crypto sweeps` or **Scan majors for sweeps** on tab 8.
+  When active, the sweep entry, tight wick stop, and target bracket overlay directly onto the price ladder. Scan the majors quickly
+  with `opt crypto sweeps` or **Scan majors for sweeps** on tab 8.
 - **Short-horizon session Odds (`4h`–`48h`, UNCHECKED).** Fits empirical UTC hour-of-day and weekend volatility seasonality
-  plus an hourly EWMA filter on 30 days of `1h` candles (`src/crypto_desk/intraday_odds.py`, `opt crypto intraday-odds BTC`)
-  to report `4h`, `12h`, `24h`, and `48h` range bands, 20%-noise stop floors, and `24h`/`48h` Hyperliquid liquidation touch odds.
-  Also attaches `4h`/`24h` wick stop-hit risk to intraday sweeps and Trade Lab setups. Move size only, never direction.
+  plus an hourly EWMA filter on 30 days of `1h` candles (`src/crypto_desk/intraday_odds.py`, `opt crypto intraday-odds BTC`).
+  Visualized with a 5-block 24h UTC Session Clock (`Asia · London · US Open · US PM · Late`), horizontal `4h`/`12h`/`24h`/`48h`
+  range whisker bars with 20%-noise stop ticks, a shaded `24h` 50%/80% range overlay on the ladder, and a crimson-only `3x`/`5x`/`10x`/`20x`
+  liquidation survival meter. Also attaches `4h`/`24h` wick stop-hit risk to intraday sweeps, Trade Lab setups, and clicked ladder levels.
+  Move size only, never direction.
 - **Deribit GEX & expiry pin (`BTC`, `ETH`, `SOL`, UNCHECKED).** Computes exact strike-level gross gamma, max pain, and
   upcoming Friday `08:00 UTC` expiry pin concentration from the live Deribit chain (`src/crypto_desk/deribit_gex.py`), alongside
-  estimated net dealer GEX and gamma flip under the standard call-overwriting / put-buying assumption (stated plainly).
+  estimated net dealer GEX and gamma flip under the standard call-overwriting / put-buying assumption (stated plainly). Rendered
+  as a diverging horizontal strike gamma profile chart (`+GEX` right, `-GEX` left, dashed `NOW` and `FLIP` markers) and overlaid
+  directly onto the unified price ladder.
 - **Intraday funding & basis trap radar (UNCHECKED).** Flags Hyperliquid funding acceleration vs. 24h baseline, cross-venue
   dislocation vs. Binance/Bybit, stretched spot-vs-perp basis, and late-leverage crowding while price stalls or pushes into a
   resting structural book shelf (`src/crypto_desk/micro_flow.py`), shown on both **8 Levels** and **2 Trade Lab**.
 - **The daily pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
   at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
-  the target, and a 7-day hold. The card gives target-first and stop-first odds (at today's volatility if still waiting for
-  a fill), the size at your risk per trade, and the leverage that keeps liquidation three stop-distances away, plus one-click
-  links into **2 Trade Lab** and **7 Odds**.
+  the target, and a 7-day hold. Sits in the right-hand Action Stack alongside live sweeps and the Stop & Level Inspector, while
+  the prose digest (*"What it says"*) and preregistration ledger (*"What was tested"*) fold cleanly into collapsible drawers
+  with honesty badges (`LEAD`, `FAILED`, `UNTESTED`, `UNCHECKED`) always visible on their headers.
 
 **What the tests found** (`docs/RESULT_CRYPTO_LEVELS_20261208.md`, Binance perps 2023-06 to 2024-04, run once):
 
