@@ -16,6 +16,7 @@ used to read positions; nothing here stores or shows them.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import threading
@@ -178,6 +179,41 @@ class Sweep:
 
     def hlp_for_coin(self, coin: str) -> Tuple[Position, ...]:
         return tuple(self.hlp_positions.get(coin, ()))
+
+
+_SAVED_LAYOUT = 1
+_POSITION_FIELDS: Tuple[str, ...] = tuple(f.name for f in dataclasses.fields(Position))
+
+
+def sweep_to_payload(s: Sweep) -> Dict[str, Any]:
+    """A finished read as plain JSON, so the desk can show it again after a restart (one row per position)."""
+    def rows(by_coin: Mapping[str, Tuple[Position, ...]]) -> Dict[str, List[List[Any]]]:
+        return {c: [[getattr(p, f) for f in _POSITION_FIELDS] for p in ps] for c, ps in by_coin.items()}
+
+    return {
+        "v": _SAVED_LAYOUT, "fields": list(_POSITION_FIELDS), "asof_ms": s.asof_ms, "accounts": s.accounts,
+        "read": s.read, "failed": s.failed, "positions": rows(s.positions), "hlp_positions": rows(s.hlp_positions),
+        "hlp_vaults_read": s.hlp_vaults_read, "hlp_vaults_total": s.hlp_vaults_total,
+    }
+
+
+def sweep_from_payload(raw: Any) -> Optional[Sweep]:
+    """The read `sweep_to_payload` saved; None when it is missing or written in another layout."""
+    if not isinstance(raw, Mapping) or raw.get("v") != _SAVED_LAYOUT:
+        return None
+    if tuple(raw.get("fields") or ()) != _POSITION_FIELDS:
+        return None
+    try:
+        def back(by_coin: Any) -> Dict[str, Tuple[Position, ...]]:
+            return {str(c): tuple(Position(*row) for row in rows) for c, rows in dict(by_coin or {}).items()}
+
+        return Sweep(
+            int(raw["asof_ms"]), int(raw["accounts"]), int(raw["read"]), int(raw["failed"]), back(raw["positions"]),
+            hlp_positions=back(raw.get("hlp_positions")), hlp_vaults_read=int(raw.get("hlp_vaults_read", 0)),
+            hlp_vaults_total=int(raw.get("hlp_vaults_total", 0)),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def sweep(addresses: Sequence[str], fetch_state: Callable[[str], Any], *, now_ms: int, workers: int = WORKERS,
@@ -449,5 +485,6 @@ __all__ = [
     "BIN_ATR", "CLUSTER_MIN_USD", "CLUSTER_OI_SHARE", "COHORT_IMBALANCE_MIN", "COHORT_MIN_GROSS_USD",
     "HLP_VAULT_ADDRESS", "LEADERBOARD_URL", "MAX_ATR", "PAIN_MAX_PER_SIDE", "Position", "STATE_WEIGHT",
     "Sweep", "TOP_VALUE", "TOP_VOLUME", "build_map", "build_positioning", "extract_hlp_addresses",
-    "fetch_leaderboard", "parse_state", "pick_account_cohorts", "pick_accounts", "sweep",
+    "fetch_leaderboard", "parse_state", "pick_account_cohorts", "pick_accounts", "sweep", "sweep_from_payload",
+    "sweep_to_payload",
 ]

@@ -334,6 +334,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             out["levels"] = record_levels()
         except Exception as exc:  # noqa: BLE001 - the levels snapshot must never break the crowding capture
             out["levels"] = {"error": str(exc)}
+        try:
+            from src.crypto_desk import pullback_forward as pf
+
+            out["pullbacks"] = pf.record()
+        except Exception as exc:  # noqa: BLE001 - pullback logging must never break crowding capture
+            out["pullbacks"] = {"error": str(exc)}
         print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "read":

@@ -33,6 +33,11 @@ def test_current_labels_match_the_results():
         "screener_macro_penalty_48h",
         "screener_vix_multipliers",
         "screener_gex_score",
+        "crypto_pullback_plan",
+        "crypto_intraday_odds",
+        "crypto_deribit_gex",
+        "crypto_intraday_micro_flow",
+        "crypto_sweep_reclaim",
     ):
         assert by[score_id] == "unchecked"
         assert lb.footnote(score_id).startswith("[UNCHECKED]")

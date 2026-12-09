@@ -135,6 +135,13 @@ def web_cmd(host: str, port: int, no_open: bool) -> None:
 
         threading.Thread(target=_open, daemon=True).start()
 
+    try:  # the crypto Levels map takes about four minutes to read; start it now rather than when the tab opens
+        from src.crypto_desk.web import warm_levels_map
+
+        warm_levels_map()
+    except Exception:
+        pass
+
     try:
         import fastapi  # noqa: F401
         import uvicorn
