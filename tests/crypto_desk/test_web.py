@@ -247,9 +247,10 @@ def test_page_is_self_contained_and_carries_its_own_theme_key() -> None:
     assert "crypto-desk-theme" in CRYPTO_HTML and "desk-bloomberg-theme" not in CRYPTO_HTML
     assert not re.findall(r"""(?:src|href)=["']https?://""", CRYPTO_HTML)
     assert 'href="/desk"' in CRYPTO_HTML
-    for tab in ("desk", "trade", "signals", "carry", "book", "lab"):
+    for tab in ("desk", "trade", "signals", "carry", "book", "lab", "odds", "levels"):
         assert f'id="tab-{tab}"' in CRYPTO_HTML
     assert "/crypto/api/simulate" in CRYPTO_HTML or "'simulate'" in CRYPTO_HTML
+    assert "data-sim" in CRYPTO_HTML and "placeLadderLabels" in CRYPTO_HTML
 
 
 def test_page_escapes_every_server_string_it_inserts() -> None:
@@ -317,3 +318,18 @@ def test_stdlib_server_routes_crypto_and_keeps_the_tfsa_desk(app: CryptoWebApp, 
 def test_page_response_forbids_framing_and_foreign_content(app: CryptoWebApp) -> None:
     csp = _get(app, "/crypto").headers["Content-Security-Policy"]
     assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
+
+
+def test_levels_routes_return_screen_status_and_require_csrf_for_resweep(app: CryptoWebApp, env: Dict[str, Any]) -> None:  # noqa: F811
+    from tests.crypto_desk.test_levels_live import wire
+
+    wire(env)
+    st = _data(_get(app, "/crypto/api/levels-status"))
+    assert st["status"] == "idle"
+    res = _data(_get(app, "/crypto/api/levels/aaa"))
+    assert res["coin"] == "AAA" and res["levels"] and res["liq"]["status"] == "ready"
+    assert _post(app, "/crypto/api/levels-map", {}, HOST).status == 403
+    ok = _post(app, "/crypto/api/levels-map", {}, WRITE)
+    assert ok.status == 200 and _data(ok)["started"] is True
+    sw = _data(_get(app, "/crypto/api/sweeps?coins=AAA"))
+    assert sw["coins_scanned"] == ["AAA"] and isinstance(sw["setups"], list)

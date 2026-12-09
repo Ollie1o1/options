@@ -373,6 +373,146 @@ def odds_panel(o: Mapping[str, Any]) -> RenderableType:
     return Group(*parts)
 
 
+def _compact(x: Any) -> str:
+    v = float(x or 0.0)
+    return f"${v / 1e9:.2f}B" if v >= 1e9 else f"${v / 1e6:.1f}M" if v >= 1e6 else f"${v / 1e3:.0f}k" if v >= 1e3 else usd(v)
+
+
+def levels_panel(o: Mapping[str, Any]) -> RenderableType:
+    """The Levels screen: sentences first, then one price ladder (key levels, liquidation clusters, walls, the plan)."""
+    odds = o.get("odds") or {}
+    label = str(odds.get("label") or "unavailable")
+    parts: List[RenderableType] = [Text.assemble(
+        (f"{o['coin']} levels", "bold"), (f"   {px(o['price'])}", MUTED), (f"   ATR {px(o['atr'])}", MUTED),
+        (f"   touch chances: {label}", f"bold {GOOD if label == 'checked' else WARN}"))]
+    for line in o["lines"]:
+        parts.append(Text(f"• {line}"))
+    price = float(o["price"])
+    rows: List[Tuple[float, str, str, Optional[float]]] = []
+    for x in o["levels"]:
+        rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)"), "", x["p_touch"]))
+    m = (o.get("liq") or {}).get("map")
+    if isinstance(m, Mapping):
+        wi = m.get("within_usd") or {}
+        if wi.get("long") or wi.get("short"):
+            parts.append(Text(
+                f"Hyperliquid within 6 ATR: {_compact(wi.get('long', 0))} longs below · "
+                f"{_compact(wi.get('short', 0))} shorts above.",
+                style=MUTED,
+            ))
+        for c in m.get("clusters") or []:
+            who = "longs" if c["side"] == "long" else "shorts"
+            rows.append((c["px"], f"Hyperliquid {who} liquidated ({_compact(c['value_usd'])})", "liq", c.get("p_touch")))
+    for w in o.get("walls") or []:
+        rows.append((w["px"], f"book {'bid' if w['side'] == 'bid' else 'ask'} wall {_compact(w['usd'])}", "wall", w["p_touch"]))
+    plan = o.get("plan")
+    if plan and plan["state"] in ("waiting", "in_zone"):
+        rows += [(plan["limit"], f"pullback entry ({plan['side']})", "plan", None),
+                 (plan["stop"], "plan stop", "plan", None), (plan["target"], "plan target", "plan", None)]
+    rows.append((price, "price now", "now", None))
+    t = Table(title="Price ladder (touch = within 7 days, volatility only)", show_header=True, box=None,
+              padding=(0, 1), expand=False, title_justify="left")
+    t.add_column("Price", justify="right")
+    t.add_column("Move", justify="right", style=MUTED)
+    t.add_column("What")
+    t.add_column("Touch", justify="right")
+    for p_, what, kind, pt in sorted(rows, key=lambda r: -r[0]):
+        style = {"now": "bold", "liq": CRIMSON, "plan": WARN}.get(kind, "")
+        t.add_row(Text(px(p_), style=style), spct(p_ / price - 1.0), Text(what, style=style),
+                  pct(pt, 0) if pt is not None else "")
+    parts.append(t)
+    pos = o.get("positioning")
+    if isinstance(pos, Mapping):
+        cohorts = pos.get("cohorts") or {}
+        w, a = cohorts.get("whale") or {}, cohorts.get("active") or {}
+        if float(w.get("gross_usd") or 0) > 0 or float(a.get("gross_usd") or 0) > 0:
+            ptbl = Table(title="Hyperliquid positioning (unchecked)", show_header=True, box=None,
+                         padding=(0, 1), expand=False, title_justify="left")
+            for col in ("Cohort", "Longs", "Shorts", "Net", "Avg Lev", "Underwater"):
+                ptbl.add_column(col, justify="left" if col == "Cohort" else "right")
+            for label_c, row_c in (("Whales (top 300)", w), ("Active (top 900)", a)):
+                if float(row_c.get("gross_usd") or 0) <= 0:
+                    continue
+                net = float(row_c.get("net_usd") or 0.0)
+                lev_l, lev_s = row_c.get("avg_leverage_long"), row_c.get("avg_leverage_short")
+                lev_str = f"{lev_l:.1f}x / {lev_s:.1f}x" if (lev_l and lev_s) else (f"{(lev_l or lev_s):.1f}x" if (lev_l or lev_s) else "n/a")
+                uw = float(row_c.get("long_underwater_usd") or 0.0) + float(row_c.get("short_underwater_usd") or 0.0)
+                ptbl.add_row(
+                    label_c, _compact(row_c.get("long_usd")), _compact(row_c.get("short_usd")),
+                    Text(f"{'L ' if net >= 0 else 'S '}{_compact(abs(net))}", style=GOOD if net >= 0 else WARN),
+                    lev_str, _compact(uw),
+                )
+            hlp = pos.get("hlp")
+            if isinstance(hlp, Mapping) and (hlp.get("long_usd") or hlp.get("short_usd")):
+                h_net = float(hlp.get("net_usd") or 0.0)
+                ptbl.add_row(
+                    "HLP vault", _compact(hlp.get("long_usd")), _compact(hlp.get("short_usd")),
+                    Text(f"{'L ' if h_net >= 0 else 'S '}{_compact(abs(h_net))}", style=GOOD if h_net >= 0 else WARN),
+                    "vault", "—",
+                )
+            parts.append(ptbl)
+        pzs = pos.get("pain_zones") or []
+        if pzs:
+            parts.append(Text(
+                "Trapped underwater entries: " + "; ".join(
+                    f"{_compact(z['value_usd'])} {'longs' if z['side'] == 'long' else 'shorts'} near {px(z['px'])} "
+                    f"({spct(z['dist_frac'])})" for z in pzs[:4]
+                ),
+                style=MUTED,
+            ))
+    sws = o.get("sweeps") or []
+    if sws:
+        stbl = Table(title="Intraday Sweep & Reclaim (UNTESTED · 0.5% risk cap)", show_header=True, box=None,
+                     padding=(0, 1), expand=False, title_justify="left")
+        for col in ("TF", "Side", "Level swept", "Stop", "Target", "Safe Lev", "Checks"):
+            stbl.add_column(col, justify="right" if col in ("Stop", "Target", "Safe Lev") else "left")
+        for s_ in sws:
+            stbl.add_row(
+                s_["interval"], Text(s_["side"], style=GOOD if s_["side"] == "long" else WARN),
+                f"{s_['level_label']} {px(s_['level_px'])}",
+                f"{px(s_['stop'])} ({pct(s_['stop_frac'], 1)})",
+                f"{px(s_['target'])} ({s_['r_multiple']:.1f}R)",
+                f"{s_['max_safe_leverage']:.1f}x" if s_.get("max_safe_leverage") else "n/a",
+                ", ".join(s_.get("confirmations") or [])[:56],
+            )
+        parts.append(stbl)
+    fwd = o.get("forward")
+    if isinstance(fwd, Mapping):
+        parts.append(Text(f"Forward liquidation-map study: {fwd.get('snapshots', 0)} snapshots on {fwd.get('weeks', 0)} "
+                          "weeks so far; results stay unread until 2027-06-01.", style=MUTED))
+    parts.append(Text(f"Paper only. Results: {o['evidence']['result_doc']}", style=MUTED))
+    return Group(*parts)
+
+
+def sweeps_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Multi-coin intraday Sweep & Reclaim radar table (`opt crypto sweeps`)."""
+    scanned = ", ".join(o.get("coins_scanned") or []) or "none"
+    parts: List[RenderableType] = [Text.assemble(("Intraday Sweep & Reclaim radar", "bold"), (f"   scanned: {scanned}", MUTED))]
+    setups = o.get("setups") or []
+    if not setups:
+        parts.append(Text("No fresh 15m/1h sweep & reclaim setups right now.", style=MUTED))
+    else:
+        t = Table(show_header=True, box=None, padding=(0, 1), expand=False)
+        for col in ("Coin", "TF", "Side", "Swept level", "Entry", "Stop", "Target", "Safe Lev", "Confirmations"):
+            t.add_column(col, justify="right" if col in ("Entry", "Stop", "Target", "Safe Lev") else "left")
+        for s_ in setups:
+            t.add_row(
+                Text(str(s_["coin"]), style="bold"), s_["interval"],
+                Text(s_["side"], style=GOOD if s_["side"] == "long" else WARN),
+                f"{s_['level_label']} {px(s_['level_px'])}",
+                px(s_["entry"]),
+                f"{px(s_['stop'])} ({pct(s_['stop_frac'], 1)})",
+                f"{px(s_['target'])} ({s_['r_multiple']:.1f}R)",
+                f"{s_['max_safe_leverage']:.1f}x" if s_.get("max_safe_leverage") else "n/a",
+                ", ".join(s_.get("confirmations") or []),
+            )
+        parts.append(t)
+    if o.get("errors"):
+        parts.append(Text("Skipped: " + "; ".join(o["errors"]), style=MUTED))
+    parts.append(Text(str(o.get("note") or "UNTESTED; paper only."), style=MUTED))
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)

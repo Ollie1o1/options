@@ -310,3 +310,16 @@ def test_recorder_task_script_uses_the_supported_interpreter_and_can_be_removed(
 
     text = Path(repo_path("scripts/install_crypto_task.ps1")).read_text(encoding="utf-8")
     assert ".venv\\Scripts\\pythonw.exe" in text and "-Uninstall" in text and "crypto record" in text
+
+
+def test_levels_cli_and_panel_render_with_side_totals(run: Any, env: Dict[str, Any]) -> None:  # noqa: F811
+    from tests.crypto_desk.test_levels_live import wire
+
+    wire(env)
+    res = run("crypto", "levels", "aaa", "--no-map")
+    assert res.exit_code == 0 and "AAA levels" in res.output and "Price ladder" in res.output
+    out = env["desk"].coin_levels("AAA", with_map=True)
+    rendered = _plain(r.levels_panel(out))
+    assert "Hyperliquid within 6 ATR:" in rendered and "longs below" in rendered and "shorts above" in rendered
+    sw = run("crypto", "sweeps", "--coins", "AAA")
+    assert sw.exit_code == 0 and "Intraday Sweep & Reclaim radar" in sw.output

@@ -168,6 +168,14 @@ CREATE TABLE IF NOT EXISTS l2_depth_snapshots (
 CREATE INDEX IF NOT EXISTS idx_l2_depth_lookup
     ON l2_depth_snapshots (coin, ts_ms);
 
+CREATE TABLE IF NOT EXISTS liq_map_snapshots (
+    coin TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (coin, day)
+);
+
 CREATE TABLE IF NOT EXISTS validation_scoreboard (
     strategy_id TEXT NOT NULL,
     run_ts INTEGER NOT NULL,
@@ -799,6 +807,40 @@ def load_l2_depth_snapshots(
 VALID_VALIDATION_STATUSES: frozenset[str] = frozenset(
     {"VALIDATED", "LEAD", "SPECULATIVE", "DEAD", "FAILED"}
 )
+
+
+def insert_liq_map_snapshot(
+    coin: str, ts_ms: int, payload: Mapping[str, Any], *, db_path: str = DEFAULT_MARKET_DB_PATH
+) -> bool:
+    """Store the first Levels snapshot of a coin's UTC day (docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md).
+
+    Returns True when stored, False when that day already has one.
+    """
+    day = int(ts_ms) // 86_400_000
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO liq_map_snapshots (coin, day, ts_ms, payload_json) VALUES (?,?,?,?)",
+            (canonical_coin_key(coin), day, int(ts_ms), json.dumps(payload, default=float)),
+        )
+        return bool(cur.rowcount)
+
+
+def liq_map_snapshot_counts(*, db_path: str = DEFAULT_MARKET_DB_PATH) -> Dict[str, int]:
+    """Counts only, never outcomes: snapshots, coins, UTC weeks and liquidation clusters stored so far."""
+    with connect(db_path) as conn:
+        rows = conn.execute("SELECT coin, day, payload_json FROM liq_map_snapshots").fetchall()
+    clusters = 0
+    for _, _, blob in rows:
+        try:
+            clusters += len(json.loads(blob).get("clusters") or [])
+        except (ValueError, AttributeError):
+            continue
+    return {
+        "snapshots": len(rows),
+        "coins": len({r[0] for r in rows}),
+        "weeks": len({(int(r[1]) + 3) // 7 for r in rows}),
+        "clusters": clusters,
+    }
 
 
 def record_validation_result(

@@ -85,6 +85,25 @@ dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong);
 .ctx-pill.warning { color:var(--crimson); border-color:color-mix(in srgb,var(--crimson) 65%,var(--line)); background:var(--bad-bg); }
 .ctx-pill.info { color:var(--amber); border-color:color-mix(in srgb,var(--amber) 55%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--surface)); }
 /*FAN_CSS*/
+.ladder text { font-size:11px; paint-order:stroke; stroke:var(--panel); stroke-width:3px; stroke-linejoin:round; }
+.ladder .lv-hdr { font-size:10px; letter-spacing:.04em; fill:var(--muted); opacity:.85; stroke:none; }
+.ladder .lv-now { fill:var(--strong); font-weight:700; }
+.lv-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; margin-bottom:6px; }
+.lv-head h2 { margin:0; }
+.lv-acts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.lv-chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.lv-chips .btn.on { border-color:var(--amber); color:var(--strong); }
+.lv-prog { height:6px; background:var(--bg); border:1px solid var(--line); border-radius:999px; overflow:hidden; margin-top:6px; max-width:420px; }
+.lv-prog > i { display:block; height:100%; background:var(--amber); }
+.lv-lines li { margin-bottom:6px; }
+.lv-pills { display:flex; flex-wrap:wrap; gap:5px; margin:6px 0; }
+.lv-pill { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; border:1px solid var(--line); color:var(--muted); background:var(--bg); }
+.lv-pill.ok { color:var(--good); border-color:color-mix(in srgb,var(--good) 45%,var(--line)); background:var(--good-bg); }
+.lv-pill.warn { color:var(--warn); border-color:color-mix(in srgb,var(--warn) 50%,var(--line)); background:var(--warn-bg); }
+.lv-pill.bad { color:var(--crimson); border-color:color-mix(in srgb,var(--crimson) 55%,var(--line)); background:var(--bad-bg); }
+.lv-sw { padding:10px 0; border-bottom:1px solid color-mix(in srgb,var(--line) 65%,transparent); }
+.lv-sw:last-child { border-bottom:0; padding-bottom:0; }
+.lv-radar { margin-top:10px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); font-size:12.5px; }
 .fan-leg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:var(--muted); margin-top:4px; }
 .fan-leg i { display:inline-block; width:12px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
 .slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 11px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; }
@@ -119,6 +138,7 @@ dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong);
       <button role="tab" data-tab="book">5 Book</button>
       <button role="tab" data-tab="lab">6 Lab</button>
       <button role="tab" data-tab="odds">7 Odds</button>
+      <button role="tab" data-tab="levels">8 Levels</button>
     </nav>
   </div>
 </header>
@@ -140,6 +160,7 @@ dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong);
   <section id="tab-book" class="tab" role="tabpanel"></section>
   <section id="tab-lab" class="tab" role="tabpanel"></section>
   <section id="tab-odds" class="tab" role="tabpanel"></section>
+  <section id="tab-levels" class="tab" role="tabpanel"></section>
 </main>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
 <dialog id="cmd-dlg" class="cmd-dlg" aria-label="Quick jump palette"></dialog>
@@ -151,7 +172,9 @@ const S = {
   data:null, tab:'desk', ticket:null, coin:null, seq:0,
   sim:{ coin:'BTC', side:'long', compare_both:true, stop_pct:5, target_r:2, leverage:'', risk_pct:null, hold_hours:72,
         order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 },
-  odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 }
+  odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 },
+  levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
+           sweeps:{ result:null, loading:false, error:'' } }
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -322,7 +345,7 @@ function renderDesk(s) {
     return `<div class="major-card"><div class="major-top"><div class="major-px"><span class="name" style="font-size:14.5px">${esc(sym)}</span>
       ${row ? `<b class="mono" style="color:var(--strong);font-size:15px">${px(row.px)}</b><span class="mono ${sgn(row.ret)}">${spct(row.ret)}</span>` : '<span class="muted">not in universe</span>'}</div>
       ${sp}</div>
-      <div class="major-acts"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-coin="${sym}">Coin call</button>${row ? `<span class="muted mono" style="margin-left:auto;font-size:11.5px">funding ${spct(row.funding_apr,0)}/yr</span>` : ''}</div></div>`;
+      <div class="major-acts"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-levels="${sym}">Levels</button><button class="btn" data-coin="${sym}">Coin call</button>${row ? `<span class="muted mono" style="margin-left:auto;font-size:11.5px">funding ${spct(row.funding_apr,0)}/yr</span>` : ''}</div></div>`;
   }).join('');
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Your risk right now</h2>
@@ -959,7 +982,303 @@ async function runOdds() {
   o.loading = false; out();
 }
 
-const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab, odds:renderOdds};
+
+/* ── Levels: key highs and lows, liquidation clusters, walls, pullback plan ── */
+function placeLadderLabels(items, minY, maxY, gap, maxKeep) {
+  if (!items.length) return [];
+  let kept = items.slice();
+  if (kept.length > maxKeep) kept = kept.sort((a, b) => (b.prio - a.prio) || (a.y - b.y)).slice(0, maxKeep);
+  kept.sort((a, b) => a.y - b.y);
+  const ys = kept.map(it => it.y);
+  for (let i = 0; i < ys.length; i++) {
+    ys[i] = i === 0 ? Math.max(minY, ys[i]) : Math.max(ys[i], ys[i - 1] + gap);
+  }
+  if (ys[ys.length - 1] > maxY) {
+    ys[ys.length - 1] = maxY;
+    for (let i = ys.length - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - gap);
+    if (ys[0] < minY) {
+      ys[0] = minY;
+      for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + gap);
+    }
+  }
+  return kept.map((it, i) => ({...it, ly: Math.max(minY, Math.min(maxY, ys[i]))}));
+}
+function shortLevelTag(label) {
+  const s = String(label || 'level');
+  if (s.length <= 28) return s;
+  return s.replace(/yesterday's high/g, 'PDH').replace(/yesterday's low/g, 'PDL')
+    .replace(/last week's high/g, 'PWH').replace(/last week's low/g, 'PWL')
+    .replace(/last month's high/g, 'PMH').replace(/last month's low/g, 'PML');
+}
+function levelPriority(x) {
+  const t = x.tags || [];
+  if (t.includes('equal_highs') || t.includes('equal_lows')) return 60;
+  if (t.includes('pmh') || t.includes('pml')) return 50;
+  if (t.includes('pwh') || t.includes('pwl')) return 40;
+  if (t.includes('pdh') || t.includes('pdl')) return 30;
+  return 20 + Math.min(9, x.members || 1);
+}
+function ladderSvg(r) {
+  const W = 840, H = 560, top = 28, bot = H - 18, price = r.price;
+  const m = r.liq && r.liq.map;
+  const bins = m ? (m.bins || []) : [];
+  const plan = r.plan && ['waiting','in_zone'].includes(r.plan.state) ? r.plan : null;
+  const vals = [price, ...(r.levels || []).map(x => x.price), ...(r.walls || []).map(w => w.px), ...bins.flatMap(b => [b.lo_px, b.hi_px])];
+  if (plan) vals.push(plan.limit, plan.stop, plan.target);
+  const fin = vals.filter(ok);
+  let lo = Math.min(...fin), hi = Math.max(...fin);
+  const span = Math.max(hi - lo, (r.atr || price * 0.02) * 2), pad = span * 0.04;
+  if (hi - lo < span) { const mid = (hi + lo) / 2; lo = mid - span / 2; hi = mid + span / 2; }
+  lo -= pad; hi += pad;
+  const Y = v => top + (hi - v) / (hi - lo) * (bot - top);
+  const X0 = 68, LX = 540, WX = 555, HX = 570, RX = W - 8, MAX_BAR = 120;
+  let g = `<text class="lv-hdr" x="${X0 + 6}" y="14">KEY LEVELS (7D TOUCH ODDS)</text>` +
+    `<text class="lv-hdr" x="${WX}" y="14" text-anchor="middle">WALLS</text>` +
+    `<text class="lv-hdr" x="${RX}" y="14" text-anchor="end">HL LIQUIDATIONS</text>` +
+    `<line x1="${HX}" x2="${HX}" y1="${top}" y2="${bot}" stroke="var(--line)" stroke-opacity=".45"/>`;
+  for (let k = 0; k <= 6; k++) {
+    const v = lo + (hi - lo) * k / 6;
+    g += `<line x1="${X0}" x2="${RX}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-opacity=".3"/><text x="${X0 - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${esc(axp(v))}</text>`;
+  }
+  const maxV = Math.max(1, ...bins.map(b => b.value_usd));
+  const barW = b => Math.max(2, b.value_usd / maxV * MAX_BAR);
+  bins.forEach(b => {
+    const y1 = Y(b.hi_px), y2 = Y(b.lo_px), w = barW(b);
+    g += `<rect x="${(RX - w).toFixed(1)}" y="${y1.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1.5, y2 - y1 - 1).toFixed(1)}" fill="var(--crimson)" fill-opacity="${b.cluster ? 0.78 : 0.28}"><title>${esc(b.side === 'long' ? 'Longs' : 'Shorts')} liquidated: ${esc(big(b.value_usd))} near ${esc(axp(b.px))}${b.cluster ? ' (cluster)' : ''}</title></rect>`;
+  });
+  const clusterItems = bins.filter(b => b.cluster).map(b => ({b, y: (Y(b.hi_px) + Y(b.lo_px)) / 2, prio: b.value_usd}));
+  const CX = RX - MAX_BAR - 8;
+  placeLadderLabels(clusterItems, top + 8, bot - 4, 14, 14).forEach(it => {
+    const b = it.b, bx = RX - barW(b);
+    if (bx - CX > 6 || Math.abs(it.ly - it.y) > 2.5) {
+      g += `<line x1="${(CX + 4).toFixed(1)}" y1="${it.ly.toFixed(1)}" x2="${(bx - 2).toFixed(1)}" y2="${it.y.toFixed(1)}" stroke="var(--crimson)" stroke-opacity=".4" stroke-width="0.9"/>`;
+    }
+    g += `<text x="${CX.toFixed(1)}" y="${(it.ly + 4).toFixed(1)}" text-anchor="end" fill="var(--crimson)">${esc(big(b.value_usd))} ${b.side === 'long' ? 'longs' : 'shorts'}</text>`;
+  });
+  if (plan) {
+    g += `<rect x="${X0}" y="${Math.min(Y(plan.limit), Y(plan.stop)).toFixed(1)}" width="${LX - X0}" height="${Math.abs(Y(plan.limit) - Y(plan.stop)).toFixed(1)}" fill="var(--risk)" fill-opacity=".55"/>`;
+    [[plan.limit, 'var(--amber)'], [plan.stop, 'var(--strong)'], [plan.target, 'var(--good)']].forEach(([v, c]) => {
+      g += `<line x1="${X0}" x2="${LX}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${c}" stroke-dasharray="5,4" stroke-width="1.5"/>`;
+    });
+  }
+  (r.levels || []).forEach(x => {
+    const y = Y(x.price), eq = x.tags.includes('equal_highs') || x.tags.includes('equal_lows');
+    g += `<line x1="${X0}" x2="${LX}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--muted)" stroke-width="${eq ? 2.2 : 1.1}"${x.draw ? '' : ' stroke-dasharray="2,3"'}><title>${esc(x.label)} ${esc(axp(x.price))}${ok(x.p_touch) ? ' · ' + pct(x.p_touch, 0) + ' this week' : ''}</title></line>`;
+  });
+  (r.walls || []).forEach(w => {
+    const y = Y(w.px), col = w.side === 'bid' ? 'var(--good)' : 'var(--warn)', spoof = w.classification === 'concentrated_spoofable';
+    g += `<rect x="${WX - 4}" y="${(y - 4).toFixed(1)}" width="8" height="8" fill="${spoof ? 'none' : col}" stroke="${col}" stroke-width="${spoof ? 1.8 : 0.8}"><title>Book ${w.side === 'bid' ? 'bid' : 'ask'} wall ${esc(big(w.usd))} at ${esc(axp(w.px))} (${esc(words(w.classification))})</title></rect>`;
+  });
+  g += `<line x1="${X0}" x2="${RX}" y1="${Y(price).toFixed(1)}" y2="${Y(price).toFixed(1)}" stroke="var(--strong)" stroke-width="2"/>`;
+  const levelItems = (r.levels || []).map(x => ({x, rawY: Y(x.price), pref: x.above ? -4 : 11, y: Y(x.price) + (x.above ? -4 : 11), prio: levelPriority(x)}));
+  placeLadderLabels(levelItems, top + 10, bot - 4, 14, 24).forEach(it => {
+    const x = it.x;
+    if (Math.abs(it.ly - (it.rawY + it.pref)) > 2.5) g += `<line x1="${X0}" y1="${it.rawY.toFixed(1)}" x2="${X0 + 6}" y2="${(it.ly - 3).toFixed(1)}" stroke="var(--muted)" stroke-opacity=".65" stroke-width="0.9"/>`;
+    g += `<text x="${X0 + 8}" y="${it.ly.toFixed(1)}">${esc(shortLevelTag(x.label))} ${esc(axp(x.price))}${ok(x.p_touch) ? ' · ' + pct(x.p_touch, 0) : ''}<title>${esc(x.label)} ${esc(axp(x.price))}${ok(x.p_touch) ? ' · ' + pct(x.p_touch, 0) + ' this week' : ''}</title></text>`;
+  });
+  const rightItems = [{rawY: Y(price), y: Y(price) - 5, prio: 100, text: `NOW ${axp(price)}`, color: 'var(--strong)', cls: 'lv-now'}];
+  if (plan) {
+    rightItems.push(
+      {rawY: Y(plan.limit), y: Y(plan.limit) - 4, prio: 60, text: `plan entry ${axp(plan.limit)}`, color: 'var(--amber)', cls: ''},
+      {rawY: Y(plan.stop), y: Y(plan.stop) - 4, prio: 55, text: `plan stop ${axp(plan.stop)}`, color: 'var(--strong)', cls: ''},
+      {rawY: Y(plan.target), y: Y(plan.target) - 4, prio: 50, text: `plan target ${axp(plan.target)}`, color: 'var(--good)', cls: ''}
+    );
+  }
+  placeLadderLabels(rightItems, top + 10, bot - 4, 14, 4).forEach(it => {
+    if (Math.abs(it.ly - (it.rawY - 4)) > 3.5) g += `<line x1="${LX}" y1="${it.rawY.toFixed(1)}" x2="${LX - 4}" y2="${(it.ly - 3).toFixed(1)}" stroke="${it.color}" stroke-opacity=".7" stroke-width="1"/>`;
+    g += `<text${it.cls ? ` class="${it.cls}"` : ''} x="${LX - 6}" y="${it.ly.toFixed(1)}" text-anchor="end" fill="${it.color}">${esc(it.text)}</text>`;
+  });
+  return `<svg class="ladder" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.coin)} price ladder: key levels, Hyperliquid liquidations, book walls and the pullback plan">${g}</svg>
+    <div class="legend"><span><i style="background:var(--muted)"></i>key high or low (thick: equal highs/lows; dotted: very close)</span><span><i style="background:var(--crimson)"></i>others' HL liquidations (solid: cluster)</span><span><i style="background:var(--good)"></i>bid wall (hollow: 1–3 orders, easy to pull)</span><span><i style="background:var(--warn)"></i>ask wall</span><span><i style="background:var(--amber)"></i>pullback plan</span></div>`;
+}
+function liqStatus(r) {
+  const l = r.liq || {}, st = S.levels.status || l;
+  if (st.status === 'reading') {
+    const [d, t] = st.progress || [0, 0];
+    return `<p class="muted scanning" role="status">Reading Hyperliquid accounts for the liquidation map: ${d} of ${t || '…'} (about four minutes, at most once every 30).${l.map ? ' The map below is from the previous read.' : ''}</p>${t ? `<div class="lv-prog"><i style="width:${(d / t * 100).toFixed(0)}%"></i></div>` : ''}`;
+  }
+  if (st.status === 'failed' || l.status === 'failed') return `<p class="liq">The liquidation map could not be read: ${esc(st.error || l.error || 'unknown error')}. <button class="btn" data-lvmap="1">Try again</button></p>`;
+  if (l.map) {
+    const m = l.map, wi = m.within_usd || {};
+    const sideSplit = (ok(wi.long) || ok(wi.short)) ? ` Within 6 ATR: <b>${esc(big(wi.long || 0))}</b> longs below · <b>${esc(big(wi.short || 0))}</b> shorts above.` : '';
+    return `<p class="muted">Liquidation map from ${l.accounts_read} of ${l.accounts} sampled Hyperliquid accounts${ok(l.age_sec) ? ', ' + Math.round(l.age_sec / 60) + ' min old' : ''}; they hold ${pct(m.coverage, 0)} of ${esc(r.coin)}'s Hyperliquid open interest.${sideSplit} A cluster is at least ${big(m.cluster_floor_usd)} in one 0.25-ATR slice. Binance and Bybit positions are not visible. <button class="btn" data-lvmap="1">Re-read</button></p>`;
+  }
+  return '';
+}
+function planCard(r) {
+  const p = r.plan, lean = r.lean || {};
+  if (!lean.side) return `<p class="muted">No lean: the 28-day return and the 100-day average disagree, so there is no pullback plan.</p>`;
+  if (!p) return `<p class="muted">Lean ${esc(lean.side)}, but no fresh leg of at least 3 ATR in the last 10 days.</p>`;
+  const rows = [
+    ['Lean', `<span class="lean-${esc(p.side)}">${esc(p.side)}</span> · 28-day ${spct(lean.ret28, 1)}`],
+    ['Leg', `${axp(p.origin)} → ${axp(p.extreme)} (${num(p.height_atr, 1)} ATR)`],
+    ['State', words(p.state)], ['Entry (leg midpoint)', axp(p.limit)],
+    ['Stop', `${axp(p.stop)} (${pct(p.stop_frac, 1)} away)`], ['Target (leg extreme)', `${axp(p.target)} (${num(p.r_multiple, 1)}R)`]];
+  if (ok(p.p_target_first)) {
+    const oddsLbl = p.state === 'waiting' ? "Target first / stop first (today's vol)" : 'Target first / stop first';
+    rows.push([oddsLbl, `${pct(p.p_target_first, 0)} / ${pct(p.p_stop_first, 0)} <span class="muted">(break-even ${pct(p.fair_win_rate, 0)})</span>`]);
+  }
+  rows.push([`Size at ${num(p.risk_pct, 2)}% risk`, `${big(p.notional_usd)} (${num(p.account_leverage, 2)}x bankroll)`]);
+  rows.push(['Leverage keeping liquidation 3 stops away', ok(p.max_safe_leverage) ? `up to ${num(p.max_safe_leverage, 1)}x${p.sizable ? '' : ' <span class="liq">(too little for this size)</span>'}` : '<span class="liq">none</span>']);
+  const stopArg = ok(p.stop_frac) && p.stop_frac * 100 <= 20 ? `|${(p.stop_frac * 100).toFixed(1)}` : '';
+  const acts = [];
+  if (['waiting','in_zone'].includes(p.state)) {
+    acts.push(`<button class="btn go" data-sim="${esc(r.coin)}|${esc(p.side)}${stopArg}">Test in Trade Lab</button>`);
+    if (['BTC','ETH','SOL'].includes(r.coin)) acts.push(`<button class="btn" data-lvodds="${esc(r.coin)}|${esc(p.side)}|${p.stop}|${p.target}">Odds for this plan</button>`);
+  }
+  return `<div style="margin-bottom:8px">${tier(p.tier)}</div><dl>${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('')}</dl><p class="muted" style="margin-top:8px">${esc(p.tier_text)}</p>
+    ${acts.length ? `<div class="lv-acts" style="margin-top:8px">${acts.join('')}</div>` : ''}`;
+}
+function positioningCard(r) {
+  const pos = r.positioning, st = (S.levels.status || r.liq || {}).status;
+  if (!pos) {
+    if (st === 'reading') return '<p class="muted scanning">Waiting for the Hyperliquid account sweep to populate cohorts, underwater entries and HLP inventory…</p>';
+    return '<p class="muted">Hyperliquid positioning appears once the 1,200-account map finishes reading.</p>';
+  }
+  const c = pos.cohorts || {}, w = c.whale || {}, a = c.active || {}, hlp = pos.hlp;
+  const divMap = {
+    whales_long_active_short: ['Whales long · Active short', 'ok'],
+    whales_short_active_long: ['Whales short · Active long', 'warn'],
+    aligned_long: ['Whales + Active aligned long', 'ok'],
+    aligned_short: ['Whales + Active aligned short', 'warn'],
+    balanced: ['Cohorts balanced', ''],
+  };
+  const [divTxt, divCls] = divMap[pos.divergence] || ['Cohorts balanced', ''];
+  const levStr = row => (ok(row.avg_leverage_long) && ok(row.avg_leverage_short))
+    ? `${num(row.avg_leverage_long, 1)}x / ${num(row.avg_leverage_short, 1)}x`
+    : ok(row.avg_leverage_long || row.avg_leverage_short) ? `${num(row.avg_leverage_long || row.avg_leverage_short, 1)}x` : na;
+  const netCell = net => `<span class="${net >= 0 ? 'lean-long' : 'lean-short'}">${net >= 0 ? 'L' : 'S'} ${esc(big(Math.abs(net)))}</span>`;
+  const rows = [];
+  for (const [lbl, row] of [['Whales (top 300 eq)', w], ['Active (top 900 vol)', a]]) {
+    if (!ok(row.gross_usd) || row.gross_usd <= 0) continue;
+    const uw = (row.long_underwater_usd || 0) + (row.short_underwater_usd || 0);
+    rows.push(`<tr><td>${esc(lbl)}</td><td class="n">${esc(big(row.long_usd))}</td><td class="n">${esc(big(row.short_usd))}</td><td class="n">${netCell(row.net_usd || 0)}</td><td class="n">${esc(levStr(row))}</td><td class="n">${esc(big(uw))}</td></tr>`);
+  }
+  if (hlp && ((hlp.long_usd || 0) > 0 || (hlp.short_usd || 0) > 0 || hlp.vaults_read > 0)) {
+    const oiNote = ok(hlp.oi_share) ? ` (${pct(hlp.oi_share, 1)} OI)` : '';
+    const pnlTxt = ok(hlp.unrealized_pnl) ? susd(hlp.unrealized_pnl, 0) : '—';
+    rows.push(`<tr><td>HLP protocol vault${esc(oiNote)}</td><td class="n">${esc(big(hlp.long_usd || 0))}</td><td class="n">${esc(big(hlp.short_usd || 0))}</td><td class="n">${netCell(hlp.net_usd || 0)}</td><td class="n muted">vault</td><td class="n">${esc(pnlTxt)}</td></tr>`);
+  }
+  const tbl = rows.length
+    ? `<table><thead><tr><th>Cohort</th><th class="n">Longs</th><th class="n">Shorts</th><th class="n">Net</th><th class="n">Avg lev (L/S)</th><th class="n">Underwater / uPnL</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+    : '<p class="muted">No sampled positions in this coin.</p>';
+  const pzs = pos.pain_zones || [];
+  const painHtml = pzs.length
+    ? `<p class="muted" style="margin:10px 0 4px"><b>Trapped underwater entries</b> (breakeven supply above / cover below):</p><ul class="lv-lines" style="margin:0;padding-left:18px">${pzs.map(z =>
+        `<li><b>${esc(big(z.value_usd))}</b> of underwater ${z.side === 'long' ? 'longs' : 'shorts'} entered near <b>${esc(axp(z.px))}</b> (${spct(z.dist_frac, 1)}${ok(z.p_touch) ? `, ${pct(z.p_touch, 0)} 7d touch` : ''})</li>`
+      ).join('')}</ul>`
+    : '<p class="muted" style="margin-top:8px">No concentrated trapped-entry cluster within 6 ATR.</p>';
+  return `<div class="lv-pills"><span class="lv-pill ${divCls}">${esc(divTxt)}</span><span class="lv-pill">unchecked positioning context</span></div>${tbl}${painHtml}`;
+}
+function sweepsCard(r) {
+  const sws = r.sweeps || [];
+  const badge = '<div class="lv-pills"><span class="tier NONE">UNTESTED</span><span class="lv-pill">tight-stop intraday · 0.5% risk cap · paper only</span></div>';
+  if (!sws.length) {
+    return `${badge}<p class="muted">No fresh 15m or 1h sweep &amp; reclaim setup on ${esc(r.coin)} right now. Triggers only after a closed bar wicks through an unswept daily level or Hyperliquid liquidation cluster and closes back inside within 1–3 bars.</p>`;
+  }
+  const items = sws.map(item => {
+    const sym = item.coin, sd = item.side;
+    const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
+    const confs = (item.confirmations || []).map(c => `<span class="lv-pill ok">${esc(c)}</span>`).join('');
+    const cauts = (item.cautions || []).map(c => `<span class="lv-pill warn">${esc(c)}</span>`).join('');
+    const levTxt = ok(item.max_safe_leverage) ? `up to ${num(item.max_safe_leverage, 1)}x` : '<span class="liq">none</span>';
+    const oddsBtn = ['BTC','ETH','SOL'].includes(sym) ? `<button class="btn" data-lvodds="${esc(sym)}|${esc(sd)}|${item.stop}|${item.target}">Odds</button>` : '';
+    return `<div class="lv-sw">
+      <div class="lv-head"><span><b class="lean-${esc(sd)}">${esc(sd.toUpperCase())}</b> <span class="tag">${esc(item.interval)}</span> swept <b>${esc(item.level_label)}</b> ${esc(axp(item.level_px))} (wick ${esc(axp(item.sweep_extreme))})</span>
+        <div class="lv-acts"><button class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Test in Trade Lab</button>${oddsBtn}</div></div>
+      <dl>
+        <dt>Entry now / re-test limit</dt><dd>${esc(axp(item.entry))} / ${esc(axp(item.retest_entry))}</dd>
+        <dt>Tight stop (beyond sweep wick)</dt><dd>${esc(axp(item.stop))} (${pct(item.stop_frac, 2)} away)</dd>
+        <dt>Target (${esc(item.target_basis)})</dt><dd>${esc(axp(item.target))} (${num(item.r_multiple, 1)}R · break-even ${pct(item.fair_win_rate, 0)})</dd>
+        <dt>Size at ${num(item.risk_pct, 2)}% risk · safe lev (3 stops)</dt><dd>${esc(big(item.notional_usd))} · ${levTxt}</dd>
+      </dl>
+      ${(confs || cauts) ? `<div class="lv-pills">${confs}${cauts}</div>` : ''}
+    </div>`;
+  }).join('');
+  return `${badge}${items}`;
+}
+function sweepsRadar(o) {
+  const sw = o.sweeps || {};
+  if (sw.loading) return '<div class="lv-radar muted scanning" role="status">Scanning BTC, ETH, SOL, HYPE 15m/1h bars for fresh sweeps &amp; reclaims…</div>';
+  if (sw.error) return `<div class="lv-radar liq">${esc(sw.error)}</div>`;
+  if (!sw.result) return '';
+  const list = sw.result.setups || [];
+  if (!list.length) return `<div class="lv-radar muted">Scanned ${esc((sw.result.coins_scanned || []).join(', '))}: no fresh 15m/1h sweep &amp; reclaim setups right now.</div>`;
+  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(UNTESTED · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
+    const sym = item.coin, sd = item.side;
+    const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
+    return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
+  }).join('')}</div></div>`;
+}
+function levelsOut(o) {
+  if (o.loading && !o.result) return '<p class="muted" role="status">Placing levels, reading the book and the model…</p>';
+  if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
+  const r = o.result; if (!r) return '<p class="muted">Pick a coin.</p>';
+  const ev = r.evidence || {}, fwd = r.forward, h2 = ev.h2 || {};
+  const headActs = `<div class="lv-acts"><button class="btn go" data-sim="${esc(r.coin)}">Open in Trade Lab</button>${['BTC','ETH','SOL'].includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">Odds</button>` : ''}</div>`;
+  return `<div class="grid">
+    <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· ATR ${axp(r.atr)} (${pct(r.atr_frac, 1)}) · touch chances: ${esc((r.odds || {}).label || 'unavailable')}</span></h2>${headActs}</div>${liqStatus(r)}</div>
+    <div class="c8 box"><h2>Price ladder</h2>${ladderSvg(r)}</div>
+    <div class="c4 box"><h2>What it says</h2><ul class="lv-lines" style="margin:0;padding-left:18px">${(r.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>
+    <div class="c6 box"><h2>Hyperliquid positioning &amp; pain</h2>${positioningCard(r)}</div>
+    <div class="c6 box"><h2>Intraday sweeps (tight-stop leverage)</h2>${sweepsCard(r)}</div>
+    <div class="c6 box"><h2>Daily pullback plan (paper)</h2>${planCard(r)}</div>
+    <div class="c6 box"><h2>What was tested</h2>
+      <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
+      <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
+      <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
+      <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>
+      <p class="muted" style="margin-top:8px">${esc(ev.h1_text || '')} ${esc(ev.h1b_text || '')}</p>
+      <p class="muted">Results: ${esc(ev.result_doc || '')}. Forward study: ${esc(ev.forward_doc || '')}${fwd ? ` (${fwd.snapshots} snapshots on ${fwd.weeks} weeks so far; counts only)` : ''}.</p></div>
+  </div>`;
+}
+function renderLevels() {
+  const o = S.levels, chips = ['BTC', 'ETH', 'SOL', 'HYPE'];
+  $('tab-levels').innerHTML = `<div class="grid"><div class="c12 box"><h2>Levels: key highs and lows, liquidations, positioning and sweeps</h2>
+    <p class="muted">The daily chart's key highs and lows, where Hyperliquid accounts get liquidated and where underwater entries sit, HLP vault inventory, book walls, and intraday 15m/1h sweep &amp; reclaim setups. Touch chances are volatility only (BTC, ETH, SOL). Direction is never forecast.</p>
+    <form id="f-levels" class="lv-chips">${chips.map(c => `<button type="button" class="btn${o.coin === c ? ' on' : ''}" data-lvcoin="${c}">${c}</button>`).join('')}
+      <input name="coin" placeholder="any Hyperliquid coin" value="${chips.includes(o.coin) ? '' : esc(o.coin)}" style="max-width:180px"/><button class="btn go">Show</button>
+      <button type="button" class="btn" data-lvsweeps="1" style="margin-left:auto">Scan majors for sweeps</button></form>
+    <div id="levels-radar">${sweepsRadar(o)}</div>
+  </div></div><div id="levels-out" style="margin-top:16px">${levelsOut(o)}</div>`;
+}
+function paintLevels() {
+  const el = $('levels-out'); if (S.tab === 'levels' && el) el.innerHTML = levelsOut(S.levels);
+  const rad = $('levels-radar'); if (S.tab === 'levels' && rad) rad.innerHTML = sweepsRadar(S.levels);
+}
+async function runSweeps() {
+  const sw = S.levels.sweeps;
+  sw.loading = true; sw.error = ''; paintLevels();
+  try { sw.result = await api('sweeps'); }
+  catch (err) { sw.result = null; sw.error = err.message; }
+  sw.loading = false; paintLevels();
+}
+async function pollLevels() {
+  clearTimeout(S.levels.poll);
+  if (S.tab !== 'levels') return;
+  try { S.levels.status = await api('levels-status'); } catch { S.levels.status = null; }
+  const st = S.levels.status, res = S.levels.result;
+  if (st && st.status === 'reading') { paintLevels(); S.levels.poll = setTimeout(pollLevels, 3000); return; }
+  S.levels.status = null;
+  if (st && st.status === 'ready' && !(res && res.liq && res.liq.status === 'ready')) { runLevels(); return; }
+  if (st && st.status === 'failed') { if (res && res.liq) res.liq = {...res.liq, status:'failed', error:st.error}; }
+  paintLevels();
+}
+async function runLevels() {
+  const o = S.levels, seq = ++o.seq;
+  o.loading = true; o.error = ''; paintLevels();
+  let syncHeader = false;
+  try {
+    const res = await api('levels/' + encodeURIComponent(o.coin));
+    if (seq !== o.seq) return;
+    o.result = res;
+    if (res && res.coin && res.coin !== o.coin) { o.coin = res.coin; syncHeader = true; }
+  } catch (err) { if (seq !== o.seq) return; o.result = null; o.error = err.message; }
+  o.loading = false;
+  if (syncHeader && S.tab === 'levels') renderLevels(); else paintLevels();
+  if (o.result && o.result.liq && o.result.liq.status === 'reading') pollLevels();
+}
+const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab, odds:renderOdds, levels:renderLevels};
 function show(tab) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id==='tab-'+tab));
@@ -967,6 +1286,7 @@ function show(tab) {
   try { localStorage.setItem('crypto-desk-tab', tab); } catch {}
   paint();
   if (tab === 'odds') requestAnimationFrame(fitFans);
+  if (tab === 'levels' && !S.levels.result && !S.levels.loading) runLevels();
 }
 function paint(force) {
   if (!S.data) return; head(S.data);
@@ -974,6 +1294,7 @@ function paint(force) {
   /* Do not redraw under someone who is typing or choosing */
   if (!force && pane.contains(document.activeElement) && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (S.tab==='odds') { renderOdds(); return; }     /* needs no market scan */
+  if (S.tab==='levels') { renderLevels(); return; }
   const s = S.data.snapshot; if (!s) return;
   RENDER[S.tab](s);
 }
@@ -1050,6 +1371,10 @@ document.addEventListener('click', async e => {
   if (ds.tab) show(ds.tab);
   else if (ds.sim) { const [c, sd, sp] = ds.sim.split('|'); openTradeLab(c, sd, sp); }
   else if (ds.odds) { Object.assign(S.odds, {coin:ds.odds, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); }
+  else if (ds.lvcoin || ds.levels) { S.levels.coin = ds.lvcoin || ds.levels; S.levels.result = null; show('levels'); runLevels(); }
+  else if (ds.lvmap) { try { await api('levels-map', {}); } catch {} pollLevels(); }
+  else if (ds.lvsweeps) { runSweeps(); }
+  else if (ds.lvodds) { const [c, sd, st, tg] = ds.lvodds.split('|'); Object.assign(S.odds, {coin:c, side:sd, stop_px:st, target_px:tg, result:null}); show('odds'); runOdds(); }
   else if (ds.tlMode) {
     if (ds.tlMode === 'both') S.sim.compare_both = true;
     else { S.sim.compare_both = false; S.sim.side = ds.tlMode; }
@@ -1120,11 +1445,14 @@ document.addEventListener('input', e => {
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id==='tl-form') { runSim(); return; }
+  if (f.id==='f-levels') { const c = (new FormData(f).get('coin') || '').trim(); if (c) { S.levels.coin = c; S.levels.result = null; document.activeElement.blur(); runLevels(); } return; }
   if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); showHudToast('Settings saved', 'good'); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
 const CRYPTO_CMDS = [
+  {q:'levels BTC', desc:'BTC key levels, HL liquidations, positioning & sweeps'},
+  {q:'sweeps', desc:'Scan majors for fresh 15m/1h sweep & reclaim setups'},
   {q:'odds BTC', desc:'BTC 7-day calibrated odds & fan cone'},
   {q:'odds ETH', desc:'ETH 7-day calibrated odds & fan cone'},
   {q:'odds SOL', desc:'SOL 7-day odds & crowding flags'},
@@ -1161,12 +1489,14 @@ function runCryptoCmd(raw) {
   if (low === 'scan') { scan(); return; }
   if (low === 'theme') { theme(); return; }
   if (low === 'density') { toggleDensity(); return; }
+  if (low === 'sweeps') { show('levels'); runSweeps(); return; }
   const parts = txt.split(/\s+/);
   if (parts[0].toLowerCase() === 'odds' && parts[1]) {
     Object.assign(S.odds, {coin:parts[1].toUpperCase(), side:'', stop_px:'', target_px:'', result:null});
     show('odds'); runOdds(); return;
   }
   if (parts[0].toLowerCase() === 'trade' && parts[1]) { openTradeLab(parts[1].toUpperCase()); return; }
+  if (parts[0].toLowerCase() === 'levels' && parts[1]) { S.levels.coin = parts[1]; S.levels.result = null; show('levels'); runLevels(); return; }
   const sym = parts[0].toUpperCase();
   if (['BTC','ETH','SOL'].includes(sym)) { Object.assign(S.odds, {coin:sym, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); return; }
   coinPanel(sym);
@@ -1176,7 +1506,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCryptoCmd(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
-  const tabs = ['desk','trade','signals','carry','book','lab','odds'];
+  const tabs = ['desk','trade','signals','carry','book','lab','odds','levels'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='d') location.href = '/decide';
   else if (e.key==='a') location.href = '/desk';
@@ -1194,6 +1524,7 @@ const hash = new URLSearchParams(location.hash.slice(1)); if (hash.get('tab')) f
 show(RENDER[first] ? first : 'desk'); load();
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) { $('weather-bar').textContent = w.lines.join('  ·  '); const ctxDeck = $('crypto-ctx'); if (ctxDeck) ctxDeck.style.display = ''; } } catch {} })();
 if (S.tab==='odds') { const c = (hash.get('coin')||'').toUpperCase(); if (['BTC','ETH','SOL'].includes(c)) S.odds.coin = c; runOdds(); }
+else if (S.tab==='levels' && hash.get('coin')) { S.levels.coin = hash.get('coin'); S.levels.result = null; runLevels(); }
 else if (hash.get('coin')) coinPanel(hash.get('coin'));
 </script>
 </body>

@@ -195,6 +195,51 @@ def odds_cmd(ctx: click.Context, coin: str, days: int, side: Optional[str], leve
     _show(ctx, o, r.odds_panel(o))
 
 
+@crypto_group.command("levels")
+@click.argument("coin")
+@click.option("--no-map", "no_map", is_flag=True, help="Skip the Hyperliquid liquidation map (it takes about four minutes).")
+@click.pass_context
+def levels_cmd(ctx: click.Context, coin: str, no_map: bool) -> None:
+    """Key highs and lows, Hyperliquid liquidation clusters, book walls and the pullback plan for one coin.
+
+    e.g. `opt crypto levels BTC`. Touch chances are volatility only (BTC, ETH, SOL); no direction is forecast.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    desk = _desk()
+    if not no_map:
+        desk.start_liq_sweep()
+        while desk.liq_status()["status"] == "reading":
+            done, total = desk.liq_status()["progress"]
+            click.echo(f"\rReading Hyperliquid accounts: {done} of {total or '...'}   ", nl=False, err=True)
+            time.sleep(2.0)
+        click.echo("", err=True)
+    try:
+        o = desk.coin_levels(coin, with_map=not no_map)
+    except DeskError as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.levels_panel(o))
+
+
+@crypto_group.command("sweeps")
+@click.option("--coins", default="", help="Comma-separated Hyperliquid coins (default: BTC,ETH,SOL,HYPE).")
+@click.pass_context
+def sweeps_cmd(ctx: click.Context, coins: str) -> None:
+    """Scan for fresh 15m/1h Sweep & Reclaim tight-stop setups (UNTESTED, paper only).
+
+    e.g. `opt crypto sweeps` or `opt crypto sweeps --coins BTC,ETH,SOL,HYPE,kPEPE`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    picked = [c.strip() for c in coins.split(",") if c.strip()] or None
+    o = clean(_desk().scan_sweeps(picked))
+    _show(ctx, o, r.sweeps_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
@@ -481,6 +526,36 @@ def validate_call_cmd(coin: str, do_run: bool) -> None:
     path = Path(repo_path(f"reports/{stem}_{time.strftime('%Y%m%dT%H%M%S')}.json"))
     path.write_text(json.dumps(out, indent=2), encoding="utf-8")
     click.echo(json.dumps(out, indent=2))
+    click.echo(f"Report: {path}")
+
+
+@crypto_group.command("validate-levels")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+@click.option("--db", "db_path", default=None, help="Binance archive (default data/crypto_archive.db).")
+def validate_levels_cmd(do_run: bool, db_path: Optional[str]) -> None:
+    """Key highs and lows, draws and pullbacks on unread 2023-06..2024-04 Binance perps: count, or with --run read once."""
+    from pathlib import Path
+
+    from src.crypto_desk import idea_study
+    from src.crypto_desk import levels_study as study
+    from src.crypto_desk.archive import DB_PATH, _EXCLUDED
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_levels_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_LEVELS_20261208.md.")
+    db = db_path or str(repo_path(DB_PATH))
+    if not Path(db).exists():
+        _fail(f"No Binance archive at {db}.")
+    panels = study.panels_from(idea_study.load_coins(db_path=db), excluded=_EXCLUDED)
+    click.echo(json.dumps(study.coverage(panels), indent=2))
+    if not do_run:
+        return
+    out = study.evaluate(panels, progress=lambda m: click.echo(m, err=True))
+    path = Path(repo_path(f"reports/crypto_levels_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    shown = {k: v for k, v in out.items() if k != "h2"} | {"h2": {k: v for k, v in out["h2"].items() if k != "trades"}}
+    click.echo(json.dumps(shown, indent=2, default=float))
     click.echo(f"Report: {path}")
 
 

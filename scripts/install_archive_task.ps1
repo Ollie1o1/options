@@ -94,7 +94,7 @@ $action = New-ScheduledTaskAction -Execute $program -Argument $argLine -WorkingD
 # Notify (08:50, 10:05, 14:35, 23:10 ET): pre-open rebalance/sleeve-guard check, intraday exits, pre-close exits,
 # and post-window dead-man's switch alert for any failed/stale nightly capture job.
 $times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('08:50','10:05','14:35','23:10') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
-$limit = if ($Research) { 45 } elseif ($Notify -or $CryptoCrowding) { 10 } else { 24 }
+$limit = if ($Research) { 45 } elseif ($CryptoCrowding) { 20 } elseif ($Notify) { 10 } else { 24 }
 $triggers = foreach ($time in $times) {
     if ($CryptoCrowding) {
         New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($time,'HH:mm',$null))
@@ -109,7 +109,7 @@ $description = if ($Research) {
 } elseif ($Notify) {
     'Run action-only Options Desk exit, monthly TFSA rebalance, sleeve-guard, and dead-man capture alerts (Discord / local log / Toast).'
 } elseif ($CryptoCrowding) {
-    'Capture daily UTC crypto crowding, L2 depth, Deribit surface and ETF flow snapshots (7 days/week).'
+    'Capture daily UTC crypto crowding, L2 depth, Deribit surface, ETF flow and Levels liquidation-map snapshots (7 days/week).'
 } else {
     'Capture configured option chains within the Eastern evening window.'
 }

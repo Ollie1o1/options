@@ -167,7 +167,7 @@ class CryptoWebApp:
             return _error("The crypto desk only answers on this machine.", 403)
         try:
             if method == "GET":
-                return self._get(path)
+                return self._get(path, parsed.query)
             if method == "POST":
                 if hdrs.get(WRITE_HEADER) != "1":
                     return _error("Missing desk header.", 403)
@@ -184,7 +184,7 @@ class CryptoWebApp:
             logger.exception("crypto request failed: %s %s", method, path)
             return _error("Something failed on the desk server; see its log.", 500)
 
-    def _get(self, path: str) -> Reply:
+    def _get(self, path: str, query: str = "") -> Reply:
         if path == "/crypto":
             from src.crypto_desk.web_page import CRYPTO_HTML
 
@@ -196,6 +196,15 @@ class CryptoWebApp:
         if path.startswith("/crypto/api/call/"):
             call = self.desk.coin_call(urllib.parse.unquote(path.rsplit("/", 1)[1]))
             return _json(call_payload(call, logged=pb.call_log_count(db_path=self.desk.paper_db)))
+        if path == "/crypto/api/levels-status":
+            return _json(self.desk.liq_status())
+        if path == "/crypto/api/sweeps":
+            qs = urllib.parse.parse_qs(query)
+            raw = qs.get("coins", [""])[0]
+            coins = [c.strip() for c in raw.split(",") if c.strip()] or None
+            return _json(clean(self.desk.scan_sweeps(coins)))
+        if path.startswith("/crypto/api/levels/"):
+            return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":
             return _json(_cached_weather("crypto", self._weather))
         if path == "/crypto/api/profile":
@@ -269,6 +278,8 @@ class CryptoWebApp:
                 view_drift_pct=0.0 if v_drift is None else v_drift,
                 view_vol_mult=1.0 if v_vol is None else v_vol,
             ))
+        if path == "/crypto/api/levels-map":
+            return _json({"started": self.desk.start_liq_sweep(force=True)})
         if path == "/crypto/api/odds":
             days = _opt_float(d, "days")
             lev = _opt_float(d, "leverage")
