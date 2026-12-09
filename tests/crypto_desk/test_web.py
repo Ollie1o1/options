@@ -481,6 +481,29 @@ function checkNoOverlap(svg, lbl) {
 }
 
 S.levels.result = btc;
+const chartHtml = ctx.levelsOut(S.levels);
+checkClean(chartHtml, 'levelsOut(btc,chart)');
+for (const tok of ['id="lv-pc"', 'data-lvview="chart"', 'data-lvview="ladder"', 'data-lviv="1d"', 'data-lviv="1h"', 'lv-bento', 'data-lvlayer="gex"', 'lv-clock', 'lv-liq-24', 'lv-dr-says', 'lv-dr-tested', 'UNTESTED', 'UNCHECKED']) {
+  if (!chartHtml.includes(tok)) throw new Error('chart view missing ' + tok);
+}
+const lines = ctx.levelsChartLines(btc);
+if (!lines.length || lines.some(l => !isFinite(l.price) || l.price <= 0)) throw new Error('bad levelsChartLines');
+if (lines.filter(l => l.pick && l.pick.kind === 'Level').length > 6) throw new Error('too many level lines');
+if (lines.filter(l => l.pick && l.pick.kind === 'Liq').length > 4) throw new Error('too many liq lines');
+if (lines.filter(l => l.pick && l.pick.kind === 'Wall').length > 4) throw new Error('too many wall lines');
+if (lines.filter(l => l.pick && l.pick.kind === 'Pain').length > 2) throw new Error('too many pain lines');
+const firstPickable = lines.find(l => l.pick);
+S.levels.pick = null;
+ctx.lvChartPick(lines, firstPickable.price * 1.001);
+if (!S.levels.pick || S.levels.pick.price !== firstPickable.price) throw new Error('lvChartPick did not pick nearby line');
+S.levels.pick = null;
+ctx.lvChartPick(lines, firstPickable.price * 2.5);
+if (S.levels.pick !== null) throw new Error('lvChartPick picked far price');
+S.levels.layers.liqs = false;
+if (ctx.levelsChartLines(btc).some(l => l.pick && l.pick.kind === 'Liq')) throw new Error('liqs layer toggle ignored');
+S.levels.layers.liqs = true;
+
+S.levels.view = 'ladder';
 const full = ctx.levelsOut(S.levels);
 checkClean(full, 'levelsOut(btc)');
 for (const tok of ['lv-bento', 'data-lvlayer="gex"', 'data-lvpick="0"', 'lv-clock', 'lv-liq-24', 'lv-dr-says', 'lv-dr-tested', 'UNTESTED', 'UNCHECKED']) {
@@ -508,6 +531,9 @@ if (!insp.includes('Test in Trade Lab')) throw new Error('inspector missing Trad
 
 S.levels.pick = null;
 S.levels.result = sparse;
+S.levels.view = 'chart';
+checkClean(ctx.levelsOut(S.levels), 'levelsOut(sparse,chart)');
+S.levels.view = 'ladder';
 checkClean(ctx.levelsOut(S.levels), 'levelsOut(sparse)');
 checkNoOverlap(ctx.ladderSvg(sparse), 'ladderSvg(sparse)');
 """, encoding="utf-8")

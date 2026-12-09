@@ -1230,12 +1230,13 @@ function lvChartPick(lines, v) {
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
   if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
-  const hourly = o.iv === '1h', bars = ((r.chart || {})[hourly ? 'hourly' : 'daily']) || [];
+  const hourly = o.iv === '1h', bars = (((r.chart || {})[hourly ? 'hourly' : 'daily']) || [])
+    .filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
   const lines = levelsChartLines(r);
-  pcMount('lv-pc', `levels:${r.coin}:${o.iv}`, {
+  pcMount('lv-pc', 'levels:' + r.coin + ':' + o.iv, {
     kind: 'candles', height: 460, intraday: hourly, fmt: axp, lines,
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-    label: `${r.coin} ${hourly ? 'hourly' : 'daily'} candles with key levels`,
+    label: r.coin + (hourly ? ' hourly' : ' daily') + ' candles with key levels',
     empty: hourly ? 'No hourly bars for this coin yet.' : 'No daily bars for this coin yet.',
     onPick: v => lvChartPick(lines, v),
   });
@@ -2220,9 +2221,8 @@ async function coinPanel(c) {
   <div class="two"><div><h3>Funding, last 7 days</h3><div id="ch-f"></div><p class="muted">Above zero, longs pay shorts.</p></div><div><h3>Highest safe leverage by stop distance</h3><div id="ch-lv"></div></div></div>
   <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button><button type="button" class="btn" style="margin-bottom:10px" data-sim="${esc(c)}">Open in Trade Lab</button></div></form><p class="err" id="cp-err" role="alert"></p>
   <h3>Cost to trade right now</h3>${d.slippage.length?`<table><thead><tr><th>Size</th><th class="n">Buy slippage</th><th class="n">Sell slippage</th></tr></thead><tbody>${d.slippage.map(x=>`<tr><td>${usd(x.notional)}</td><td class="n">${ok(x.entry_slippage_bps)?num(x.entry_slippage_bps,1)+' bps':na}</td><td class="n">${ok(x.exit_slippage_bps)?num(x.exit_slippage_bps,1)+' bps':na}${x.fully_filled?'':' <span class="liq">book too thin</span>'}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">The order book could not be read.</p>'}`);
-  const day = v => new Date(v).toLocaleDateString([], {month:'short',day:'numeric'});
   pcMount('ch-px', 'coin:' + c, {kind:'candles', height:240, fmt:axp, label:c+' daily candles', empty:'No daily bars for '+c+' yet.',
-    data:(d.candles||[]).map(k=>({time:Math.floor(k.t/1000), open:k.o, high:k.h, low:k.l, close:k.c}))});
+    data:(d.candles||[]).filter(k=>ok(k.t)&&ok(k.o)&&ok(k.h)&&ok(k.l)&&ok(k.c)).map(k=>({time:Math.floor(k.t/1000), open:k.o, high:k.h, low:k.l, close:k.c}))});
   chart('ch-f', {kind:'bar', h:130, zero:true, series:[{name:'Funding', pts:d.funding_7d.map((k,i)=>[i,k.apr])}], yf:v=>pct(v,0), label:'Hourly funding, yearly rate', tip:(p,i)=>`${when(d.funding_7d[i].t)}: ${spct(p[1])} a year`, empty:'No funding history.'});
   chart('ch-lv', {h:170, series:[{name:'long', color:'var(--long)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.long])},{name:'short', color:'var(--short)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.short])}], yf:v=>num(v,0)+'x', xf:v=>num(v,0)+'% stop', label:'Highest safe leverage by stop distance', tip:p=>{const k=d.leverage_curve.find(q=>q.stop_pct===p[0]); return `${p[0]}% stop: long ${num(k.long,1)}x, short ${num(k.short,1)}x`;}});
   if (CALL_COINS.includes(c)) loadCall(c);
