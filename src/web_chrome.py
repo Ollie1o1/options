@@ -18,6 +18,8 @@ Single source of truth for:
 """
 from __future__ import annotations
 
+from src.web_vendor import LWC_URL
+
 SHARED_THEME_KEY = "options-desk-theme"
 SHARED_DENSITY_KEY = "options-desk-density"
 
@@ -749,6 +751,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   color: var(--strong);
   outline: none;
 }
+/* Price charts (pcMount; TradingView Lightweight Charts, vendored) */
+.pc-host { position: relative; width: 100%; min-height: 160px; }
+.pc-node, .pc-chart { position: absolute; inset: 0; }
+.pc-read {
+  position: absolute; top: 6px; left: 8px; z-index: 3; pointer-events: none;
+  padding: 2px 7px; border-radius: 4px; background: var(--glass);
+  font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap;
+}
+.pc-read b { color: var(--ink); font-weight: 600; }
+.pc-read .up { color: var(--good); }
+.pc-read .dn { color: var(--bad); }
+.pc-fallback { width: 100%; height: 100%; }
+.pc-fallback p { margin: 4px 0 0; font-size: 11.5px; }
 """
 
 
@@ -953,8 +968,237 @@ function metricChipsHtml(text) {
   }
   return out.length ? `<div class="mchips">${out.join('')}</div>` : '';
 }
+
+// ---- price charts: TradingView Lightweight Charts, vendored (src/web_vendor.py) ----
+// pcMount(hostId, key, spec) draws a price chart into #hostId. The chart for `key` lives across repaints: a host
+// replaced by innerHTML gets the same chart moved into it, so zoom and crosshair survive and data is re-sent only when
+// it changes. The library loads once, on first use. If it cannot load, a plain SVG line of the closes is drawn.
+const PC_LIB_URL = '__LWC_URL__';
+const _PC = {};
+let _pcLib = null, _pcSweepTimer = 0, _pcObserver = null;
+function _pcEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function _pcVar(name, dflt) {
+  try { const v = window.getComputedStyle(document.documentElement).getPropertyValue(name); return (v && v.trim()) || dflt; }
+  catch { return dflt; }
+}
+function _pcColor(c, dflt) {
+  if (!c) return dflt;
+  const m = /^var\((--[a-z0-9-]+)\)$/i.exec(String(c).trim());
+  return m ? _pcVar(m[1], dflt) : String(c);
+}
+function _pcTheme() {
+  return { bg: _pcVar('--panel', '#1a1f29'), muted: _pcVar('--muted', '#8b96a8'), line: _pcVar('--line', '#293140'),
+           up: _pcVar('--good', '#4fd18b'), down: _pcVar('--bad', '#f2636b'), accent: _pcVar('--amber', '#f5a623'),
+           font: _pcVar('--font-mono', 'monospace') };
+}
+function _pcChartOptions(t, spec) {
+  const LC = window.LightweightCharts;
+  return {
+    layout: { background: { type: LC.ColorType.Solid, color: t.bg }, textColor: t.muted, fontFamily: t.font, fontSize: 11,
+              attributionLogo: true },
+    grid: { vertLines: { color: t.line }, horzLines: { color: t.line } },
+    rightPriceScale: { borderColor: t.line },
+    timeScale: { borderColor: t.line, timeVisible: !!(spec && spec.intraday), secondsVisible: false, rightOffset: 3 },
+    crosshair: { mode: LC.CrosshairMode.Normal },
+  };
+}
+function _pcSeriesOptions(t, kind) {
+  /* Up candles hollow, down candles filled: told apart by shape, not only by colour */
+  return kind === 'candles'
+    ? { upColor: 'rgba(0,0,0,0)', downColor: t.down, borderUpColor: t.up, borderDownColor: t.down,
+        wickUpColor: t.up, wickDownColor: t.down, priceLineColor: t.accent }
+    : { color: t.accent, lineWidth: 2, priceLineColor: t.accent };
+}
+/* Missing values stay gaps (whitespace rows); nothing is filled or bridged */
+function _pcGapRows(rows) {
+  return rows.map(p => (p.value == null || !isFinite(p.value)) ? { time: p.time } : { time: p.time, value: +p.value });
+}
+function _pcRows(spec) {
+  return spec.kind === 'candles'
+    ? spec.data.map(b => ({ time: b.time, open: +b.open, high: +b.high, low: +b.low, close: +b.close }))
+    : _pcGapRows(spec.data);
+}
+function _pcSig(rows) {
+  if (!rows.length) return '0';
+  const a = rows[0], z = rows[rows.length - 1];
+  return [rows.length, a.time, z.time, z.close != null ? z.close : z.value, z.high, z.low].join('|');
+}
+function _pcFmt(spec) {
+  return (spec && spec.fmt) || (v => {
+    const a = Math.abs(v);
+    return Number(v).toLocaleString('en-US', { maximumFractionDigits: a >= 1000 ? 0 : a >= 1 ? 2 : 6 });
+  });
+}
+function _pcTime(t, intraday) {
+  if (typeof t === 'number') {
+    const s = new Date(t * 1000).toISOString();
+    return intraday ? s.slice(0, 16).replace('T', ' ') + ' UTC' : s.slice(0, 10);
+  }
+  if (t && typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+  return String(t == null ? '' : t);
+}
+/* TradingView-style readout of the bar under the cursor (the last bar when the cursor is away) */
+function _pcReadout(e, param) {
+  if (!e.read) return;
+  const f = _pcFmt(e.spec), sd = param && param.seriesData;
+  let bar = sd && param.time !== undefined ? sd.get(e.series) : null;
+  const tm = bar ? param.time : (e.last && e.last.time);
+  if (!bar) bar = e.last;
+  if (!bar) { e.read.innerHTML = ''; return; }
+  let html = `<span>${_pcEsc(_pcTime(tm, e.spec.intraday))}</span> `;
+  if (e.spec.kind === 'candles' && bar.open != null) {
+    const ch = bar.open ? (bar.close - bar.open) / bar.open * 100 : 0;
+    html += `O <b>${f(bar.open)}</b> H <b>${f(bar.high)}</b> L <b>${f(bar.low)}</b> C <b>${f(bar.close)}</b> ` +
+            `<span class="${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%</span>`;
+  } else if (bar.value != null) {
+    html += `${_pcEsc(e.spec.name || 'Close')} <b>${f(bar.value)}</b>`;
+    e.ov.forEach(o => {
+      const d = sd ? sd.get(o.series) : null;
+      if (d && d.value != null) html += ` · ${_pcEsc(o.name)} <b>${f(d.value)}</b>`;
+    });
+  }
+  e.read.innerHTML = html;
+}
+function _pcLines(e, spec) {
+  const LC = window.LightweightCharts, styles = [LC.LineStyle.Solid, LC.LineStyle.Dotted, LC.LineStyle.Dashed];
+  e.lines.forEach(l => { try { e.series.removePriceLine(l); } catch {} });
+  e.lines = (spec.lines || []).filter(l => l && isFinite(l.price) && l.price > 0).map(l => e.series.createPriceLine({
+    price: +l.price, color: _pcColor(l.color, _pcTheme().muted), lineWidth: l.width || 1,
+    lineStyle: styles[l.dash || 0] != null ? styles[l.dash || 0] : LC.LineStyle.Solid,
+    axisLabelVisible: true, title: String(l.title || ''),
+  }));
+}
+function _pcOverlays(e, spec, t) {
+  const LC = window.LightweightCharts, ovs = spec.overlays || [];
+  const sig = ovs.map(o => o.name + ':' + _pcSig(o.data || [])).join(';');
+  if (sig === e.ovSig) return;
+  e.ov.forEach(o => { try { e.chart.removeSeries(o.series); } catch {} });
+  e.ov = ovs.map(o => {
+    const s = e.chart.addSeries(LC.LineSeries, { color: _pcColor(o.color, t.muted), lineWidth: 1, priceLineVisible: false,
+                                                 lastValueVisible: false, crosshairMarkerVisible: false });
+    s.setData(_pcGapRows(o.data || []));
+    return { name: o.name, series: s };
+  });
+  e.ovSig = sig;
+}
+function _pcUpdate(e, spec) {
+  e.spec = spec;
+  const rows = _pcRows(spec), sig = _pcSig(rows);
+  if (sig !== e.sig) { e.series.setData(rows); e.sig = sig; e.last = rows[rows.length - 1]; }
+  _pcOverlays(e, spec, _pcTheme());
+  _pcLines(e, spec);
+  _pcReadout(e, null);
+}
+function _pcWatchTheme() {
+  if (_pcObserver || typeof MutationObserver === 'undefined') return;
+  _pcObserver = new MutationObserver(() => {
+    const t = _pcTheme();
+    Object.values(_PC).forEach(e => {
+      if (!e.chart) return;
+      try {
+        e.chart.applyOptions(_pcChartOptions(t, e.spec));
+        e.series.applyOptions(_pcSeriesOptions(t, e.spec.kind));
+        _pcLines(e, e.spec);
+        e.ovSig = ''; _pcOverlays(e, e.spec, t);
+      } catch {}
+    });
+  });
+  _pcObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+}
+function _pcCreate(host, key, spec) {
+  const LC = window.LightweightCharts, t = _pcTheme();
+  const node = document.createElement('div'), box = document.createElement('div'), read = document.createElement('div');
+  node.className = 'pc-node'; box.className = 'pc-chart'; read.className = 'pc-read'; read.setAttribute('aria-hidden', 'true');
+  node.appendChild(box); node.appendChild(read);
+  host.innerHTML = ''; host.appendChild(node);
+  const opts = Object.assign({ autoSize: true }, _pcChartOptions(t, spec), spec.fmt ? { localization: { priceFormatter: spec.fmt } } : {});
+  const chart = LC.createChart(box, opts);
+  const series = chart.addSeries(spec.kind === 'candles' ? LC.CandlestickSeries : LC.LineSeries, _pcSeriesOptions(t, spec.kind));
+  const e = { key, node, chart, series, read, lines: [], ov: [], ovSig: '', sig: '', spec, last: null };
+  _PC[key] = e;
+  _pcUpdate(e, spec);
+  chart.timeScale().fitContent();
+  chart.subscribeCrosshairMove(p => _pcReadout(e, p));
+  _pcWatchTheme();
+  return e;
+}
+function _pcFallbackSvg(spec) {
+  const pts = (spec.data || []).map(b => spec.kind === 'candles' ? +b.close : +b.value).filter(v => isFinite(v));
+  if (pts.length < 2) return `<p class="muted">${_pcEsc(spec.empty || 'No price history.')}</p>`;
+  const W = 600, H = Math.max(120, (spec.height || 320) - 30), lo = Math.min(...pts), hi = Math.max(...pts), rng = (hi - lo) || 1;
+  const poly = pts.map((v, i) => `${(i / (pts.length - 1) * W).toFixed(1)},${(H - 4 - (v - lo) / rng * (H - 8)).toFixed(1)}`).join(' ');
+  const f = _pcFmt(spec);
+  return `<div class="pc-fallback"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" role="img" ` +
+         `aria-label="${_pcEsc(spec.label || 'price chart')}"><polyline fill="none" stroke="${_pcColor('var(--amber)', '#f5a623')}" ` +
+         `stroke-width="1.5" points="${poly}"/></svg><p class="muted">Closes ${_pcEsc(f(lo))} to ${_pcEsc(f(hi))}. ` +
+         `The interactive chart could not load, so this is a plain line.</p></div>`;
+}
+function pcLoad() {
+  if (window.LightweightCharts) return Promise.resolve(true);
+  if (_pcLib) return _pcLib;
+  _pcLib = new Promise(resolve => {
+    let settled = false;
+    const done = ok => { if (settled) return; settled = true; resolve(!!ok && !!window.LightweightCharts); };
+    const s = document.createElement('script');
+    s.src = PC_LIB_URL; s.async = true;
+    s.onload = () => done(true); s.onerror = () => done(false);
+    setTimeout(() => done(false), 10000);
+    document.head.appendChild(s);
+  });
+  return _pcLib;
+}
+function pcDispose(key) {
+  const e = _PC[key];
+  if (!e) return;
+  delete _PC[key];
+  if (e.chart) { try { e.chart.remove(); } catch {} }
+}
+/* Charts whose node is still detached a moment after a paint belong to a closed view: free them */
+function _pcScheduleSweep() {
+  if (_pcSweepTimer) return;
+  _pcSweepTimer = setTimeout(() => {
+    _pcSweepTimer = 0;
+    Object.keys(_PC).forEach(k => { const e = _PC[k]; if (e.node && !e.node.isConnected) pcDispose(k); });
+  }, 1500);
+}
+function pcMount(hostId, key, spec) {
+  const host = document.getElementById(hostId);
+  if (!host || !spec) return;
+  host.classList.add('pc-host');
+  if (spec.label) { host.setAttribute('role', 'img'); host.setAttribute('aria-label', spec.label); }
+  _pcScheduleSweep();
+  const data = Array.isArray(spec.data) ? spec.data : [];
+  if (!data.length) {
+    pcDispose(key);
+    host.style.height = '';
+    host.innerHTML = `<p class="muted">${_pcEsc(spec.empty || 'No price history.')}</p>`;
+    return;
+  }
+  host.style.height = (spec.height || 320) + 'px';
+  const cur = _PC[key];
+  if (cur && cur.chart) {
+    if (cur.node.parentNode !== host) { host.innerHTML = ''; host.appendChild(cur.node); }
+    _pcUpdate(cur, spec);
+    return;
+  }
+  if (window.LightweightCharts) { _pcCreate(host, key, spec); return; }
+  host.innerHTML = '<p class="muted">Loading chart…</p>';
+  if (cur && cur.loading) { cur.spec = spec; cur.hostId = hostId; return; }
+  _PC[key] = { loading: true, spec, hostId };
+  pcLoad().then(ok => {
+    const e = _PC[key];
+    if (!e || !e.loading) return;
+    delete _PC[key];
+    const h = document.getElementById(e.hostId);
+    if (!h) return;
+    if (ok) _pcCreate(h, key, e.spec); else h.innerHTML = _pcFallbackSvg(e.spec);
+  });
+}
 // ---- end shared quant UI kit ----
 """.strip()
+UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL)
 
 
 def theme_js(
