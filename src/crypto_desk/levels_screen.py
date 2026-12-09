@@ -191,9 +191,14 @@ def build_screen(
     liq: Optional[Mapping[str, Any]] = None, walls: Sequence[Mapping[str, Any]] = (), equity_usd: float = 10_000.0,
     risk_pct: float = 1.0, max_leverage: int = 20, leverage_cap: Optional[float] = None,
     margin_table: Any = None, candles_1h: Optional[Any] = None, candles_15m: Optional[Any] = None,
-    oi_snapshots: Optional[Any] = None,
+    oi_snapshots: Optional[Any] = None, deribit_chain: Optional[Any] = None,
+    funding_df: Optional[Any] = None, predicted_fundings: Optional[Mapping[str, Any]] = None,
+    spot_px: Optional[float] = None, oracle_px: Optional[float] = None, funding_hourly: Optional[float] = None,
 ) -> Dict[str, Any]:
     """The whole screen as data plus plain sentences. `liq` is {"status": ..., "map": build_map(...) or None, ...}."""
+    from src.crypto_desk import deribit_gex as dg
+    from src.crypto_desk import intraday_odds as io
+    from src.crypto_desk import micro_flow as mf
     from src.crypto_desk import sweeps as sw
     from src.crypto_desk.db import canonical_coin_key
 
@@ -247,6 +252,16 @@ def build_screen(
                               "classification": str(w.get("classification") or ""),
                               "dist_frac": (px - price) / price, "p_touch": _touch(paths, px, price)})
 
+    intraday: Optional[Dict[str, Any]] = None
+    io_paths: Optional[io.IntradayPaths] = None
+    if candles_1h is not None:
+        io_res = io.build_intraday_odds(
+            coin, candles_1h, price=price, now_ms=now_ms, max_leverage=max_leverage, margin_table=margin_table,
+        )
+        if io_res is not None:
+            io_paths = io_res.pop("_paths", None)
+            intraday = io_res
+
     sweep_rows: List[Dict[str, Any]] = []
     if candles_15m is not None or candles_1h is not None:
         refs = sw.reference_levels(b, asof_day=asof_day, daily_atr=a, clusters=clusters_out)
@@ -259,12 +274,24 @@ def build_screen(
                     leverage_cap=leverage_cap, margin_table=margin_table,
                 )
         sweep_rows.sort(key=lambda x: (-x["score"], x["age_bars"]))
+        if io_paths is not None and sweep_rows:
+            sweep_rows = io.attach_sweep_stop_odds(sweep_rows, io_paths, price)
+
+    gex = dg.analyze_gex(deribit_chain, coin=coin, spot_px=price, now_ms=now_ms, atr=a) if deribit_chain is not None else None
+    micro: Optional[Dict[str, Any]] = None
+    if funding_hourly is not None:
+        micro = mf.analyze_micro_flow(
+            coin, mark_px=price, oracle_px=oracle_px, funding_hourly=funding_hourly, now_ms=now_ms,
+            funding_df=funding_df, predicted_fundings=predicted_fundings, spot_px=spot_px,
+            candles_1h=candles_1h, oi_df=oi_snapshots, walls=wall_rows,
+        )
 
     out: Dict[str, Any] = {
         "coin": coin, "price": price, "asof_ms": int(now_ms), "atr": a, "atr_frac": a / price,
         "horizon_days": HORIZON, "levels": levels,
         "lean": {"side": side, "ret28": ret28, "vs_sma100": vs_sma},
-        "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows, "walls": wall_rows,
+        "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows,
+        "gex": gex, "intraday_odds": intraday, "micro_flow": micro, "walls": wall_rows,
         "odds": dict(odds_evidence) if odds_evidence else {"label": "unavailable"},
         "evidence": {"h1": EVIDENCE["h1"], "h1b": EVIDENCE["h1b"], "h2": dict(EVIDENCE["h2"]),
                      "h1_text": h1_sentence(), "h1b_text": h1b_sentence(), "result_doc": RESULT_DOC,
@@ -405,6 +432,15 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
             f"at {_px(s0['level_px'])} after wick to {_px(s0['sweep_extreme'])}; tight stop {_px(s0['stop'])} "
             f"({_pct(s0['stop_frac'])} away), target {_px(s0['target'])} ({s0['r_multiple']:.1f}R){safe_txt}."
         )
+    gex = o.get("gex")
+    if isinstance(gex, Mapping) and gex.get("lines"):
+        lines.append(str(gex["lines"][0]))
+    io_odds = o.get("intraday_odds")
+    if isinstance(io_odds, Mapping) and io_odds.get("lines"):
+        lines.append(str(io_odds["lines"][0]))
+    micro = o.get("micro_flow")
+    if isinstance(micro, Mapping) and micro.get("flags"):
+        lines.append("Intraday flow flag (unchecked): " + "; ".join(f["text"] for f in micro["flags"][:2]) + ".")
     ev = o["evidence"]
     lines.append(ev["h1_text"] + (" " + ev["h1b_text"] if ev["h1b_text"] else ""))
     lines.append("Direction is never forecast here, and the liquidation clusters are unchecked until 2027-06-01. "

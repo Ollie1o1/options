@@ -240,6 +240,30 @@ def sweeps_cmd(ctx: click.Context, coins: str) -> None:
     _show(ctx, o, r.sweeps_panel(o))
 
 
+@crypto_group.command("intraday-odds")
+@click.argument("coin")
+@click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Optional side to evaluate a stop/target.")
+@click.option("--stop", "stop_px", type=float, default=None, help="Optional stop price.")
+@click.option("--target", "target_px", type=float, default=None, help="Optional target price.")
+@click.pass_context
+def intraday_odds_cmd(ctx: click.Context, coin: str, side: Optional[str], stop_px: Optional[float],
+                      target_px: Optional[float]) -> None:
+    """Short-horizon (4h/12h/24h/48h) UTC session-volatility Odds and liquidation risk (unchecked).
+
+    e.g. `opt crypto intraday-odds BTC --side long --stop 46000 --target 50000`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    try:
+        o = _desk().coin_intraday_odds(coin, side=side, stop_px=stop_px, target_px=target_px)
+    except DeskError as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.intraday_odds_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")

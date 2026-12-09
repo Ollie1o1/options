@@ -272,6 +272,7 @@ def get_deribit_usdc_chain(coin: str, *, get_transport: Optional[GetTransport] =
         except ValueError:
             continue
         rows.append({"instrument_name": "-".join(parts), "underlying_price": und, "strike": strike, "mark_iv": iv,
+                     "open_interest": _safe_float(item.get("open_interest"), default=0.0),
                      "type": "call" if parts[3] == "C" else "put", "expiration_timestamp_ms": int(exp.timestamp() * 1000)})
     return pd.DataFrame(rows)
 

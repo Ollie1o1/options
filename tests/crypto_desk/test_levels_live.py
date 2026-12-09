@@ -97,5 +97,36 @@ def test_levels_positioning_hlp_and_scan_sweeps(env: Dict[str, Any]) -> None:  #
     assert pos is not None and pos["hlp"] is not None
     assert pos["hlp"]["vaults_read"] == 2
     assert isinstance(out["sweeps"], list)
+    assert out["micro_flow"] is not None and out["micro_flow"]["coin"] == "AAA"
     rad = desk.scan_sweeps(["AAA", "BBB"])
     assert rad["coins_scanned"] == ["AAA", "BBB"] and isinstance(rad["setups"], list) and not rad["errors"]
+
+
+def test_coin_intraday_odds_and_trade_lab_k_prefix_with_micro_flow(env: Dict[str, Any]) -> None:  # noqa: F811
+    import dataclasses
+    import numpy as np
+
+    client = env["client"]
+    rng = np.random.default_rng(11)
+    orig_get = client.get_candle_snapshot
+
+    def get_with_vol(coin: str, interval: str, start_ms: int, end_ms: int) -> Any:
+        rows = orig_get(coin, interval, start_ms, end_ms)
+        if interval == "1h" and rows:
+            px = float(rows[0]["close"])
+            out_r = []
+            for row in rows:
+                px = px * float(np.exp(rng.normal(0.0, 0.006)))
+                out_r.append({**row, "open": px, "high": px * 1.003, "low": px * 0.997, "close": px})
+            return out_r
+        return rows
+
+    client.get_candle_snapshot = get_with_vol
+    client.candles["kPEPE"] = client.candles["AAA"].copy()
+    client.assets["kPEPE"] = dataclasses.replace(client.assets["AAA"], coin="kPEPE")
+
+    io_res = env["desk"].coin_intraday_odds("AAA", side="long", stop_px=float(client.assets["AAA"].mark_px) * 0.97)
+    assert io_res["coin"] == "AAA" and len(io_res["horizons"]) == 4 and io_res["trade_check"] is not None
+
+    sim = env["desk"].simulate_trade("kpepe", side="long", stop_pct=0.04, hold_hours=24.0)
+    assert sim["coin"] == "kPEPE" and sim["micro_flow"]["coin"] == "kPEPE" and sim.get("intraday_odds") is not None

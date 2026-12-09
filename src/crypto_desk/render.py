@@ -467,15 +467,48 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
         for col in ("TF", "Side", "Level swept", "Stop", "Target", "Safe Lev", "Checks"):
             stbl.add_column(col, justify="right" if col in ("Stop", "Target", "Safe Lev") else "left")
         for s_ in sws:
+            p24 = f" (24h {pct(s_['p_stop_24h'], 0)})" if s_.get("p_stop_24h") is not None else ""
             stbl.add_row(
                 s_["interval"], Text(s_["side"], style=GOOD if s_["side"] == "long" else WARN),
                 f"{s_['level_label']} {px(s_['level_px'])}",
-                f"{px(s_['stop'])} ({pct(s_['stop_frac'], 1)})",
+                f"{px(s_['stop'])} ({pct(s_['stop_frac'], 1)}){p24}",
                 f"{px(s_['target'])} ({s_['r_multiple']:.1f}R)",
                 f"{s_['max_safe_leverage']:.1f}x" if s_.get("max_safe_leverage") else "n/a",
                 ", ".join(s_.get("confirmations") or [])[:56],
             )
         parts.append(stbl)
+    gex = o.get("gex")
+    if isinstance(gex, Mapping):
+        gtbl = Table(title="Deribit GEX & expiry pin (estimated dealer sign · unchecked)", show_header=True, box=None,
+                     padding=(0, 1), expand=False, title_justify="left")
+        for col in ("Strike", "Move", "Gross /1%", "Est Net /1%", "Call OI", "Put OI"):
+            gtbl.add_column(col, justify="right")
+        for r_ in gex.get("top_strikes") or []:
+            net = float(r_.get("net_gex_1pct_usd") or 0.0)
+            gtbl.add_row(
+                px(r_["px"]), spct(r_["dist_frac"]), _compact(r_["gross_gex_1pct_usd"]),
+                Text(("+" if net >= 0 else "-") + _compact(abs(net)), style=GOOD if net >= 0 else WARN),
+                f"{r_['call_oi']:,.0f}", f"{r_['put_oi']:,.0f}",
+            )
+        parts.append(gtbl)
+    io_o = o.get("intraday_odds")
+    if isinstance(io_o, Mapping) and io_o.get("horizons"):
+        itbl = Table(title=f"Short-horizon session Odds (unchecked · {io_o.get('current_session', '')})",
+                     show_header=True, box=None, padding=(0, 1), expand=False, title_justify="left")
+        for col in ("Horizon", "Session", "50% range", "80% range", "20%-hit stop (dn / up)"):
+            itbl.add_column(col, justify="right")
+        for h_ in io_o["horizons"]:
+            b50, b80 = h_["band_50"], h_["band_80"]
+            itbl.add_row(
+                f"{h_['hours']}h", f"{h_['session_mult']:.2f}x",
+                f"{spct(b50[0], 1)}..{spct(b50[1], 1)}", f"{spct(b80[0], 1)}..{spct(b80[1], 1)}",
+                f"{pct(h_['stop_20pct_dn'], 1)} / {pct(h_['stop_20pct_up'], 1)}",
+            )
+        parts.append(itbl)
+    mf = o.get("micro_flow")
+    if isinstance(mf, Mapping) and mf.get("lines"):
+        parts.append(Text("Intraday flow: " + " ".join(mf["lines"]),
+                          style=WARN if mf.get("status") == "warning" else MUTED))
     fwd = o.get("forward")
     if isinstance(fwd, Mapping):
         parts.append(Text(f"Forward liquidation-map study: {fwd.get('snapshots', 0)} snapshots on {fwd.get('weeks', 0)} "
@@ -510,6 +543,53 @@ def sweeps_panel(o: Mapping[str, Any]) -> RenderableType:
     if o.get("errors"):
         parts.append(Text("Skipped: " + "; ".join(o["errors"]), style=MUTED))
     parts.append(Text(str(o.get("note") or "UNTESTED; paper only."), style=MUTED))
+    return Group(*parts)
+
+
+def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Short-horizon (4h/12h/24h/48h) UTC session-volatility Odds panel (`opt crypto intraday-odds`)."""
+    parts: List[RenderableType] = [Text.assemble(
+        (f"{o['coin']} intraday odds", "bold"), (f"   {px(o['price'])}", MUTED),
+        ("   unchecked (move size only)", f"bold {WARN}"),
+    )]
+    for line in o.get("lines") or []:
+        parts.append(Text(f"• {line}"))
+    ht = Table(title="Horizons (UTC session-adjusted)", show_header=True, box=None, padding=(0, 1), expand=False,
+               title_justify="left")
+    for col in ("Horizon", "Session", "50% range", "80% range", "95% range", "20%-hit stop (dn / up)"):
+        ht.add_column(col, justify="right")
+    for h_ in o.get("horizons") or []:
+        b50, b80, b95 = h_["band_50"], h_["band_80"], h_["band_95"]
+        ht.add_row(
+            f"{h_['hours']}h", f"{h_['session_mult']:.2f}x",
+            f"{spct(b50[0], 1)}..{spct(b50[1], 1)}", f"{spct(b80[0], 1)}..{spct(b80[1], 1)}",
+            f"{spct(b95[0], 1)}..{spct(b95[1], 1)}",
+            f"{pct(h_['stop_20pct_dn'], 1)} / {pct(h_['stop_20pct_up'], 1)}",
+        )
+    parts.append(ht)
+    lt = Table(title="Hyperliquid liquidation touch chance (24h / 48h)", show_header=True, box=None,
+               padding=(0, 1), expand=False, title_justify="left")
+    for col in ("Lev", "Long liq", "Long 24h / 48h", "Short liq", "Short 24h / 48h"):
+        lt.add_column(col, justify="right")
+    for r_ in o.get("leverage_table") or []:
+        lg, sh = r_.get("long"), r_.get("short")
+        lt.add_row(
+            f"{r_['leverage']}x",
+            px(lg["liq_px"]) if lg else "n/a",
+            f"{pct(lg['p_24h'], 0)} / {pct(lg['p_48h'], 0)}" if lg else "n/a",
+            px(sh["liq_px"]) if sh else "n/a",
+            f"{pct(sh['p_24h'], 0)} / {pct(sh['p_48h'], 0)}" if sh else "n/a",
+        )
+    parts.append(lt)
+    tc = o.get("trade_check")
+    if isinstance(tc, Mapping) and tc.get("p_stop"):
+        ps = tc["p_stop"]
+        parts.append(Text(
+            f"Stop {px(tc['stop_px'])} ({tc['side']}) touch odds: "
+            f"4h {pct(ps.get('4'), 0)} · 12h {pct(ps.get('12'), 0)} · 24h {pct(ps.get('24'), 0)} · 48h {pct(ps.get('48'), 0)}",
+            style="bold",
+        ))
+    parts.append(Text("Unchecked model; never forecasts direction. Paper only.", style=MUTED))
     return Group(*parts)
 
 
