@@ -1131,7 +1131,10 @@ function _pcCreate(host, key, spec) {
   return e;
 }
 function _pcFallbackSvg(spec) {
-  const pts = (spec.data || []).map(b => spec.kind === 'candles' ? +b.close : +b.value).filter(v => isFinite(v));
+  const pts = (spec.data || []).map(b => {
+    const raw = spec.kind === 'candles' ? b.close : b.value;
+    return raw == null ? NaN : +raw;
+  }).filter(v => isFinite(v));
   if (pts.length < 2) return `<p class="muted">${_pcEsc(spec.empty || 'No price history.')}</p>`;
   const W = 600, H = Math.max(120, (spec.height || 320) - 30), lo = Math.min(...pts), hi = Math.max(...pts), rng = (hi - lo) || 1;
   const poly = pts.map((v, i) => `${(i / (pts.length - 1) * W).toFixed(1)},${(H - 4 - (v - lo) / rng * (H - 8)).toFixed(1)}`).join(' ');

@@ -150,11 +150,14 @@ const out = {};
   host('h4');
   kit2.pcMount('h4', 'k4', spec(6));
   kit2.pcMount('h4', 'k4', spec(6));
+  host('h7');
+  kit2.pcMount('h7', 'k7', { kind: 'line', data: [{ time: '2026-01-02', value: 100 }, { time: '2026-01-03', value: null }, { time: '2026-01-04', value: 110 }] });
   const scripts = head.children.filter(c => c.tagName === 'SCRIPT');
   out.scripts = scripts.map(s => s.src);
   scripts[0].onerror();
   await kit2.pcLoad(); await Promise.resolve(); await Promise.resolve();
   out.fallback = byId.h4.innerHTML;
+  out.fallbackGap = byId.h7.innerHTML;
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -211,6 +214,7 @@ def test_missing_values_in_an_average_stay_gaps(kit_run: Dict[str, Any]) -> None
 def test_without_the_library_the_page_falls_back_to_an_svg_line(kit_run: Dict[str, Any]) -> None:
     assert kit_run["scripts"] == [LWC_URL], "the file is requested once, however many charts ask"
     assert "<svg" in kit_run["fallback"] and "<polyline" in kit_run["fallback"]
+    assert "Closes 100 to 110." in kit_run["fallbackGap"], "null gaps must not coerce to 0 in fallback SVG"
 
 
 def test_a_click_on_the_chart_reports_the_price_under_the_cursor(kit_run: Dict[str, Any]) -> None:
