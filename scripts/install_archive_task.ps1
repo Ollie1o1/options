@@ -109,7 +109,7 @@ $description = if ($Research) {
 } elseif ($Notify) {
     'Run action-only Options Desk exit, monthly TFSA rebalance, sleeve-guard, and dead-man capture alerts (Discord / local log / Toast).'
 } elseif ($CryptoCrowding) {
-    'Capture daily UTC crypto crowding, L2 depth, Deribit surface, ETF flow and Levels liquidation-map snapshots (7 days/week).'
+    'Capture daily UTC crypto crowding, L2 depth, Deribit surface, ETF flow, Levels liquidation-map and pullback-forward snapshots (7 days/week).'
 } else {
     'Capture configured option chains within the Eastern evening window.'
 }

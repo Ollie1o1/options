@@ -182,7 +182,8 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
 - **The long pullback passed, narrowly (LEAD):** +0.24 R a trade over 1,153 trades, t 2.37, positive at double costs.
   Almost all of it came in the November 2023 to March 2024 rally, and the stops were wide (median 21% from entry), so the
   position was small. It may give nothing in a flat or falling market, and it says nothing about tight-stop, high-leverage
-  entries.
+  entries. Eligible daily long pullback signals are now logged forward by the nightly crypto task for a locked replication
+  check reading on 2027-06-01 (`docs/PREREG_CRYPTO_PULLBACK_FORWARD_20261209.md`, counts only until then).
 - **The short pullback failed.** Its plan is shown with risk capped at 0.5%.
 - **Liquidation clusters are unchecked.** The day's first map per coin is stored for a forward check that reads on
   2027-06-01 (`docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md`); until then only counts are shown.
