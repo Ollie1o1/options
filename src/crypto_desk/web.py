@@ -203,6 +203,13 @@ class CryptoWebApp:
             raw = qs.get("coins", [""])[0]
             coins = [c.strip() for c in raw.split(",") if c.strip()] or None
             return _json(clean(self.desk.scan_sweeps(coins)))
+        if path.startswith("/crypto/api/intraday-odds/"):
+            qs = urllib.parse.parse_qs(query)
+            c = urllib.parse.unquote(path.rsplit("/", 1)[1])
+            side = (qs.get("side", [""])[0] or "").strip().lower() or None
+            stop_px = _opt_float({"v": qs.get("stop_px", [None])[0]}, "v")
+            target_px = _opt_float({"v": qs.get("target_px", [None])[0]}, "v")
+            return _json(clean(self.desk.coin_intraday_odds(c, side=side, stop_px=stop_px, target_px=target_px)))
         if path.startswith("/crypto/api/levels/"):
             return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":

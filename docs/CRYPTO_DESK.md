@@ -145,6 +145,16 @@ One price ladder, to scale, with the current price across it:
   coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
   (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
   Scan the majors quickly with `opt crypto sweeps` or **Scan majors for sweeps** on tab 8.
+- **Short-horizon session Odds (`4h`–`48h`, UNCHECKED).** Fits empirical UTC hour-of-day and weekend volatility seasonality
+  plus an hourly EWMA filter on 30 days of `1h` candles (`src/crypto_desk/intraday_odds.py`, `opt crypto intraday-odds BTC`)
+  to report `4h`, `12h`, `24h`, and `48h` range bands, 20%-noise stop floors, and `24h`/`48h` Hyperliquid liquidation touch odds.
+  Also attaches `4h`/`24h` wick stop-hit risk to intraday sweeps and Trade Lab setups. Move size only, never direction.
+- **Deribit GEX & expiry pin (`BTC`, `ETH`, `SOL`, UNCHECKED).** Computes exact strike-level gross gamma, max pain, and
+  upcoming Friday `08:00 UTC` expiry pin concentration from the live Deribit chain (`src/crypto_desk/deribit_gex.py`), alongside
+  estimated net dealer GEX and gamma flip under the standard call-overwriting / put-buying assumption (stated plainly).
+- **Intraday funding & basis trap radar (UNCHECKED).** Flags Hyperliquid funding acceleration vs. 24h baseline, cross-venue
+  dislocation vs. Binance/Bybit, stretched spot-vs-perp basis, and late-leverage crowding while price stalls or pushes into a
+  resting structural book shelf (`src/crypto_desk/micro_flow.py`), shown on both **8 Levels** and **2 Trade Lab**.
 - **The daily pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
   at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
   the target, and a 7-day hold. The card gives target-first and stop-first odds (at today's volatility if still waiting for

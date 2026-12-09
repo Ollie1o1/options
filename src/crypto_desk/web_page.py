@@ -698,6 +698,10 @@ function paintSimOutput() {
 
   const gatesTxt = (pl.gates || []).length ? `<p class="liq" style="margin-top:8px">Gates: ${pl.gates.map(g => esc(words(g))).join(' · ')}</p>` : '';
   const warnTxt = (pl.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('');
+  const mfFlags = (d.micro_flow && Array.isArray(d.micro_flow.flags)) ? d.micro_flow.flags : [];
+  const mfHtml = mfFlags.length ? `<div class="lv-pills" style="margin-top:8px">${mfFlags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}</div>` : '';
+  const ioTc = d.intraday_odds && d.intraday_odds.trade_check && d.intraday_odds.trade_check.p_stop;
+  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · unchecked): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
   const railHtml = `<div class="c12 box">
     <div class="pos" style="padding:0"><div class="top">
       <span class="name">${esc(d.coin)} ${esc(pl.side)} ${num(pl.leverage, 2)}x</span>
@@ -714,7 +718,7 @@ function paintSimOutput() {
       <div class="kpi"><span>Break-even price</span><b>${px(rq.breakeven_px)} (${spct(rq.breakeven_move_frac, 2)})</b></div>
       <div class="kpi"><span>Zero-EV drift needed</span><b>${ok(rq.breakeven_favorable_drift_pct) ? spct(rq.breakeven_favorable_drift_pct, 2) : na}</b></div>
       <div class="kpi"><span>RV 20d / ATR 14d</span><b>${pct(d.rv20, 0)} / ${pct(d.atr_pct, 1)}</b></div>
-    </div>${gatesTxt}${warnTxt}</div>`;
+    </div>${ioHtml}${mfHtml}${gatesTxt}${warnTxt}</div>`;
 
   const mirrorHtml = d.mirror ? `<div class="c12 box"><h2>Long vs Short mirror <span class="muted" style="font-weight:400">(same risk $, same stop %, same hold)</span></h2>
     ${d.mirror_summary && d.mirror_summary.highlights.length ? `<div class="notice">${d.mirror_summary.highlights.map(h => `<div>${esc(h)}</div>`).join('')}</div>` : ''}
@@ -1188,7 +1192,7 @@ function sweepsCard(r) {
         <div class="lv-acts"><button class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Test in Trade Lab</button>${oddsBtn}</div></div>
       <dl>
         <dt>Entry now / re-test limit</dt><dd>${esc(axp(item.entry))} / ${esc(axp(item.retest_entry))}</dd>
-        <dt>Tight stop (beyond sweep wick)</dt><dd>${esc(axp(item.stop))} (${pct(item.stop_frac, 2)} away)</dd>
+        <dt>Tight stop (beyond sweep wick)</dt><dd>${esc(axp(item.stop))} (${pct(item.stop_frac, 2)} away${ok(item.p_stop_4h) ? ` · 4h/24h wick hit ${pct(item.p_stop_4h, 0)}/${pct(item.p_stop_24h, 0)}` : ''})</dd>
         <dt>Target (${esc(item.target_basis)})</dt><dd>${esc(axp(item.target))} (${num(item.r_multiple, 1)}R · break-even ${pct(item.fair_win_rate, 0)})</dd>
         <dt>Size at ${num(item.risk_pct, 2)}% risk · safe lev (3 stops)</dt><dd>${esc(big(item.notional_usd))} · ${levTxt}</dd>
       </dl>
@@ -1210,6 +1214,59 @@ function sweepsRadar(o) {
     return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
   }).join('')}</div></div>`;
 }
+function microFlowStrip(r) {
+  const mf = r.micro_flow;
+  if (!mf) return '';
+  const bits = [];
+  if (ok(mf.funding_apr)) bits.push(`HL funding ${spct(mf.funding_apr, 0)}/yr`);
+  if (ok(mf.venue_spread_apr)) bits.push(`vs CEX ${spct(mf.venue_spread_apr, 0)}`);
+  if (ok(mf.basis_bps)) bits.push(`basis ${mf.basis_bps >= 0 ? '+' : ''}${num(mf.basis_bps, 1)} bps`);
+  const flags = mf.flags || [];
+  if (!flags.length) return bits.length ? `<div class="lv-pills"><span class="lv-pill ok">Intraday flow calm</span><span class="lv-pill">${esc(bits.join(' · '))}</span></div>` : '';
+  return `<div class="lv-pills">${flags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}${bits.length ? `<span class="lv-pill">${esc(bits.join(' · '))}</span>` : ''}</div>`;
+}
+function gexCard(r) {
+  const g = r.gex;
+  if (!g) return `<p class="muted">Deribit option gamma walls cover BTC, ETH and SOL when the live chain is available.</p>`;
+  const regMap = {
+    pinning: ['Positive GEX · Pinning bias', 'ok'],
+    accelerating: ['Negative GEX · Accelerating bias', 'warn'],
+    neutral: ['Balanced dealer gamma', ''],
+  };
+  const [rTxt, rCls] = regMap[g.regime] || ['Balanced dealer gamma', ''];
+  const exp = g.next_expiry || {};
+  const rows = [
+    ['Est. net GEX / 1% move', `<span class="${(g.net_gex_1pct_usd || 0) >= 0 ? 'lean-long' : 'lean-short'}">${(g.net_gex_1pct_usd || 0) >= 0 ? '+' : '-'}${esc(big(Math.abs(g.net_gex_1pct_usd || 0)))}</span> <span class="muted">(gross ${esc(big(g.gross_gex_1pct_usd || 0))})</span>`],
+    ['Call wall (upside gamma)', g.call_wall ? `${esc(axp(g.call_wall.px))} (${spct(g.call_wall.dist_frac, 1)} · ${esc(big(g.call_wall.call_gex_1pct_usd))}/1%)` : na],
+    ['Put wall (downside gamma)', g.put_wall ? `${esc(axp(g.put_wall.px))} (${spct(g.put_wall.dist_frac, 1)} · ${esc(big(g.put_wall.put_gex_1pct_usd))}/1%)` : na],
+    ['Est. gamma flip', ok(g.gamma_flip) ? `${esc(axp(g.gamma_flip))} (${spct(g.gamma_flip / g.spot_px - 1, 1)})` : 'none in ±25%'],
+    ['Next major expiry', exp.expiration_iso ? `${esc(exp.expiration_iso)} (${num(exp.hours_to_expiry, 0)}h · ${pct(exp.expiry_oi_share, 0)} OI)` : na],
+    ['Expiry pin / max pain', `${ok(exp.top_pin_strike) ? esc(axp(exp.top_pin_strike)) : na} / ${ok(exp.max_pain_px) ? esc(axp(exp.max_pain_px)) : na}`],
+  ];
+  const stRows = (g.top_strikes || []).map(x => {
+    const net = x.net_gex_1pct_usd || 0;
+    return `<tr><td class="n">${esc(axp(x.px))}</td><td class="n muted">${spct(x.dist_frac, 1)}</td><td class="n">${esc(big(x.gross_gex_1pct_usd))}</td><td class="n ${net >= 0 ? 'lean-long' : 'lean-short'}">${net >= 0 ? '+' : '-'}${esc(big(Math.abs(net)))}</td></tr>`;
+  }).join('');
+  return `<div class="lv-pills"><span class="lv-pill ${rCls}">${esc(rTxt)}</span>${exp.pin_window ? '<span class="lv-pill warn">Expiry pin window (&le; 72h)</span>' : ''}<span class="lv-pill">estimated dealer sign</span></div>
+    <dl>${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('')}</dl>
+    ${stRows ? `<table style="margin-top:8px"><thead><tr><th class="n">Strike</th><th class="n">Move</th><th class="n">Gross /1%</th><th class="n">Est Net /1%</th></tr></thead><tbody>${stRows}</tbody></table>` : ''}
+    <p class="muted" style="margin-top:6px">${esc(g.assumption_note || '')}</p>`;
+}
+function intradayOddsCard(r) {
+  const io = r.intraday_odds;
+  if (!io) return '<p class="muted">Short-horizon 4h–48h session-volatility odds need at least 7 days of 1h candles.</p>';
+  const sessPills = (io.sessions || []).map(x => `<span class="lv-pill ${x.active ? 'ok' : ''}">${esc(x.session.split(' ')[0])} ${num(x.mult, 2)}x</span>`).join('');
+  const hRows = (io.horizons || []).map(h => `<tr><td><b>${h.hours}h</b></td><td class="n muted">${num(h.session_mult, 2)}x</td><td class="n">${spct(h.band_50[0], 1)}..${spct(h.band_50[1], 1)}</td><td class="n">${spct(h.band_80[0], 1)}..${spct(h.band_80[1], 1)}</td><td class="n">${pct(h.stop_20pct_dn, 1)} / ${pct(h.stop_20pct_up, 1)}</td></tr>`).join('');
+  const lRows = (io.leverage_table || []).map(row => {
+    const lg = row.long, sh = row.short;
+    return `<tr><td><b>${row.leverage}x</b></td><td class="n">${lg ? pct(lg.p_24h, 0) + ' / ' + pct(lg.p_48h, 0) : na}</td><td class="n">${sh ? pct(sh.p_24h, 0) + ' / ' + pct(sh.p_48h, 0) : na}</td></tr>`;
+  }).join('');
+  return `<div class="lv-pills"><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
+    <div class="lv-pills">${sessPills}</div>
+    <table><thead><tr><th>Horizon</th><th class="n">Session</th><th class="n">50% range</th><th class="n">80% range</th><th class="n">20%-hit stop (dn/up)</th></tr></thead><tbody>${hRows}</tbody></table>
+    ${lRows ? `<table style="margin-top:8px"><thead><tr><th>Leverage</th><th class="n">Long liq (24h / 48h)</th><th class="n">Short liq (24h / 48h)</th></tr></thead><tbody>${lRows}</tbody></table>` : ''}
+    <p class="muted" style="margin-top:6px">${esc((io.evidence || {}).text || '')}</p>`;
+}
 function levelsOut(o) {
   if (o.loading && !o.result) return '<p class="muted" role="status">Placing levels, reading the book and the model…</p>';
   if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
@@ -1217,16 +1274,19 @@ function levelsOut(o) {
   const ev = r.evidence || {}, fwd = r.forward, h2 = ev.h2 || {};
   const headActs = `<div class="lv-acts"><button class="btn go" data-sim="${esc(r.coin)}">Open in Trade Lab</button>${['BTC','ETH','SOL'].includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">Odds</button>` : ''}</div>`;
   return `<div class="grid">
-    <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· ATR ${axp(r.atr)} (${pct(r.atr_frac, 1)}) · touch chances: ${esc((r.odds || {}).label || 'unavailable')}</span></h2>${headActs}</div>${liqStatus(r)}</div>
+    <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)} <span class="muted">· ATR ${axp(r.atr)} (${pct(r.atr_frac, 1)}) · touch chances: ${esc((r.odds || {}).label || 'unavailable')}</span></h2>${headActs}</div>${microFlowStrip(r)}${liqStatus(r)}</div>
     <div class="c8 box"><h2>Price ladder</h2>${ladderSvg(r)}</div>
     <div class="c4 box"><h2>What it says</h2><ul class="lv-lines" style="margin:0;padding-left:18px">${(r.lines || []).map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>
     <div class="c6 box"><h2>Hyperliquid positioning &amp; pain</h2>${positioningCard(r)}</div>
     <div class="c6 box"><h2>Intraday sweeps (tight-stop leverage)</h2>${sweepsCard(r)}</div>
+    <div class="c6 box"><h2>Short-horizon session Odds (4h–48h)</h2>${intradayOddsCard(r)}</div>
+    <div class="c6 box"><h2>Deribit GEX &amp; expiry pin</h2>${gexCard(r)}</div>
     <div class="c6 box"><h2>Daily pullback plan (paper)</h2>${planCard(r)}</div>
     <div class="c6 box"><h2>What was tested</h2>
       <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
       <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
       <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
+      <dt>4h–48h session Odds &amp; Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
       <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>
       <p class="muted" style="margin-top:8px">${esc(ev.h1_text || '')} ${esc(ev.h1b_text || '')}</p>
       <p class="muted">Results: ${esc(ev.result_doc || '')}. Forward study: ${esc(ev.forward_doc || '')}${fwd ? ` (${fwd.snapshots} snapshots on ${fwd.weeks} weeks so far; counts only)` : ''}.</p></div>

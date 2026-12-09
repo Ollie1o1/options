@@ -333,3 +333,4 @@ def test_levels_routes_return_screen_status_and_require_csrf_for_resweep(app: Cr
     assert ok.status == 200 and _data(ok)["started"] is True
     sw = _data(_get(app, "/crypto/api/sweeps?coins=AAA"))
     assert sw["coins_scanned"] == ["AAA"] and isinstance(sw["setups"], list)
+    assert "gexCard" in CRYPTO_HTML and "intradayOddsCard" in CRYPTO_HTML and "microFlowStrip" in CRYPTO_HTML

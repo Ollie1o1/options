@@ -51,6 +51,7 @@ from src.crypto_desk.hyperliquid import (
     PredictedFundingQuote,
     SpotAssetContext,
     match_spot_for_perp,
+    spot_px_for_perp,
     sync_oi_snapshots_from_ctxs,
     sync_predicted_fundings,
 )
@@ -118,6 +119,7 @@ LIQ_SWEEP_TTL_SEC: float = 1800.0        # a liquidation map is re-read after 30
 LIQ_ACCOUNTS_TTL_SEC: int = 86_400       # the leaderboard sample is re-picked daily
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
+INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
 DAILY_LOOKBACK_DAYS: int = 260
 HOURLY_LOOKBACK_DAYS: float = 3.0
 # Thirty days of hourly funding costs about 90 weight a coin, so it is read only where a signal could need it: coins
@@ -316,6 +318,8 @@ class CryptoDesk:
             "bridge": _Cached("prediction bridge", 600.0, 3600.0),
             "context": _Cached("vol and sentiment", 900.0, 6 * 3600.0),
             "kraken": _Cached("Kraken funding", 300.0, 1800.0),
+            "predicted": _Cached("predicted funding", 120.0, 600.0),
+            "spots": _Cached("HL spot", 120.0, 600.0),
         }
         self._call_chain: Dict[str, _Cached] = {}
         self._chain: Dict[str, _Cached] = {
@@ -1410,7 +1414,7 @@ class CryptoDesk:
         oi_df: Optional[pd.DataFrame] = None
         if with_sweeps:
             try:
-                c1h = self._candles(coin, "1h", HOURLY_LOOKBACK_DAYS, 600, now_ms)
+                c1h = self._candles(coin, "1h", INTRADAY_ODDS_LOOKBACK_DAYS, 600, now_ms)
             except Exception:  # noqa: BLE001
                 c1h = None
             try:
@@ -1422,6 +1426,37 @@ class CryptoDesk:
             except Exception:  # noqa: BLE001
                 oi_df = None
 
+        deribit_chain: Optional[pd.DataFrame] = None
+        if with_sweeps and coin in cc.COINS:
+            try:
+                deribit_chain, _ = self._deribit_chain_and_surface(coin, price, now_ms)
+            except Exception:  # noqa: BLE001
+                deribit_chain = None
+
+        funding_df: Optional[pd.DataFrame] = None
+        pred_coin: Optional[Mapping[str, Any]] = None
+        spot_px: Optional[float] = None
+        if with_sweeps:
+            try:
+                funding_df = load_funding_history(coin, start_ms=now_ms - 3 * DAY_MS, db_path=self.market_db)
+            except Exception:  # noqa: BLE001
+                funding_df = None
+            try:
+                pred_all = self._caches["predicted"].get(self.feeds.client.get_predicted_fundings, now_ms / 1000.0)
+                if isinstance(pred_all, Mapping):
+                    pred_coin = pred_all.get(coin)
+            except Exception:  # noqa: BLE001
+                pred_coin = None
+            try:
+                spots_all = self._caches["spots"].get(self.feeds.client.get_spot_meta_and_asset_ctxs, now_ms / 1000.0)
+                if isinstance(spots_all, list) and spots_all:
+                    matched = match_spot_for_perp(coin, spots_all, perp_px=price)
+                    if matched is not None:
+                        spx = spot_px_for_perp(coin, matched)
+                        spot_px = spx if spx > 0 else None
+            except Exception:  # noqa: BLE001
+                spot_px = None
+
         profile = self.profile()
         state = self._book_state(profile, now_ms)
         try:
@@ -1430,7 +1465,10 @@ class CryptoDesk:
                 odds_evidence=odds_ev, liq=liq, walls=walls, equity_usd=max(1.0, float(state.equity_usd)),
                 risk_pct=float(profile.risk_per_trade_pct), max_leverage=int(asset.max_leverage),
                 leverage_cap=float(profile.max_leverage_cap), margin_table=asset.margin_table,
-                candles_1h=c1h, candles_15m=c15m, oi_snapshots=oi_df,
+                candles_1h=c1h, candles_15m=c15m, oi_snapshots=oi_df, deribit_chain=deribit_chain,
+                funding_df=funding_df, predicted_fundings=pred_coin, spot_px=spot_px,
+                oracle_px=float(asset.oracle_px or 0.0) or None,
+                funding_hourly=float(asset.funding_hourly) if with_sweeps else None,
             )
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc
@@ -1506,6 +1544,34 @@ class CryptoDesk:
             "note": "Intraday Sweep & Reclaim setups are UNTESTED in the research ledger; risk is capped at 0.5%, paper only.",
         }
 
+    def coin_intraday_odds(
+        self,
+        coin: str,
+        *,
+        side: Optional[str] = None,
+        stop_px: Optional[float] = None,
+        target_px: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Short-horizon (4h/12h/24h/48h) UTC session-volatility Odds for one coin (unchecked)."""
+        from src.crypto_desk import intraday_odds as io
+
+        now_ms = int(self.clock() * 1000)
+        asset = self._resolve_asset(coin)
+        coin = asset.coin
+        price = float(asset.mark_px)
+        try:
+            hourly = self._candles(coin, "1h", INTRADAY_ODDS_LOOKBACK_DAYS, 600, now_ms)
+        except Exception as exc:
+            raise DeskError(f"No 1h history for {coin}: {exc}") from exc
+        out = io.build_intraday_odds(
+            coin, hourly, price=price, now_ms=now_ms, max_leverage=int(asset.max_leverage),
+            margin_table=asset.margin_table, side=side, stop_px=stop_px, target_px=target_px,
+        )
+        if out is None:
+            raise DeskError(f"{coin} needs at least 7 days of 1h candles for intraday odds.")
+        out.pop("_paths", None)
+        return out
+
     # ── Trade Lab simulation ──────────────────────────────────────────────
 
     def _deribit_chain_and_surface(
@@ -1555,12 +1621,12 @@ class CryptoDesk:
         view_vol_mult: float = 1.0,
     ) -> Dict[str, Any]:
         """Run the multi-model Trade Lab analysis for one coin without mutating any book."""
-        coin_key = str(coin or "").strip().upper()
-        if not coin_key:
+        if not str(coin or "").strip():
             raise DeskError("Enter a coin symbol.")
         now_ms = int(self.clock() * 1000)
         profile = self.profile()
-        asset = self._fresh_asset(coin_key)
+        asset = self._resolve_asset(coin)
+        coin_key = asset.coin
         fine_book, macro_book = self.fetch_dual_books(coin_key)
         book = fine_book
         if (
@@ -1752,6 +1818,37 @@ class CryptoDesk:
                 insert_l2_depth_snapshots([ob_row], db_path=self.market_db)
             except Exception:
                 pass
+        # Attach short-horizon session-vol Odds and intraday funding/basis trap flags (unchecked context)
+        try:
+            from src.crypto_desk import intraday_odds as io
+            from src.crypto_desk import micro_flow as mf
+
+            plan0 = (result.get("primary") or {}).get("plan") or {}
+            io_res = io.build_intraday_odds(
+                coin_key, hourly if not hourly.empty else None, price=float(asset.mark_px), now_ms=now_ms,
+                max_leverage=int(asset.max_leverage), margin_table=asset.margin_table,
+                side=plan0.get("side"), stop_px=plan0.get("stop_px"), target_px=plan0.get("target_px"),
+            )
+            if io_res is not None:
+                io_res.pop("_paths", None)
+                result["intraday_odds"] = io_res
+            pred_all = self._caches["predicted"].get(self.feeds.client.get_predicted_fundings, now_ms / 1000.0)
+            pred_c = pred_all.get(coin_key) if isinstance(pred_all, Mapping) else None
+            spots_all = self._caches["spots"].get(self.feeds.client.get_spot_meta_and_asset_ctxs, now_ms / 1000.0)
+            matched = match_spot_for_perp(coin_key, spots_all, perp_px=float(asset.mark_px)) if isinstance(spots_all, list) and spots_all else None
+            spx = spot_px_for_perp(coin_key, matched) if matched is not None else None
+            ob_walls = [*(result.get("orderbook") or {}).get("bid_walls", []), *(result.get("orderbook") or {}).get("ask_walls", [])]
+            result["micro_flow"] = mf.analyze_micro_flow(
+                coin_key, mark_px=float(asset.mark_px), oracle_px=float(asset.oracle_px or 0.0) or None,
+                funding_hourly=float(asset.funding_hourly), now_ms=now_ms,
+                funding_df=load_funding_history(coin_key, start_ms=now_ms - 3 * DAY_MS, db_path=self.market_db),
+                predicted_fundings=pred_c, spot_px=spx if (spx and spx > 0) else None,
+                candles_1h=hourly if not hourly.empty else None,
+                oi_df=load_oi_snapshots(coin_key, start_ms=now_ms - 2 * DAY_MS, db_path=self.market_db),
+                walls=ob_walls,
+            )
+        except Exception:  # noqa: BLE001 - optional context must never fail Trade Lab
+            pass
         return result
 
 
