@@ -71,11 +71,13 @@ const LC = {
     const chart = { opts, series: [], removed: false,
       addSeries(def, o) { const s = { def, o, lines: [], data: null,
         setData(d) { log.setData++; s.data = d; }, createPriceLine(p) { s.lines.push(p); return p; },
-        removePriceLine(l) { s.lines = s.lines.filter(x => x !== l); }, applyOptions() { log.applied++; } };
+        removePriceLine(l) { s.lines = s.lines.filter(x => x !== l); }, applyOptions() { log.applied++; },
+        coordinateToPrice(y) { return 1000 + y; } };
         chart.series.push(s); return s; },
       removeSeries(s) { chart.series = chart.series.filter(x => x !== s); },
       timeScale() { return { fitContent() { log.fit++; } }; },
-      subscribeCrosshairMove(fn) { chart.cross = fn; }, applyOptions(o) { log.applied++; chart.lastApplied = o; },
+      subscribeCrosshairMove(fn) { chart.cross = fn; }, subscribeClick(fn) { chart.click = fn; },
+      applyOptions(o) { log.applied++; chart.lastApplied = o; },
       remove() { log.removed++; chart.removed = true; } };
     log.charts.push(chart); return chart;
   },
@@ -134,6 +136,13 @@ const out = {};
     overlays: [{ name: 'SMA 50', color: '#999', data: [{ time: '2026-01-02', value: null }, { time: '2026-01-03', value: 10.5 }] }] });
   const c5 = log.charts[log.charts.length - 1];
   out.line = { series: c5.series.length, gap: c5.series[1].data[0], kept: c5.series[1].data[1] };
+  // 9. a click on the chart hands the price under the cursor to the page; clicks off the plot are ignored
+  const picked = [];
+  host('h6');
+  kit.pcMount('h6', 'k6', spec(3, { onPick: v => picked.push(v) }));
+  const c6 = log.charts[log.charts.length - 1];
+  c6.click({ point: { x: 5, y: 50 } }); c6.click(null); c6.click({});
+  out.pick = picked;
   // 8. library missing: a script tag is added once; on error the page shows an SVG of the closes instead
   delete window.LightweightCharts;
   const kit2 = new Function('localStorage', 'document', 'window', 'setTimeout', 'clearTimeout', 'MutationObserver',
@@ -202,3 +211,7 @@ def test_missing_values_in_an_average_stay_gaps(kit_run: Dict[str, Any]) -> None
 def test_without_the_library_the_page_falls_back_to_an_svg_line(kit_run: Dict[str, Any]) -> None:
     assert kit_run["scripts"] == [LWC_URL], "the file is requested once, however many charts ask"
     assert "<svg" in kit_run["fallback"] and "<polyline" in kit_run["fallback"]
+
+
+def test_a_click_on_the_chart_reports_the_price_under_the_cursor(kit_run: Dict[str, Any]) -> None:
+    assert kit_run["pick"] == [1050]

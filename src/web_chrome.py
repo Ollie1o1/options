@@ -1121,6 +1121,12 @@ function _pcCreate(host, key, spec) {
   _pcUpdate(e, spec);
   chart.timeScale().fitContent();
   chart.subscribeCrosshairMove(p => _pcReadout(e, p));
+  /* spec.onPick(price): the page decides what a click near a price means (Levels inspects the nearest line) */
+  chart.subscribeClick(p => {
+    if (!e.spec.onPick || !p || !p.point) return;
+    const v = e.series.coordinateToPrice(p.point.y);
+    if (v != null && isFinite(v)) e.spec.onPick(+v);
+  });
   _pcWatchTheme();
   return e;
 }
