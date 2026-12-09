@@ -131,14 +131,21 @@ One price ladder, to scale, with the current price across it:
 - **Key highs and lows** from the daily chart: yesterday's, last week's and last month's high and low, swing highs and
   lows from the last 90 days, and equal highs or lows (two swings within a quarter of a day's range), all still
   unswept. Each shows the Odds model's chance of being touched this week. That chance is volatility only.
-- **Hyperliquid's liquidations.** Hyperliquid publishes every account's positions, so this is a count, not the guess other
-  venues' heatmaps make. The desk reads 1,200 accounts from the public leaderboard (the 300 largest and the 900 most
-  active, about 45% of open interest) in the background. That takes about four minutes and is repeated at most every
-  30 minutes. A **cluster** is a quarter-ATR slice holding at least 1% of the coin's open interest. Binance and Bybit
-  positions are invisible.
+- **Hyperliquid's liquidations, cohorts & HLP vault.** Hyperliquid publishes every account's positions, so this is a count, not the guess other
+  venues' heatmaps make. The desk reads 1,200 accounts from the public leaderboard (the 300 largest by equity and the 900 most
+  active by weekly volume, about 45% of open interest) plus the HLP protocol vault and its child strategy sub-vaults in the background.
+  That takes about four minutes and is repeated at most every 30 minutes. A **cluster** is a quarter-ATR slice holding at least 1%
+  of the coin's open interest. Alongside liquidations, the screen splits **whales (top 300)** vs. **active traders (top 900)**,
+  flags concentrated **trapped underwater entries** (breakeven supply/cover zones), and displays live **HLP vault inventory** (all unchecked context).
+  Binance and Bybit positions are invisible.
 - **Order book walls** from the existing book analyzer: green bids, amber asks; hollow markers ("easy to pull") mean one
   to three orders, solid markers mean deeper multi-order shelves.
-- **The pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
+- **Intraday Sweep & Reclaim (`15m` / `1h`, UNTESTED).** Watches completed `15m` and `1h` bars for a wick through an unswept
+  daily level or Hyperliquid liquidation cluster followed by a close back inside within 1–3 bars, checking volume spikes,
+  coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
+  (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
+  Scan the majors quickly with `opt crypto sweeps` or **Scan majors for sweeps** on tab 8.
+- **The daily pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
   at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
   the target, and a 7-day hold. The card gives target-first and stop-first odds (at today's volatility if still waiting for
   a fill), the size at your risk per trade, and the leverage that keeps liquidation three stop-distances away, plus one-click

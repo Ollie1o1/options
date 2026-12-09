@@ -321,3 +321,5 @@ def test_levels_cli_and_panel_render_with_side_totals(run: Any, env: Dict[str, A
     out = env["desk"].coin_levels("AAA", with_map=True)
     rendered = _plain(r.levels_panel(out))
     assert "Hyperliquid within 6 ATR:" in rendered and "longs below" in rendered and "shorts above" in rendered
+    sw = run("crypto", "sweeps", "--coins", "AAA")
+    assert sw.exit_code == 0 and "Intraday Sweep & Reclaim radar" in sw.output

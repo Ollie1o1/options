@@ -167,7 +167,7 @@ class CryptoWebApp:
             return _error("The crypto desk only answers on this machine.", 403)
         try:
             if method == "GET":
-                return self._get(path)
+                return self._get(path, parsed.query)
             if method == "POST":
                 if hdrs.get(WRITE_HEADER) != "1":
                     return _error("Missing desk header.", 403)
@@ -184,7 +184,7 @@ class CryptoWebApp:
             logger.exception("crypto request failed: %s %s", method, path)
             return _error("Something failed on the desk server; see its log.", 500)
 
-    def _get(self, path: str) -> Reply:
+    def _get(self, path: str, query: str = "") -> Reply:
         if path == "/crypto":
             from src.crypto_desk.web_page import CRYPTO_HTML
 
@@ -198,6 +198,11 @@ class CryptoWebApp:
             return _json(call_payload(call, logged=pb.call_log_count(db_path=self.desk.paper_db)))
         if path == "/crypto/api/levels-status":
             return _json(self.desk.liq_status())
+        if path == "/crypto/api/sweeps":
+            qs = urllib.parse.parse_qs(query)
+            raw = qs.get("coins", [""])[0]
+            coins = [c.strip() for c in raw.split(",") if c.strip()] or None
+            return _json(clean(self.desk.scan_sweeps(coins)))
         if path.startswith("/crypto/api/levels/"):
             return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":

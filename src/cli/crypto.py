@@ -224,6 +224,22 @@ def levels_cmd(ctx: click.Context, coin: str, no_map: bool) -> None:
     _show(ctx, o, r.levels_panel(o))
 
 
+@crypto_group.command("sweeps")
+@click.option("--coins", default="", help="Comma-separated Hyperliquid coins (default: BTC,ETH,SOL,HYPE).")
+@click.pass_context
+def sweeps_cmd(ctx: click.Context, coins: str) -> None:
+    """Scan for fresh 15m/1h Sweep & Reclaim tight-stop setups (UNTESTED, paper only).
+
+    e.g. `opt crypto sweeps` or `opt crypto sweeps --coins BTC,ETH,SOL,HYPE,kPEPE`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    picked = [c.strip() for c in coins.split(",") if c.strip()] or None
+    o = clean(_desk().scan_sweeps(picked))
+    _show(ctx, o, r.sweeps_panel(o))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")

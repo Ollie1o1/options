@@ -84,3 +84,62 @@ def test_sweep_counts_failures_and_groups_by_coin():
     assert (sw.accounts, sw.read, sw.failed) == (3, 2, 1)
     assert len(sw.for_coin("BTC")) == 2 and len(sw.for_coin("ETH")) == 1 and sw.for_coin("SOL") == ()
     assert sorted(seen)[-1] == (3, 3)
+
+
+def test_parse_state_reads_entry_upnl_leverage_margin_and_cohort():
+    raw = {"assetPositions": [
+        {"position": {
+            "coin": "BTC", "szi": "2.0", "positionValue": "100000", "liquidationPx": "42000",
+            "entryPx": "52000", "unrealizedPnl": "-4000", "marginUsed": "10000",
+            "leverage": {"type": "isolated", "value": 10},
+        }},
+    ]}
+    ps = lm.parse_state(raw, cohort="whale")
+    assert len(ps) == 1
+    p = ps[0]
+    assert p.entry_px == pytest.approx(52_000.0) and p.unrealized_pnl == pytest.approx(-4_000.0)
+    assert p.leverage == pytest.approx(10.0) and p.margin_used == pytest.approx(10_000.0)
+    assert p.is_cross is False and p.cohort == "whale"
+
+
+def test_extract_hlp_addresses_and_build_positioning_cohorts_pain_and_hlp():
+    child1, child2 = addr(10), addr(11)
+    addrs = lm.extract_hlp_addresses({"relationship": {"data": {"childAddresses": [child1, "bad", child2, child1]}}})
+    assert addrs == [lm.HLP_VAULT_ADDRESS, child1, child2]
+
+    P = lm.Position
+    ps = [
+        # Whales net long $20M, underwater (entered above 50k at 52k)
+        P("BTC", True, 16_000_000, 35_000, entry_px=52_100, unrealized_pnl=-650_000, leverage=3.0, cohort="whale"),
+        P("BTC", True, 4_000_000, 36_000, entry_px=52_200, unrealized_pnl=-170_000, leverage=4.0, cohort="whale"),
+        P("BTC", False, 2_000_000, 62_000, entry_px=51_000, unrealized_pnl=40_000, leverage=2.0, cohort="whale"),
+        # Active traders net short $15M at 14x, trapped underwater below 50k at 48.2k
+        P("BTC", False, 15_000_000, 53_000, entry_px=48_200, unrealized_pnl=-560_000, leverage=14.0, cohort="active"),
+        P("BTC", True, 2_000_000, 46_000, entry_px=49_500, unrealized_pnl=20_000, leverage=12.0, cohort="active"),
+    ]
+    hlp_ps = [P("BTC", True, 8_000_000, None, entry_px=49_800, unrealized_pnl=32_000, cohort="hlp")]
+    pos = lm.build_positioning("BTC", ps, price=50_000.0, atr=2_000.0, oi_usd=200_000_000.0,
+                               hlp_positions=hlp_ps, hlp_vaults_read=3)
+    assert pos["divergence"] == "whales_long_active_short"
+    assert pos["cohorts"]["whale"]["net_usd"] == pytest.approx(18_000_000)
+    assert pos["cohorts"]["active"]["net_usd"] == pytest.approx(-13_000_000)
+    assert pos["cohorts"]["active"]["avg_leverage_short"] == pytest.approx(14.0)
+    sides = {z["side"] for z in pos["pain_zones"]}
+    assert sides == {"long", "short"}
+    assert any(z["side"] == "long" and z["above"] and z["value_usd"] == pytest.approx(20_000_000) for z in pos["pain_zones"])
+    assert any(z["side"] == "short" and not z["above"] and z["value_usd"] == pytest.approx(15_000_000) for z in pos["pain_zones"])
+    assert pos["hlp"]["side"] == "long" and pos["hlp"]["net_usd"] == pytest.approx(8_000_000)
+    assert pos["hlp"]["oi_share"] == pytest.approx(0.04) and pos["hlp"]["vaults_read"] == 3
+
+
+def test_sweep_keeps_hlp_separate_from_registered_sample():
+    states = {
+        addr(1): {"assetPositions": [{"position": {"coin": "BTC", "szi": "1", "positionValue": "10", "liquidationPx": "5"}}]},
+        addr(99): {"assetPositions": [{"position": {"coin": "BTC", "szi": "-5", "positionValue": "50", "liquidationPx": None}}]},
+    }
+    sw = lm.sweep([addr(1)], lambda a: states[a], now_ms=10, max_per_sec=0,
+                  cohorts={addr(1): "whale"}, hlp_addresses=[addr(99)])
+    assert sw.accounts == 1 and sw.read == 1
+    assert len(sw.for_coin("BTC")) == 1 and sw.for_coin("BTC")[0].cohort == "whale"
+    assert len(sw.hlp_for_coin("BTC")) == 1 and sw.hlp_for_coin("BTC")[0].cohort == "hlp"
+    assert sw.hlp_vaults_read == 1 and sw.hlp_vaults_total == 1

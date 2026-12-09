@@ -86,3 +86,16 @@ def test_k_prefixed_coin_resolves_from_any_case(env: Dict[str, Any]) -> None:  #
     for raw in ("kPEPE", "kpepe", "KPEPE"):
         out = env["desk"].coin_levels(raw, with_map=False)
         assert out["coin"] == "kPEPE" and out["levels"]
+
+
+def test_levels_positioning_hlp_and_scan_sweeps(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    desk = env["desk"]
+    desk.liq_hlp_vault_fetch = lambda: {"relationship": {"data": {"childAddresses": ["0x" + f"{99:040x}"]}}}
+    out = desk.coin_levels("AAA")
+    pos = out["positioning"]
+    assert pos is not None and pos["hlp"] is not None
+    assert pos["hlp"]["vaults_read"] == 2
+    assert isinstance(out["sweeps"], list)
+    rad = desk.scan_sweeps(["AAA", "BBB"])
+    assert rad["coins_scanned"] == ["AAA", "BBB"] and isinstance(rad["setups"], list) and not rad["errors"]

@@ -190,9 +190,11 @@ def build_screen(
     live_low: Optional[float] = None, paths: Optional[om.Paths] = None, odds_evidence: Optional[Mapping[str, Any]] = None,
     liq: Optional[Mapping[str, Any]] = None, walls: Sequence[Mapping[str, Any]] = (), equity_usd: float = 10_000.0,
     risk_pct: float = 1.0, max_leverage: int = 20, leverage_cap: Optional[float] = None,
-    margin_table: Any = None,
+    margin_table: Any = None, candles_1h: Optional[Any] = None, candles_15m: Optional[Any] = None,
+    oi_snapshots: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """The whole screen as data plus plain sentences. `liq` is {"status": ..., "map": build_map(...) or None, ...}."""
+    from src.crypto_desk import sweeps as sw
     from src.crypto_desk.db import canonical_coin_key
 
     coin = canonical_coin_key(coin) or str(coin).strip().upper()
@@ -222,10 +224,21 @@ def build_screen(
 
     liq_out: Dict[str, Any] = dict(liq or {"status": "off"})
     m = liq_out.get("map")
+    clusters_out: List[Dict[str, Any]] = []
     if isinstance(m, Mapping):
         mm = dict(m)
-        mm["clusters"] = [dict(c, p_touch=_touch(paths, float(c["px"]), price)) for c in m.get("clusters") or []]
+        clusters_out = [dict(c, p_touch=_touch(paths, float(c["px"]), price)) for c in m.get("clusters") or []]
+        mm["clusters"] = clusters_out
         liq_out["map"] = mm
+    pos_raw = liq_out.get("positioning")
+    positioning: Optional[Dict[str, Any]] = None
+    if isinstance(pos_raw, Mapping):
+        pp = dict(pos_raw)
+        pp["pain_zones"] = [dict(z, p_touch=_touch(paths, float(z["px"]), price))
+                            for z in pos_raw.get("pain_zones") or []]
+        positioning = pp
+        liq_out["positioning"] = pp
+
     wall_rows = []
     for w in walls:
         px = float(w.get("px") or 0.0)
@@ -234,11 +247,24 @@ def build_screen(
                               "classification": str(w.get("classification") or ""),
                               "dist_frac": (px - price) / price, "p_touch": _touch(paths, px, price)})
 
+    sweep_rows: List[Dict[str, Any]] = []
+    if candles_15m is not None or candles_1h is not None:
+        refs = sw.reference_levels(b, asof_day=asof_day, daily_atr=a, clusters=clusters_out)
+        for interval, cdf in (("15m", candles_15m), ("1h", candles_1h)):
+            if cdf is not None:
+                sweep_rows += sw.detect_sweeps(
+                    coin, cdf, refs, interval=interval, price=price, now_ms=now_ms, daily_atr=a,
+                    clusters=clusters_out, oi_df=oi_snapshots, walls=wall_rows, lean_side=side,
+                    equity_usd=equity_usd, risk_pct=risk_pct, max_leverage=max_leverage,
+                    leverage_cap=leverage_cap, margin_table=margin_table,
+                )
+        sweep_rows.sort(key=lambda x: (-x["score"], x["age_bars"]))
+
     out: Dict[str, Any] = {
         "coin": coin, "price": price, "asof_ms": int(now_ms), "atr": a, "atr_frac": a / price,
         "horizon_days": HORIZON, "levels": levels,
         "lean": {"side": side, "ret28": ret28, "vs_sma100": vs_sma},
-        "plan": plan, "liq": liq_out, "walls": wall_rows,
+        "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows, "walls": wall_rows,
         "odds": dict(odds_evidence) if odds_evidence else {"label": "unavailable"},
         "evidence": {"h1": EVIDENCE["h1"], "h1b": EVIDENCE["h1b"], "h2": dict(EVIDENCE["h2"]),
                      "h1_text": h1_sentence(), "h1b_text": h1b_sentence(), "result_doc": RESULT_DOC,
@@ -346,6 +372,39 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
                 size += f" Risk is capped at {UNPROVEN_RISK_PCT}% because the rule has no tested edge."
             lines.append(size)
         lines.append(plan["tier_text"])
+    pos = o.get("positioning")
+    if isinstance(pos, Mapping):
+        cohorts = pos.get("cohorts") or {}
+        whale = cohorts.get("whale") or {}
+        active = cohorts.get("active") or {}
+        div_label = {
+            "whales_long_active_short": "Whales lean long while high-volume accounts lean short",
+            "whales_short_active_long": "Whales lean short while high-volume accounts lean long",
+            "aligned_long": "Both whales and high-volume accounts lean long",
+            "aligned_short": "Both whales and high-volume accounts lean short",
+        }.get(str(pos.get("divergence") or ""))
+        if div_label:
+            w_net, a_net = float(whale.get("net_usd") or 0.0), float(active.get("net_usd") or 0.0)
+            lines.append(
+                f"Hyperliquid cohorts (unchecked): {div_label} "
+                f"(whales net {'long' if w_net >= 0 else 'short'} {_money(abs(w_net))}, "
+                f"active net {'long' if a_net >= 0 else 'short'} {_money(abs(a_net))})."
+            )
+        hlp = pos.get("hlp")
+        if isinstance(hlp, Mapping) and hlp.get("side") in ("long", "short"):
+            lines.append(
+                f"HLP protocol vault holds net {hlp['side']} {_money(abs(float(hlp['net_usd'])))} in {coin}"
+                + (f" ({_pct(hlp['oi_share'], 1)} of HL OI)" if hlp.get("oi_share") is not None else "") + "."
+            )
+    sweeps = o.get("sweeps") or []
+    if sweeps:
+        s0 = sweeps[0]
+        safe_txt = f", safe leverage up to {s0['max_safe_leverage']:.1f}x" if s0.get("max_safe_leverage") else ""
+        lines.append(
+            f"Intraday sweep & reclaim ({s0['interval']}, UNTESTED): {s0['side']} reclaim of {s0['level_label']} "
+            f"at {_px(s0['level_px'])} after wick to {_px(s0['sweep_extreme'])}; tight stop {_px(s0['stop'])} "
+            f"({_pct(s0['stop_frac'])} away), target {_px(s0['target'])} ({s0['r_multiple']:.1f}R){safe_txt}."
+        )
     ev = o["evidence"]
     lines.append(ev["h1_text"] + (" " + ev["h1b_text"] if ev["h1b_text"] else ""))
     lines.append("Direction is never forecast here, and the liquidation clusters are unchecked until 2027-06-01. "

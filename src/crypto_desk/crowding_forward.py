@@ -316,7 +316,7 @@ def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL")) -> Dict[str, Any
     out: Dict[str, Any] = {"map": desk.liq_status()["status"]}
     for coin in coins:
         try:
-            out[coin] = {"stored": bool(desk.coin_levels(coin).get("snapshot_stored"))}
+            out[coin] = {"stored": bool(desk.coin_levels(coin, with_sweeps=False).get("snapshot_stored"))}
         except Exception as exc:  # noqa: BLE001
             out[coin] = {"error": str(exc)}
     return out
