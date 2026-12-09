@@ -1479,6 +1479,7 @@ function levelsBento(r) {
       const wNet = (pos.cohorts && pos.cohorts.whale && pos.cohorts.whale.net_usd) || 0;
       t3Sub = `Whales net ${wNet >= 0 ? 'L' : 'S'} ${kbig(Math.abs(wNet))}`;
     }
+    if (r.liq && r.liq.saved) t3Sub += ` · saved ${liqAge(r.liq.age_sec)} ago`;
   }
 
   /* 4. Intraday Flow */
@@ -1605,17 +1606,21 @@ function selectLadderLevel(item) {
   paintLevels();
   fetchInspectOdds(r.coin, side, item.price);
 }
+/* Age of the held account read, e.g. "45m" or "3.2h" */
+function liqAge(sec) { return !ok(sec) ? '' : sec < 3600 ? Math.max(1, Math.round(sec / 60)) + 'm' : (sec / 3600).toFixed(1) + 'h'; }
+/* A read loaded from disk after a restart: shown with its age until a fresh read replaces it */
+function liqSavedNote(l) { return l && l.map && l.saved ? ` Showing the saved read from ${liqAge(l.age_sec)} ago.` : ''; }
 function liqStatus(r) {
   const l = r.liq || {}, st = S.levels.status || l;
   if (st.status === 'reading') {
     const [d, t] = st.progress || [0, 0];
-    return `<p class="muted scanning" style="margin:6px 0 0;font-size:12px" role="status">Reading Hyperliquid accounts for the liquidation map: ${d} of ${t || '…'} (about four minutes, at most once every 30).${l.map ? ' Showing previous read.' : ''}</p>${t ? `<div class="lv-prog"><i style="width:${(d / t * 100).toFixed(0)}%"></i></div>` : ''}`;
+    return `<p class="muted scanning" style="margin:6px 0 0;font-size:12px" role="status">Reading Hyperliquid accounts for the liquidation map: ${d} of ${t || '…'} (about four minutes, at most once every 30).${l.map ? (l.saved ? liqSavedNote(l) : ' Showing previous read.') : ''}</p>${t ? `<div class="lv-prog"><i style="width:${(d / t * 100).toFixed(0)}%"></i></div>` : ''}`;
   }
-  if (st.status === 'failed' || l.status === 'failed') return `<p class="liq" style="margin:6px 0 0;font-size:12px">Liquidation map unavailable: ${esc(st.error || l.error || 'unknown error')}. <button class="btn" data-lvmap="1">Try again</button></p>`;
+  if (st.status === 'failed' || l.status === 'failed') return `<p class="liq" style="margin:6px 0 0;font-size:12px">Liquidation map unavailable: ${esc(st.error || l.error || 'unknown error')}.${liqSavedNote(l)} <button class="btn" data-lvmap="1">Try again</button></p>`;
   if (l.map) {
     const m = l.map, wi = m.within_usd || {};
     const sideSplit = (ok(wi.long) || ok(wi.short)) ? ` Within 6 ATR: <b>${esc(kbig(wi.long || 0))}</b> longs below · <b>${esc(kbig(wi.short || 0))}</b> shorts above.` : '';
-    return `<p class="muted" style="margin:6px 0 0;font-size:12px">HL map: ${l.accounts_read}/${l.accounts} accounts${ok(l.age_sec) ? ' (' + Math.round(l.age_sec / 60) + 'm old)' : ''}, ${pct(m.coverage, 0)} of ${esc(r.coin)} OI.${sideSplit} Cluster &ge; ${esc(kbig(m.cluster_floor_usd))}. CEX invisible. <button class="btn" style="min-height:24px;padding:1px 8px;font-size:11.5px" data-lvmap="1">Re-read</button></p>`;
+    return `<p class="muted" style="margin:6px 0 0;font-size:12px">HL map: ${l.accounts_read}/${l.accounts} accounts${ok(l.age_sec) ? ' (' + (l.saved ? 'saved, ' : '') + liqAge(l.age_sec) + ' old)' : ''},${pct(m.coverage, 0)} of ${esc(r.coin)} OI.${sideSplit} Cluster &ge; ${esc(kbig(m.cluster_floor_usd))}. CEX invisible. <button class="btn" style="min-height:24px;padding:1px 8px;font-size:11.5px" data-lvmap="1">Re-read</button></p>`;
   }
   return '';
 }
@@ -1701,6 +1706,7 @@ function positioningCard(r) {
     if (st === 'reading') return '<p class="muted scanning">Waiting for the Hyperliquid account sweep to populate cohorts, underwater entries and HLP inventory…</p>';
     return '<p class="muted">Hyperliquid positioning appears once the 1,200-account map finishes reading.</p>';
   }
+  const savedNote = r.liq && r.liq.saved ? `<p class="muted" style="margin:0 0 6px;font-size:12px">Saved read from ${esc(liqAge(r.liq.age_sec))} ago${st === 'reading' ? '; a fresh read is running' : ''}. Positions may have moved since.</p>` : '';
   const divMap = {
     whales_long_active_short: ['Whales long · Active short', 'ok'],
     whales_short_active_long: ['Whales short · Active long', 'warn'],
@@ -1718,7 +1724,7 @@ function positioningCard(r) {
         return `<button type="button" class="lv-pain-chip" data-lvraw="${z.px}|Pain|${esc(lbl)}|${ok(z.p_touch) ? z.p_touch : ''}|${z.value_usd}" data-tip="${esc(tipTxt)}"><i class="lv-pain-dot" style="background:${col}"></i><b>${esc(kbig(z.value_usd))}</b><span>${z.side === 'long' ? 'L' : 'S'} @ ${esc(axp(z.px))}</span><span class="muted">${spct(z.dist_frac, 1)}</span></button>`;
       }).join('')}</div></div>`
     : '<p class="muted" style="margin-top:8px;font-size:12px">No concentrated trapped-entry cluster within 6 ATR.</p>';
-  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill ${divCls}">${esc(divTxt)}</span><span class="lv-pill">UNCHECKED</span></div>${positioningBarsSvg(pos)}${painHtml}`;
+  return `${savedNote}<div class="lv-pills" style="margin-top:0"><span class="lv-pill ${divCls}">${esc(divTxt)}</span><span class="lv-pill">UNCHECKED</span></div>${positioningBarsSvg(pos)}${painHtml}`;
 }
 function sweepsCard(r) {
   const sws = r.sweeps || [];

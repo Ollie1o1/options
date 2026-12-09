@@ -344,9 +344,27 @@ def get_app() -> CryptoWebApp:
         return _APP
 
 
+def warm_levels_map(
+    *,
+    app_factory: Callable[[], Any] = get_app,
+    run_async: Optional[Callable[[Callable[[], None]], None]] = None,
+) -> None:
+    """At server launch, start the Hyperliquid account read (about four minutes) so Levels has a map when opened.
+
+    Runs off the launching thread; any failure is ignored, because opening the Levels tab starts the read anyway.
+    """
+    def work() -> None:
+        try:
+            app_factory().desk.start_liq_sweep()
+        except Exception:  # noqa: BLE001 - a warm start is optional; the server must come up regardless
+            pass
+
+    (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="liq-map-warm").start()))(work)
+
+
 def is_crypto_path(raw_path: str) -> bool:
     path = urllib.parse.urlparse(raw_path).path
     return path == "/crypto" or path.startswith("/crypto/")
 
 
-__all__ = ["AUTO_REFRESH_SEC", "CryptoWebApp", "Reply", "WRITE_HEADER", "get_app", "is_crypto_path"]
+__all__ = ["AUTO_REFRESH_SEC", "CryptoWebApp", "Reply", "WRITE_HEADER", "get_app", "is_crypto_path", "warm_levels_map"]

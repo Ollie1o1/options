@@ -117,6 +117,7 @@ OI_RECORD_MIN_USD: float = 1_000_000.0
 UNIVERSE_LIMIT: int = 60
 LIQ_SWEEP_TTL_SEC: float = 1800.0        # a liquidation map is re-read after 30 minutes
 LIQ_ACCOUNTS_TTL_SEC: int = 86_400       # the leaderboard sample is re-picked daily
+LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read is shown, with its age, for up to a day
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
@@ -333,6 +334,8 @@ class CryptoDesk:
             lambda fn: threading.Thread(target=fn, daemon=True, name="liq-map").start())
         self._liq_lock = threading.Lock()
         self._liq_sweep: Optional[liq_map_mod.Sweep] = None
+        self._liq_saved = False          # the held read was loaded from disk, not read by this desk
+        self._liq_saved_checked = False
         self._liq_state: Dict[str, Any] = {"status": "idle", "progress": [0, 0], "error": ""}
 
     @property
@@ -1268,18 +1271,51 @@ class CryptoDesk:
                       db_path=self.market_db)
         return addrs
 
+    def _liq_load_saved(self) -> None:
+        """Once per desk: hold the last read saved on disk, so Levels has a map straight after a restart."""
+        from src.crypto_desk import liq_map as lm
+        from src.crypto_desk.db import cache_get
+
+        with self._liq_lock:
+            if self._liq_saved_checked:
+                return
+            self._liq_saved_checked = True
+            if self._liq_sweep is not None:
+                return
+        raw = cache_get("liq_map", "last_sweep", ttl_override=LIQ_SAVED_MAX_AGE_SEC, now_ts=int(self.clock()),
+                        db_path=self.market_db)
+        swept = lm.sweep_from_payload(raw)
+        if swept is None:
+            return
+        with self._liq_lock:
+            if self._liq_sweep is None:
+                self._liq_sweep, self._liq_saved = swept, True
+
+    def _liq_save(self, swept: Any) -> None:
+        from src.crypto_desk import liq_map as lm
+        from src.crypto_desk.db import cache_put
+
+        try:
+            cache_put("liq_map", "last_sweep", lm.sweep_to_payload(swept), ttl_sec=LIQ_SAVED_MAX_AGE_SEC,
+                      now_ts=int(swept.asof_ms // 1000), db_path=self.market_db)
+        except Exception:  # noqa: BLE001 - saving only speeds up the next start; the read itself stands
+            pass
+
     def start_liq_sweep(self, *, force: bool = False) -> bool:
         """Read the sampled accounts' positions in the background (about four minutes).
 
-        False when a read is already running, or the last one is under 30 minutes old and `force` is not set.
+        False when a read is already running, or this desk's last read is under 30 minutes old and `force` is not
+        set. A read loaded from disk never counts as fresh: it is shown, with its age, while a new one runs.
         """
         from src.crypto_desk import liq_map as lm
 
+        self._liq_load_saved()
         with self._liq_lock:
             if self._liq_state["status"] == "reading":
                 return False
             last = self._liq_sweep
-            if not force and last is not None and self.clock() - last.asof_ms / 1000.0 < LIQ_SWEEP_TTL_SEC:
+            if (not force and last is not None and not self._liq_saved
+                    and self.clock() - last.asof_ms / 1000.0 < LIQ_SWEEP_TTL_SEC):
                 return False
             self._liq_state = {"status": "reading", "progress": [0, 0], "error": ""}
 
@@ -1304,8 +1340,9 @@ class CryptoDesk:
                 if swept.read == 0:
                     raise DeskError("No Hyperliquid account could be read.")
                 with self._liq_lock:
-                    self._liq_sweep = swept
+                    self._liq_sweep, self._liq_saved = swept, False
                     self._liq_state = {"status": "ready", "progress": [swept.accounts, swept.accounts], "error": ""}
+                self._liq_save(swept)
             except Exception as exc:  # noqa: BLE001 - the map is optional; the screen says it failed
                 with self._liq_lock:
                     self._liq_state = {"status": "failed", "progress": [0, 0], "error": str(exc)}
@@ -1321,14 +1358,16 @@ class CryptoDesk:
     def _liq_view(self, coin: str, price: float, atr: float, oi_usd: Optional[float]) -> Dict[str, Any]:
         from src.crypto_desk import liq_map as lm
 
+        self._liq_load_saved()
         with self._liq_lock:
             state = dict(self._liq_state)
-            swept = self._liq_sweep
+            swept, saved = self._liq_sweep, self._liq_saved
         out: Dict[str, Any] = {"status": state["status"], "progress": list(state["progress"]),
                                "error": state.get("error", "")}
         if swept is not None:
             coin_ps = swept.for_coin(coin)
             out.update({
+                "saved": saved,
                 "map": lm.build_map(coin, coin_ps, price=price, atr=atr, oi_usd=oi_usd),
                 "positioning": lm.build_positioning(
                     coin, coin_ps, price=price, atr=atr, oi_usd=oi_usd,
@@ -1429,7 +1468,7 @@ class CryptoDesk:
         deribit_chain: Optional[pd.DataFrame] = None
         if with_sweeps and coin in cc.COINS:
             try:
-                deribit_chain, _ = self._deribit_chain_and_surface(coin, price, now_ms)
+                deribit_chain = self._deribit_chain(coin, now_ms)
             except Exception:  # noqa: BLE001
                 deribit_chain = None
 
@@ -1473,7 +1512,8 @@ class CryptoDesk:
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc
         out["snapshot_stored"] = False
-        snap = lsc.snapshot_payload(out, paths)
+        # A read loaded from disk after a restart is shown, but never stored for the forward study.
+        snap = None if liq.get("saved") else lsc.snapshot_payload(out, paths)
         if snap is not None:
             try:
                 out["snapshot_stored"] = insert_liq_map_snapshot(coin, now_ms, snap, db_path=self.market_db)
@@ -1578,8 +1618,19 @@ class CryptoDesk:
         self, coin: str, spot_px: float, now_ms: int
     ) -> Tuple[Optional[pd.DataFrame], Optional[bridge.DeribitSurface]]:
         """Cached Deribit chain & SVI surface for BTC, ETH or SOL; (None, None) when unavailable."""
-        if coin not in cc.COINS:
+        chain = self._deribit_chain(coin, now_ms)
+        if chain is None:
             return None, None
+        try:
+            surface = bridge.build_deribit_surface(chain, currency=coin, now_ms=now_ms, spot_px=spot_px)
+        except Exception:
+            return chain, None
+        return chain, (surface if surface.slices else None)
+
+    def _deribit_chain(self, coin: str, now_ms: int) -> Optional[pd.DataFrame]:
+        """Cached Deribit chain for BTC, ETH or SOL, without the surface fit (1.7 s for BTC); None if unavailable."""
+        if coin not in cc.COINS:
+            return None
         now = now_ms / 1000.0
         if coin in self._chain:
             cache = self._chain[coin]
@@ -1596,12 +1647,8 @@ class CryptoDesk:
 
         chain = cache.get(fetch, now)
         if chain is None or not isinstance(chain, pd.DataFrame) or chain.empty:
-            return None, None
-        try:
-            surface = bridge.build_deribit_surface(chain, currency=coin, now_ms=now_ms, spot_px=spot_px)
-        except Exception:
-            return chain, None
-        return chain, (surface if surface.slices else None)
+            return None
+        return chain
 
     def simulate_trade(
         self,

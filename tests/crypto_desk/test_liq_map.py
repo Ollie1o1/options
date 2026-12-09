@@ -143,3 +143,35 @@ def test_sweep_keeps_hlp_separate_from_registered_sample():
     assert len(sw.for_coin("BTC")) == 1 and sw.for_coin("BTC")[0].cohort == "whale"
     assert len(sw.hlp_for_coin("BTC")) == 1 and sw.hlp_for_coin("BTC")[0].cohort == "hlp"
     assert sw.hlp_vaults_read == 1 and sw.hlp_vaults_total == 1
+
+
+def test_a_finished_read_round_trips_through_json_unchanged():
+    import json
+
+    states = {
+        addr(1): {"assetPositions": [
+            {"position": {"coin": "BTC", "szi": "1", "positionValue": "10", "liquidationPx": "5", "entryPx": "9",
+                          "unrealizedPnl": "-1", "leverage": {"type": "isolated", "value": 3}, "marginUsed": "3"}},
+            {"position": {"coin": "ETH", "szi": "-2", "positionValue": "40", "liquidationPx": None}},
+        ]},
+        addr(2): RuntimeError("unreadable"),
+        addr(99): {"assetPositions": [
+            {"position": {"coin": "BTC", "szi": "-5", "positionValue": "50", "liquidationPx": "70"}}]},
+    }
+
+    def fetch(a):
+        got = states[a]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    sw = lm.sweep([addr(1), addr(2)], fetch, now_ms=1_700_000_000_000, max_per_sec=0,
+                  cohorts={addr(1): "whale", addr(2): "active"}, hlp_addresses=[addr(99)])
+    back = lm.sweep_from_payload(json.loads(json.dumps(lm.sweep_to_payload(sw))))
+    assert back == sw
+
+
+def test_a_saved_read_in_another_layout_is_ignored():
+    assert lm.sweep_from_payload(None) is None
+    assert lm.sweep_from_payload({"v": 0}) is None
+    assert lm.sweep_from_payload({"v": 1, "fields": ["coin"], "asof_ms": 1}) is None

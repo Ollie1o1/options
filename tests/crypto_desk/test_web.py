@@ -515,3 +515,30 @@ checkNoOverlap(ctx.ladderSvg(sparse), 'ladderSvg(sparse)');
     res = subprocess.run([node, str(runner), str(js_path), str(data_path)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr or res.stdout
 
+
+
+def test_server_launch_starts_the_levels_account_read_in_the_background() -> None:
+    started: List[bool] = []
+    queued: List[Any] = []
+
+    class _Desk:
+        def start_liq_sweep(self) -> bool:
+            started.append(True)
+            return True
+
+    class _App:
+        desk = _Desk()
+
+    web_mod.warm_levels_map(app_factory=_App, run_async=queued.append)
+    assert not started, "nothing runs on the launching thread"
+    queued.pop()()
+    assert started == [True]
+
+
+def test_a_failed_launch_read_never_stops_the_server() -> None:
+    def broken() -> Any:
+        raise RuntimeError("no network")
+
+    queued: List[Any] = []
+    web_mod.warm_levels_map(app_factory=broken, run_async=queued.append)
+    queued.pop()()  # swallowed: the Levels tab starts the read again when opened

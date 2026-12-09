@@ -65,6 +65,95 @@ def test_sweep_is_not_repeated_within_thirty_minutes(env: Dict[str, Any]) -> Non
     assert desk.start_liq_sweep() is True
 
 
+def test_levels_pass_the_cached_deribit_chain_without_fitting_a_surface(
+        env: Dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The screen reads only the chain; the SVI surface fit (about 1.7 s for BTC) was built and thrown away."""
+    from src.crypto_desk import levels_screen as lsc
+    from src.crypto_desk import pred_bridge
+    from tests.crypto_desk.test_trade_lab import _make_deribit_chain
+
+    wire(env)
+    desk = env["desk"]
+    px = float(env["client"].assets["BTC"].mark_px)
+    fetched = {"n": 0}
+
+    def chain(_coin: str) -> Any:
+        fetched["n"] += 1
+        return _make_deribit_chain(spot=px)
+
+    desk.feeds.deribit_chain = chain
+    fits = {"n": 0}
+    real_fit = pred_bridge.build_deribit_surface
+
+    def counting_fit(*a: Any, **k: Any) -> Any:
+        fits["n"] += 1
+        return real_fit(*a, **k)
+
+    monkeypatch.setattr(pred_bridge, "build_deribit_surface", counting_fit)
+    seen: Dict[str, Any] = {}
+    real_build = lsc.build_screen
+
+    def spy(*a: Any, **k: Any) -> Any:
+        seen["chain"] = k.get("deribit_chain")
+        return real_build(*a, **k)
+
+    monkeypatch.setattr(lsc, "build_screen", spy)
+    desk.coin_levels("BTC", with_map=False)
+    desk.coin_levels("BTC", with_map=False)
+    assert fits["n"] == 0, "Levels never uses the surface, so it must not fit one"
+    assert fetched["n"] == 1, "the chain is cached between loads"
+    assert seen["chain"] is not None and len(seen["chain"]) > 0
+
+
+def _restarted(e: Dict[str, Any], pending: list) -> Any:
+    """A second desk on the same databases, as after a server restart; its account read waits in `pending`."""
+    from src.crypto_desk.live import CryptoDesk
+
+    old = e["desk"]
+    desk = CryptoDesk(old.feeds, market_db=old.market_db, paper_db=e["paper_db"], profile_path=e["profile_path"],
+                      clock=lambda: e["clock"]["t"], evidence_path=None)
+    wire({**e, "desk": desk})
+    desk.liq_run_async = pending.append
+    return desk
+
+
+def test_after_a_restart_the_saved_read_shows_at_once_with_its_age_and_is_never_a_study_snapshot(
+        env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    assert env["desk"].start_liq_sweep() is True          # read and saved, no screen built so no snapshot yet
+    env["clock"]["t"] += 2 * 3600
+    pending: list = []
+    desk = _restarted(env, pending)
+    out = desk.coin_levels("AAA")
+    liq = out["liq"]
+    assert liq["status"] == "reading" and len(pending) == 1, "a fresh read starts straight away"
+    assert liq["saved"] is True and liq["map"]["clusters"] and out["positioning"] is not None
+    assert liq["age_sec"] == pytest.approx(2 * 3600, abs=5)
+    assert out["snapshot_stored"] is False and out["forward"]["snapshots"] == 0
+    pending.pop()()                                        # the fresh read finishes
+    fresh = desk.coin_levels("AAA")
+    assert fresh["liq"]["status"] == "ready" and fresh["liq"]["saved"] is False
+    assert fresh["snapshot_stored"] is True
+
+
+def test_a_saved_read_under_thirty_minutes_old_still_starts_a_fresh_one(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    env["desk"].start_liq_sweep()
+    env["clock"]["t"] += 60
+    pending: list = []
+    desk = _restarted(env, pending)
+    assert desk.start_liq_sweep() is True and len(pending) == 1
+
+
+def test_a_saved_read_older_than_a_day_is_not_shown(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    env["desk"].start_liq_sweep()
+    env["clock"]["t"] += 25 * 3600
+    desk = _restarted(env, [])
+    liq = desk.coin_levels("AAA")["liq"]
+    assert "map" not in liq and liq["status"] == "reading"
+
+
 def test_unknown_coin_is_refused(env: Dict[str, Any]) -> None:  # noqa: F811
     wire(env)
     with pytest.raises(DeskError):
