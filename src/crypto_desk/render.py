@@ -379,15 +379,34 @@ def _compact(x: Any) -> str:
 
 
 def levels_panel(o: Mapping[str, Any]) -> RenderableType:
-    """The Levels screen: sentences first, then one price ladder (key levels, liquidation clusters, walls, the plan)."""
+    """The Levels screen: glance bar, sentences, unified ladder (levels, liqs, GEX, walls, plan) and context cards."""
     odds = o.get("odds") or {}
     label = str(odds.get("label") or "unavailable")
     parts: List[RenderableType] = [Text.assemble(
         (f"{o['coin']} levels", "bold"), (f"   {px(o['price'])}", MUTED), (f"   ATR {px(o['atr'])}", MUTED),
         (f"   touch chances: {label}", f"bold {GOOD if label == 'checked' else WARN}"))]
+    glance: List[str] = []
+    io_o = o.get("intraday_odds")
+    if isinstance(io_o, Mapping) and io_o.get("current_session"):
+        sess = str(io_o["current_session"]).split(" (")[0]
+        h24 = next((h for h in (io_o.get("horizons") or []) if h.get("hours") == 24), None)
+        s_txt = f"24h stop -{pct(h24['stop_20pct_dn'], 1)}/+{pct(h24['stop_20pct_up'], 1)}" if h24 else ""
+        glance.append(f"Session: {sess} ({num(io_o.get('next_4h_mult'), 2)}x next 4h{', ' + s_txt if s_txt else ''})")
+    gex = o.get("gex")
+    if isinstance(gex, Mapping):
+        reg_lbl = {"pinning": "+GEX pinning", "accelerating": "-GEX accel"}.get(str(gex.get("regime") or ""), "neutral GEX")
+        net_g = float(gex.get("net_gex_1pct_usd") or 0.0)
+        glance.append(f"Deribit: {reg_lbl} ({'+' if net_g >= 0 else '-'}{_compact(abs(net_g))}/1%)")
+    mf = o.get("micro_flow")
+    if isinstance(mf, Mapping):
+        n_warn = sum(1 for f in (mf.get("flags") or []) if f.get("severity") == "warning")
+        glance.append(f"Flow: {'▲ ' + str(n_warn) + ' trap flag(s)' if n_warn else 'calm'} ({spct(mf.get('funding_apr'), 0)} APR)")
+    if glance:
+        parts.append(Text(" | ".join(glance), style=MUTED))
     for line in o["lines"]:
         parts.append(Text(f"• {line}"))
     price = float(o["price"])
+    atr_v = float(o.get("atr") or price * 0.02)
     rows: List[Tuple[float, str, str, Optional[float]]] = []
     for x in o["levels"]:
         rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)"), "", x["p_touch"]))
@@ -403,6 +422,16 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
         for c in m.get("clusters") or []:
             who = "longs" if c["side"] == "long" else "shorts"
             rows.append((c["px"], f"Hyperliquid {who} liquidated ({_compact(c['value_usd'])})", "liq", c.get("p_touch")))
+    if isinstance(gex, Mapping):
+        g_reach = max(atr_v * 7.0, price * 0.22)
+        cw = gex.get("call_wall")
+        if isinstance(cw, Mapping) and _ok(cw.get("px")) and abs(float(cw["px"]) - price) <= g_reach:
+            rows.append((float(cw["px"]), f"Deribit call wall ({_compact(cw.get('call_gex_1pct_usd'))}/1%)", "gex_pos", None))
+        pw = gex.get("put_wall")
+        if isinstance(pw, Mapping) and _ok(pw.get("px")) and abs(float(pw["px"]) - price) <= g_reach:
+            rows.append((float(pw["px"]), f"Deribit put wall ({_compact(pw.get('put_gex_1pct_usd'))}/1%)", "gex_neg", None))
+        if _ok(gex.get("gamma_flip")) and abs(float(gex["gamma_flip"]) - price) <= g_reach:
+            rows.append((float(gex["gamma_flip"]), "Deribit est. gamma flip", "plan", None))
     for w in o.get("walls") or []:
         rows.append((w["px"], f"book {'bid' if w['side'] == 'bid' else 'ask'} wall {_compact(w['usd'])}", "wall", w["p_touch"]))
     plan = o.get("plan")
@@ -417,7 +446,7 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
     t.add_column("What")
     t.add_column("Touch", justify="right")
     for p_, what, kind, pt in sorted(rows, key=lambda r: -r[0]):
-        style = {"now": "bold", "liq": CRIMSON, "plan": WARN}.get(kind, "")
+        style = {"now": "bold", "liq": CRIMSON, "plan": WARN, "gex_pos": GOOD, "gex_neg": WARN}.get(kind, "")
         t.add_row(Text(px(p_), style=style), spct(p_ / price - 1.0), Text(what, style=style),
                   pct(pt, 0) if pt is not None else "")
     parts.append(t)

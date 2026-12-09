@@ -334,3 +334,184 @@ def test_levels_routes_return_screen_status_and_require_csrf_for_resweep(app: Cr
     sw = _data(_get(app, "/crypto/api/sweeps?coins=AAA"))
     assert sw["coins_scanned"] == ["AAA"] and isinstance(sw["setups"], list)
     assert "gexCard" in CRYPTO_HTML and "intradayOddsCard" in CRYPTO_HTML and "microFlowStrip" in CRYPTO_HTML
+
+
+def test_tab8_cockpit_renders_cleanly_in_node_with_no_overlaps_or_nans(tmp_path: Any) -> None:
+    """End-to-end Python -> JSON -> Node.js check for Tab 8 ladder, toggles, bento bar, SVGs, and inspector."""
+    import shutil
+    import subprocess
+
+    import numpy as np
+    import pandas as pd
+
+    from src.crypto_desk import levels as lv
+    from src.crypto_desk import levels_screen as ls
+    from src.crypto_desk import liq_map as lm
+    from src.crypto_desk import odds_model as om
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+
+    today = 20_430
+    now_ms = today * lv.DAY_MS + 14 * 3_600_000
+    i = np.arange(260)
+    close = 78_000.0 * np.exp(0.0010 * i) * (1.0 + 0.08 * np.sin(i * 2.0 * np.pi / 18.0))
+    open_ = np.r_[close[0], close[:-1]]
+    bars = lv.Bars(
+        day=np.arange(today - 260, today, dtype=np.int64),
+        open=open_, high=np.maximum(open_, close) * 1.018, low=np.minimum(open_, close) * 0.982, close=close,
+    )
+    price = float(close[-1])
+    atr = float(lv.atr(bars.upto(today)) or price * 0.03)
+    fit = om.GarchFit(0.08, 0.88, 0.0, 0.0009, 0.0009, np.array([-1.2, -0.6, 0.6, 1.2]), False, 1000)
+    paths = om.simulate(fit, 7, n_paths=1000, seed=7)
+
+    rng = np.random.default_rng(42)
+    n_h = 20 * 24
+    h_ts = np.array([now_ms - (n_h - k) * 3_600_000 for k in range(n_h)], dtype=np.int64)
+    h_cl = price * np.exp(np.cumsum(rng.normal(0.0, 0.0055, size=n_h)))
+    h_cl = h_cl * (price / float(h_cl[-1]))
+    h_op = np.r_[h_cl[0], h_cl[:-1]]
+    c1h = pd.DataFrame({
+        "open_time_ms": h_ts, "open": h_op,
+        "high": np.maximum(h_op, h_cl) * 1.003, "low": np.minimum(h_op, h_cl) * 0.997,
+        "close": h_cl, "volume": rng.uniform(500.0, 2000.0, size=n_h),
+    })
+
+    positions = [
+        lm.Position("BTC", True, 28e6, price - 1.2 * atr, entry_px=price * 1.03, unrealized_pnl=-700e3, leverage=6.0, cohort="whale"),
+        lm.Position("BTC", False, 24e6, price + 1.1 * atr, entry_px=price * 0.97, unrealized_pnl=-650e3, leverage=8.0, cohort="active"),
+    ]
+    hlp_pos = [lm.Position("BTC", True, 12e6, None, entry_px=price * 0.99, unrealized_pnl=60e3, leverage=2.0, cohort="hlp")]
+    lmap = lm.build_map("BTC", positions, price=price, atr=atr, oi_usd=400e6)
+    pos = lm.build_positioning("BTC", positions, price=price, atr=atr, oi_usd=400e6, hlp_positions=hlp_pos, hlp_vaults_read=4)
+    liq = {"status": "ready", "accounts": 1200, "accounts_read": 1190, "age_sec": 300, "map": lmap, "positioning": pos}
+
+    exp_ms = now_ms + 36 * 3_600_000
+    step = round(price * 0.025 / 500) * 500 or 2000
+    base_k = round(price / step) * step
+    chain = pd.DataFrame([
+        {"strike": float(base_k + m * step), "type": kind, "mark_iv": 0.58,
+         "open_interest": 2200.0 if (kind == "call" and m > 0) or (kind == "put" and m < 0) else 700.0,
+         "expiration_timestamp_ms": exp_ms}
+        for m in (-2, -1, 0, 1, 2) for kind in ("call", "put")
+    ])
+    walls = [
+        {"px": price * 0.985, "side": "bid", "usd": 6e6, "classification": "structural_shelf"},
+        {"px": price * 1.015, "side": "ask", "usd": 3e6, "classification": "concentrated_spoofable"},
+    ]
+    payload = clean(ls.build_screen(
+        "BTC", bars, price=price, now_ms=now_ms, paths=paths, odds_evidence={"label": "checked"},
+        liq=liq, walls=walls, equity_usd=20_000.0, risk_pct=1.0, max_leverage=40, leverage_cap=10.0,
+        candles_1h=c1h, deribit_chain=chain, spot_px=price * 0.9985, funding_hourly=0.000045,
+    ))
+    sparse = clean(ls.build_screen(
+        "kPEPE", bars, price=price, now_ms=now_ms, liq={"status": "reading", "progress": [200, 1200]},
+    ))
+
+    js_path = tmp_path / "page.js"
+    js_path.write_text(CRYPTO_HTML.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")
+    data_path = tmp_path / "payloads.json"
+    data_path.write_text(json.dumps({"btc": payload, "sparse": sparse}, allow_nan=False), encoding="utf-8")
+    runner = tmp_path / "run.js"
+    runner.write_text(r"""
+const fs = require('fs');
+const vm = require('vm');
+const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+const { btc, sparse } = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const noop = () => {};
+const fakeEl = () => ({
+  innerHTML: '', textContent: '', value: '', className: '', style: {}, dataset: {},
+  classList: { toggle: noop, add: noop, remove: noop },
+  setAttribute: noop, getAttribute: () => null, addEventListener: noop,
+  querySelector: () => null, querySelectorAll: () => [], contains: () => false,
+  closest: () => null, focus: noop, blur: noop, showModal: noop, close: noop, open: false,
+});
+const byId = {};
+const ctx = {
+  console, Math, Date, Number, String, Array, Object, Boolean, RegExp, JSON, Error,
+  isFinite, isNaN, parseFloat, parseInt, encodeURIComponent, decodeURIComponent,
+  setTimeout: () => 0, clearTimeout: noop, requestAnimationFrame: noop,
+  innerWidth: 1440, innerHeight: 900,
+  localStorage: { getItem: () => null, setItem: noop },
+  location: { hash: '', href: '' }, URLSearchParams,
+  document: {
+    documentElement: { setAttribute: noop, getAttribute: () => 'dark' },
+    body: { appendChild: noop }, activeElement: { tagName: 'BODY', blur: noop }, hidden: false,
+    getElementById: id => (byId[id] || (byId[id] = fakeEl())), createElement: () => fakeEl(),
+    querySelectorAll: () => [], addEventListener: noop,
+  },
+  addEventListener: noop,
+  fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(scriptSrc + '\n;globalThis.__S = S;', ctx);
+const S = ctx.__S;
+
+function checkClean(html, lbl) {
+  for (const re of [/\bNaN\b/, /\bundefined\b/, /\bInfinity\b/, /\[object Object\]/]) {
+    if (re.test(html)) throw new Error(`${lbl} matched ${re}`);
+  }
+}
+function checkNoOverlap(svg, lbl) {
+  const re = /<text([^>]*)>([\s\S]*?)<\/text>/g, boxes = [];
+  let m;
+  while ((m = re.exec(svg)) !== null) {
+    const a = m[1], t = m[2].replace(/<[^>]+>/g, '').trim();
+    const xm = a.match(/\bx="([^"]+)"/), ym = a.match(/\by="([^"]+)"/);
+    if (!t || !xm || !ym) continue;
+    const x = parseFloat(xm[1]), y = parseFloat(ym[1]);
+    const anc = (a.match(/text-anchor="([^"]+)"/) || [])[1] || 'start';
+    const fsM = a.match(/font-size:([0-9.]+)px/);
+    const cw = fsM ? parseFloat(fsM[1]) * 0.58 : 6.2, fh = fsM ? parseFloat(fsM[1]) : 10.5;
+    const w = t.length * cw;
+    const x0 = anc === 'end' ? x - w : anc === 'middle' ? x - w / 2 : x;
+    boxes.push({ t, x0, x1: x0 + w, y0: y - fh * 0.85, y1: y + fh * 0.15 });
+  }
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      if (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 1 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 1) {
+        throw new Error(`${lbl} overlap: "${a.t}" vs "${b.t}"`);
+      }
+    }
+  }
+}
+
+S.levels.result = btc;
+const full = ctx.levelsOut(S.levels);
+checkClean(full, 'levelsOut(btc)');
+for (const tok of ['lv-bento', 'data-lvlayer="gex"', 'data-lvpick="0"', 'lv-clock', 'lv-liq-24', 'lv-dr-says', 'lv-dr-tested', 'UNTESTED', 'UNCHECKED']) {
+  if (!full.includes(tok)) throw new Error('missing ' + tok);
+}
+for (const [nm, html] of [['gexCard', ctx.gexCard(btc)], ['positioningCard', ctx.positioningCard(btc)], ['levelsBento', ctx.levelsBento(btc)]]) {
+  checkClean(html, nm);
+  if (/--crimson|class="[^"]*\bliq\b/.test(html)) throw new Error('crimson misused in ' + nm);
+}
+checkNoOverlap(ctx.ladderSvg(btc), 'ladderSvg');
+checkNoOverlap(ctx.gexProfileSvg(btc.gex), 'gexProfileSvg');
+checkNoOverlap(ctx.intradayWhiskerSvg(btc.intraday_odds, btc.price), 'intradayWhiskerSvg');
+checkNoOverlap(ctx.positioningBarsSvg(btc.positioning), 'positioningBarsSvg');
+for (const k of ['levels', 'liqs', 'gex', 'pain', 'range24h', 'sweeps', 'walls']) {
+  const s = ctx.ladderSvg(btc, { ...S.levels.layers, [k]: false });
+  checkClean(s, 'toggle-' + k);
+  checkNoOverlap(s, 'toggle-' + k);
+}
+const p0 = S.levels.pickItems[0];
+const sd = p0.price < btc.price ? 'long' : 'short';
+S.levels.pick = { ...p0, side: sd };
+const insp = ctx.levelInspectorCard(btc);
+checkClean(insp, 'inspector');
+if (!insp.includes('Test in Trade Lab')) throw new Error('inspector missing Trade Lab CTA');
+
+S.levels.pick = null;
+S.levels.result = sparse;
+checkClean(ctx.levelsOut(S.levels), 'levelsOut(sparse)');
+checkNoOverlap(ctx.ladderSvg(sparse), 'ladderSvg(sparse)');
+""", encoding="utf-8")
+
+    res = subprocess.run([node, str(runner), str(js_path), str(data_path)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr or res.stdout
+
