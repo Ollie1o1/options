@@ -28,6 +28,7 @@ def test_page_calls_the_plan_card_and_journal_routes():
     assert "plans/log" in CRYPTO_HTML
     assert 'id="lv-plan"' in CRYPTO_HTML
     assert "'candles/'" in CRYPTO_HTML
+    assert "'suggest/'" in CRYPTO_HTML
 
 
 def _payloads() -> Any:
@@ -120,6 +121,21 @@ S.levels.iv = '15m';
 if (ctx.lvChartBars(S.levels).length !== 0) throw new Error('15m should be empty until fetched');
 S.levels.iv = '1d';
 if (ctx.lvChartBars(S.levels) !== (screen.chart || {}).daily && ctx.lvChartBars(S.levels).length !== ((screen.chart || {}).daily || []).length) throw new Error('daily bars');
+if (!ctx.planBox(screen).includes('data-plansuggest="1"')) throw new Error('no Suggest plans button');
+S.levels.suggest = { coin: 'BTC', loading: false, error: '', result: {
+  coin: 'BTC', rules: ['Stop 0.5 daily ATR from entry (rule of thumb, untested).'],
+  long: { suggestion: { side: 'long', entry: 100, stop: 98, target: 104, reward_r: 2, target_kind: 'equal_1h',
+                        target_label: 'equal 1h highs (2)', target_key: 'line:equal_1h', stop_moved_past: null, stop_key: null },
+          card: card },
+  short: { reason: 'No equal 1h high/low or round number below the price gives 1.5R to 6R with this stop.' } } };
+const sg = ctx.planBox(screen);
+for (const tok of ['Suggested plans', 'data-planuse="long"', 'equal 1h highs (2)', 'No equal 1h high/low', 'rule of thumb']) {
+  if (!sg.includes(tok)) throw new Error('suggestions missing ' + tok);
+}
+if (sg.includes('data-planuse="short"')) throw new Error('a side without a plan must not offer Use');
+ctx.useSuggested('long');
+if (S.levels.plan.stop !== '98' || S.levels.plan.target !== '104' || S.levels.plan.tctx !== 'line:equal_1h') throw new Error('Use did not load the plan');
+if (S.levels.planRes !== card) throw new Error('Use did not show the card');
 const full = ctx.levelsOut(S.levels);
 for (const tok of ['sweeps FAILED', 'Equal 1h highs / lows', 'Estimated liquidation cluster', 'After liquidation cascades',
                    'Once touched, yesterday']) {

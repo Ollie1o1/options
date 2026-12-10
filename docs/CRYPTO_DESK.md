@@ -233,6 +233,20 @@ holdout July 2022 to May 2023, against random prices at the same distance in the
 The card shows the stop line's and the target line's grades beside the odds. They never change the odds and never lift
 the risk cap: a line that is reached more often is a better place for a target, not a trade that wins.
 
+**Suggest plans** (button on the trade card, `opt crypto suggest BTC [--hold 72]`, `GET /crypto/api/suggest/<coin>`):
+places a long and a short plan for you from what was measured, so you only choose the side:
+
+- stop 0.5 daily ATR from the entry (a rule of thumb, untested);
+- if yesterday's high or low sits just inside that stop, the stop moves a quarter ATR past it (those lines break more
+  often once touched);
+- target at the nearest equal 1-hour high/low or round number giving 1.5R to 6R (those are reached more often). Only the
+  nearest round number on each side was measured, so farther ones are not used; with wide ATRs most targets will be
+  equal highs/lows. When no measured line fits, that side says so instead of inventing a target.
+
+Each suggestion is a full trade card; **Use** loads it into the card. Neither side is a forecast, neither has a measured
+edge as a trade, and risk stays capped at 0.5%. Estimated liquidation clusters are not used live (they need Binance
+open-interest history the desk does not stream).
+
 **Plan journal** (`opt crypto plans`, `GET /crypto/api/plans`): open plans resolve from later 15-minute candles when the
 desk is opened (limit entries wait for a fill; a candle reaching both levels counts as the stop; time exit at the hold).
 After 20 resolved plans it shows your predicted target-first rates against what happened.

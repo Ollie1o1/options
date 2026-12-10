@@ -297,6 +297,27 @@ def card_cmd(ctx: click.Context, coin: str, side: str, stop_px: float, target_px
     _show(ctx, o, r.plan_card_panel(o))
 
 
+@crypto_group.command("suggest")
+@click.argument("coin")
+@click.option("--hold", "hold_hours", type=float, default=72.0, show_default=True, help="Hours, at most 168.")
+@click.pass_context
+def suggest_cmd(ctx: click.Context, coin: str, hold_hours: float) -> None:
+    """Long and short plans placed by what history measured about lines (both sides; never a forecast).
+
+    e.g. `opt crypto suggest BTC --hold 48`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    try:
+        o = _desk().suggest_plans(coin, hold_hours=hold_hours)
+    except (DeskError, ValueError) as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.suggest_panel(o))
+
+
 @crypto_group.command("plans")
 @click.pass_context
 def plans_cmd(ctx: click.Context) -> None:

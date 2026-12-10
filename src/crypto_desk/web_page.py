@@ -146,6 +146,11 @@ button.lv-pill:hover { border-color:var(--amber); color:var(--strong); }
 .lv-pl-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); gap:6px; align-items:end; margin-bottom:6px; }
 .lv-pl-form label { display:flex; flex-direction:column; font-size:10.5px; color:var(--muted); gap:2px; }
 .lv-pl-form input { min-width:0; }
+.lv-sg { margin:0 0 8px; padding:6px 8px; border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:5px; background:var(--bg); }
+.lv-sg-row { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; font-size:11.5px; margin:3px 0; }
+.lv-sg-row .btn { min-height:22px; padding:1px 8px; font-size:11px; margin-left:auto; }
+.lv-sg-rules { font-size:11px; margin-top:4px; }
+.lv-sg-rules ul { margin:4px 0 0; padding-left:16px; }
 .lv-insp-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; margin:8px 0; }
 .lv-insp-cell { background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:5px; padding:6px 8px; min-width:0; }
 .lv-insp-cell span { display:block; font-size:10.5px; color:var(--muted); }
@@ -261,7 +266,7 @@ const S = {
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
            view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
            layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
-           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false, suggest:{ coin:'', result:null, loading:false, error:'' },
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
@@ -1742,15 +1747,49 @@ function planResultHtml(c) {
 function planBox(r) {
   const p = S.levels.plan;
   if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
+  if (S.levels.suggest.coin && S.levels.suggest.coin !== r.coin) S.levels.suggest = { coin: '', result: null, loading: false, error: '' };
   const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade, x.finding)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
   const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
   const res = S.levels.planRes;
-  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><span class="lv-pill">paper only</span></div>
+  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><span class="lv-pill">paper only</span></div></div>
+    ${suggestHtml()}
     <p class="muted" style="font-size:11.5px;margin:0 0 6px">Set a stop and a target from the lines (or type them; Shift+S / Shift+T use the clicked ladder line). The card shows the no-edge odds, the fee break-even and what history measured for this kind of line.</p>
     <div class="lv-pl-h">Lines by evidence</div><div class="lv-pl-list">${rows || '<p class="muted">No lines within reach.</p>'}</div>
     <form id="f-plan" class="lv-pl-form">${field('entry', 'Entry', 'live ' + axp(r.price))}${field('stop', 'Stop', 'price')}${field('target', 'Target', 'price')}${field('hold', 'Hold (h)', '72')}${field('risk', 'Risk %', 'profile')}<button class="btn go">Check odds</button></form>
     ${S.levels.planErr ? `<div class="notice bad">${esc(S.levels.planErr)}</div>` : ''}
     ${S.levels.planLoading ? '<p class="muted" role="status">Simulating paths…</p>' : res ? planResultHtml(res) : ''}`;
+}
+/* Suggested plans: placement from measured line behaviour (both sides; never a forecast) */
+function suggestHtml() {
+  const sg = S.levels.suggest;
+  if (sg.loading) return '<p class="muted" role="status">Placing plans from the measured lines…</p>';
+  if (sg.error) return `<div class="notice bad">${esc(sg.error)}</div>`;
+  const res = sg.result; if (!res) return '';
+  const row = side => {
+    const g = res[side] || {};
+    if (!g.card) return `<div class="lv-sg-row"><b>${side === 'long' ? 'Long' : 'Short'}</b> <span class="muted">${esc(g.reason || 'No plan.')}</span></div>`;
+    const sgg = g.suggestion, c = g.card, be = c.break_even || {}, geo = c.geometry || {};
+    const moved = ok(sgg.stop_moved_past) ? ` <span class="muted">(past yesterday's ${side === 'long' ? 'low' : 'high'})</span>` : '';
+    return `<div class="lv-sg-row"><b>${side === 'long' ? 'Long' : 'Short'}</b> <span class="mono">stop ${esc(axp(sgg.stop))}${moved} · target ${esc(axp(sgg.target))}</span> ${gradePill('LEAD', 'DRAW')} <span class="muted">${esc(sgg.target_label)} · ${num(sgg.reward_r, 1)}R · geometry ${pct(geo.p_target_no_lean, 0)} · break-even ${pct(be.win_share, 0)}</span> <button type="button" class="btn go" data-planuse="${side}">Use</button></div>`;
+  };
+  return `<div class="lv-sg"><div class="lv-pl-h">Suggested plans</div>${row('long')}${row('short')}
+    <details class="lv-sg-rules"><summary class="muted">How they were placed</summary><ul>${(res.rules || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></details></div>`;
+}
+async function runSuggest() {
+  const o = S.levels, r = o.result; if (!r) return;
+  o.suggest = { coin: r.coin, result: null, loading: true, error: '' }; paintPlan();
+  const hold = o.plan.hold !== '' && ok(+o.plan.hold) ? o.plan.hold : '72';
+  try { const res = await api('suggest/' + encodeURIComponent(r.coin) + '?hold=' + encodeURIComponent(hold)); if (o.suggest.coin === r.coin) o.suggest = { coin: r.coin, result: res, loading: false, error: '' }; }
+  catch (err) { o.suggest = { coin: r.coin, result: null, loading: false, error: err.message }; }
+  paintPlan();
+}
+function useSuggested(side) {
+  const g = ((S.levels.suggest || {}).result || {})[side];
+  if (!g || !g.card) return;
+  const sgg = g.suggestion;
+  Object.assign(S.levels.plan, { entry: '', stop: String(sgg.stop), target: String(sgg.target), ctx: sgg.stop_key || '', tctx: sgg.target_key || '' });
+  S.levels.planRes = g.card; S.levels.planErr = ''; S.levels.planLogged = false;
+  paintPlan();
 }
 function planCsv(c) {
   const i = c.inputs || {}, g = c.geometry || {}, nl = c.no_lean || {}, be = c.break_even || {}, s = c.size || {}, m = c.measured || {}, pv = c.provenance || {};
@@ -2405,6 +2444,8 @@ document.addEventListener('click', async e => {
   else if (ds.lvplan) { const [role, p, key] = ds.lvplan.split('|'); setPlanLine(role, +p, key); }
   else if (ds.lvplanpick) { const pk = S.levels.pick; if (pk) setPlanLine(ds.lvplanpick, pk.price, pk.card_key || ''); }
   else if (ds.planexport) { planExport(ds.planexport); }
+  else if (ds.plansuggest) { runSuggest(); }
+  else if (ds.planuse) { useSuggested(ds.planuse); }
   else if (ds.planlog) { planLog(); }
   else if (ds.lvradar) {
     S.levels.sweeps.open = !S.levels.sweeps.open;

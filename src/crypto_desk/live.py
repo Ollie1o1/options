@@ -121,6 +121,8 @@ LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read i
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
+# 15m history for the suggested plans' intraday lines (previous week + 7 days of 1h swings)
+SUGGEST_15M_DAYS: float = 15.0
 # Levels chart intervals fetched on demand: (lookback days, bars shown, refresh seconds)
 CHART_INTERVALS: Dict[str, Tuple[float, int, int]] = {"15m": (5.0, 480, 60), "5m": (2.0, 576, 30)}
 DAILY_LOOKBACK_DAYS: int = 260
@@ -1685,6 +1687,36 @@ class CryptoDesk:
         out = pc.build_plan_card(inp, hourly=hourly, now_ms=now_ms, max_leverage=int(asset.max_leverage),
                                  margin_table=asset.margin_table)
         out["provenance"]["coin_price"] = price
+        return out
+
+    def suggest_plans(self, coin: str, *, hold_hours: float = 72.0) -> Dict[str, Any]:
+        """Long and short plans placed by the measured line rules (plan_suggest), each as a full trade card."""
+        from src.crypto_desk import plan_suggest as ps
+        from src.crypto_desk.intraday_levels import intraday_lines
+
+        now_ms = int(self.clock() * 1000)
+        asset = self._resolve_asset(coin)
+        price = float(asset.mark_px)
+        try:
+            k15 = self._candles(asset.coin, "15m", SUGGEST_15M_DAYS, 300, now_ms)
+            daily = self._candles(asset.coin, "1d", 60.0, 3600, now_ms)
+        except Exception as exc:  # noqa: BLE001
+            raise DeskError(f"No candles for {asset.coin}: {exc}") from exc
+        atr = compute_atr(drop_incomplete_bars(daily, now_ms), 14) if not daily.empty else None
+        if atr is None or not atr > 0:
+            raise DeskError(f"{asset.coin} needs at least 15 completed days for a daily ATR.")
+        lines = intraday_lines(k15, asof_ms=now_ms, daily_atr=float(atr)) if not k15.empty else []
+        res = ps.suggest(price, float(atr), lines)
+        out: Dict[str, Any] = {"coin": asset.coin, "price": price, "atr": float(atr), "hold_hours": float(hold_hours),
+                               "asof_ms": now_ms, "rules": res["rules"], "lines": ps.lines_used(lines)}
+        for side in ("long", "short"):
+            s = res[side]
+            if s is None:
+                out[side] = {"reason": res["reasons"].get(side) or "No plan."}
+                continue
+            card = self.plan_card(asset.coin, side=side, stop_px=s.stop, target_px=s.target, hold_hours=hold_hours,
+                                  context_key=s.stop_key, target_context_key=s.target_key)
+            out[side] = {"suggestion": s.to_dict(), "card": card}
         return out
 
     def chart_candles(self, coin: str, interval: str) -> Dict[str, Any]:
