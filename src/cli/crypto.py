@@ -264,6 +264,42 @@ def intraday_odds_cmd(ctx: click.Context, coin: str, side: Optional[str], stop_p
     _show(ctx, o, r.intraday_odds_panel(o))
 
 
+@crypto_group.group("intraday-history")
+def intraday_history_group() -> None:
+    """Binance USDT-perp 15m candles and 5m positioning metrics (free public archive) for the intraday studies."""
+
+
+@intraday_history_group.command("download")
+@click.option("--coins", default="", help="Comma-separated coins (default: the 10 study coins).")
+@click.option("--start", default="2020-09-01", show_default=True, help="First day (UTC).")
+@click.option("--end", default="2026-11-30", show_default=True, help="Last day (UTC).")
+@click.option("--data-dir", default=None, help="Folder (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+@click.option("--workers", default=8, show_default=True, type=int)
+def intraday_history_download(coins: str, start: str, end: str, data_dir: Optional[str], workers: int) -> None:
+    """Download what is not stored yet; prints counts, gaps and errors (never prices)."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+
+    picked = [c.strip().upper() for c in coins.split(",") if c.strip()] or list(bi.COINS)
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    out = bi.download(picked, start, end, folder, workers=workers, progress=lambda m: click.echo(m, err=True))
+    click.echo(json.dumps({"stored": out["stored"], "skipped": out["skipped"], "gaps": len(out["gaps"]),
+                           "errors": out["errors"][:20], "n_errors": len(out["errors"])}, indent=2))
+    click.echo(json.dumps(bi.coverage(folder), indent=2))
+
+
+@intraday_history_group.command("coverage")
+@click.option("--data-dir", default=None, help="Folder (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def intraday_history_coverage(data_dir: Optional[str]) -> None:
+    """Stored months, bar counts, missing bars and gaps per coin (no prices)."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+
+    click.echo(json.dumps(bi.coverage(Path(data_dir) if data_dir else None), indent=2))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
