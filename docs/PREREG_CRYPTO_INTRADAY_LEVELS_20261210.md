@@ -161,3 +161,27 @@ Conventions fixed in the estimator and its tests (`src/crypto_desk/intraday_leve
 - H4: the 16-bar pause after an event applies even when the event's outcome is missing (and the event is then not
   counted).
 - Every phase loads only bars that close by its own end: discovery never sees a holdout bar.
+
+## Pre-holdout note (2026-12-10, committed after discovery and before the holdout ran)
+
+Discovery was run once (`reports/crypto_intraday_levels_discovery_20261210T150723.json`, 92 weeks, ten coins). Carried by
+the registered rule (|t| at least 2.0, the eight largest, direction as found):
+
+| Candidate | Direction tested in the holdout | Discovery mean | Discovery t |
+|---|---|---|---|
+| `h2:equal_1h` | BREAKS (rejection below placebos) | -0.087 | -9.64 |
+| `h1:est_liq` | DRAW (touched more than placebos) | +0.034 | +9.10 |
+| `h2:day_hl` | BREAKS | -0.087 | -7.99 |
+| `h1:equal_1h` | DRAW | +0.036 | +6.33 |
+| `h1:round` | DRAW | +0.027 | +5.08 |
+| `h2:round` | BREAKS | -0.049 | -4.89 |
+| `h2:swing_1h` | BREAKS | -0.036 | -4.33 |
+| `h2:week_hl` | BREAKS | -0.104 | -4.05 |
+
+Not carried: `h1:week_hl` (t +3.83), `h1:day_hl` (+2.88) and `h1:swing_1h` (+2.76) qualified but fell outside the eight
+largest; `h2:est_liq` (t -1.98) did not qualify; **H3 sweep and reclaim** had a negative mean (-0.28 R a trade over
+13,544 trades, weekly t -12.7) and is FAILED; **H4 cascades** (t -1.76) did not qualify.
+
+**Holdout threshold:** m = 8, so t at least 2.50 in the discovered direction, with the registered effect bars (3 points
+for H1, 5 points for H2). Nothing else changes. Discovery readings at its own bar are not results; only the holdout
+reads the carried candidates.
