@@ -51,7 +51,7 @@ dt { color:var(--muted); } dd { margin:0; text-align:right; color:var(--strong);
 .check { display:flex; gap:10px; padding:4px 0; font-size:12.5px; } .check i { font-style:normal; width:1.2em; } .check span:last-child { margin-left:auto; color:var(--muted); text-align:right; }
 .row2 { display:flex; flex-wrap:wrap; gap:10px; align-items:end; } .row2 > * { flex:1 1 130px; min-width:0; }
 .err { color:var(--crimson); min-height:1.5em; }
-#tip { position:fixed; pointer-events:none; background:var(--panel); border:1px solid var(--line-strong); padding:6px 10px; border-radius:6px; z-index:60; display:none; max-width:340px; color:var(--strong); box-shadow:var(--shadow-lg); font-size:12px; }
+#tip { position:fixed; left:0; top:0; will-change:transform; pointer-events:none; background:var(--panel); border:1px solid var(--line-strong); padding:6px 10px; border-radius:6px; z-index:60; display:none; max-width:340px; color:var(--strong); box-shadow:var(--shadow-lg); font-size:12px; }
 .legend { display:flex; flex-wrap:wrap; gap:6px 16px; margin-bottom:6px; font-size:11.5px; color:var(--muted); }
 .legend i { display:inline-block; width:14px; height:3px; margin-right:6px; vertical-align:middle; border-radius:2px; }
 .cardset { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
@@ -358,10 +358,12 @@ function chart(id, o) {
   };
   svg.onmouseleave = () => { xh.setAttribute('visibility','hidden'); tip(); };
 }
+// Called on every mouse move: re-parse and measure only when the text changes; move by transform (no layout).
+let tipHtml = null, tipW = 0, tipH = 0;
 function tip(e, html) {
-  const t = $('tip'); if (!e) { t.style.display='none'; return; }
-  t.innerHTML = html; t.style.display='block';
-  t.style.left = Math.min(e.clientX+14, innerWidth-t.offsetWidth-8)+'px'; t.style.top = Math.min(e.clientY+14, innerHeight-t.offsetHeight-8)+'px';
+  const t = $('tip'); if (!e) { if (tipHtml !== null) { t.style.display='none'; tipHtml = null; } return; }
+  if (html !== tipHtml) { t.innerHTML = html; t.style.display='block'; tipHtml = html; tipW = t.offsetWidth; tipH = t.offsetHeight; }
+  t.style.transform = `translate3d(${Math.min(e.clientX+14, innerWidth-tipW-8)}px,${Math.min(e.clientY+14, innerHeight-tipH-8)}px,0)`;
 }
 document.addEventListener('mousemove', e => { const n = e.target.closest && e.target.closest('[data-tip]'); if (n) tip(e, esc(n.dataset.tip)); else if (!e.target.closest || !e.target.closest('svg:not(.ladder):not(.lv-svg)')) tip(); });
 
