@@ -139,3 +139,23 @@ def test_a_measured_line_never_lifts_the_risk_cap(monkeypatch):
     c = card(risk_pct=1.0, context_key="line:day_hl")
     assert c["size"]["risk_usd"] == pytest.approx(50.0) and c["size"]["risk_capped"] is True
     assert "Broke through more often" in c["verdict"]
+
+
+def test_report_cards_follow_the_intraday_levels_holdout():
+    assert rc.lookup("line:equal_1h")["grade"] == "LEAD" and rc.lookup("line:equal_1h")["touch"]["finding"] == "DRAW"
+    assert rc.lookup("line:round")["grade"] == "LEAD"
+    assert rc.lookup("line:est_liq")["grade"] == "LEAD"
+    assert rc.lookup("line:day_hl")["grade"] == "LEAD" and rc.lookup("line:day_hl")["hold"]["finding"] == "BREAKS"
+    assert rc.lookup("line:week_hl")["grade"] == "NO DIFFERENCE"
+    assert rc.lookup("line:swing_1h")["grade"] == "NO DIFFERENCE"
+    assert rc.lookup("setup:sweep_reclaim")["grade"] == "FAILED"
+    assert rc.lookup("setup:cascade")["grade"] == "NO DIFFERENCE"
+
+
+def test_card_reports_the_target_lines_grade_without_changing_the_odds():
+    a = card()
+    b = card(target_key="line:equal_1h", risk_pct=1.0)
+    assert b["measured_target"]["grade"] == "LEAD"
+    assert b["no_lean"]["p_target"] == a["no_lean"]["p_target"]          # history informs, never edits the odds
+    assert "Target line" in b["verdict"]
+    assert b["size"]["risk_capped"] is True                              # a line never lifts the cap

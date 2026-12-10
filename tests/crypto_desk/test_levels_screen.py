@@ -142,8 +142,10 @@ def test_levels_carry_report_card_grades():
         assert x["card_key"] in ("line:day_hl", "line:week_hl", "line:daily_key")
         assert x["grade"]
     assert ls.line_card_key(["swing_high"]) == "line:daily_key"
-    # Untested intraday cards lose to the daily study's measured NO DIFFERENCE ...
-    assert ls.line_card_key(["pdh"]) == "line:daily_key"
+    # The intraday holdout measured previous-day highs/lows (LEAD: they break more), so that card now wins ...
+    assert ls.line_card_key(["pdh"]) == "line:day_hl"
+    # ... while last week's (NO DIFFERENCE) ties with the daily study and the specific card wins the tie.
+    assert ls.line_card_key(["pwh"]) == "line:week_hl"
 
 
 def test_specific_card_wins_when_measured(monkeypatch):
@@ -176,4 +178,6 @@ def test_cli_levels_panel_shows_each_line_grade():
 
     buf = _io.StringIO()
     Console(file=buf, width=160, color_system=None).print(r.levels_panel(clean(screen())))
-    assert "[NO DIFFERENCE]" in buf.getvalue()
+    import re
+
+    assert re.search(r"\[(LEAD|NO DIFFERENCE|UNTESTED|FAILED)\]", buf.getvalue())

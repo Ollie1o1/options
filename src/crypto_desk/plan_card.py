@@ -55,6 +55,7 @@ class PlanInputs:
     order_mode: str = "maker_alo"
     slip_bps: float = 2.0
     context_key: Optional[str] = None
+    target_key: Optional[str] = None
 
 
 def _check(inp: PlanInputs) -> int:
@@ -170,6 +171,13 @@ def _verdict(measured: Dict[str, Any], no_lean: Dict[str, Any], break_even: floa
     return f"Measured edge on history ({grade}), paper only until a forward check confirms it.{ev_txt}"
 
 
+def _target_note(card: Optional[Dict[str, Any]]) -> str:
+    """History about the target's line, shown beside the odds and never folded into them."""
+    if not card or str(card.get("grade")) in ("UNTESTED", "UNCHECKED"):
+        return ""
+    return f" Target line ({card.get('label')}): {card.get('sentence')}"
+
+
 def build_plan_card(
     inp: PlanInputs,
     *,
@@ -192,6 +200,7 @@ def build_plan_card(
     be = (1.0 + cost_r) / (1.0 + reward_r)
 
     measured = rc.lookup(inp.context_key)
+    measured_target = rc.lookup(inp.target_key) if inp.target_key else None
     no_lean = _no_lean(inp, sign, hourly, now_ms, n_paths, cost_r, reward_r, stop_dist)
     model = rc.lookup("session_odds")
     no_lean["grade"] = model["grade"]
@@ -214,7 +223,8 @@ def build_plan_card(
         },
         "measured": measured,
         "size": size,
-        "verdict": _verdict(measured, no_lean, be, p_geo),
+        "measured_target": measured_target,
+        "verdict": _verdict(measured, no_lean, be, p_geo) + _target_note(measured_target),
         "provenance": {
             "as_of_ms": int(now_ms),
             "seed": int(no_lean.get("seed") or io.seed_for(inp.coin, now_ms)),

@@ -88,3 +88,12 @@ def test_card_panel_renders_verdict_and_break_even(env: Dict[str, Any]) -> None:
     Console(file=buf, width=140, color_system=None).print(r.plan_card_panel(o))
     text = buf.getvalue()
     assert "Break-even after fees" in text and "geometry" in text.lower() and "AAA short" in text
+
+
+def test_route_passes_the_target_lines_card(app: CryptoWebApp, env: Dict[str, Any]) -> None:  # noqa: F811
+    px = _px(env)
+    r = app.handle("GET", f"/crypto/api/plan-card/AAA?side=long&stop={px * 0.99}&target={px * 1.02}"
+                          "&context=line:day_hl&target_context=line:equal_1h", headers=HOST)
+    assert r is not None and r.status == 200
+    data = json.loads(r.body.decode())
+    assert data["measured"]["key"] == "line:day_hl" and data["measured_target"]["grade"] == "LEAD"

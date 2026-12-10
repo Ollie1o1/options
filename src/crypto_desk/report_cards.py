@@ -21,6 +21,19 @@ def _untested(label: str, study: str, sentence: str) -> Dict[str, Any]:
 
 _LEVELS = "crypto-intraday-levels"
 
+
+def _facet(finding: str, read: str, effect: Optional[float] = None, low: Optional[float] = None,
+           high: Optional[float] = None, t: Optional[float] = None, n: Optional[int] = None) -> Dict[str, Any]:
+    return {"finding": finding, "read": read, "effect": effect, "low": low, "high": high, "t": t, "n": n,
+            "unit": "percentage points vs other prices"}
+
+
+def _line(grade: str, label: str, *, touch: Dict[str, Any], hold: Dict[str, Any], sentence: str) -> Dict[str, Any]:
+    lead = next((f for f in (touch, hold) if f["finding"] not in ("NO DIFFERENCE",) and f["read"] == "holdout"), None)
+    return {"grade": grade, "label": label, "n": (lead or hold)["n"], "effect": (lead or hold)["effect"],
+            "low": (lead or hold)["low"], "high": (lead or hold)["high"], "unit": "percentage points vs other prices",
+            "study": _LEVELS, "as_of": "2026-12-10", "sentence": sentence, "touch": touch, "hold": hold}
+
 CARDS: Dict[str, Dict[str, Any]] = {
     "session_odds": {
         "grade": "FAILED", "label": "Session odds (4h to 7 days, move size only)", "n": 1842, "effect": -0.04,
@@ -29,13 +42,43 @@ CARDS: Dict[str, Dict[str, Any]] = {
         "sentence": "Failed its 2020-2026 check: ranges too narrow (80% bands held 71-78% at 1-3 days, 95% bands about "
                     "90%), and small touch chances came true 2-3 times as often as stated. Read its odds as rough.",
     },
-    "line:day_hl": _untested("Previous day high / low", _LEVELS, "Not yet measured at 15-minute resolution."),
-    "line:week_hl": _untested("Previous week high / low", _LEVELS, "Not yet measured at 15-minute resolution."),
-    "line:swing_1h": _untested("1h swing high / low", _LEVELS, "Not yet measured at 15-minute resolution."),
-    "line:equal_1h": _untested("Equal 1h highs / lows", _LEVELS, "Not yet measured at 15-minute resolution."),
-    "line:round": _untested("Round number", _LEVELS, "Not yet measured at 15-minute resolution."),
-    "line:est_liq": _untested("Estimated liquidation cluster (Binance model)", _LEVELS,
-                              "Not yet measured at 15-minute resolution."),
+    # crypto-intraday-levels: docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md (holdout 2022-07..2023-05, read once).
+    # Effects are percentage points against other prices at the same model distance; LEAD is history only.
+    "line:day_hl": _line(
+        "LEAD", "Previous day high / low",
+        touch=_facet("NO DIFFERENCE", "not carried to the holdout"),
+        hold=_facet("BREAKS", "holdout", -5.70, -8.70, -2.71, -3.73, 9117),
+        sentence="Once touched, yesterday's high or low was broken by a quarter-ATR 5.7 points more often than other "
+                 "prices (2022-23 holdout, range 2.7 to 8.7): a stop just beyond it is hit more often, not less."),
+    "line:week_hl": _line(
+        "NO DIFFERENCE", "Previous week high / low",
+        touch=_facet("NO DIFFERENCE", "not carried to the holdout"),
+        hold=_facet("NO DIFFERENCE", "holdout", -6.96, -14.65, 0.73, -1.77, 1627),
+        sentence="Last week's highs and lows were not reliably different from other prices once touched (2022-23)."),
+    "line:swing_1h": _line(
+        "NO DIFFERENCE", "1h swing high / low",
+        touch=_facet("NO DIFFERENCE", "not carried to the holdout"),
+        hold=_facet("NO DIFFERENCE", "holdout", -1.97, -4.35, 0.42, -1.61, 20270),
+        sentence="1-hour swing highs and lows behaved like other prices (2022-23 holdout)."),
+    "line:equal_1h": _line(
+        "LEAD", "Equal 1h highs / lows",
+        touch=_facet("DRAW", "holdout", 6.45, 4.94, 7.96, 8.36, 26540),
+        hold=_facet("NO DIFFERENCE", "holdout", -4.28, -7.31, -1.26, -2.78, 9658),
+        sentence="Equal 1-hour highs and lows were reached within 24 hours 6.5 points more often than other prices "
+                 "at the same distance (2022-23 holdout, 4.9 to 8.0); once touched they did not hold better."),
+    "line:round": _line(
+        "LEAD", "Round number",
+        touch=_facet("DRAW", "holdout", 4.18, 2.99, 5.38, 6.88, 29240),
+        hold=_facet("NO DIFFERENCE", "holdout", -3.84, -6.54, -1.14, -2.79, 16021),
+        sentence="Round numbers were reached within 24 hours 4.2 points more often than other prices at the same "
+                 "distance (2022-23 holdout, 3.0 to 5.4); once touched they did not hold better."),
+    "line:est_liq": _line(
+        "LEAD", "Estimated liquidation cluster (Binance model)",
+        touch=_facet("DRAW", "holdout", 3.47, 2.73, 4.20, 9.21, 104434),
+        hold=_facet("NO DIFFERENCE", "not carried to the holdout"),
+        sentence="Estimated liquidation clusters were reached within 24 hours 3.5 points more often than other prices "
+                 "at the same distance (2022-23 holdout, 2.7 to 4.2); once touched they did not hold or break "
+                 "differently."),
     "line:daily_key": {
         "grade": "NO DIFFERENCE", "label": "Daily key high / low (swings, month, equal)", "n": 35000,
         "effect": 0.0017, "low": None, "high": None, "unit": "touch excess vs volatility", "study": "crypto-levels",
@@ -45,8 +88,19 @@ CARDS: Dict[str, Dict[str, Any]] = {
     },
     "line:hl_liq": _untested("Hyperliquid liquidation cluster (measured positions)", "crypto-liq-map-forward",
                              "Forward check reads on 2027-06-01; no history exists for the real map."),
-    "setup:sweep_reclaim": _untested("Sweep and reclaim (15m)", _LEVELS, "Not yet measured."),
-    "setup:cascade": _untested("After a liquidation cascade (15m)", _LEVELS, "Not yet measured."),
+    "setup:sweep_reclaim": {
+        "grade": "FAILED", "label": "Sweep and reclaim (15m)", "n": 13544, "effect": -0.283, "low": None,
+        "high": None, "unit": "R a trade after costs (discovery)", "study": _LEVELS, "as_of": "2026-12-10",
+        "sentence": "Failed: the 15-minute sweep-and-reclaim rule lost 0.28R a trade after costs on 2020-22 (13,544 "
+                    "trades) and 0.30R on the 2022-23 holdout, worse than the same rule on random prices.",
+    },
+    "setup:cascade": {
+        "grade": "NO DIFFERENCE", "label": "After a liquidation cascade (15m)", "n": 527, "effect": -0.18,
+        "low": None, "high": None, "unit": "4h return in sigma, signed by the cascade (discovery)", "study": _LEVELS,
+        "as_of": "2026-12-10",
+        "sentence": "After liquidation cascades price neither kept going nor snapped back reliably over the next 4 "
+                    "hours (2020-23).",
+    },
 }
 
 _UNKNOWN = _untested("Unmeasured setup", "", "This kind of setup has not been measured.")

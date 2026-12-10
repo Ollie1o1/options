@@ -1647,6 +1647,7 @@ class CryptoDesk:
         risk_pct: Optional[float] = None,
         context_key: Optional[str] = None,
         order_mode: Optional[str] = None,
+        target_context_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Target-before-stop odds vs geometry and break-even after fees, with sizing, for one trade idea."""
         from src.crypto_desk import plan_card as pc
@@ -1670,6 +1671,7 @@ class CryptoDesk:
             equity_usd=float(profile.bankroll_usd),
             order_mode=str(order_mode or profile.default_order_mode or "maker_alo"),
             context_key=context_key or None,
+            target_key=target_context_key or None,
         )
         out = pc.build_plan_card(inp, hourly=hourly, now_ms=now_ms, max_leverage=int(asset.max_leverage),
                                  margin_table=asset.margin_table)
