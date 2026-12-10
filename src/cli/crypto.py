@@ -683,6 +683,59 @@ def validate_session_odds_cmd(do_run: bool, data_dir: Optional[str]) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-intraday-levels")
+@click.option("--phase", type=click.Choice(["discovery", "holdout"]), required=True)
+@click.option("--run", "do_run", is_flag=True, help="Run the phase once; a second run is refused.")
+@click.option("--data-dir", default=None, help="Intraday history (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def validate_intraday_levels_cmd(phase: str, do_run: bool, data_dir: Optional[str]) -> None:
+    """Intraday lines, sweeps and cascades on Binance 15m history: count, or with --run read one phase once."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+    from src.crypto_desk import intraday_levels_study as study
+    from src.paths import repo_path
+
+    reports = Path(repo_path("reports"))
+    stem = f"crypto_intraday_levels_{phase}_"
+    if do_run and list(reports.glob(f"{stem}*.json")):
+        _fail(f"The registered {phase} run has already been made. Its result is in "
+              "docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md.")
+    carried: Optional[Dict[str, int]] = None
+    if phase == "holdout" and do_run:
+        disc = sorted(reports.glob("crypto_intraday_levels_discovery_*.json"))
+        if not disc:
+            _fail("Run the discovery phase first; the holdout reads only what discovery carried.")
+        carried = {str(k): int(v) for k, v in json.loads(disc[-1].read_text(encoding="utf-8"))["carried"].items()}
+        prereg = Path(repo_path("docs/PREREG_CRYPTO_INTRADAY_LEVELS_20261210.md"))
+        text = prereg.read_text(encoding="utf-8") if prereg.exists() else ""
+        note = text.split("## Pre-holdout note", 1)[1] if "## Pre-holdout note" in text else ""
+        if not note or any(f"`{name}`" not in note for name in carried):
+            _fail("Commit the pre-holdout note (listing every carried candidate in backticks) in the prereg first.")
+    ph = study.PHASES[phase]
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    counts: Dict[str, Any] = {}
+    frames: Dict[str, Any] = {}
+    for coin in bi.COINS:
+        k = bi.load_klines(coin, ph.load_from, ph.end, folder)
+        m = bi.load_metrics(coin, ph.load_from, ph.end, folder)
+        counts[coin] = {"bars": int(len(k)), "metrics_rows": int(len(m))}
+        frames[coin] = (k, m)
+    click.echo(json.dumps({"phase": phase, "coins": counts}, indent=2))
+    if not do_run:
+        return
+    results = {}
+    for coin, (k, m) in frames.items():
+        click.echo(f"{coin}: running", err=True)
+        results[coin] = study.run_coin(coin, k, m, ph, progress=lambda msg: click.echo(msg, err=True))
+    out = study.evaluate(results, phase=ph, carried=carried)
+    path = reports / f"{stem}{time.strftime('%Y%m%dT%H%M%S')}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    shown = {k: v for k, v in out.items() if k not in ("trades",)}
+    click.echo(json.dumps(shown, indent=2, default=float))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("validate-odds")
 @click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
 def validate_odds_cmd(do_run: bool) -> None:

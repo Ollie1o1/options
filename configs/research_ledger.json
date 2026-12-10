@@ -300,6 +300,12 @@
      "prereg": "PREREG_CRYPTO_SESSION_ODDS_20261210.md",
      "results": [],
      "status": "LOCKED",
-     "finding": "Registered; the estimator has not been run."}
+     "finding": "Registered; the estimator has not been run."},
+    {"id": "crypto-intraday-levels",
+     "question": "At 15-minute resolution on unread 2020-10..2023-05 Binance perps, are intraday lines (day/week highs and lows, 1h swings, equal highs/lows, round numbers, estimated liquidation clusters) touched or respected more than other prices, does the sweep-and-reclaim rule earn after costs, and what follows a liquidation cascade?",
+     "prereg": "PREREG_CRYPTO_INTRADAY_LEVELS_20261210.md",
+     "results": [],
+     "status": "LOCKED",
+     "finding": "Registered; neither phase has been run."}
   ]
 }

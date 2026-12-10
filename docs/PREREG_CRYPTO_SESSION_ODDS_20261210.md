@@ -105,3 +105,10 @@ used to tune the model.
 - **B0's reference** for each window is the close of the hour before it, as `P0` is for the model.
 - The sealed window's hourly bars are dropped before the estimator sees the data (`opt crypto validate-session-odds`).
 - Runs on all ten coins in one pass; the report is `reports/crypto_session_odds_<time>.json`.
+
+## Pre-run data note (2026-12-10, committed before the estimator ran)
+
+Counts and dates only. Binance 15-minute klines are complete from 2020-09-01 to 2026-11-30 for BTC, ETH, ADA, BNB, DOGE
+and LINK; AVAX starts 2020-09-23 and SOL 2020-09-14; SOL, LTC and XRP lack 2022-02-26..28 and 2022-04-01..02. Origins
+whose fit window or outcome hours fall in those gaps are skipped and counted. The estimator was run on synthetic data
+only (a constant-volatility random walk), where its 80% band covered close to 80%.
