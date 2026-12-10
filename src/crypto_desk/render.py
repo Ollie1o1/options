@@ -579,7 +579,7 @@ def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
     """Short-horizon (4h/12h/24h/48h) UTC session-volatility Odds panel (`opt crypto intraday-odds`)."""
     parts: List[RenderableType] = [Text.assemble(
         (f"{o['coin']} intraday odds", "bold"), (f"   {px(o['price'])}", MUTED),
-        ("   unchecked (move size only)", f"bold {WARN}"),
+        (f"   {str((o.get('evidence') or {}).get('label') or 'unchecked')} (move size only)", f"bold {WARN}"),
     )]
     for line in o.get("lines") or []:
         parts.append(Text(f"• {line}"))
@@ -618,7 +618,8 @@ def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
             f"4h {pct(ps.get('4'), 0)} · 12h {pct(ps.get('12'), 0)} · 24h {pct(ps.get('24'), 0)} · 48h {pct(ps.get('48'), 0)}",
             style="bold",
         ))
-    parts.append(Text("Unchecked model; never forecasts direction. Paper only.", style=MUTED))
+    ev = o.get("evidence") or {}
+    parts.append(Text(f"{ev.get('text') or 'Unchecked model.'} Never forecasts direction. Paper only.", style=MUTED))
     return Group(*parts)
 
 

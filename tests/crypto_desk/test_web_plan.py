@@ -98,6 +98,8 @@ ctx.planKey({ key: 'S', shiftKey: true, preventDefault: noop });
 if (S.levels.plan.stop !== '70000') throw new Error('Shift+S did not set stop');
 ctx.planKey({ key: 'T', shiftKey: true, preventDefault: noop });
 if (S.levels.plan.target !== '70000') throw new Error('Shift+T did not set target');
+if (vm.runInContext("ioTag({ evidence: { grade: 'FAILED' } })", ctx) !== 'FAILED · TOO NARROW') throw new Error('ioTag');
+if (vm.runInContext('ioWord(undefined)', ctx) !== 'unchecked') throw new Error('ioWord default');
 console.log('ok');
 """
 

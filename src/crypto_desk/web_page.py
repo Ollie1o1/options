@@ -796,7 +796,7 @@ function paintSimOutput() {
   const mfFlags = (d.micro_flow && Array.isArray(d.micro_flow.flags)) ? d.micro_flow.flags : [];
   const mfHtml = mfFlags.length ? `<div class="lv-pills" style="margin-top:8px">${mfFlags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}</div>` : '';
   const ioTc = d.intraday_odds && d.intraday_odds.trade_check && d.intraday_odds.trade_check.p_stop;
-  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · unchecked): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
+  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · ${esc(ioWord(d.intraday_odds))}): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
   const railHtml = `<div class="c12 box">
     <div class="pos" style="padding:0"><div class="top">
       <span class="name">${esc(d.coin)} ${esc(pl.side)} ${num(pl.leverage, 2)}x</span>
@@ -1332,7 +1332,7 @@ function ladderSvg(r, layerOverride) {
   /* 1. 24h Session-Vol Range Bracket (50% & 80% around NOW) */
   if (r24) {
     const y80t = Yc(r24.hi80), y80b = Yc(r24.lo80), y50t = Yc(r24.hi50), y50b = Yc(r24.lo50);
-    const rTip = `24h session-vol range (unchecked): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
+    const rTip = `24h session-vol range (${ioWord(r.intraday_odds)}): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
       (ok(r24.dn20) ? ` · 20%-noise stop -${pct(r24.dn20, 1)} / +${pct(r24.up20, 1)}` : '');
     g += `<rect x="${X0}" y="${y80t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y80b - y80t).toFixed(1)}" fill="var(--blue)" fill-opacity=".06" data-tip="${esc(rTip)}"/>` +
       `<rect x="${X0}" y="${y50t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y50b - y50t).toFixed(1)}" fill="var(--blue)" fill-opacity=".10" data-tip="${esc(rTip)}"/>` +
@@ -1609,7 +1609,7 @@ function levelsBento(r) {
   }
 
   return `<div class="c12 lv-bento">
-    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
+    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">${esc(ioTag(r.intraday_odds))}</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
     <div class="lv-kpi ${t2Cls}"><div class="lv-kpi-k"><span>Deribit GEX Regime</span><span class="muted">EST. SIGN</span></div><div class="lv-kpi-v">${esc(t2Val)}</div><div class="lv-kpi-s">${esc(t2Sub)}</div></div>
     <div class="lv-kpi ${t3Cls}"><div class="lv-kpi-k"><span>HL Positioning</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t3Val)}</div><div class="lv-kpi-s">${esc(t3Sub)}</div></div>
     <div class="lv-kpi ${t4Cls}"><div class="lv-kpi-k"><span>Intraday Flow</span><span class="muted">PERP/SPOT</span></div><div class="lv-kpi-v">${esc(t4Val)}</div><div class="lv-kpi-s">${esc(t4Sub)}</div></div>
@@ -1661,10 +1661,14 @@ function levelInspectorCard(r) {
       <div class="lv-insp-cell"><span>4h / 24h wick-hit risk</span><b class="${riskCls}">${ok(p4) ? pct(p4, 0) : na} / ${ok(p24) ? pct(p24, 0) : na}</b></div>
       <div class="lv-insp-cell"><span>${ok(pick.p_touch) ? '7d touch (Odds)' : ok(pick.usd) ? 'Size at level' : 'Risk source'}</span><b>${ok(pick.p_touch) ? pct(pick.p_touch, 0) : ok(pick.usd) ? esc(kbig(pick.usd)) : esc(pTag)}</b></div>
     </div>
-    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · unchecked).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
+    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · ${esc(ioWord(r.intraday_odds))}).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
     <div class="lv-acts"><button type="button" class="btn" data-lvplanpick="stop" title="Shift+S">Use as stop</button><button type="button" class="btn" data-lvplanpick="target" title="Shift+T">Use as target</button><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
 }
 /* ── Trade card: target before stop vs geometry and the fee break-even (paper only) ── */
+/* Session odds verdict (docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md), read from the model's own evidence field */
+const ioGrade = io => (io && io.evidence && io.evidence.grade) || 'UNCHECKED';
+const ioWord = io => ioGrade(io) === 'FAILED' ? 'failed check: too narrow' : ioGrade(io).toLowerCase();
+const ioTag = io => ioGrade(io) === 'FAILED' ? 'FAILED · TOO NARROW' : ioGrade(io);
 const gradePill = g => `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
 const gradeRank = g => ({ VALIDATED: 0, LEAD: 0, 'NO DIFFERENCE': 1, FAILED: 2 })[g] ?? 3;
 function planLines(r) {
@@ -2110,7 +2114,7 @@ function liqSurvivalMeterHtml(io) {
     if (!obj) return `<div class="lv-liq-side"><div class="lv-liq-top"><span class="muted">${lbl}</span><span class="muted">n/a</span></div><div class="lv-liq-track"></div></div>`;
     const p24 = Math.max(0, Math.min(1, obj.p_24h || 0)), p48 = Math.max(p24, Math.min(1, obj.p_48h || 0));
     const hot = p24 >= 0.05 || p48 >= 0.15;
-    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (unchecked)`;
+    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (${ioWord(io)}; small chances ran 2-3x higher on history)`;
     return `<div class="lv-liq-side" data-tip="${esc(tipTxt)}">
       <div class="lv-liq-top"><span class="muted">${lbl}</span><span class="${hot ? 'liq' : 'good'}">${pct(p24, 0)} / ${pct(p48, 0)}</span></div>
       <div class="lv-liq-track"><i class="lv-liq-48" style="width:${(p48 * 100).toFixed(1)}%"></i><i class="lv-liq-24" style="width:${(p24 * 100).toFixed(1)}%"></i></div>
@@ -2124,7 +2128,7 @@ function liqSurvivalMeterHtml(io) {
 function intradayOddsCard(r) {
   const io = r.intraday_odds;
   if (!io) return '<p class="muted">Short-horizon 4h–48h session-volatility odds need at least 7 days of 1h candles.</p>';
-  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
+  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn" title="${esc((io.evidence || {}).text || '')}">${esc(ioTag(io))}</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
     ${sessionClockHtml(io)}
     ${intradayWhiskerSvg(io, r.price)}
     ${liqSurvivalMeterHtml(io)}
@@ -2170,7 +2174,8 @@ function levelsOut(o) {
         <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
         <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
         <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
-        <dt>4h–48h session Odds &amp; Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
+        <dt>4h–7d session Odds</dt><dd><span class="tier NONE">${esc(ioTag(r.intraday_odds))}</span> ${esc(((r.intraday_odds || {}).evidence || {}).text || '')}</dd>
+        <dt>Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
         <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>
         <p class="muted" style="margin-top:8px">${esc(ev.h1_text || '')} ${esc(ev.h1b_text || '')}</p>
         <p class="muted" style="margin-bottom:0">Results: ${esc(ev.result_doc || '')}. Forward study: ${esc(ev.forward_doc || '')}${fwd ? ` (${fwd.snapshots} snapshots on ${fwd.weeks} weeks so far; counts only)` : ''}.</p>

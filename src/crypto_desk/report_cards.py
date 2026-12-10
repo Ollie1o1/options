@@ -23,9 +23,11 @@ _LEVELS = "crypto-intraday-levels"
 
 CARDS: Dict[str, Dict[str, Any]] = {
     "session_odds": {
-        "grade": "UNCHECKED", "label": "Session odds (4h to 7 days, move size only)", "n": None, "effect": None,
-        "low": None, "high": None, "unit": None, "study": "crypto-session-odds-calibration", "as_of": None,
-        "sentence": "The session odds model has not been checked on history yet; its no-lean numbers are a model.",
+        "grade": "FAILED", "label": "Session odds (4h to 7 days, move size only)", "n": 1842, "effect": -0.04,
+        "low": None, "high": None, "unit": "80% band coverage minus 80%, BTC 24h", "study": "crypto-session-odds-calibration",
+        "as_of": "2026-12-10",
+        "sentence": "Failed its 2020-2026 check: ranges too narrow (80% bands held 71-78% at 1-3 days, 95% bands about "
+                    "90%), and small touch chances came true 2-3 times as often as stated. Read its odds as rough.",
     },
     "line:day_hl": _untested("Previous day high / low", _LEVELS, "Not yet measured at 15-minute resolution."),
     "line:week_hl": _untested("Previous week high / low", _LEVELS, "Not yet measured at 15-minute resolution."),

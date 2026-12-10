@@ -119,3 +119,15 @@ def test_verdict_untested_says_geometry():
 def test_lookup_unknown_key_is_untested():
     assert rc.lookup(None)["grade"] == "UNTESTED"
     assert rc.lookup("line:nope")["grade"] == "UNTESTED"
+
+
+def test_verdict_says_the_model_is_rough_when_its_check_failed():
+    c = card()
+    assert c["no_lean"]["grade"] == "FAILED"
+    assert "too narrow" in c["verdict"]
+
+
+def test_session_odds_label_reads_failed_from_the_ledger():
+    from src.odds import labels
+
+    assert labels.label("crypto_intraday_odds")["status"] == "failed"

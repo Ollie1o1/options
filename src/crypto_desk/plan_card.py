@@ -150,6 +150,8 @@ def _verdict(measured: Dict[str, Any], no_lean: Dict[str, Any], break_even: floa
     grade = str(measured.get("grade"))
     ev = no_lean.get("expected_r") if no_lean.get("available") else None
     ev_txt = f" With no edge it expects {ev:+.2f}R a trade after fees." if ev is not None else ""
+    if ev is not None and no_lean.get("grade") == "FAILED":
+        ev_txt += " (The session model is too narrow on history, so read its odds as rough and lean on the geometry.)"
     if grade in ("UNTESTED", "UNCHECKED", "None"):
         return (f"No lean measured for this setup, so its odds are the geometry's: the target wins about "
                 f"{geometry:.0%} of decided trades and needs {break_even:.0%} to cover fees.{ev_txt}")
