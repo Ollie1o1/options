@@ -142,6 +142,13 @@ def web_cmd(host: str, port: int, no_open: bool) -> None:
     except Exception:
         pass
 
+    try:  # build the desk overview and Options intel now (a few seconds) so the first page load reuses them
+        from src.web_terminal import warm_desk_caches
+
+        warm_desk_caches()
+    except Exception:
+        pass
+
     try:
         import fastapi  # noqa: F401
         import uvicorn

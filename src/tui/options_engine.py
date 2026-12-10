@@ -13,6 +13,7 @@ Design invariants:
 from __future__ import annotations
 
 import concurrent.futures
+import copy
 import datetime as dt
 import math
 import os
@@ -23,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.alpha.options_for_shares import CORE_CHAIN_UNIVERSE, EXPANDED_CHAIN_UNIVERSE
+from src.stamped_cache import StampedCache
 from src.paths import repo_path
 from src.radar.scanners import LIQUID_ETF_UNIVERSE
 from src.structure.chain_data import (
@@ -2078,6 +2080,9 @@ def describe_cal_pop_for_row(row: OptionScanRow) -> Optional[str]:
 # ── 5. Options Intelligence & Flow Hub (Zero Network) ────────────────────────
 
 
+_INTEL_CACHE = StampedCache(max_age_s=3600.0)
+
+
 def load_options_intel(
     *,
     chain_db: str = "data/chain_archive.db",
@@ -2085,7 +2090,23 @@ def load_options_intel(
     occ_db: str = "data/occ_oi.db",
     finra_db: str = "data/finra_flow.db",
 ) -> OptionsIntelBundle:
-    """Aggregate local UOA flow, OCC surges, Vol-Intel VRP, Skew/GEX, and Calendars."""
+    """Aggregate local UOA flow, OCC surges, Vol-Intel VRP, Skew/GEX, and Calendars.
+
+    Built only from these four local files and today's date, so a build is reused until one of them
+    changes (a build takes about 5 s, mostly realized-vol history for 64 symbols). Each caller gets a copy.
+    """
+    files = (chain_db, ohlcv_db, occ_db, finra_db)
+    return copy.deepcopy(_INTEL_CACHE.get(("intel", *files), files, lambda: _load_options_intel_uncached(
+        chain_db=chain_db, ohlcv_db=ohlcv_db, occ_db=occ_db, finra_db=finra_db)))
+
+
+def _load_options_intel_uncached(
+    *,
+    chain_db: str,
+    ohlcv_db: str,
+    occ_db: str,
+    finra_db: str,
+) -> OptionsIntelBundle:
     bundle = OptionsIntelBundle()
 
     # 1. Day-over-day UOA from chain_archive.db

@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.paths import repo_path
+from src.stamped_cache import StampedCache
 
 # 150 liquid ETFs & large/mid-cap optionable leaders across all 11 sectors.
 # IMPORTANT: Indices [:40] are frozen by `src/selector_study/db.py::AGREED_SYMBOLS`
@@ -279,13 +280,32 @@ def _compute_ticker_signal(
     )
 
 
+_SCAN_CACHE = StampedCache(max_age_s=3600.0)
+
+
 def scan_option_signals_for_shares(
     *,
     chain_db: str = "data/chain_archive.db",
     symbols: Optional[Sequence[str]] = None,
     max_snap_age_days: int = 30,
 ) -> List[OptionShareSignal]:
-    """Scan latest archived chains in `chain_archive.db` for CW IV spread, Put Smirk & Dealer GEX."""
+    """Scan latest archived chains in `chain_archive.db` for CW IV spread, Put Smirk & Dealer GEX.
+
+    The result depends only on the archive file and today's date, so it is reused until either changes
+    (the desk asked for the same scan twice per page load, about 0.5 s each). Signals are frozen; each
+    caller gets its own list.
+    """
+    key = ("scan", chain_db, tuple(symbols) if symbols else None, int(max_snap_age_days))
+    return list(_SCAN_CACHE.get(key, (chain_db,), lambda: _scan_option_signals_for_shares(
+        chain_db=chain_db, symbols=symbols, max_snap_age_days=max_snap_age_days)))
+
+
+def _scan_option_signals_for_shares(
+    *,
+    chain_db: str,
+    symbols: Optional[Sequence[str]],
+    max_snap_age_days: int,
+) -> List[OptionShareSignal]:
     full = repo_path(chain_db)
     if not os.path.exists(full):
         return []

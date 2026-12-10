@@ -5,6 +5,7 @@ proxy; the forward VRP is the Track-4 backtest."""
 from __future__ import annotations
 from typing import Optional
 import math
+import numpy as np
 import pandas as pd
 
 from src.vol_analytics import realized_vol
@@ -46,8 +47,18 @@ def rv_percentile(symbol: str, ohlcv_db: str, window: int = 20,
     # the subtraction — vrp.py is reused by the Track-4 backtest on long series.
     start = max(window, len(closes) - lookback)
     hist = []
+    # Same numbers as `realized_vol(closes.iloc[: t + 1], window)` for each t, without rebuilding the
+    # return series every step: a return at position i depends only on closes i-1 and i, so the series for
+    # a prefix is the full series cut at t. The same pandas std then runs on the same `window` values.
+    # (Was 252 full rebuilds per symbol: about 13 s of the Options-hub intel load for 64 symbols.)
+    log_rets = np.log(closes / closes.shift(1)).dropna()
+    positions = log_rets.index.to_numpy()
     for t in range(start, len(closes)):
-        rv = realized_vol(closes.iloc[: t + 1], window=window)
+        k = int(np.searchsorted(positions, t, side="right"))
+        try:
+            rv = float(log_rets.iloc[max(0, k - window): k].std() * math.sqrt(252))
+        except Exception:
+            rv = float("nan")
         if rv is not None and not math.isnan(rv):
             hist.append(rv)
     if len(hist) < 5:

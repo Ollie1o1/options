@@ -13,6 +13,7 @@ unusable exit quote:
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import sqlite3
 from contextlib import closing
@@ -23,7 +24,9 @@ from zoneinfo import ZoneInfo
 from src.breakout.refresh import completed_session
 from src.chain_archive import DEFAULT_DB
 from src.data_quality import holiday_calendar_covers, is_trading_day
+from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
 from src.paths import repo_path
+from src.stamped_cache import StampedCache
 
 ET = ZoneInfo("America/New_York")
 # Last hour (Eastern) at which each scheduled job may still write its receipt for the session.
@@ -58,8 +61,20 @@ def _read(path: str, queries: dict[str, str], sessions: list[str]) -> tuple[dict
     return results, missing
 
 
+_EXIT_CACHE = StampedCache(max_age_s=3600.0)
+
+
 def _exit_quotes(chain_db: str, sessions: list[str]) -> dict[str, dict[str, Any]]:
-    """For each captured session, re-check contracts that were usable on the previous archived session."""
+    """For each captured session, re-check contracts that were usable on the previous archived session.
+
+    A pure function of the archive file, so it is reused until the file changes (one self-join per session,
+    about 0.4 s for five sessions; the desk asks for it on every page load).
+    """
+    return copy.deepcopy(_EXIT_CACHE.get(("exit", chain_db, tuple(sessions)), (chain_db,),
+                                         lambda: _exit_quotes_uncached(chain_db, sessions)))
+
+
+def _exit_quotes_uncached(chain_db: str, sessions: list[str]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     try:
         with closing(_connect(chain_db)) as conn:
@@ -213,10 +228,13 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
                             "WHERE snap_date IN ({keys}) GROUP BY snap_date, status) GROUP BY snap_date",
     }, sessions)
     delisted_sql = ",".join(f"'{s}'" for s in sorted(DELISTED_OR_ACQUIRED))
-    delisted_clause = f"AND UPPER(ticker) NOT IN ({delisted_sql})" if delisted_sql else ""
+    delisted_clause = f"AND UPPER(o.ticker) NOT IN ({delisted_sql})" if delisted_sql else ""
+    # Keyed lookups per ticker (OHLCV_TICKERS_CTE) give the same counts as filtering `ohlcv` by date, which
+    # has no index and scanned every bar: about 1 s per call on the 6M-bar archive, now about 15 ms.
     equity, absent_e = _read(equity_db, {
-        "ohlcv": f"SELECT date, COUNT(DISTINCT ticker), MAX(ticker='SPY') FROM ohlcv "
-                 f"WHERE date IN ({{keys}}) {delisted_clause} GROUP BY date",
+        "ohlcv": OHLCV_TICKERS_CTE + "SELECT o.date, COUNT(DISTINCT o.ticker), MAX(o.ticker='SPY') "
+                 "FROM t CROSS JOIN ohlcv o ON o.ticker = t.tk AND o.date IN ({keys}) "
+                 f"WHERE 1 {delisted_clause} GROUP BY o.date",
     }, sessions)
     study, absent_s = _read(study_db, {
         "marks": "SELECT mark_session, SUM(status='marked'), SUM(status!='marked' AND status!='settled') FROM marks "
@@ -238,8 +256,9 @@ def capture_health(*, now: dt.datetime | None = None, days: int = 5, chain_db: s
             with closing(_connect(equity_db)) as conn:
                 start = (dt.date.fromisoformat(sessions[-1]) - dt.timedelta(days=30)).isoformat()
                 expected_equity = conn.execute(
-                    f"SELECT MAX(n) FROM (SELECT COUNT(DISTINCT ticker) AS n FROM ohlcv "
-                    f"WHERE date BETWEEN ? AND ? {delisted_clause} GROUP BY date)",
+                    OHLCV_TICKERS_CTE + "SELECT MAX(n) FROM (SELECT COUNT(DISTINCT o.ticker) AS n "
+                    "FROM t CROSS JOIN ohlcv o ON o.ticker = t.tk AND o.date BETWEEN ? AND ? "
+                    f"WHERE 1 {delisted_clause} GROUP BY o.date)",
                     (start, latest),
                 ).fetchone()[0]
         except sqlite3.Error:

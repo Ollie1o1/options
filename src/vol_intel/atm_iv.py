@@ -4,12 +4,14 @@ closest to TARGET_DTE. Archive-native (no SVI fit, which is fragile on thin
 chains)."""
 from __future__ import annotations
 import datetime as _dt
+from functools import lru_cache
 import sqlite3
 from typing import Any, Dict, List, Optional
 
 TARGET_DTE = 30
 
 
+@lru_cache(maxsize=8192)
 def _dte(snap_date: str, expiration: str) -> Optional[int]:
     try:
         s = _dt.datetime.strptime(str(snap_date)[:10], "%Y-%m-%d")

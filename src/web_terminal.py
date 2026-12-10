@@ -302,6 +302,26 @@ def build_desk_overview(
     )
 
 
+def warm_desk_caches(*, run_async: Optional[Any] = None) -> None:
+    """At server launch, build the desk's file-backed caches off the launching thread.
+
+    Builds the overview once (which fills the shared Discover hub, skew scan and exit-quote check) and the
+    Options-hub intel bundle, so the first page load reuses them instead of building them while the user
+    waits. A request that arrives mid-build waits for that build rather than repeating it. Reads local files
+    only; any failure is ignored, because each request builds what it needs anyway.
+    """
+    import threading
+
+    def work() -> None:
+        for build in (build_desk_overview, build_desk_options_intel):
+            try:
+                build()
+            except Exception:  # noqa: BLE001 - a warm start is optional; the server must come up regardless
+                pass
+
+    (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="desk-warm").start()))(work)
+
+
 def _rolling_sma(values: List[Optional[float]], window: int, start: int) -> List[Optional[float]]:
     """Exact rolling simple moving average for indices [start, len(values)), None where short or gapped."""
     out: List[Optional[float]] = []
