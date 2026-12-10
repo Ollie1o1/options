@@ -611,6 +611,19 @@ async def desk_reports_hub():
     return HTMLResponse(content=build_reports_index_html())
 
 
+# ── Vendored browser libraries (src/vendor, pinned and versioned) ─────────
+
+@app.get("/static/vendor/{name}")
+async def static_vendor(name: str):
+    """Serve a pinned third-party browser file (src/web_vendor.py); 404 for anything else."""
+    from .web_vendor import vendor_asset
+
+    got = vendor_asset("/static/vendor/" + name)
+    if got is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return Response(content=got.body, media_type=got.content_type, headers=got.headers)
+
+
 # ── Option B crypto desk (`/crypto`, ring-fenced) ──────────────────────────
 
 @app.api_route("/crypto", methods=["GET", "POST"])

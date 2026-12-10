@@ -240,6 +240,21 @@ def overlay_mark(df: pd.DataFrame, mark_px: float, now_ms: int, bar_ms: int = DA
     return out
 
 
+def _bars_payload(df: Optional[pd.DataFrame], limit: int) -> List[Dict[str, float]]:
+    """The last `limit` candles for a chart, as {t: open time in UTC seconds, o, h, l, c}, oldest first.
+
+    A candle with any missing or non-finite price is left out, so the chart shows a gap; nothing is filled.
+    """
+    if df is None or df.empty or limit <= 0:
+        return []
+    out: List[Dict[str, float]] = []
+    for t, o, h, low, c in zip(df["open_time_ms"], df["open"], df["high"], df["low"], df["close"]):
+        vals = (float(o), float(h), float(low), float(c))
+        if all(math.isfinite(v) for v in vals):
+            out.append({"t": int(t) // 1000, "o": vals[0], "h": vals[1], "l": vals[2], "c": vals[3]})
+    return out[-limit:]
+
+
 def leverage_curve(asset: PerpAssetContext, *, buffer: float, notional_usd: float = 10_000.0) -> List[Dict[str, float]]:
     """Highest leverage that keeps liquidation `buffer` stops away, for a range of stop distances."""
     out: List[Dict[str, float]] = []
@@ -1511,6 +1526,7 @@ class CryptoDesk:
             )
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc
+        out["chart"] = {"daily": _bars_payload(daily, 180), "hourly": _bars_payload(c1h, 168)}
         out["snapshot_stored"] = False
         # A read loaded from disk after a restart is shown, but never stored for the forward study.
         snap = None if liq.get("saved") else lsc.snapshot_payload(out, paths)

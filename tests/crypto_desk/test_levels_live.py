@@ -154,6 +154,38 @@ def test_a_saved_read_older_than_a_day_is_not_shown(env: Dict[str, Any]) -> None
     assert "map" not in liq and liq["status"] == "reading"
 
 
+def _check_bars(bars: Any, limit: int) -> None:
+    import math
+
+    assert isinstance(bars, list) and 0 < len(bars) <= limit
+    assert all(set(b) == {"t", "o", "h", "l", "c"} for b in bars)
+    ts = [b["t"] for b in bars]
+    assert ts == sorted(ts) and len(set(ts)) == len(ts) and ts[-1] < 10_000_000_000, "UTC seconds, oldest first"
+    assert all(math.isfinite(b[k]) for b in bars for k in ("o", "h", "l", "c"))
+
+
+def test_levels_carry_daily_and_hourly_bars_for_the_chart(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    chart = env["desk"].coin_levels("AAA", with_map=False)["chart"]
+    _check_bars(chart["daily"], 180)
+    _check_bars(chart["hourly"], 168)
+    assert len(chart["hourly"]) == 168
+    assert env["desk"].coin_levels("AAA", with_map=False, with_sweeps=False)["chart"]["hourly"] == []
+
+
+def test_a_bad_bar_is_left_out_of_the_chart_never_filled() -> None:
+    import pandas as pd
+
+    from src.crypto_desk.live import _bars_payload
+
+    df = pd.DataFrame({"open_time_ms": [86_400_000 * d for d in (1, 2, 3, 4)], "open": [1.0, 2.0, 3.0, 4.0],
+                       "high": [1.5, float("nan"), 3.5, 4.5], "low": [0.5, 1.5, 2.5, 3.5], "close": [1.2, 2.2, 3.2, 4.2]})
+    got = _bars_payload(df, 2)
+    assert got == [{"t": 259_200, "o": 3.0, "h": 3.5, "l": 2.5, "c": 3.2}, {"t": 345_600, "o": 4.0, "h": 4.5, "l": 3.5, "c": 4.2}]
+    assert [b["t"] for b in _bars_payload(df, 10)] == [86_400, 259_200, 345_600], "the NaN day is a gap"
+    assert _bars_payload(None, 10) == [] and _bars_payload(pd.DataFrame(), 10) == []
+
+
 def test_unknown_coin_is_refused(env: Dict[str, Any]) -> None:  # noqa: F811
     wire(env)
     with pytest.raises(DeskError):

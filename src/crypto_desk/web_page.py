@@ -251,6 +251,7 @@ const S = {
         order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 },
   odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 },
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
+           view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
            layers:{ levels:true, liqs:true, gex:true, pain:true, range24h:true, sweeps:true, walls:true },
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
@@ -1164,6 +1165,82 @@ function ladderToggleBar() {
     `<button type="button" class="lv-tog${L[k] ? ' on' : ''}" data-lvlayer="${k}" aria-pressed="${L[k] ? 'true' : 'false'}"><i style="background:${col}"></i>${esc(lbl)}</button>`
   ).join('')}</div>`;
 }
+/* ── Levels price chart (shared pcMount kit; candles with the ladder's layers drawn as price lines) ── */
+const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
+                  swing_high: 'Swing H', swing_low: 'Swing L' };
+const LV_CHART_NOTE = `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Lines follow the layer buttons. PDH/PDL, PWH/PWL, PMH/PML: previous day, week and month high/low · EQH/EQL: equal highs/lows · Liq: a Hyperliquid liquidation cluster (a count of real positions; whether price is drawn to them is unread until 2027-06-01). Click near a line to inspect it · drag to pan · scroll to zoom.</p>`;
+function lvViewSwitch(o) {
+  const b = (attr, v, lbl, on) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}">${lbl}</button>`;
+  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${b('lviv', '1d', '1D', o.iv !== '1h')}${b('lviv', '1h', '1H', o.iv === '1h')}` : '';
+  return `<div class="lv-toggles" role="group" aria-label="Chart or ladder view">${b('lvview', 'chart', 'Chart', o.view === 'chart')}${b('lvview', 'ladder', 'Ladder', o.view === 'ladder')}${iv}</div>`;
+}
+/* Price lines for the chart, honouring the layer toggles and capped so the axis stays readable */
+function levelsChartLines(r) {
+  const L = S.levels.layers, price = r.price, out = [];
+  const add = (p, color, title, dash, width, pick) => { if (ok(p) && p > 0) out.push({ price: p, color, title, dash, width, pick }); };
+  const nearest = (arr, n, at) => [
+    ...arr.filter(x => at(x) > price).sort((a, b) => at(a) - at(b)).slice(0, n),
+    ...arr.filter(x => at(x) <= price).sort((a, b) => at(b) - at(a)).slice(0, n)];
+  const top = (arr, n, size) => [...arr].sort((a, b) => size(b) - size(a)).slice(0, n);
+  if (L.levels) nearest((r.levels || []).filter(x => ok(x.price)), 3, x => x.price).forEach(x =>
+    add(x.price, 'var(--muted)', (x.tags || []).map(t => LV_ABBR[t]).filter(Boolean).join('+') || 'Level', 1, 1,
+        { price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null }));
+  const m = r.liq && r.liq.map;
+  if (L.liqs && m && Array.isArray(m.clusters)) ['long', 'short'].forEach(side =>
+    top(m.clusters.filter(c => c.side === side && ok(c.px)), 2, c => c.value_usd || 0).forEach(c =>
+      add(c.px, 'var(--crimson)', 'Liq ' + kbig(c.value_usd), 0, 2,
+          { price: c.px, kind: 'Liq', label: `HL ${side} liquidation cluster`, p_touch: c.p_touch, usd: c.value_usd })));
+  if (L.walls) ['bid', 'ask'].forEach(side =>
+    top((r.walls || []).filter(w => w.side === side && ok(w.px)), 2, w => w.usd || 0).forEach(w =>
+      add(w.px, side === 'bid' ? 'var(--good)' : 'var(--warn)', (side === 'bid' ? 'Bid ' : 'Ask ') + kbig(w.usd), 2, 1,
+          { price: w.px, kind: 'Wall', label: `Book ${side} wall`, p_touch: w.p_touch, usd: w.usd })));
+  if (L.pain && r.positioning) top((r.positioning.pain_zones || []).filter(z => ok(z.px) && ok(z.value_usd) && z.value_usd > 0), 2, z => z.value_usd).forEach(z =>
+    add(z.px, z.side === 'long' ? 'var(--long)' : 'var(--short)', `Trapped ${z.side === 'long' ? 'L' : 'S'} ${kbig(z.value_usd)}`, 1, 1,
+        { price: z.px, kind: 'Pain', label: `Trapped ${z.side === 'long' ? 'longs' : 'shorts'}`, p_touch: z.p_touch, usd: z.value_usd }));
+  if (L.gex && r.gex) {
+    const gx = r.gex;
+    if (gx.call_wall && ok(gx.call_wall.px)) add(gx.call_wall.px, 'var(--good)', 'Call wall', 2, 1, { price: gx.call_wall.px, kind: 'GEX', label: 'Deribit call wall', p_touch: null, usd: gx.call_wall.call_gex_1pct_usd });
+    if (gx.put_wall && ok(gx.put_wall.px)) add(gx.put_wall.px, 'var(--short)', 'Put wall', 2, 1, { price: gx.put_wall.px, kind: 'GEX', label: 'Deribit put wall', p_touch: null, usd: gx.put_wall.put_gex_1pct_usd });
+    if (ok(gx.gamma_flip)) add(gx.gamma_flip, 'var(--amber)', 'GEX flip', 2, 1, { price: gx.gamma_flip, kind: 'GEX', label: 'Estimated gamma flip', p_touch: null, usd: null });
+  }
+  const io = r.intraday_odds, h24 = L.range24h && io && Array.isArray(io.horizons) ? (io.horizons.find(h => h.hours === 24) || null) : null;
+  if (h24 && Array.isArray(h24.band_80) && ok(h24.band_80[0]) && ok(h24.band_80[1])) {
+    add(price * (1 + h24.band_80[1]), 'var(--blue)', '24h 80% high', 1, 1, null);
+    add(price * (1 + h24.band_80[0]), 'var(--blue)', '24h 80% low', 1, 1, null);
+  }
+  const sw0 = L.sweeps && Array.isArray(r.sweeps) && r.sweeps.length ? r.sweeps[0] : null;
+  if (sw0 && ok(sw0.entry) && ok(sw0.stop)) {
+    add(sw0.entry, sw0.side === 'long' ? 'var(--long)' : 'var(--short)', `${sw0.interval} sweep entry`, 0, 1, { price: sw0.entry, kind: 'Sweep', label: `${sw0.interval} ${sw0.side} sweep entry (untested)`, p_touch: null, usd: null });
+    add(sw0.stop, 'var(--strong)', 'Sweep stop', 2, 1, { price: sw0.stop, kind: 'Sweep', label: `${sw0.interval} sweep stop`, p_touch: null, usd: null });
+  }
+  const plan = r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
+  if (plan) {
+    add(plan.limit, 'var(--amber)', 'Pullback entry', 0, 2, { price: plan.limit, kind: 'Plan', label: `Pullback entry (${plan.side})`, p_touch: null, usd: null });
+    add(plan.stop, 'var(--strong)', 'Pullback stop', 2, 1, { price: plan.stop, kind: 'Plan', label: `Pullback stop (${plan.side})`, p_touch: null, usd: null });
+    add(plan.target, 'var(--good)', 'Pullback target', 0, 1, { price: plan.target, kind: 'Plan', label: `Pullback target (${plan.side})`, p_touch: null, usd: null });
+  }
+  return out;
+}
+/* A click within 0.4% of a line inspects it, as clicking the ladder does */
+function lvChartPick(lines, v) {
+  let best = null, bd = Infinity;
+  lines.forEach(l => { if (l.pick) { const d = Math.abs(l.price - v) / l.price; if (d < bd) { bd = d; best = l; } } });
+  if (best && bd <= 0.004) selectLadderLevel(best.pick);
+}
+function mountLevelsChart() {
+  const o = S.levels, r = o.result;
+  if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
+  const hourly = o.iv === '1h', bars = (((r.chart || {})[hourly ? 'hourly' : 'daily']) || [])
+    .filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
+  const lines = levelsChartLines(r);
+  pcMount('lv-pc', 'levels:' + r.coin + ':' + o.iv, {
+    kind: 'candles', height: 460, intraday: hourly, fmt: axp, lines,
+    data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
+    label: r.coin + (hourly ? ' hourly' : ' daily') + ' candles with key levels',
+    empty: hourly ? 'No hourly bars for this coin yet.' : 'No daily bars for this coin yet.',
+    onPick: v => lvChartPick(lines, v),
+  });
+}
 function ladderSvg(r, layerOverride) {
   if (!r || !ok(r.price) || r.price <= 0) return '<p class="muted">No usable price for ladder.</p>';
   const L = layerOverride || S.levels.layers;
@@ -1965,9 +2042,9 @@ function levelsOut(o) {
     </div>
     ${levelsBento(r)}
     <div class="c8 box lv-ladder-box">
-      <div class="lv-head"><h2>Unified Price Ladder</h2></div>
+      <div class="lv-head"><h2>${o.view === 'chart' ? 'Price Chart' : 'Unified Price Ladder'}</h2>${lvViewSwitch(o)}</div>
       ${ladderToggleBar()}
-      ${ladderSvg(r)}
+      ${o.view === 'chart' ? `<div id="lv-pc"></div>${LV_CHART_NOTE}` : ladderSvg(r)}
     </div>
     <div class="c4 lv-stack">
       <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
@@ -2015,6 +2092,7 @@ function renderLevels() {
         <button type="button" class="btn" data-lvsweeps="1" style="margin-left:auto">Scan majors for sweeps</button></form>
       <div id="levels-radar">${sweepsRadar(o)}</div>
     </div></div><div id="levels-out" style="margin-top:16px">${levelsOut(o)}</div>`;
+    mountLevelsChart();
   } else {
     syncLevelsHeader();
     paintLevels();
@@ -2026,6 +2104,7 @@ function paintLevels() {
   const el = $('levels-out'); if (el) el.innerHTML = levelsOut(S.levels);
   const rad = $('levels-radar'); if (rad) rad.innerHTML = sweepsRadar(S.levels);
   const pil = $('levels-radar-pill'); if (pil) pil.innerHTML = sweepRadarPill(S.levels);
+  mountLevelsChart();
 }
 async function runSweeps(explicit) {
   const sw = S.levels.sweeps;
@@ -2142,8 +2221,8 @@ async function coinPanel(c) {
   <div class="two"><div><h3>Funding, last 7 days</h3><div id="ch-f"></div><p class="muted">Above zero, longs pay shorts.</p></div><div><h3>Highest safe leverage by stop distance</h3><div id="ch-lv"></div></div></div>
   <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button><button type="button" class="btn" style="margin-bottom:10px" data-sim="${esc(c)}">Open in Trade Lab</button></div></form><p class="err" id="cp-err" role="alert"></p>
   <h3>Cost to trade right now</h3>${d.slippage.length?`<table><thead><tr><th>Size</th><th class="n">Buy slippage</th><th class="n">Sell slippage</th></tr></thead><tbody>${d.slippage.map(x=>`<tr><td>${usd(x.notional)}</td><td class="n">${ok(x.entry_slippage_bps)?num(x.entry_slippage_bps,1)+' bps':na}</td><td class="n">${ok(x.exit_slippage_bps)?num(x.exit_slippage_bps,1)+' bps':na}${x.fully_filled?'':' <span class="liq">book too thin</span>'}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">The order book could not be read.</p>'}`);
-  const day = v => new Date(v).toLocaleDateString([], {month:'short',day:'numeric'});
-  chart('ch-px', {h:210, series:[{name:c, color:'var(--long)', pts:d.candles.map(k=>[k.t,k.c])}], yf:axp, xf:day, label:c+' daily close', tip:p=>`${day(p[0])}: ${px(p[1])}`});
+  pcMount('ch-px', 'coin:' + c, {kind:'candles', height:240, fmt:axp, label:c+' daily candles', empty:'No daily bars for '+c+' yet.',
+    data:(d.candles||[]).filter(k=>ok(k.t)&&ok(k.o)&&ok(k.h)&&ok(k.l)&&ok(k.c)).map(k=>({time:Math.floor(k.t/1000), open:k.o, high:k.h, low:k.l, close:k.c}))});
   chart('ch-f', {kind:'bar', h:130, zero:true, series:[{name:'Funding', pts:d.funding_7d.map((k,i)=>[i,k.apr])}], yf:v=>pct(v,0), label:'Hourly funding, yearly rate', tip:(p,i)=>`${when(d.funding_7d[i].t)}: ${spct(p[1])} a year`, empty:'No funding history.'});
   chart('ch-lv', {h:170, series:[{name:'long', color:'var(--long)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.long])},{name:'short', color:'var(--short)', pts:d.leverage_curve.map(k=>[k.stop_pct,k.short])}], yf:v=>num(v,0)+'x', xf:v=>num(v,0)+'% stop', label:'Highest safe leverage by stop distance', tip:p=>{const k=d.leverage_curve.find(q=>q.stop_pct===p[0]); return `${p[0]}% stop: long ${num(k.long,1)}x, short ${num(k.short,1)}x`;}});
   if (CALL_COINS.includes(c)) loadCall(c);
@@ -2169,6 +2248,12 @@ document.addEventListener('click', async e => {
     const [p, k, lbl, pt, u] = lvRawAttr.split('|');
     selectLadderLevel({ price: +p, kind: k || 'Level', label: lbl || 'Level', p_touch: pt ? +pt : null, usd: u ? +u : null });
   }
+  else if (ds.lvview) {
+    S.levels.view = ds.lvview === 'ladder' ? 'ladder' : 'chart';
+    try { localStorage.setItem('crypto-levels-view', S.levels.view); } catch {}
+    paintLevels();
+  }
+  else if (ds.lviv) { S.levels.iv = ds.lviv === '1h' ? '1h' : '1d'; paintLevels(); }
   else if (ds.lvlayer) {
     if (ds.lvlayer in S.levels.layers) { S.levels.layers[ds.lvlayer] = !S.levels.layers[ds.lvlayer]; paintLevels(); }
   }

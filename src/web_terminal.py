@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import sqlite3
 import urllib.parse
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 
 from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
+from src.web_vendor import vendor_asset
 
 
 def _clean_json(v: Any) -> Any:
@@ -299,6 +302,81 @@ def build_desk_overview(
     )
 
 
+def _rolling_sma(values: List[Optional[float]], window: int, start: int) -> List[Optional[float]]:
+    """Exact rolling simple moving average for indices [start, len(values)), None where short or gapped."""
+    out: List[Optional[float]] = []
+    for i in range(start, len(values)):
+        if i < window - 1:
+            out.append(None)
+            continue
+        win = values[i - window + 1 : i + 1]
+        if any(v is None for v in win):
+            out.append(None)
+        else:
+            out.append(math.fsum(v for v in win if v is not None) / window)
+    return out
+
+
+def desk_price_history(
+    ticker: str,
+    ohlcv_db: str,
+    *,
+    days: int = 252,
+) -> Optional[Dict[str, Any]]:
+    """Adjusted daily closes plus 50- and 200-day averages for one ticker from `equity_ohlcv.db`.
+
+    Averages are computed over the full stored history and then cut to the last `days` sessions.
+    Missing or non-finite closes remain None (gaps); nothing is filled or bridged. Returns None when
+    the database, table, or usable rows are absent.
+    """
+    tk = (ticker or "").upper().strip()
+    if not tk or not ohlcv_db or days <= 0 or not os.path.isfile(ohlcv_db):
+        return None
+    try:
+        con = sqlite3.connect(ohlcv_db)
+        try:
+            rows = con.execute(
+                "SELECT date, close FROM ohlcv WHERE ticker = ? ORDER BY date ASC",
+                (tk,),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if not rows:
+        return None
+
+    dates: List[str] = []
+    closes: List[Optional[float]] = []
+    for raw_date, raw_close in rows:
+        if not raw_date:
+            continue
+        dates.append(str(raw_date))
+        if raw_close is None:
+            closes.append(None)
+            continue
+        try:
+            val = float(raw_close)
+        except (TypeError, ValueError):
+            closes.append(None)
+            continue
+        closes.append(val if (math.isfinite(val) and val > 0.0) else None)
+
+    if not dates:
+        return None
+    start = max(0, len(dates) - days)
+    sliced_closes = closes[start:]
+    if not any(v is not None for v in sliced_closes):
+        return None
+    return {
+        "dates": dates[start:],
+        "close": sliced_closes,
+        "sma50": _rolling_sma(closes, 50, start),
+        "sma200": _rolling_sma(closes, 200, start),
+        "adjusted": True,
+    }
+
+
 def build_desk_card(
     ticker: str,
     *,
@@ -337,6 +415,7 @@ def build_desk_card(
             "warnings": list(card.warnings),
             "dossier": card.dossier.to_dict(),
             "premortem": pm.to_dict(),
+            "price_history": desk_price_history(tk, getattr(prov, "ohlcv_db", "")),
         }
     )
 
@@ -937,7 +1016,8 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             for name, value in (extra or {}).items():
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if "Cache-Control" not in (extra or {}):
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -979,6 +1059,10 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             if self._crypto("GET") or self._decide("GET"):
                 return
             parsed = urllib.parse.urlparse(self.path)
+            asset = vendor_asset(parsed.path)
+            if asset is not None:
+                self._send(200, asset.body, asset.content_type, asset.headers)
+                return
             path = parsed.path.rstrip("/") or "/"
             qs = urllib.parse.parse_qs(parsed.query)
             if path in ("/", "/desk"):
@@ -2333,19 +2417,29 @@ async function handleWsFile(file) {
   });
 })();
 
+let _cardSeq = 0;
 async function openCard(ticker) {
+  const seq = ++_cardSeq;
   showTab('card');
   document.getElementById('c-title').innerHTML = `EVIDENCE CARD // ${esc(ticker)}`;
   document.getElementById('c-body').innerHTML = 'Loading evidence card…';
   try {
     const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
     const d = await resp.json();
+    if (seq !== _cardSeq) return;
+    const tk = String(d.ticker || ticker).toUpperCase();
     const dos = d.dossier || {};
     const prem = d.premortem || {};
     const risks = (prem.kill_switches || []).map(x => `<li class="warn">${esc(x)}</li>`).join('');
     const flags = (dos.risk_flags || []).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
+    const swatch = col => `<i style="display:inline-block;width:10px;height:2px;background:${col};vertical-align:middle;margin:0 4px 2px 6px"></i>`;
     document.getElementById('c-body').innerHTML = `
       <div class="grid">
+        <div class="card c12">
+          <h3>Adjusted Daily Close (1Y) <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></h3>
+          <div id="c-px"></div>
+          <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist. Drag to pan · scroll to zoom.</p>
+        </div>
         <div class="card c6">
           <h3>Verdict &amp; Structure <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Sandbox</button></h3>
           <p><span class="pill ${d.verdict_style === 'green' ? 'good' : d.verdict_style === 'red' ? 'bad' : 'warn'}">${esc(d.verdict)}</span>
@@ -2359,7 +2453,30 @@ async function openCard(ticker) {
           <ul>${risks || '<li class="good">No immediate deterministic red flags.</li>'}</ul>
         </div>
       </div>`;
+    const ph = d.price_history;
+    const dates = (ph && Array.isArray(ph.dates)) ? ph.dates : [];
+    const closes = (ph && Array.isArray(ph.close)) ? ph.close : [];
+    const s50 = (ph && Array.isArray(ph.sma50)) ? ph.sma50 : [];
+    const s200 = (ph && Array.isArray(ph.sma200)) ? ph.sma200 : [];
+    const overlays = [];
+    if (s50.some(v => v != null && isFinite(v))) {
+      overlays.push({ name: 'SMA 50', color: 'var(--blue)', data: dates.map((t, i) => ({ time: t, value: s50[i] })) });
+    }
+    if (s200.some(v => v != null && isFinite(v))) {
+      overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
+    }
+    pcMount('c-px', 'card:' + tk, {
+      kind: 'line',
+      name: 'Adj Close',
+      height: 280,
+      fmt: v => '$' + Number(v).toFixed(2),
+      label: tk + ' adjusted daily close with 50- and 200-day averages',
+      empty: 'No price history in local OHLCV cache for ' + tk + '.',
+      data: dates.map((t, i) => ({ time: t, value: closes[i] })),
+      overlays,
+    });
   } catch (err) {
+    if (seq !== _cardSeq) return;
     document.getElementById('c-body').innerHTML = `<span class="bad">Failed to load card: ${esc(err)}</span>`;
   }
 }
