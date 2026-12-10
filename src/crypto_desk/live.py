@@ -303,6 +303,13 @@ class _Cached:
 
 # ── Engine ────────────────────────────────────────────────────────────────
 
+def _sweep_note() -> str:
+    from src.crypto_desk import report_cards as rc
+
+    card = rc.lookup("setup:sweep_reclaim")
+    return f"Intraday Sweep & Reclaim: {card['grade']}. {card['sentence']} Context only; risk capped at 0.5%, paper only."
+
+
 class CryptoDesk:
     def __init__(
         self,
@@ -1604,7 +1611,7 @@ class CryptoDesk:
             "coins_scanned": scanned,
             "setups": setups,
             "errors": errors,
-            "note": "Intraday Sweep & Reclaim setups are UNTESTED in the research ledger; risk is capped at 0.5%, paper only.",
+            "note": _sweep_note(),
         }
 
     def coin_intraday_odds(

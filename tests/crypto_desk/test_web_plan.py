@@ -46,7 +46,8 @@ def _payloads() -> Any:
     hourly = pd.DataFrame({"open_time_ms": now_ms - (n + 1) * HOUR + np.arange(n) * HOUR, "open": h_cl,
                            "high": h_cl, "low": h_cl, "close": h_cl})
     card = clean(pc.build_plan_card(pc.PlanInputs(coin="BTC", side="long", entry=price, stop=price * 0.99,
-                                                  target=price * 1.03, hold_hours=24.0), hourly=hourly, now_ms=now_ms,
+                                                  target=price * 1.03, hold_hours=24.0, target_key="line:equal_1h"),
+                                    hourly=hourly, now_ms=now_ms,
                                     n_paths=1000))
     return screen, card
 
@@ -83,9 +84,11 @@ for (const tok of ['id="f-plan"', 'data-lvplan="stop|', 'Lines by evidence']) {
 const lv = screen.levels[0];
 ctx.setPlanLine('stop', lv.price, lv.card_key);
 if (S.levels.plan.stop !== String(lv.price)) throw new Error('stop not set from line');
+ctx.setPlanLine('target', 71000, 'line:equal_1h');
+if (S.levels.plan.tctx !== 'line:equal_1h') throw new Error('target card key not kept');
 S.levels.planRes = card;
 const html = ctx.planBox(screen);
-for (const tok of ['Geometry', 'No-lean', 'Break-even', 'NO DIFFERENCE', 'data-planexport="json"', 'data-planexport="csv"',
+for (const tok of ['Geometry', 'No-lean', 'Break-even', 'Target line', 'Equal 1h highs', 'data-planexport="json"', 'data-planexport="csv"',
                    'data-planlog="1"', 'Paper only', 'data-sim="BTC|long|']) {
   if (!html.includes(tok)) throw new Error('card missing ' + tok);
 }
@@ -100,6 +103,11 @@ ctx.planKey({ key: 'T', shiftKey: true, preventDefault: noop });
 if (S.levels.plan.target !== '70000') throw new Error('Shift+T did not set target');
 if (vm.runInContext("ioTag({ evidence: { grade: 'FAILED' } })", ctx) !== 'FAILED · TOO NARROW') throw new Error('ioTag');
 if (vm.runInContext('ioWord(undefined)', ctx) !== 'unchecked') throw new Error('ioWord default');
+const full = ctx.levelsOut(S.levels);
+for (const tok of ['sweeps FAILED', 'Equal 1h highs / lows', 'Estimated liquidation cluster', 'After liquidation cascades',
+                   'Once touched, yesterday']) {
+  if (!full.includes(tok)) throw new Error('drawer missing ' + tok);
+}
 console.log('ok');
 """
 

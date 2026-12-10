@@ -492,7 +492,8 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
             ))
     sws = o.get("sweeps") or []
     if sws:
-        stbl = Table(title="Intraday Sweep & Reclaim (UNTESTED · 0.5% risk cap)", show_header=True, box=None,
+        tier_ = str(sws[0].get("tier") or "UNTESTED")
+        stbl = Table(title=f"Intraday Sweep & Reclaim ({tier_} · 0.5% risk cap)", show_header=True, box=None,
                      padding=(0, 1), expand=False, title_justify="left")
         for col in ("TF", "Side", "Level swept", "Stop", "Target", "Safe Lev", "Checks"):
             stbl.add_column(col, justify="right" if col in ("Stop", "Target", "Safe Lev") else "left")

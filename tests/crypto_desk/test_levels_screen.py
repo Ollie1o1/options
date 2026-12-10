@@ -181,3 +181,16 @@ def test_cli_levels_panel_shows_each_line_grade():
     import re
 
     assert re.search(r"\[(LEAD|NO DIFFERENCE|UNTESTED|FAILED)\]", buf.getvalue())
+
+
+def test_screen_carries_the_setup_and_model_cards_for_the_page():
+    s = screen()
+    assert s["cards"]["sweep_reclaim"]["grade"] == "FAILED"
+    assert s["cards"]["cascade"]["grade"] == "NO DIFFERENCE"
+    assert s["cards"]["session_odds"]["grade"] == "FAILED"
+
+
+def test_sweep_sentence_uses_the_measured_tier():
+    from src.crypto_desk import report_cards as rc
+
+    assert ls.sweep_tier() == rc.lookup("setup:sweep_reclaim")["grade"] == "FAILED"

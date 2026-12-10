@@ -261,7 +261,7 @@ const S = {
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
            view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
            layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
-           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'' }, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
@@ -440,7 +440,7 @@ function renderDesk(s) {
   }).join('');
   const swCnt = S.levels.sweeps && S.levels.sweeps.result && Array.isArray(S.levels.sweeps.result.setups) ? S.levels.sweeps.result.setups.length : 0;
   const swDeskBadge = swCnt > 0
-    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (UNTESTED) →</button>`
+    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
     : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Your risk right now</h2>
@@ -1380,7 +1380,7 @@ function ladderSvg(r, layerOverride) {
   if (sw0 && ok(sw0.entry) && ok(sw0.stop) && ok(sw0.target)) {
     const yE = Yc(sw0.entry), yS = Yc(sw0.stop), yT = Yc(sw0.target), bx = LX - 8;
     const swCol = sw0.side === 'long' ? 'var(--long)' : 'var(--short)';
-    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (UNTESTED): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
+    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (${sw0.tier || 'UNTESTED'}): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
     g += `<rect x="${bx - 3}" y="${Math.min(yE, yT).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yT - yE)).toFixed(1)}" fill="var(--good)" fill-opacity=".30" data-tip="${esc(swTip)}"/>` +
       `<rect x="${bx - 3}" y="${Math.min(yE, yS).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yS - yE)).toFixed(1)}" fill="var(--warn)" fill-opacity=".42" data-tip="${esc(swTip)}"/>` +
       `<line x1="${bx}" x2="${bx}" y1="${Math.min(yS, yT).toFixed(1)}" y2="${Math.max(yS, yT).toFixed(1)}" stroke="${swCol}" stroke-width="2"/>` +
@@ -1595,7 +1595,7 @@ function levelsBento(r) {
     const s0 = sws[0];
     t5Cls = s0.side === 'long' ? 'long' : 'short';
     t5Val = `${sws.length} Sweep${sws.length > 1 ? 's' : ''} · ${s0.interval} ${s0.side.toUpperCase()}`;
-    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · UNTESTED 0.5%`;
+    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · ${s0.tier || 'UNTESTED'} 0.5%`;
     const spArg = ok(s0.stop_frac) && s0.stop_frac * 100 <= 20 ? `|${(s0.stop_frac * 100).toFixed(1)}` : '';
     simArg = `${esc(r.coin)}|${esc(s0.side)}${spArg}`;
   } else if (pl) {
@@ -1669,6 +1669,8 @@ function levelInspectorCard(r) {
 const ioGrade = io => (io && io.evidence && io.evidence.grade) || 'UNCHECKED';
 const ioWord = io => ioGrade(io) === 'FAILED' ? 'failed check: too narrow' : ioGrade(io).toLowerCase();
 const ioTag = io => ioGrade(io) === 'FAILED' ? 'FAILED · TOO NARROW' : ioGrade(io);
+/* The 15m sweep-and-reclaim rule's measured grade: from the sweep rows, else the screen's report cards */
+const swTier = list => (Array.isArray(list) && list[0] && list[0].tier) || (S.levels.result && S.levels.result.cards && S.levels.result.cards.sweep_reclaim && S.levels.result.cards.sweep_reclaim.grade) || 'UNTESTED';
 const gradePill = g => `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
 const gradeRank = g => ({ VALIDATED: 0, LEAD: 0, 'NO DIFFERENCE': 1, FAILED: 2 })[g] ?? 3;
 function planLines(r) {
@@ -1681,7 +1683,7 @@ function setPlanLine(role, price, cardKey) {
   const p = S.levels.plan;
   if (!['stop', 'target'].includes(role) || !ok(+price)) return;
   p[role] = String(price);
-  if (role === 'stop') p.ctx = cardKey || '';
+  if (role === 'stop') p.ctx = cardKey || ''; else p.tctx = cardKey || '';
   S.levels.planRes = null; S.levels.planErr = ''; S.levels.planLogged = false;
   paintPlan();
 }
@@ -1704,7 +1706,8 @@ function planResultHtml(c) {
       <div class="lv-insp-cell"><span>No-lean odds${nl.available ? ' · ' + esc(nl.hours) + 'h · ' + esc(nl.grade || '') : ''}</span><b>${nlTxt}</b></div>
       <div class="lv-insp-cell"><span>Expected R with no edge</span><b>${ev}</b></div>
     </div>
-    <p style="font-size:12px;margin:6px 0">${gradePill(m.grade)} <span class="muted">${esc(m.sentence || '')}</span></p>
+    <p style="font-size:12px;margin:6px 0"><span class="muted">Stop line:</span> ${gradePill(m.grade)} <span class="muted">${esc(m.sentence || '')}</span></p>
+    ${c.measured_target ? `<p style="font-size:12px;margin:0 0 6px"><span class="muted">Target line:</span> ${gradePill(c.measured_target.grade)} <span class="muted">${esc(c.measured_target.label || '')}</span></p>` : ''}
     <p style="font-size:12px;margin:0 0 6px">Size: risk <b>${usd(s.risk_usd)}</b> (${num(s.risk_pct, 2)}%${s.risk_capped ? ', capped: untested' : ''}) · position <b>${usd(s.notional_usd)}</b> = ${num(s.account_multiple, 2)}x account · ${esc(liq)}.</p>
     <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
     <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
@@ -1712,7 +1715,7 @@ function planResultHtml(c) {
 }
 function planBox(r) {
   const p = S.levels.plan;
-  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
+  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
   const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
   const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
   const res = S.levels.planRes;
@@ -1752,6 +1755,7 @@ async function runPlanCard() {
   if (p.hold !== '') qs.set('hold', p.hold);
   if (p.risk !== '') qs.set('risk', p.risk);
   if (p.ctx) qs.set('context', p.ctx);
+  if (p.tctx) qs.set('target_context', p.tctx);
   const seq = ++o.planSeq; o.planLoading = true; o.planErr = ''; o.planLogged = false; paintPlan();
   try { const res = await api('plan-card/' + encodeURIComponent(r.coin) + '?' + qs.toString()); if (seq !== o.planSeq) return; o.planRes = res; }
   catch (err) { if (seq !== o.planSeq) return; o.planRes = null; o.planErr = err.message; }
@@ -1912,7 +1916,8 @@ function positioningCard(r) {
 }
 function sweepsCard(r) {
   const sws = r.sweeps || [];
-  const badge = '<div class="lv-pills" style="margin-top:0"><span class="tier NONE">UNTESTED</span><span class="lv-pill">0.5% risk cap · paper only</span></div>';
+  const swCard = (r.cards || {}).sweep_reclaim || {};
+  const badge = `<div class="lv-pills" style="margin-top:0"><span class="tier NONE" title="${esc(swCard.sentence || '')}">${esc(swTier(sws))}</span><span class="lv-pill">context only · 0.5% risk cap · paper only</span></div>`;
   if (!sws.length) {
     return `${badge}<p class="muted" style="font-size:12px;margin-bottom:0">No fresh 15m/1h sweep &amp; reclaim setup on ${esc(r.coin)} right now. Triggers only after a closed bar wicks past an unswept level or HL liq cluster and reclaims within 1–3 bars.</p>`;
   }
@@ -1943,7 +1948,7 @@ function sweepRadarPill(o) {
   if (sw.error) return `<span class="lv-pill warn" title="${esc(sw.error)}">Sweep Radar: error</span>`;
   if (!sw.result) return '<span class="lv-pill">Sweep Radar: ready</span>';
   const list = sw.result.setups || [], n = list.length;
-  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (UNTESTED)</button>`;
+  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (${esc(swTier(list))})</button>`;
   return `<span class="lv-pill ok">Sweep Radar: 0 active (${(sw.result.coins_scanned || []).length} scanned)</span>`;
 }
 function sweepsRadar(o) {
@@ -1953,7 +1958,7 @@ function sweepsRadar(o) {
   if (!sw.result) return '';
   const list = sw.result.setups || [];
   if (!list.length) return sw.open ? `<div class="lv-radar muted">Scanned ${esc((sw.result.coins_scanned || []).join(', '))}: no fresh 15m/1h sweep &amp; reclaim setups right now.</div>` : '';
-  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(UNTESTED · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
+  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(${esc(swTier(list))} · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
     const sym = item.coin, sd = item.side;
     const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
     return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
@@ -2169,11 +2174,13 @@ function levelsOut(o) {
     </details>
     <details class="c12 box lv-drawer" id="lv-dr-tested"${testedOpen}>
       <summary><span class="lv-drawer-t"><b>What was tested</b> <span class="muted" style="font-weight:400;font-size:12px">(preregistration &amp; evidence ledger)</span></span>
-        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">UNTESTED</span><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
+        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">sweeps ${esc(swTier(r.sweeps))}</span><span class="lv-pill warn">session odds ${esc(ioTag(r.intraday_odds))}</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
       <div class="lv-drawer-body">
         <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
         <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
-        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
+        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">${esc(swTier(r.sweeps))}</span> ${esc(((r.cards || {}).sweep_reclaim || {}).sentence || '')}</dd>
+        ${(((r.cards || {}).all) || []).filter(c => String(c.key).startsWith('line:')).map(c => `<dt>${esc(c.label)}</dt><dd>${gradePill(c.grade)} ${esc(c.sentence || '')}</dd>`).join('')}
+        <dt>After liquidation cascades</dt><dd>${gradePill(((r.cards || {}).cascade || {}).grade)} ${esc(((r.cards || {}).cascade || {}).sentence || '')}</dd>
         <dt>4h–7d session Odds</dt><dd><span class="tier NONE">${esc(ioTag(r.intraday_odds))}</span> ${esc(((r.intraday_odds || {}).evidence || {}).text || '')}</dd>
         <dt>Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
         <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>

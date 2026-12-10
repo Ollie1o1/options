@@ -73,6 +73,11 @@ def _labels(tags: Sequence[str]) -> str:
 _GRADE_ORDER = {"VALIDATED": 0, "LEAD": 0, "NO DIFFERENCE": 1, "FAILED": 2}
 
 
+def sweep_tier() -> str:
+    """The 15m sweep-and-reclaim rule's measured grade (FAILED, docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md)."""
+    return str(rc.lookup("setup:sweep_reclaim")["grade"])
+
+
 def grade_rank(grade: Optional[str]) -> int:
     """Measured edges first, then measured no-difference, then failed, then untested."""
     return _GRADE_ORDER.get(str(grade), 3)
@@ -316,6 +321,12 @@ def build_screen(
         "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows,
         "gex": gex, "intraday_odds": intraday, "micro_flow": micro, "walls": wall_rows,
         "odds": dict(odds_evidence) if odds_evidence else {"label": "unavailable"},
+        "cards": {name: {k: rc.lookup(key).get(k) for k in ("grade", "label", "sentence", "study")}
+                  for name, key in (("sweep_reclaim", "setup:sweep_reclaim"), ("cascade", "setup:cascade"),
+                                    ("session_odds", "session_odds"), ("est_liq", "line:est_liq"),
+                                    ("hl_liq", "line:hl_liq"))}
+        | {"all": [{"key": k, **{f: rc.lookup(k).get(f) for f in ("grade", "label", "sentence")}}
+                   for k in rc.CARDS if k != "session_odds"]},
         "evidence": {"h1": EVIDENCE["h1"], "h1b": EVIDENCE["h1b"], "h2": dict(EVIDENCE["h2"]),
                      "h1_text": h1_sentence(), "h1b_text": h1b_sentence(), "result_doc": RESULT_DOC,
                      "forward_doc": FORWARD_DOC},
@@ -451,7 +462,7 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
         s0 = sweeps[0]
         safe_txt = f", safe leverage up to {s0['max_safe_leverage']:.1f}x" if s0.get("max_safe_leverage") else ""
         lines.append(
-            f"Intraday sweep & reclaim ({s0['interval']}, UNTESTED): {s0['side']} reclaim of {s0['level_label']} "
+            f"Intraday sweep & reclaim ({s0['interval']}, {s0.get('tier') or sweep_tier()}): {s0['side']} reclaim of {s0['level_label']} "
             f"at {_px(s0['level_px'])} after wick to {_px(s0['sweep_extreme'])}; tight stop {_px(s0['stop'])} "
             f"({_pct(s0['stop_frac'])} away), target {_px(s0['target'])} ({s0['r_multiple']:.1f}R){safe_txt}."
         )
