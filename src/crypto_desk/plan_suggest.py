@@ -51,6 +51,14 @@ class Suggestion:
         return asdict(self)
 
 
+def _px(x: float) -> str:
+    if x >= 1000:
+        return f"${x:,.0f}"
+    if x >= 1:
+        return f"${x:,.2f}"
+    return f"${x:.4g}"
+
+
 def _one(side: str, price: float, atr: float, lines: Sequence[Line]) -> Dict[str, Any]:
     sign = 1 if side == "long" else -1
     stop = price - sign * STOP_ATR * atr
@@ -71,9 +79,12 @@ def _one(side: str, price: float, atr: float, lines: Sequence[Line]) -> Dict[str
         if MIN_R <= r <= MAX_R and (best is None or abs(ln.px - price) < abs(best.px - price)):
             best, best_r = ln, r
     if best is None:
+        t_near = price + sign * MIN_R * risk
+        t_far = price + sign * MAX_R * risk
+        lo_t, hi_t = (t_near, t_far) if sign > 0 else (max(0.0, t_far), t_near)
         return {"suggestion": None,
                 "reason": f"No equal 1h high/low or round number {'above' if sign > 0 else 'below'} the price gives "
-                          f"{MIN_R:g}R to {MAX_R:g}R with this stop."}
+                          f"{MIN_R:g}R to {MAX_R:g}R ({_px(lo_t)}–{_px(hi_t)}) with this stop ({_px(stop)})."}
     return {"suggestion": Suggestion(side, price, stop, best.px, best_r, best.kind, best.label, f"line:{best.kind}",
                                      moved, "line:day_hl" if moved is not None else None), "reason": None}
 

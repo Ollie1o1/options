@@ -120,6 +120,7 @@ LIQ_ACCOUNTS_TTL_SEC: int = 86_400       # the leaderboard sample is re-picked d
 LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read is shown, with its age, for up to a day
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
+LEVELS_15M_LOOKBACK_DAYS: float = 8.0   # 7 full days of 1h swings for equal_1h lines + warm cache for 15M chart
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
 # 15m history for the suggested plans' intraday lines (previous week + 7 days of 1h swings)
 SUGGEST_15M_DAYS: float = 15.0
@@ -1483,7 +1484,7 @@ class CryptoDesk:
             except Exception:  # noqa: BLE001
                 c1h = None
             try:
-                c15m = self._candles(coin, "15m", SWEEP_15M_LOOKBACK_DAYS, 180, now_ms)
+                c15m = self._candles(coin, "15m", LEVELS_15M_LOOKBACK_DAYS, 180, now_ms)
             except Exception:  # noqa: BLE001
                 c15m = None
             try:

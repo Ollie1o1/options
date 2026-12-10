@@ -412,6 +412,10 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
         shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
         grade = f" [{shown}]" if shown else ""
         rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)") + grade, "", x["p_touch"]))
+    for x in o.get("intraday_levels") or []:
+        shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
+        grade = f" [{shown}]" if shown else ""
+        rows.append((x["price"], x["label"] + grade, GOOD if shown == "DRAW" else "", x.get("p_touch")))
     m = (o.get("liq") or {}).get("map")
     if isinstance(m, Mapping):
         wi = m.get("within_usd") or {}

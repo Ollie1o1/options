@@ -993,23 +993,42 @@ function _pcTheme() {
            up: _pcVar('--good', '#4fd18b'), down: _pcVar('--bad', '#f2636b'), accent: _pcVar('--amber', '#f5a623'),
            font: _pcVar('--font-mono', 'monospace') };
 }
+function _pcAlpha(c, a) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(c || '').trim());
+  if (!m) return c;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
 function _pcChartOptions(t, spec) {
   const LC = window.LightweightCharts;
+  const grid = spec && spec.subtleGrid ? _pcAlpha(t.line, 0.42) : t.line;
+  const rightOffset = spec && typeof spec.rightOffset === 'number' ? spec.rightOffset : 3;
   return {
     layout: { background: { type: LC.ColorType.Solid, color: t.bg }, textColor: t.muted, fontFamily: t.font, fontSize: 11,
               attributionLogo: true },
-    grid: { vertLines: { color: t.line }, horzLines: { color: t.line } },
-    rightPriceScale: { borderColor: t.line },
-    timeScale: { borderColor: t.line, timeVisible: !!(spec && spec.intraday), secondsVisible: false, rightOffset: 3 },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: t.line, scaleMargins: { top: 0.08, bottom: 0.08 } },
+    timeScale: { borderColor: t.line, timeVisible: !!(spec && spec.intraday), secondsVisible: false, rightOffset },
     crosshair: { mode: LC.CrosshairMode.Normal },
   };
 }
-function _pcSeriesOptions(t, kind) {
+function _pcSeriesOptions(t, kind, spec) {
   /* Up candles hollow, down candles filled: told apart by shape, not only by colour */
-  return kind === 'candles'
+  const base = kind === 'candles'
     ? { upColor: 'rgba(0,0,0,0)', downColor: t.down, borderUpColor: t.up, borderDownColor: t.down,
         wickUpColor: t.up, wickDownColor: t.down, priceLineColor: t.accent }
     : { color: t.accent, lineWidth: 2, priceLineColor: t.accent };
+  const pts = spec && Array.isArray(spec.scalePrices) ? spec.scalePrices.filter(v => typeof v === 'number' && isFinite(v) && v > 0) : [];
+  if (pts.length) {
+    base.autoscaleInfoProvider = orig => {
+      const res = orig();
+      if (!res || !res.priceRange) return res;
+      let lo = res.priceRange.minValue, hi = res.priceRange.maxValue;
+      pts.forEach(p => { if (p < lo) lo = p; if (p > hi) hi = p; });
+      return Object.assign({}, res, { priceRange: { minValue: lo, maxValue: hi } });
+    };
+  }
+  return base;
 }
 /* Missing values stay gaps (whitespace rows); nothing is filled or bridged */
 function _pcGapRows(rows) {
@@ -1067,7 +1086,7 @@ function _pcLines(e, spec) {
   e.lines = (spec.lines || []).filter(l => l && isFinite(l.price) && l.price > 0).map(l => e.series.createPriceLine({
     price: +l.price, color: _pcColor(l.color, _pcTheme().muted), lineWidth: l.width || 1,
     lineStyle: styles[l.dash || 0] != null ? styles[l.dash || 0] : LC.LineStyle.Solid,
-    axisLabelVisible: true, title: String(l.title || ''),
+    axisLabelVisible: l.axisLabel !== false, title: String(l.title || ''),
   }));
 }
 function _pcOverlays(e, spec, t) {
@@ -1085,11 +1104,33 @@ function _pcOverlays(e, spec, t) {
 }
 function _pcUpdate(e, spec) {
   e.spec = spec;
+  const spSig = (Array.isArray(spec.scalePrices) ? spec.scalePrices : []).join(',');
+  if (spSig !== e.spSig) {
+    e.spSig = spSig;
+    const opts = _pcSeriesOptions(_pcTheme(), spec.kind, spec);
+    if (!opts.autoscaleInfoProvider) opts.autoscaleInfoProvider = undefined;
+    try { e.series.applyOptions(opts); } catch {}
+  }
   const rows = _pcRows(spec), sig = _pcSig(rows);
-  if (sig !== e.sig) { e.series.setData(rows); e.sig = sig; e.last = rows[rows.length - 1]; }
+  if (sig !== e.sig) { e.series.setData(rows); e.sig = sig; e.last = rows[rows.length - 1]; e.count = rows.length; }
   _pcOverlays(e, spec, _pcTheme());
   _pcLines(e, spec);
   _pcReadout(e, null);
+}
+function _pcApplyRange(e, mode) {
+  if (!e || !e.chart) return;
+  const ts = e.chart.timeScale();
+  const n = e.count || 0, keep = e.spec && e.spec.initialBars;
+  const off = (e.spec && typeof e.spec.rightOffset === 'number') ? e.spec.rightOffset : 3;
+  if (mode !== 'fit' && keep > 0 && n > keep && ts.setVisibleLogicalRange) {
+    ts.setVisibleLogicalRange({ from: Math.max(0, n - keep), to: n + off });
+  } else {
+    ts.fitContent();
+  }
+}
+function pcZoom(key, mode) {
+  const e = _PC[key];
+  if (e && e.chart) _pcApplyRange(e, mode);
 }
 function _pcWatchTheme() {
   if (_pcObserver || typeof MutationObserver === 'undefined') return;
@@ -1099,7 +1140,7 @@ function _pcWatchTheme() {
       if (!e.chart) return;
       try {
         e.chart.applyOptions(_pcChartOptions(t, e.spec));
-        e.series.applyOptions(_pcSeriesOptions(t, e.spec.kind));
+        e.series.applyOptions(_pcSeriesOptions(t, e.spec.kind, e.spec));
         _pcLines(e, e.spec);
         e.ovSig = ''; _pcOverlays(e, e.spec, t);
       } catch {}
@@ -1115,17 +1156,22 @@ function _pcCreate(host, key, spec) {
   host.innerHTML = ''; host.appendChild(node);
   const opts = Object.assign({ autoSize: true }, _pcChartOptions(t, spec), spec.fmt ? { localization: { priceFormatter: spec.fmt } } : {});
   const chart = LC.createChart(box, opts);
-  const series = chart.addSeries(spec.kind === 'candles' ? LC.CandlestickSeries : LC.LineSeries, _pcSeriesOptions(t, spec.kind));
-  const e = { key, node, chart, series, read, lines: [], ov: [], ovSig: '', sig: '', spec, last: null };
+  const series = chart.addSeries(spec.kind === 'candles' ? LC.CandlestickSeries : LC.LineSeries, _pcSeriesOptions(t, spec.kind, spec));
+  const e = { key, node, chart, series, read, lines: [], ov: [], ovSig: '', spSig: (Array.isArray(spec.scalePrices) ? spec.scalePrices : []).join(','), sig: '', spec, last: null, count: 0 };
   _PC[key] = e;
   _pcUpdate(e, spec);
-  chart.timeScale().fitContent();
+  _pcApplyRange(e, 'initial');
   chart.subscribeCrosshairMove(p => _pcReadout(e, p));
-  /* spec.onPick(price): the page decides what a click near a price means (Levels inspects the nearest line) */
+  /* spec.onPick(price, info): the page decides what a click near a price means (Levels inspects the nearest line) */
   chart.subscribeClick(p => {
     if (!e.spec.onPick || !p || !p.point) return;
     const v = e.series.coordinateToPrice(p.point.y);
-    if (v != null && isFinite(v)) e.spec.onPick(+v);
+    if (v != null && isFinite(v)) {
+      e.spec.onPick(+v, {
+        y: p.point.y,
+        priceToCoordinate: px => (e.series.priceToCoordinate ? e.series.priceToCoordinate(px) : null),
+      });
+    }
   });
   _pcWatchTheme();
   return e;

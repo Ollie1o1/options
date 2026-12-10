@@ -222,6 +222,7 @@ def build_screen(
 ) -> Dict[str, Any]:
     """The whole screen as data plus plain sentences. `liq` is {"status": ..., "map": build_map(...) or None, ...}."""
     from src.crypto_desk import deribit_gex as dg
+    from src.crypto_desk import intraday_levels as il
     from src.crypto_desk import intraday_odds as io
     from src.crypto_desk import micro_flow as mf
     from src.crypto_desk import sweeps as sw
@@ -248,6 +249,23 @@ def build_screen(
     for x in levels:
         card = rc.lookup(str(x["card_key"]))
         x["grade"], x["finding"] = card["grade"], card["finding"]
+
+    intraday_levels_out: List[Dict[str, Any]] = []
+    if candles_15m is not None and len(candles_15m) > 0:
+        for ln in il.intraday_lines(candles_15m, asof_ms=now_ms, daily_atr=a):
+            if ln.kind not in ("equal_1h", "round"):
+                continue
+            dist_atr = abs(ln.px - price) / a
+            if dist_atr > SHOW_ATR:
+                continue
+            ck = f"line:{ln.kind}"
+            card = rc.lookup(ck)
+            intraday_levels_out.append({
+                "price": ln.px, "above": ln.px > price, "kind": ln.kind, "label": ln.label,
+                "dist_atr": dist_atr, "dist_frac": (ln.px - price) / price, "draw": True,
+                "p_touch": _touch(paths, ln.px, price), "card_key": ck,
+                "grade": card["grade"], "finding": card["finding"],
+            })
 
     side, ret28, vs_sma = _lean(b, asof_day)
     seed = om.seed_for(coin, asof_day * lv.DAY_MS) + 7
@@ -317,7 +335,7 @@ def build_screen(
 
     out: Dict[str, Any] = {
         "coin": coin, "price": price, "asof_ms": int(now_ms), "atr": a, "atr_frac": a / price,
-        "horizon_days": HORIZON, "levels": levels,
+        "horizon_days": HORIZON, "levels": levels, "intraday_levels": intraday_levels_out,
         "lean": {"side": side, "ret28": ret28, "vs_sma100": vs_sma},
         "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows,
         "gex": gex, "intraday_odds": intraday, "micro_flow": micro, "walls": wall_rows,
