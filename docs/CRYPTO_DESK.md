@@ -194,6 +194,10 @@ The honest form of "which way" for a leveraged swing trade is **the chance the t
 With no lean, geometry alone sets it: stop / (stop + target) of trades that finish, so a 3R trade wins about 25% of the
 time with no edge at all. Every number on the card is shown against that.
 
+**Chart intervals:** the Levels chart shows **1D, 1H, 15M and 5M** candles with the same lines. 1D and 1H come with the
+screen; 15M (last 5 days) and 5M (last 2 days) are fetched from Hyperliquid only when you pick them, at most once a
+minute, so the tab loads as fast as before. The last candle may still be forming.
+
 **Flow on tab 8 (Levels):** the right-hand column starts with the trade card.
 
 1. **Lines by evidence** lists the nearby lines ranked by what history measured for that kind of line (report cards in

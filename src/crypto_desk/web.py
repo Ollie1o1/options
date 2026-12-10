@@ -210,6 +210,10 @@ class CryptoWebApp:
             stop_px = _opt_float({"v": qs.get("stop_px", [None])[0]}, "v")
             target_px = _opt_float({"v": qs.get("target_px", [None])[0]}, "v")
             return _json(clean(self.desk.coin_intraday_odds(c, side=side, stop_px=stop_px, target_px=target_px)))
+        if path.startswith("/crypto/api/candles/"):
+            qs = urllib.parse.parse_qs(query)
+            return _json(clean(self.desk.chart_candles(urllib.parse.unquote(path.rsplit("/", 1)[1]),
+                                                       (qs.get("interval", [""])[0] or "").strip())))
         if path == "/crypto/api/plans":
             return _json(clean(self.desk.plans()))
         if path.startswith("/crypto/api/plan-card/"):

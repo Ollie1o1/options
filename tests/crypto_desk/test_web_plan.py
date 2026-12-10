@@ -27,6 +27,7 @@ def test_page_calls_the_plan_card_and_journal_routes():
     assert "'plan-card/'" in CRYPTO_HTML
     assert "plans/log" in CRYPTO_HTML
     assert 'id="lv-plan"' in CRYPTO_HTML
+    assert "'candles/'" in CRYPTO_HTML
 
 
 def _payloads() -> Any:
@@ -107,6 +108,18 @@ const breaks = vm.runInContext("gradePill('LEAD', 'BREAKS')", ctx);
 if (!breaks.includes('BREAKS') || breaks.includes('tier LEAD')) throw new Error('a BREAKS finding must not look like a green edge: ' + breaks);
 const draws = vm.runInContext("gradePill('LEAD', 'DRAW')", ctx);
 if (!draws.includes('DRAW') || !draws.includes('tier LEAD')) throw new Error('DRAW pill: ' + draws);
+const sw = ctx.lvViewSwitch({ view: 'chart', iv: '5m' });
+for (const tok of ['data-lviv="1d"', 'data-lviv="1h"', 'data-lviv="15m"', 'data-lviv="5m"', '>15M<', '>5M<']) {
+  if (!sw.includes(tok)) throw new Error('interval switch missing ' + tok);
+}
+if (!/data-lviv="5m" aria-pressed="true"/.test(sw)) throw new Error('5m not pressed: ' + sw);
+S.levels.candles = { 'BTC:5m': { bars: [{ t: 1, o: 1, h: 2, l: 0.5, c: 1.5 }], at: Date.now(), loading: false } };
+S.levels.iv = '5m';
+if (ctx.lvChartBars(S.levels).length !== 1) throw new Error('5m bars not read from the cache');
+S.levels.iv = '15m';
+if (ctx.lvChartBars(S.levels).length !== 0) throw new Error('15m should be empty until fetched');
+S.levels.iv = '1d';
+if (ctx.lvChartBars(S.levels) !== (screen.chart || {}).daily && ctx.lvChartBars(S.levels).length !== ((screen.chart || {}).daily || []).length) throw new Error('daily bars');
 const full = ctx.levelsOut(S.levels);
 for (const tok of ['sweeps FAILED', 'Equal 1h highs / lows', 'Estimated liquidation cluster', 'After liquidation cascades',
                    'Once touched, yesterday']) {

@@ -97,3 +97,18 @@ def test_route_passes_the_target_lines_card(app: CryptoWebApp, env: Dict[str, An
     assert r is not None and r.status == 200
     data = json.loads(r.body.decode())
     assert data["measured"]["key"] == "line:day_hl" and data["measured_target"]["grade"] == "LEAD"
+
+
+@pytest.mark.parametrize("interval,minutes", [("5m", 5), ("15m", 15)])
+def test_chart_candles_route_serves_intraday_bars(app: CryptoWebApp, interval: str, minutes: int) -> None:
+    r = app.handle("GET", f"/crypto/api/candles/AAA?interval={interval}", headers=HOST)
+    assert r is not None and r.status == 200, r.body if r else None
+    data = json.loads(r.body.decode())
+    assert data["interval"] == interval and len(data["bars"]) > 50
+    ts = [b["t"] for b in data["bars"]]
+    assert ts == sorted(ts) and ts[1] - ts[0] == minutes * 60
+
+
+def test_chart_candles_route_refuses_other_intervals(app: CryptoWebApp) -> None:
+    r = app.handle("GET", "/crypto/api/candles/AAA?interval=1m", headers=HOST)
+    assert r is not None and r.status == 400

@@ -76,7 +76,7 @@ class FakeClient:
                  "low": r["low"], "close": r["close"], "volume": r["volume"], "trades": 1}
                 for r in df.to_dict("records") if start_ms <= int(r["open_time_ms"]) <= end_ms
             ]
-        bar = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
+        bar = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
         px = self.assets[coin].mark_px
         first = start_ms + (-start_ms) % bar
         return [

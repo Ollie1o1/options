@@ -261,7 +261,7 @@ const S = {
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
            view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
            layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
-           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
@@ -1178,9 +1178,30 @@ function ladderToggleBar() {
 const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
                   swing_high: 'Swing H', swing_low: 'Swing L' };
 const LV_CHART_NOTE = `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Lines follow the layer buttons. PDH/PDL, PWH/PWL, PMH/PML: previous day, week and month high/low · EQH/EQL: equal highs/lows · Liq: a Hyperliquid liquidation cluster (a count of real positions; whether price is drawn to them is unread until 2027-06-01). Click near a line to inspect it · drag to pan · scroll to zoom.</p>`;
+/* Chart intervals: 1D and 1H come with the Levels payload; 15M and 5M are fetched only when picked */
+const LV_IVS = [['1d', '1D'], ['1h', '1H'], ['15m', '15M'], ['5m', '5M']];
+const LV_IV_WORD = { '1d': 'daily', '1h': 'hourly', '15m': '15-minute', '5m': '5-minute' };
+function lvChartBars(o) {
+  const r = o.result; if (!r) return [];
+  if (o.iv === '1h') return (r.chart || {}).hourly || [];
+  if (o.iv === '15m' || o.iv === '5m') { const c = (o.candles || {})[r.coin + ':' + o.iv]; return c ? c.bars || [] : []; }
+  return (r.chart || {}).daily || [];
+}
+async function loadLevelsCandles(coin, iv) {
+  const o = S.levels, key = coin + ':' + iv, c = o.candles[key];
+  if (c && (c.loading || Date.now() - c.at < 60000)) return;          // at most one fetch a minute per coin/interval
+  o.candles[key] = { bars: c ? c.bars : [], at: c ? c.at : 0, loading: true, error: '' };
+  try {
+    const res = await api('candles/' + encodeURIComponent(coin) + '?interval=' + encodeURIComponent(iv));
+    o.candles[key] = { bars: res.bars || [], at: Date.now(), loading: false, error: '' };
+  } catch (err) {
+    o.candles[key] = { bars: c ? c.bars : [], at: Date.now(), loading: false, error: err.message };
+  }
+  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) mountLevelsChart();
+}
 function lvViewSwitch(o) {
   const b = (attr, v, lbl, on) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}">${lbl}</button>`;
-  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${b('lviv', '1d', '1D', o.iv !== '1h')}${b('lviv', '1h', '1H', o.iv === '1h')}` : '';
+  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${LV_IVS.map(([v, lbl]) => b('lviv', v, lbl, (o.iv || '1d') === v)).join('')}` : '';
   return `<div class="lv-toggles" role="group" aria-label="Chart or ladder view">${b('lvview', 'chart', 'Chart', o.view === 'chart')}${b('lvview', 'ladder', 'Ladder', o.view === 'ladder')}${iv}</div>`;
 }
 /* Price lines for the chart, honouring the layer toggles and capped so the axis stays readable */
@@ -1239,14 +1260,16 @@ function lvChartPick(lines, v) {
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
   if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
-  const hourly = o.iv === '1h', bars = (((r.chart || {})[hourly ? 'hourly' : 'daily']) || [])
-    .filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
+  const iv = LV_IV_WORD[o.iv] ? o.iv : '1d', fetched = iv === '15m' || iv === '5m';
+  if (fetched) loadLevelsCandles(r.coin, iv);
+  const bars = lvChartBars(o).filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
   const lines = levelsChartLines(r);
-  pcMount('lv-pc', 'levels:' + r.coin + ':' + o.iv, {
-    kind: 'candles', height: 460, intraday: hourly, fmt: axp, lines,
+  const c = (o.candles || {})[r.coin + ':' + iv];
+  pcMount('lv-pc', 'levels:' + r.coin + ':' + iv, {
+    kind: 'candles', height: 460, intraday: iv !== '1d', fmt: axp, lines,
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-    label: r.coin + (hourly ? ' hourly' : ' daily') + ' candles with key levels',
-    empty: hourly ? 'No hourly bars for this coin yet.' : 'No daily bars for this coin yet.',
+    label: r.coin + ' ' + LV_IV_WORD[iv] + ' candles with key levels',
+    empty: fetched ? (c && c.error ? c.error : `Loading ${LV_IV_WORD[iv]} candles…`) : `No ${LV_IV_WORD[iv]} bars for this coin yet.`,
     onPick: v => lvChartPick(lines, v),
   });
 }
@@ -2374,7 +2397,7 @@ document.addEventListener('click', async e => {
     try { localStorage.setItem('crypto-levels-view', S.levels.view); } catch {}
     paintLevels();
   }
-  else if (ds.lviv) { S.levels.iv = ds.lviv === '1h' ? '1h' : '1d'; paintLevels(); }
+  else if (ds.lviv) { S.levels.iv = LV_IV_WORD[ds.lviv] ? ds.lviv : '1d'; paintLevels(); }
   else if (ds.lvlayer) {
     if (ds.lvlayer in S.levels.layers) { S.levels.layers[ds.lvlayer] = !S.levels.layers[ds.lvlayer]; paintLevels(); }
   }

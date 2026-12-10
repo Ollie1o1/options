@@ -121,6 +121,8 @@ LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read i
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
+# Levels chart intervals fetched on demand: (lookback days, bars shown, refresh seconds)
+CHART_INTERVALS: Dict[str, Tuple[float, int, int]] = {"15m": (5.0, 480, 60), "5m": (2.0, 576, 30)}
 DAILY_LOOKBACK_DAYS: int = 260
 HOURLY_LOOKBACK_DAYS: float = 3.0
 # Thirty days of hourly funding costs about 90 weight a coin, so it is read only where a signal could need it: coins
@@ -1684,6 +1686,21 @@ class CryptoDesk:
                                  margin_table=asset.margin_table)
         out["provenance"]["coin_price"] = price
         return out
+
+    def chart_candles(self, coin: str, interval: str) -> Dict[str, Any]:
+        """Recent 5m or 15m candles for the Levels chart, fetched only when the chart asks for them."""
+        spec = CHART_INTERVALS.get(str(interval))
+        if spec is None:
+            raise DeskError(f"Chart interval must be one of {', '.join(CHART_INTERVALS)}.")
+        days, limit, refresh = spec
+        now_ms = int(self.clock() * 1000)
+        asset = self._resolve_asset(coin)
+        try:
+            df = self._candles(asset.coin, str(interval), days, refresh, now_ms)
+        except Exception as exc:  # noqa: BLE001
+            raise DeskError(f"No {interval} candles for {asset.coin}: {exc}") from exc
+        # The last bar may still be forming (as on any live chart); missing bars stay gaps.
+        return {"coin": asset.coin, "interval": str(interval), "bars": _bars_payload(df, limit), "asof_ms": now_ms}
 
     def log_plan(self, card: Mapping[str, Any]) -> Dict[str, Any]:
         """Store a trade card as an open paper plan (the user's own journal)."""
