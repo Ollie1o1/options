@@ -148,7 +148,7 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
   pain-zone chips (breakeven supply/cover zones, all unchecked context). Binance and Bybit positions are invisible.
 - **Order book walls** from the existing book analyzer: green bids, amber asks; hollow markers ("easy to pull") mean one
   to three orders, solid markers mean deeper multi-order shelves.
-- **Intraday Sweep & Reclaim (`15m` / `1h`, UNTESTED).** Watches completed `15m` and `1h` bars for a wick through an unswept
+- **Intraday Sweep & Reclaim (`15m` / `1h`, FAILED its 2020-23 test; context only).** Watches completed `15m` and `1h` bars for a wick through an unswept
   daily level or Hyperliquid liquidation cluster followed by a close back inside within 1–3 bars, checking volume spikes,
   coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
   (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
@@ -214,6 +214,20 @@ account once fees are covered. Untested or failed setups keep the 0.5% risk cap.
 its ranges are too narrow and small touch chances (stops, liquidations) came true two to three times as often as it
 says. The card therefore leans on the geometry number and calls the model's odds rough. Equal-distance trades split
 50/50 on history: no lean either way.
+
+**What history measured about the lines** (`docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md`, 15-minute Binance data,
+holdout July 2022 to May 2023, against random prices at the same distance in the same week):
+
+- **Reached more often (good places for a target):** equal 1-hour highs/lows (+6.5 points within 24 hours), round
+  numbers (+4.2) and the **estimated liquidation clusters** rebuilt from open interest (+3.5). LEAD, history only.
+- **Not walls:** once touched, yesterday's high or low broke through by a quarter-ATR 5.7 points more often than other
+  prices. A stop parked just beyond it is hit more often. No kind of line held price better than other prices.
+- **No difference:** last week's highs/lows, 1-hour swings; and after liquidation cascades, nothing reliable over 4 hours.
+- **The 15-minute sweep-and-reclaim scanner failed:** -0.28R a trade after costs (2020-22) and -0.30R on the holdout. It
+  stays on screen as context, labelled FAILED, risk capped at 0.5%.
+
+The card shows the stop line's and the target line's grades beside the odds. They never change the odds and never lift
+the risk cap: a line that is reached more often is a better place for a target, not a trade that wins.
 
 **Plan journal** (`opt crypto plans`, `GET /crypto/api/plans`): open plans resolve from later 15-minute candles when the
 desk is opened (limit entries wait for a fill; a candle reaching both levels counts as the stop; time exit at the hold).
