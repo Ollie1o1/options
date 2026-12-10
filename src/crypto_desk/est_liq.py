@@ -37,13 +37,13 @@ class EstLiqBook:
 
     def __init__(self, params: EstLiqParams = EstLiqParams()) -> None:
         self.p = params
-        self._ts = np.empty(0, dtype=np.int64)
-        self._side = np.empty(0, dtype=np.int8)
-        self._lev = np.empty(0, dtype=float)
-        self._usd = np.empty(0, dtype=float)
-        self._liq = np.empty(0, dtype=float)
-        self._levs = np.array([lv for lv, _ in params.lev_weights], dtype=float)
-        self._wts = np.array([w for _, w in params.lev_weights], dtype=float)
+        self._ts: np.ndarray = np.empty(0, dtype=np.int64)
+        self._side: np.ndarray = np.empty(0, dtype=np.int8)
+        self._lev: np.ndarray = np.empty(0, dtype=float)
+        self._usd: np.ndarray = np.empty(0, dtype=float)
+        self._liq: np.ndarray = np.empty(0, dtype=float)
+        self._levs: np.ndarray = np.array([lv for lv, _ in params.lev_weights], dtype=float)
+        self._wts: np.ndarray = np.array([w for _, w in params.lev_weights], dtype=float)
 
     # ── steps ────────────────────────────────────────────────────────────────
 
