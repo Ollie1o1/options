@@ -16,6 +16,7 @@ import numpy as np
 
 from src.crypto_desk import levels as lv
 from src.crypto_desk import odds_model as om
+from src.crypto_desk import report_cards as rc
 
 HORIZON = 7
 SHOW_ATR = lv.DRAW_MAX_ATR
@@ -67,6 +68,25 @@ def _labels(tags: Sequence[str]) -> str:
     order = ["equal_highs", "equal_lows", "pmh", "pml", "pwh", "pwl", "pdh", "pdl", "swing_high", "swing_low"]
     names = [lv.KIND_TEXT[t] for t in order if t in tags]
     return " + ".join(names) or "level"
+
+
+_GRADE_ORDER = {"VALIDATED": 0, "LEAD": 0, "NO DIFFERENCE": 1, "FAILED": 2}
+
+
+def grade_rank(grade: Optional[str]) -> int:
+    """Measured edges first, then measured no-difference, then failed, then untested."""
+    return _GRADE_ORDER.get(str(grade), 3)
+
+
+def line_card_key(tags: Sequence[str]) -> str:
+    """The report card for a daily zone: previous day / week tags have intraday cards; the rest the daily study."""
+    keys = []
+    if any(t in ("pdh", "pdl") for t in tags):
+        keys.append("line:day_hl")
+    if any(t in ("pwh", "pwl") for t in tags):
+        keys.append("line:week_hl")
+    keys.append("line:daily_key")
+    return min(keys, key=lambda k: (grade_rank(rc.lookup(k)["grade"]), keys.index(k)))
 
 
 def _touch(paths: Optional[om.Paths], px: float, price: float) -> Optional[float]:
@@ -218,7 +238,10 @@ def build_screen(
         "price": z.price, "above": z.above, "tags": list(z.tags), "label": _labels(z.tags), "members": z.members,
         "dist_atr": z.dist_atr, "dist_frac": (z.price - price) / price, "draw": z.dist_atr >= lv.DRAW_MIN_ATR,
         "p_touch": _touch(paths, z.price, price),
+        "card_key": line_card_key(z.tags),
     } for z in zs]
+    for x in levels:
+        x["grade"] = rc.lookup(x["card_key"])["grade"]
 
     side, ret28, vs_sma = _lean(b, asof_day)
     seed = om.seed_for(coin, asof_day * lv.DAY_MS) + 7

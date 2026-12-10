@@ -34,6 +34,13 @@ CARDS: Dict[str, Dict[str, Any]] = {
     "line:round": _untested("Round number", _LEVELS, "Not yet measured at 15-minute resolution."),
     "line:est_liq": _untested("Estimated liquidation cluster (Binance model)", _LEVELS,
                               "Not yet measured at 15-minute resolution."),
+    "line:daily_key": {
+        "grade": "NO DIFFERENCE", "label": "Daily key high / low (swings, month, equal)", "n": 35000,
+        "effect": 0.0017, "low": None, "high": None, "unit": "touch excess vs volatility", "study": "crypto-levels",
+        "as_of": "2026-12-08",
+        "sentence": "Daily key highs and lows were touched as often as volatility alone says and did not turn price "
+                    "back more often than other prices (2023-24 check).",
+    },
     "line:hl_liq": _untested("Hyperliquid liquidation cluster (measured positions)", "crypto-liq-map-forward",
                              "Forward check reads on 2027-06-01; no history exists for the real map."),
     "setup:sweep_reclaim": _untested("Sweep and reclaim (15m)", _LEVELS, "Not yet measured."),

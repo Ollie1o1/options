@@ -134,3 +134,33 @@ def test_pullback_plan_uses_tiered_margin_table_and_waiting_vol_wording():
     s = screen()
     if s["plan"] and s["plan"]["state"] == "waiting":
         assert any("today's volatility" in line for line in s["lines"])
+
+
+def test_levels_carry_report_card_grades():
+    s = screen()
+    for x in s["levels"]:
+        assert x["card_key"] in ("line:day_hl", "line:week_hl", "line:daily_key")
+        assert x["grade"]
+    assert ls.line_card_key(["swing_high"]) == "line:daily_key"
+    # Untested intraday cards lose to the daily study's measured NO DIFFERENCE ...
+    assert ls.line_card_key(["pdh"]) == "line:daily_key"
+
+
+def test_specific_card_wins_when_measured(monkeypatch):
+    from src.crypto_desk import report_cards as rc
+
+    monkeypatch.setitem(rc.CARDS, "line:day_hl", dict(rc.CARDS["line:day_hl"], grade="LEAD"))
+    monkeypatch.setitem(rc.CARDS, "line:week_hl", dict(rc.CARDS["line:week_hl"], grade="NO DIFFERENCE"))
+    assert ls.line_card_key(["pdh"]) == "line:day_hl"
+    assert ls.line_card_key(["pwl", "swing_low"]) == "line:week_hl"          # ties go to the specific card
+
+
+def test_daily_key_card_reflects_the_daily_study():
+    from src.crypto_desk import report_cards as rc
+
+    card = rc.lookup("line:daily_key")
+    assert card["grade"] == "NO DIFFERENCE" and card["study"] == "crypto-levels"
+
+
+def test_grade_rank_puts_measured_edges_first():
+    assert ls.grade_rank("LEAD") < ls.grade_rank("NO DIFFERENCE") < ls.grade_rank("UNTESTED")
