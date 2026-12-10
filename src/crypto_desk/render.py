@@ -622,6 +622,41 @@ def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
     return Group(*parts)
 
 
+def plan_card_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Target-before-stop plan card (`opt crypto plan`)."""
+    i, g, nl, be, m, s = o["inputs"], o["geometry"], o["no_lean"], o["break_even"], o["measured"], o["size"]
+    parts: List[RenderableType] = [Text.assemble(
+        (f"{i['coin']} {i['side']}", "bold"),
+        (f"   entry {px(i['entry'])} · stop {px(i['stop'])} ({pct(g['stop_dist'], 2)}) · target {px(i['target'])} "
+         f"({pct(g['target_dist'], 2)}) · {num(g['reward_r'], 1)}R · {num(i['hold_hours'], 0)}h", MUTED),
+    )]
+    t = Table(show_header=False, box=None, padding=(0, 1), expand=False)
+    t.add_column(justify="left", style="bold")
+    t.add_column(justify="left")
+    t.add_row("Geometry (no lean)", f"target first in {pct(g['p_target_no_lean'], 0)} of decided trades")
+    if nl.get("available"):
+        t.add_row(f"No-lean odds ({nl['hours']}h)",
+                  f"target {pct(nl['p_target'], 0)} · stop {pct(nl['p_stop'], 0)} · neither {pct(nl['p_neither'], 0)}"
+                  f"  [{nl.get('grade')}]")
+        t.add_row("Expected R, no edge", Text(f"{nl['expected_r']:+.2f}R", style=signed_style(nl["expected_r"])))
+    else:
+        t.add_row("No-lean odds", Text(str(nl.get("reason") or "unavailable"), style=MUTED))
+    t.add_row("Break-even after fees", f"{pct(be['win_share'], 0)} of decided trades (fees = {num(be['cost_r'], 2)}R)")
+    t.add_row("Measured", f"{m.get('grade')} — {m.get('sentence')}")
+    cap = " (capped: untested)" if s.get("risk_capped") else ""
+    t.add_row("Size", f"risk {usd(s['risk_usd'])} ({num(s['risk_pct'], 2)}%){cap} · position {usd(s['notional_usd'])} "
+                      f"= {num(s['account_multiple'], 2)}x account")
+    liq = (f"up to {num(s['safe_leverage'], 1)}x isolated keeps liquidation 3 stops away"
+           + (f" (at {num(s['leverage_used_for_liq'], 0)}x: {px(s['liq_px_at_safe'])})" if s.get("liq_px_at_safe") else ""))
+    t.add_row("Leverage", liq if s["safe_leverage"] >= 1 else "stop too wide for a 3-stop liquidation buffer at 1x")
+    parts.append(t)
+    parts.append(Text(o["verdict"], style="bold"))
+    p = o["provenance"]
+    parts.append(Text(f"{p['fees']}; excludes {p['excluded']}. Seed {p['seed']}, {p['n_paths']} paths. Paper only.",
+                      style=MUTED))
+    return Group(*parts)
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)

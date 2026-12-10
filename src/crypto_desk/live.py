@@ -1628,6 +1628,47 @@ class CryptoDesk:
         out.pop("_paths", None)
         return out
 
+    def plan_card(
+        self,
+        coin: str,
+        *,
+        side: str,
+        stop_px: float,
+        target_px: float,
+        entry_px: Optional[float] = None,
+        hold_hours: float = 72.0,
+        risk_pct: Optional[float] = None,
+        context_key: Optional[str] = None,
+        order_mode: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Target-before-stop odds vs geometry and break-even after fees, with sizing, for one trade idea."""
+        from src.crypto_desk import plan_card as pc
+
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        asset = self._resolve_asset(coin)
+        price = float(asset.mark_px)
+        try:
+            hourly: Optional[pd.DataFrame] = self._candles(asset.coin, "1h", INTRADAY_ODDS_LOOKBACK_DAYS, 600, now_ms)
+        except Exception:
+            hourly = None                       # the card still shows geometry, fees and size
+        inp = pc.PlanInputs(
+            coin=asset.coin,
+            side=str(side or "").lower(),
+            entry=float(entry_px) if entry_px is not None else price,
+            stop=float(stop_px),
+            target=float(target_px),
+            hold_hours=float(hold_hours),
+            risk_pct=float(risk_pct) if risk_pct is not None else float(profile.risk_per_trade_pct),
+            equity_usd=float(profile.bankroll_usd),
+            order_mode=str(order_mode or profile.default_order_mode or "maker_alo"),
+            context_key=context_key or None,
+        )
+        out = pc.build_plan_card(inp, hourly=hourly, now_ms=now_ms, max_leverage=int(asset.max_leverage),
+                                 margin_table=asset.margin_table)
+        out["provenance"]["coin_price"] = price
+        return out
+
     # ── Trade Lab simulation ──────────────────────────────────────────────
 
     def _deribit_chain_and_surface(

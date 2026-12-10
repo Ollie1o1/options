@@ -264,6 +264,35 @@ def intraday_odds_cmd(ctx: click.Context, coin: str, side: Optional[str], stop_p
     _show(ctx, o, r.intraday_odds_panel(o))
 
 
+@crypto_group.command("card")
+@click.argument("coin")
+@click.option("--side", type=click.Choice(["long", "short"]), required=True)
+@click.option("--stop", "stop_px", type=float, required=True, help="Stop price.")
+@click.option("--target", "target_px", type=float, required=True, help="Target price.")
+@click.option("--entry", "entry_px", type=float, default=None, help="Entry price (default: live mark).")
+@click.option("--hold", "hold_hours", type=float, default=72.0, show_default=True, help="Hours, at most 168.")
+@click.option("--risk", "risk_pct", type=float, default=None, help="Risk %% of bankroll (default: profile).")
+@click.option("--context", "context_key", default=None, help="Report card key, e.g. setup:sweep_reclaim.")
+@click.pass_context
+def card_cmd(ctx: click.Context, coin: str, side: str, stop_px: float, target_px: float, entry_px: Optional[float],
+             hold_hours: float, risk_pct: Optional[float], context_key: Optional[str]) -> None:
+    """Target-before-stop odds vs geometry and break-even after fees, with size and leverage (paper only).
+
+    e.g. `opt crypto card BTC --side long --stop 96700 --target 98700 --hold 24`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    try:
+        o = _desk().plan_card(coin, side=side, stop_px=stop_px, target_px=target_px, entry_px=entry_px,
+                              hold_hours=hold_hours, risk_pct=risk_pct, context_key=context_key)
+    except (DeskError, ValueError) as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.plan_card_panel(o))
+
+
 @crypto_group.group("intraday-history")
 def intraday_history_group() -> None:
     """Binance USDT-perp 15m candles and 5m positioning metrics (free public archive) for the intraday studies."""

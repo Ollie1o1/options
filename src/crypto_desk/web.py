@@ -210,6 +210,26 @@ class CryptoWebApp:
             stop_px = _opt_float({"v": qs.get("stop_px", [None])[0]}, "v")
             target_px = _opt_float({"v": qs.get("target_px", [None])[0]}, "v")
             return _json(clean(self.desk.coin_intraday_odds(c, side=side, stop_px=stop_px, target_px=target_px)))
+        if path.startswith("/crypto/api/plan-card/"):
+            qs = urllib.parse.parse_qs(query)
+
+            def num(key: str) -> Optional[float]:
+                return _opt_float({key: qs.get(key, [None])[0]}, key)
+
+            stop_px, target_px = num("stop"), num("target")
+            if stop_px is None or target_px is None:
+                return _error("A plan needs a stop and a target price.", 400)
+            hold = num("hold")
+            return _json(clean(self.desk.plan_card(
+                urllib.parse.unquote(path.rsplit("/", 1)[1]),
+                side=(qs.get("side", [""])[0] or "").strip().lower(),
+                stop_px=stop_px,
+                target_px=target_px,
+                entry_px=num("entry"),
+                hold_hours=72.0 if hold is None else hold,
+                risk_pct=num("risk"),
+                context_key=(qs.get("context", [""])[0] or "").strip() or None,
+            )))
         if path.startswith("/crypto/api/levels/"):
             return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":
