@@ -246,7 +246,7 @@ def build_screen(
         "card_key": line_card_key(z.tags),
     } for z in zs]
     for x in levels:
-        card = rc.lookup(x["card_key"])
+        card = rc.lookup(str(x["card_key"]))
         x["grade"], x["finding"] = card["grade"], card["finding"]
 
     side, ret28, vs_sma = _lean(b, asof_day)
