@@ -34,12 +34,12 @@ def test_current_labels_match_the_results():
         "screener_vix_multipliers",
         "screener_gex_score",
         "crypto_pullback_plan",
-        "crypto_intraday_odds",
         "crypto_deribit_gex",
         "crypto_intraday_micro_flow",
-        "crypto_sweep_reclaim",
     ):
         assert by[score_id] == "unchecked"
         assert lb.footnote(score_id).startswith("[UNCHECKED]")
+    # Measured 2026-12-10: docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md and RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md
+    assert by["crypto_intraday_odds"] == "failed" and by["crypto_sweep_reclaim"] == "failed"
     assert lb.label("nope")["status"] == "unchecked"
     assert lb.footnote("screener_pop").startswith("[UNCHECKED]")

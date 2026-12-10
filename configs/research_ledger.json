@@ -41,6 +41,9 @@
     {"grid": "Binance USDT-perp 15m klines, ten coins, 2020-10-02..2022-06-30 and 2023-06-01..2026-11-30 (data/crypto_intraday)",
      "read_by": ["crypto-session-odds-calibration"],
      "status": "Spent for 4-hour to 7-day move-size and touch calibration. 2022-07..2023-05 was not read by it (intraday levels holdout)."},
+    {"grid": "Binance USDT-perp 15m klines and 5m open interest, ten coins, 2020-09..2023-05 (data/crypto_intraday)",
+     "read_by": ["crypto-intraday-levels"],
+     "status": "Spent for intraday line (touch, hold/break), sweep-and-reclaim and liquidation-cascade rules. A forward check needs data from 2026-12 on."},
     {"grid": "Hyperliquid perp candles and funding, 2023-08-01..2024-06-12, with Bybit OI (data/micro_study)",
      "read_by": ["crypto-microstructure"], "status": "Spent for carry and funding-crowding rules."},
     {"grid": "data/equity_ohlcv.db pre-2016 weekly windows: SPY (1993-2015), QQQ (1999-2015), IWM (2000-2015) with 1994-2015 FOMC/CPI/NFP calendar",
@@ -308,8 +311,9 @@
     {"id": "crypto-intraday-levels",
      "question": "At 15-minute resolution on unread 2020-10..2023-05 Binance perps, are intraday lines (day/week highs and lows, 1h swings, equal highs/lows, round numbers, estimated liquidation clusters) touched or respected more than other prices, does the sweep-and-reclaim rule earn after costs, and what follows a liquidation cascade?",
      "prereg": "PREREG_CRYPTO_INTRADAY_LEVELS_20261210.md",
-     "results": [],
-     "status": "LOCKED",
-     "finding": "Registered; neither phase has been run."}
+     "results": ["RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md"],
+     "status": "LEAD",
+     "finding": "Holdout 2022-07..2023-05 (49 weeks, 10 coins): equal 1h highs/lows (+6.5 pts), round numbers (+4.2) and estimated liquidation clusters (+3.5) were reached within 24h more often than same-distance placebo prices (DRAW); yesterday's high/low broke through more often once touched (-5.7, BREAKS). No line held better. Sweep-and-reclaim FAILED (-0.28R a trade discovery, -0.30R holdout); cascades NO DIFFERENCE. History only.",
+     "interval": {"mean": 3.47, "low": 2.73, "high": 4.20, "unit": "points more 24h touches than placebo prices, estimated liquidation clusters (holdout)"}}
   ]
 }
