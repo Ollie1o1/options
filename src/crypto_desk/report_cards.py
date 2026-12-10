@@ -60,4 +60,6 @@ def lookup(key: Optional[str]) -> Dict[str, Any]:
 
 
 def has_edge(card: Dict[str, Any]) -> bool:
-    return str(card.get("grade")) in EDGE_GRADES
+    """Only a measured *setup* (a rule with entries and exits) can lift the risk cap. A line's grade describes how
+    price behaves around it (touched more, breaks more), which informs where a stop sits but is not a trade's edge."""
+    return str(card.get("key") or "").startswith("setup:") and str(card.get("grade")) in EDGE_GRADES

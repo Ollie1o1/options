@@ -156,10 +156,14 @@ def _verdict(measured: Dict[str, Any], no_lean: Dict[str, Any], break_even: floa
         return (f"No lean measured for this setup, so its odds are the geometry's: the target wins about "
                 f"{geometry:.0%} of decided trades and needs {break_even:.0%} to cover fees.{ev_txt}")
     if grade == "NO DIFFERENCE":
-        return (f"Measured: this kind of setup behaved like a random price, so the odds are the geometry's "
+        return (f"Measured: this kind of line or setup behaved like any other price, so the odds are the geometry's "
                 f"({geometry:.0%}; break-even {break_even:.0%}).{ev_txt}")
     if grade == "FAILED":
         return f"This setup failed its test; treat it as no edge, risk capped.{ev_txt}"
+    if str(measured.get("key") or "").startswith("line:"):
+        return (f"Measured for this kind of line (history only): {measured.get('sentence')} The trade itself has no "
+                f"measured edge: the target wins about {geometry:.0%} of decided trades and needs {break_even:.0%} "
+                f"to cover fees.{ev_txt}")
     lo = measured.get("low")
     if lo is not None and float(lo) <= 0.0:
         return f"Measured edge is smaller than its error range: paper only.{ev_txt}"

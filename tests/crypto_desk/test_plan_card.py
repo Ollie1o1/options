@@ -131,3 +131,11 @@ def test_session_odds_label_reads_failed_from_the_ledger():
     from src.odds import labels
 
     assert labels.label("crypto_intraday_odds")["status"] == "failed"
+
+
+def test_a_measured_line_never_lifts_the_risk_cap(monkeypatch):
+    monkeypatch.setitem(rc.CARDS, "line:day_hl", dict(rc.CARDS["line:day_hl"], grade="LEAD", finding="BREAKS",
+                                                     sentence="Broke through more often than other prices."))
+    c = card(risk_pct=1.0, context_key="line:day_hl")
+    assert c["size"]["risk_usd"] == pytest.approx(50.0) and c["size"]["risk_capped"] is True
+    assert "Broke through more often" in c["verdict"]

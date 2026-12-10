@@ -164,3 +164,16 @@ def test_daily_key_card_reflects_the_daily_study():
 
 def test_grade_rank_puts_measured_edges_first():
     assert ls.grade_rank("LEAD") < ls.grade_rank("NO DIFFERENCE") < ls.grade_rank("UNTESTED")
+
+
+def test_cli_levels_panel_shows_each_line_grade():
+    import io as _io
+
+    from rich.console import Console
+
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    buf = _io.StringIO()
+    Console(file=buf, width=160, color_system=None).print(r.levels_panel(clean(screen())))
+    assert "[NO DIFFERENCE]" in buf.getvalue()

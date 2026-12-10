@@ -188,6 +188,44 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
 - **Liquidation clusters are unchecked.** The day's first map per coin is stored for a forward check that reads on
   2027-06-01 (`docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md`); until then only counts are shown.
 
+## Trade card: target before stop (tab 8, `opt crypto card`)
+
+The honest form of "which way" for a leveraged swing trade is **the chance the target is reached before the stop**.
+With no lean, geometry alone sets it: stop / (stop + target) of trades that finish, so a 3R trade wins about 25% of the
+time with no edge at all. Every number on the card is shown against that.
+
+**Flow on tab 8 (Levels):** the right-hand column starts with the trade card.
+
+1. **Lines by evidence** lists the nearby lines ranked by what history measured for that kind of line (report cards in
+   `src/crypto_desk/report_cards.py`), then by distance. Click **Stop** or **Target** on a line, or click a line on the
+   ladder and press **Shift+S** / **Shift+T** (or **Use as stop / Use as target** in the inspector). Type any price
+   instead if you like; the entry defaults to the live price.
+2. **Check odds** shows: the geometry number; the session model's no-lean chances (target first, stop first, neither
+   within the hold); the **break-even after fees** (fees and slippage counted in R, so a tight stop shows how much of the
+   risk fees eat); the measured grade for the stop's line; the size at your risk (position as a multiple of the account,
+   the most isolated leverage that keeps liquidation 3 stops away, and that liquidation price); and a one-line verdict.
+3. **Log paper plan** stores the card in your journal; **Export JSON / CSV** downloads it; **Open in Trade Lab** keeps
+   the deep dive.
+
+Leverage is an output, not an input: risk 1% of the account with a 0.5% stop and the position is about 1.7 times the
+account once fees are covered. Untested or failed setups keep the 0.5% risk cap.
+
+**Labels to read the card by:** the session model's odds **failed** their 2020-2026 check (`docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md`):
+its ranges are too narrow and small touch chances (stops, liquidations) came true two to three times as often as it
+says. The card therefore leans on the geometry number and calls the model's odds rough. Equal-distance trades split
+50/50 on history: no lean either way.
+
+**Plan journal** (`opt crypto plans`, `GET /crypto/api/plans`): open plans resolve from later 15-minute candles when the
+desk is opened (limit entries wait for a fill; a candle reaching both levels counts as the stop; time exit at the hold).
+After 20 resolved plans it shows your predicted target-first rates against what happened.
+
+**Forward record:** every Hyperliquid liquidation-map read is now stored once (`liq_map_intraday`), separate from the
+locked first-of-day forward study, for a later intraday forward check.
+
+**Intraday history:** `opt crypto intraday-history download` fetches Binance 15-minute klines and 5-minute open interest
+for ten coins from the free public archive (`data/crypto_intraday/`, about 430 MB). Open interest exists from 2020-09 for
+BTC and from 2021-12 for the other nine.
+
 ## What is clear to trade
 
 The web Desk tab answers it in one place: longs, shorts and no trade, ranked by tier and then by expected
