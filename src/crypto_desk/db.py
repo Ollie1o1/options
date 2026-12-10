@@ -176,6 +176,14 @@ CREATE TABLE IF NOT EXISTS liq_map_snapshots (
     PRIMARY KEY (coin, day)
 );
 
+CREATE TABLE IF NOT EXISTS liq_map_intraday (
+    coin TEXT NOT NULL,
+    sweep_ms INTEGER NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (coin, sweep_ms)
+);
+
 CREATE TABLE IF NOT EXISTS validation_scoreboard (
     strategy_id TEXT NOT NULL,
     run_ts INTEGER NOT NULL,
@@ -823,6 +831,24 @@ def insert_liq_map_snapshot(
             (canonical_coin_key(coin), day, int(ts_ms), json.dumps(payload, default=float)),
         )
         return bool(cur.rowcount)
+
+
+def insert_liq_map_intraday(
+    coin: str, *, sweep_ms: int, ts_ms: int, payload: Mapping[str, Any], db_path: str = DEFAULT_MARKET_DB_PATH
+) -> bool:
+    """Store the first view of each Hyperliquid map read (every read, not only the day's first) for a later intraday
+    forward study. Separate from `liq_map_snapshots`, which the locked forward study reads."""
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO liq_map_intraday (coin, sweep_ms, ts_ms, payload_json) VALUES (?,?,?,?)",
+            (canonical_coin_key(coin), int(sweep_ms), int(ts_ms), json.dumps(payload, default=float)),
+        )
+        return bool(cur.rowcount)
+
+
+def liq_map_intraday_count(*, db_path: str = DEFAULT_MARKET_DB_PATH) -> int:
+    with connect(db_path) as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM liq_map_intraday").fetchone()[0])
 
 
 def liq_map_snapshot_counts(*, db_path: str = DEFAULT_MARKET_DB_PATH) -> Dict[str, int]:

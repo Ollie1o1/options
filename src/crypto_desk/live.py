@@ -1419,7 +1419,7 @@ class CryptoDesk:
         from src.crypto_desk import levels_screen as lsc
         from src.crypto_desk import odds as od
         from src.crypto_desk import odds_model as om
-        from src.crypto_desk.db import insert_liq_map_snapshot, liq_map_snapshot_counts
+        from src.crypto_desk.db import insert_liq_map_intraday, insert_liq_map_snapshot, liq_map_snapshot_counts
 
         now_ms = int(self.clock() * 1000)
         asset = self._resolve_asset(coin)
@@ -1535,6 +1535,13 @@ class CryptoDesk:
                 out["snapshot_stored"] = insert_liq_map_snapshot(coin, now_ms, snap, db_path=self.market_db)
             except Exception:  # noqa: BLE001
                 pass
+            if liq.get("sweep_ms"):
+                try:
+                    insert_liq_map_intraday(coin, sweep_ms=int(liq["sweep_ms"]), ts_ms=now_ms,
+                                            payload={**snap, "price": float(out.get("price") or 0.0)},
+                                            db_path=self.market_db)
+                except Exception:  # noqa: BLE001
+                    pass
         try:
             out["forward"] = liq_map_snapshot_counts(db_path=self.market_db)
         except Exception:  # noqa: BLE001
@@ -1668,6 +1675,37 @@ class CryptoDesk:
                                  margin_table=asset.margin_table)
         out["provenance"]["coin_price"] = price
         return out
+
+    def log_plan(self, card: Mapping[str, Any]) -> Dict[str, Any]:
+        """Store a trade card as an open paper plan (the user's own journal)."""
+        from src.crypto_desk import plan_journal as pj
+
+        return {"id": pj.log_plan(card, db_path=self.paper_db, now_ms=int(self.clock() * 1000))}
+
+    def plans(self, *, limit: int = 100) -> Dict[str, Any]:
+        """Resolve open plans from completed 15m candles, then list plans and the calibration of resolved ones."""
+        from src.crypto_desk import plan_journal as pj
+
+        now_ms = int(self.clock() * 1000)
+        open_rows = pj.list_plans(db_path=self.paper_db, status=("open",), limit=500)
+        updates: List[Dict[str, Any]] = []
+        for coin in sorted({str(r["coin"]) for r in open_rows}):
+            mine = [r for r in open_rows if r["coin"] == coin]
+            days = min(50.0, max(1.0, (now_ms - min(int(r["logged_ms"]) for r in mine)) / 86_400_000 + 1.0))
+            try:
+                c15 = self._candles(coin, "15m", days, 300, now_ms)
+            except Exception:  # noqa: BLE001  (no candles now: the plan stays open)
+                continue
+            for r in mine:
+                u = pj.resolve_one(r, c15, now_ms=now_ms, interval_ms=900_000)
+                if u is not None:
+                    updates.append(u)
+        if updates:
+            pj.save_resolutions(updates, db_path=self.paper_db)
+        rows = pj.list_plans(db_path=self.paper_db, limit=limit)
+        return {"plans": [{k: v for k, v in r.items() if k != "card_json"} for r in rows],
+                "calibration": pj.calibration(pj.list_plans(db_path=self.paper_db, limit=100_000)),
+                "resolved_now": len(updates)}
 
     # ── Trade Lab simulation ──────────────────────────────────────────────
 

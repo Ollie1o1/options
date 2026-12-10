@@ -657,6 +657,25 @@ def plan_card_panel(o: Mapping[str, Any]) -> RenderableType:
     return Group(*parts)
 
 
+def plans_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Logged paper plans (`opt crypto plans`)."""
+    rows = o.get("plans") or []
+    if not rows:
+        return Text("No plans logged yet. Log one from the trade card on tab 8.", style=MUTED)
+    t = _table("Paper plans", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),
+                               ("No-lean", "r"), ("Break-even", "r"), ("Grade", "l"), ("Status", "l"), ("R", "r")], 120)
+    for p in rows:
+        t.add_row(str(p["id"]), p["coin"], p["side"], px(p["entry"]), px(p["stop"]), px(p["target"]),
+                  pct(p.get("p_target_no_lean"), 0), pct(p.get("break_even"), 0), str(p.get("measured_grade") or ""),
+                  str(p["status"]), num(p.get("r_multiple"), 2))
+    cal = o.get("calibration") or {}
+    note = (f"{cal.get('resolved', 0)} resolved; calibration shows after {cal.get('min', 20)}." if not cal.get("ready")
+            else "Predicted vs happened (decided plans): " + "; ".join(
+                f"{b['bucket']}: {pct(b['predicted'], 0)} vs {pct(b['happened'], 0)} (n {b['n']})"
+                for b in cal.get("buckets") or []))
+    return Group(t, Text(note, style=MUTED))
+
+
 def carry_table(s: Mapping[str, Any]) -> RenderableType:
     if not s["carry"]:
         return Text("No coin pays at least 25% a year in funding right now.", style=MUTED)

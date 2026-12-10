@@ -293,6 +293,17 @@ def card_cmd(ctx: click.Context, coin: str, side: str, stop_px: float, target_px
     _show(ctx, o, r.plan_card_panel(o))
 
 
+@crypto_group.command("plans")
+@click.pass_context
+def plans_cmd(ctx: click.Context) -> None:
+    """Your logged paper plans (resolved from later candles) and, after 20, predicted vs actual target-first rates."""
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    o = clean(_desk().plans())
+    _show(ctx, o, r.plans_panel(o))
+
+
 @crypto_group.group("intraday-history")
 def intraday_history_group() -> None:
     """Binance USDT-perp 15m candles and 5m positioning metrics (free public archive) for the intraday studies."""
