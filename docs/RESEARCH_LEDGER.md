@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**3 validated · 6 lead · 14 locked · 5 inconclusive · 9 null · 24 closed · 3 recorded** across 64 questions.
+**3 validated · 6 lead · 15 locked · 5 inconclusive · 9 null · 24 closed · 3 recorded** across 65 questions.
 
 ## Status meanings
 
@@ -32,6 +32,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | LOCKED until 2027-06-01 | Going forward, are Hyperliquid liquidation clusters (and key highs and lows) touched more often than volatility alone says? | Forward log of the Levels screen's liquidation map, draws and book walls. Counts only until 2027-06-01 and 12 weeks with clusters. | — | [PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208](PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md) | — |
 | LOCKED until 2027-06-01 | Do crypto playbook signals earn in the forward shadow book? | Counts only until the read date and 30 closed trades over 12 entry weeks per playbook. | — | [PREREG_CRYPTO_PLAYBOOKS_20261129](PREREG_CRYPTO_PLAYBOOKS_20261129.md) | — |
 | LOCKED until 2027-06-01 | Going forward, do daily long momentum pullbacks under a long lean earn positive R after costs on liquid Hyperliquid perps? | Forward replication of the crypto-levels H2 long pullback LEAD from nightly zero-key Hyperliquid daily bars (src/crypto_desk/pullback_forward.py). Counts only until 2027-06-01, 30 filled trades and 12 fill weeks. | — | [PREREG_CRYPTO_PULLBACK_FORWARD_20261209](PREREG_CRYPTO_PULLBACK_FORWARD_20261209.md) | — |
+| LOCKED | Do the 4-hour to 7-day session odds (range bands and touch chances) come true on Binance hourly history, and beat counting the last 30 days? | Registered; the estimator has not been run. | — | [PREREG_CRYPTO_SESSION_ODDS_20261210](PREREG_CRYPTO_SESSION_ODDS_20261210.md) | — |
 | LOCKED until 2027-06-01 | Do the Decision Hub's Tier 1 and Tier 2 picks earn over their benchmarks going forward? | Counts only until 26 recorded weeks; BTC/ETH trend picks stay out until 2028-01-03. Amended 2026-12-03 before the first row: the evening research job also records stock picks (flagged), graded alone for context only. | — | [PREREG_DECISION_HUB_PICKS_FORWARD_20261202](PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md) | — |
 | LOCKED until 2027-05-25 | Do Discover lenses' picks beat their benchmarks going forward? | Counts only until 26 complete lens-weeks. | — | [PREREG_DISCOVER_LENS_FORWARD_20261125](PREREG_DISCOVER_LENS_FORWARD_20261125.md) | — |
 | LOCKED until 2027-06-01 | When options price less than a stock's trailing 12-report median earnings move, does the realized move exceed the priced move more often? | Forward log from nightly chain archive and SEC 8-K item 2.02 history (src/odds/earnings_move_forward.py). Counts only until 2027-06-01. | — | [PREREG_EARNINGS_IMPLIED_MOVE_FORWARD_20261205](PREREG_EARNINGS_IMPLIED_MOVE_FORWARD_20261205.md) | — |

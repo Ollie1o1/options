@@ -648,6 +648,41 @@ def validate_levels_cmd(do_run: bool, db_path: Optional[str]) -> None:
     click.echo(f"Report: {path}")
 
 
+@crypto_group.command("validate-session-odds")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+@click.option("--data-dir", default=None, help="Intraday history (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def validate_session_odds_cmd(do_run: bool, data_dir: Optional[str]) -> None:
+    """Session odds (4h to 7 days) calibration on Binance hourly history: count, or with --run read once."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+    from src.crypto_desk import session_odds_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_session_odds_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md.")
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    olist = study.origins()
+    lo, hi = min(olist) - study.FIT_DAYS * study.DAY - study.HOUR, max(olist) + 169 * study.HOUR
+    hourly: Dict[str, Any] = {}
+    counts: Dict[str, Any] = {}
+    for coin in bi.COINS:
+        h = bi.to_hourly(bi.load_klines(coin, lo, hi, folder))
+        sealed = (h["open_time_ms"] >= study.SEALED[0]) & (h["open_time_ms"] < study.SEALED[1])
+        h = h[~sealed].reset_index(drop=True)                 # the sealed window is never even loaded
+        hourly[coin] = h
+        counts[coin] = {"hourly_bars": int(len(h))}
+    click.echo(json.dumps({"registered_origins": len(olist), "coins": counts}, indent=2))
+    if not do_run:
+        return
+    out = study.evaluate(hourly, progress=lambda m: click.echo(m, err=True))
+    path = Path(repo_path(f"reports/crypto_session_odds_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    click.echo(json.dumps({"reading": out["reading"], "primary": out["primary"]}, indent=2))
+    click.echo(f"Report: {path}")
+
+
 @crypto_group.command("validate-odds")
 @click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
 def validate_odds_cmd(do_run: bool) -> None:
