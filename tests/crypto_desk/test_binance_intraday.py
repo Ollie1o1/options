@@ -164,3 +164,13 @@ def test_cli_coverage_prints_counts(tmp_path: Path):
     res = CliRunner().invoke(cli, ["crypto", "intraday-history", "coverage", "--data-dir", str(tmp_path)])
     assert res.exit_code == 0, res.output
     assert '"kline_bars": 8' in res.output
+
+
+def test_coverage_counts_gaps_across_month_edges(tmp_path: Path):
+    oct_end = 1604102400000                  # 2020-10-31 00:00 UTC: Oct's last day
+    files = {}
+    files.update(_month_files("BTC", "2020-10", _bars(oct_end, 48)))          # half of Oct 31, then nothing
+    files.update(_month_files("BTC", "2020-11", _bars(oct_end + 96 * 900_000 + 96 * 900_000, 4)))   # from Nov 2
+    bi.download(["BTC"], "2020-10-01", "2020-11-30", tmp_path, workers=1, get=FakeGet(files), metrics=False)
+    cov = bi.coverage(tmp_path)["BTC"]
+    assert cov["kline_missing_bars"] == 48 + 96

@@ -309,13 +309,10 @@ def coverage(data_dir: Optional[Path] = None) -> Dict[str, Any]:
     for folder in sorted(p for p in root.iterdir() if p.is_dir()):
         k_files = sorted(folder.glob("klines_15m_*.parquet"))
         m_files = sorted(folder.glob("metrics_*.parquet"))
-        bars = 0
-        missing = 0
-        for f in k_files:
-            t = pd.read_parquet(f, columns=["open_time_ms"])["open_time_ms"]
-            bars += len(t)
-            if len(t):
-                missing += int((int(t.max()) - int(t.min())) // BAR_MS + 1 - len(t))
+        times = [pd.read_parquet(f, columns=["open_time_ms"])["open_time_ms"] for f in k_files]
+        all_t = pd.concat(times, ignore_index=True).drop_duplicates() if times else pd.Series(dtype="int64")
+        bars = int(len(all_t))
+        missing = int((int(all_t.max()) - int(all_t.min())) // BAR_MS + 1 - bars) if bars else 0
         rows = sum(len(pd.read_parquet(f, columns=["ts_ms"])) for f in m_files)
         gaps_file = folder / "gaps.json"
         gaps = json.loads(gaps_file.read_text(encoding="utf-8")) if gaps_file.exists() else []
