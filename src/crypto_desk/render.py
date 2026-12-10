@@ -409,7 +409,8 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
     atr_v = float(o.get("atr") or price * 0.02)
     rows: List[Tuple[float, str, str, Optional[float]]] = []
     for x in o["levels"]:
-        grade = f" [{x['grade']}]" if x.get("grade") else ""
+        shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
+        grade = f" [{shown}]" if shown else ""
         rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)") + grade, "", x["p_touch"]))
     m = (o.get("liq") or {}).get("map")
     if isinstance(m, Mapping):

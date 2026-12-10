@@ -246,7 +246,8 @@ def build_screen(
         "card_key": line_card_key(z.tags),
     } for z in zs]
     for x in levels:
-        x["grade"] = rc.lookup(x["card_key"])["grade"]
+        card = rc.lookup(x["card_key"])
+        x["grade"], x["finding"] = card["grade"], card["finding"]
 
     side, ret28, vs_sma = _lean(b, asof_day)
     seed = om.seed_for(coin, asof_day * lv.DAY_MS) + 7
@@ -325,7 +326,7 @@ def build_screen(
                   for name, key in (("sweep_reclaim", "setup:sweep_reclaim"), ("cascade", "setup:cascade"),
                                     ("session_odds", "session_odds"), ("est_liq", "line:est_liq"),
                                     ("hl_liq", "line:hl_liq"))}
-        | {"all": [{"key": k, **{f: rc.lookup(k).get(f) for f in ("grade", "label", "sentence")}}
+        | {"all": [{"key": k, **{f: rc.lookup(k).get(f) for f in ("grade", "finding", "label", "sentence")}}
                    for k in rc.CARDS if k != "session_odds"]},
         "evidence": {"h1": EVIDENCE["h1"], "h1b": EVIDENCE["h1b"], "h2": dict(EVIDENCE["h2"]),
                      "h1_text": h1_sentence(), "h1b_text": h1b_sentence(), "result_doc": RESULT_DOC,

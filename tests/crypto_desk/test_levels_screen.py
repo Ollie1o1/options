@@ -180,7 +180,9 @@ def test_cli_levels_panel_shows_each_line_grade():
     Console(file=buf, width=160, color_system=None).print(r.levels_panel(clean(screen())))
     import re
 
-    assert re.search(r"\[(LEAD|NO DIFFERENCE|UNTESTED|FAILED)\]", buf.getvalue())
+    out = buf.getvalue()
+    assert re.search(r"\[(DRAW|BREAKS|NO DIFFERENCE|UNTESTED|FAILED)\]", out)
+    assert "[LEAD]" not in out                     # a bare LEAD hides whether the line draws or breaks
 
 
 def test_screen_carries_the_setup_and_model_cards_for_the_page():
@@ -194,3 +196,13 @@ def test_sweep_sentence_uses_the_measured_tier():
     from src.crypto_desk import report_cards as rc
 
     assert ls.sweep_tier() == rc.lookup("setup:sweep_reclaim")["grade"] == "FAILED"
+
+
+def test_line_findings_say_draw_or_breaks():
+    from src.crypto_desk import report_cards as rc
+
+    assert rc.lookup("line:equal_1h")["finding"] == "DRAW"
+    assert rc.lookup("line:day_hl")["finding"] == "BREAKS"
+    assert rc.lookup("line:week_hl")["finding"] == "NO DIFFERENCE"
+    s = screen()
+    assert all(x["finding"] for x in s["levels"])

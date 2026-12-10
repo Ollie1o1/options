@@ -1671,10 +1671,13 @@ const ioWord = io => ioGrade(io) === 'FAILED' ? 'failed check: too narrow' : ioG
 const ioTag = io => ioGrade(io) === 'FAILED' ? 'FAILED · TOO NARROW' : ioGrade(io);
 /* The 15m sweep-and-reclaim rule's measured grade: from the sweep rows, else the screen's report cards */
 const swTier = list => (Array.isArray(list) && list[0] && list[0].tier) || (S.levels.result && S.levels.result.cards && S.levels.result.cards.sweep_reclaim && S.levels.result.cards.sweep_reclaim.grade) || 'UNTESTED';
-const gradePill = g => `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
+/* A line's pill says what was found: DRAW (reached more often: green), BREAKS (a warning for stops), or the grade */
+const gradePill = (g, f) => f === 'BREAKS' ? `<span class="tier SPECULATIVE" title="${esc(g || '')}: breaks through more often than other prices">BREAKS</span>`
+  : f === 'DRAW' ? `<span class="tier LEAD" title="${esc(g || '')}: reached more often than other prices">DRAW</span>`
+  : `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
 const gradeRank = g => ({ VALIDATED: 0, LEAD: 0, 'NO DIFFERENCE': 1, FAILED: 2 })[g] ?? 3;
 function planLines(r) {
-  const out = (r.levels || []).filter(x => ok(x.price)).map(x => ({ price: x.price, label: x.label || 'level', grade: x.grade || 'UNTESTED', key: x.card_key || '', dist: Math.abs(x.price - r.price) / r.price }));
+  const out = (r.levels || []).filter(x => ok(x.price)).map(x => ({ price: x.price, label: x.label || 'level', grade: x.grade || 'UNTESTED', finding: x.finding || '', key: x.card_key || '', dist: Math.abs(x.price - r.price) / r.price }));
   const m = r.liq && r.liq.map;
   if (m && Array.isArray(m.clusters)) m.clusters.filter(c => ok(c.px)).forEach(c => out.push({ price: c.px, label: `HL ${c.side} liqs ${kbig(c.value_usd)}`, grade: 'UNTESTED', key: 'line:hl_liq', dist: Math.abs(c.px - r.price) / r.price }));
   return out.sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || a.dist - b.dist).slice(0, 10);
@@ -1706,8 +1709,8 @@ function planResultHtml(c) {
       <div class="lv-insp-cell"><span>No-lean odds${nl.available ? ' · ' + esc(nl.hours) + 'h · ' + esc(nl.grade || '') : ''}</span><b>${nlTxt}</b></div>
       <div class="lv-insp-cell"><span>Expected R with no edge</span><b>${ev}</b></div>
     </div>
-    <p style="font-size:12px;margin:6px 0"><span class="muted">Stop line:</span> ${gradePill(m.grade)} <span class="muted">${esc(m.sentence || '')}</span></p>
-    ${c.measured_target ? `<p style="font-size:12px;margin:0 0 6px"><span class="muted">Target line:</span> ${gradePill(c.measured_target.grade)} <span class="muted">${esc(c.measured_target.label || '')}</span></p>` : ''}
+    <p style="font-size:12px;margin:6px 0"><span class="muted">Stop line:</span> ${gradePill(m.grade, m.finding)} <span class="muted">${esc(m.sentence || '')}</span></p>
+    ${c.measured_target ? `<p style="font-size:12px;margin:0 0 6px"><span class="muted">Target line:</span> ${gradePill(c.measured_target.grade, c.measured_target.finding)} <span class="muted">${esc(c.measured_target.label || '')}</span></p>` : ''}
     <p style="font-size:12px;margin:0 0 6px">Size: risk <b>${usd(s.risk_usd)}</b> (${num(s.risk_pct, 2)}%${s.risk_capped ? ', capped: untested' : ''}) · position <b>${usd(s.notional_usd)}</b> = ${num(s.account_multiple, 2)}x account · ${esc(liq)}.</p>
     <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
     <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
@@ -1716,7 +1719,7 @@ function planResultHtml(c) {
 function planBox(r) {
   const p = S.levels.plan;
   if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
-  const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
+  const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade, x.finding)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
   const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
   const res = S.levels.planRes;
   return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><span class="lv-pill">paper only</span></div>
@@ -2179,7 +2182,7 @@ function levelsOut(o) {
         <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
         <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
         <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">${esc(swTier(r.sweeps))}</span> ${esc(((r.cards || {}).sweep_reclaim || {}).sentence || '')}</dd>
-        ${(((r.cards || {}).all) || []).filter(c => String(c.key).startsWith('line:')).map(c => `<dt>${esc(c.label)}</dt><dd>${gradePill(c.grade)} ${esc(c.sentence || '')}</dd>`).join('')}
+        ${(((r.cards || {}).all) || []).filter(c => String(c.key).startsWith('line:')).map(c => `<dt>${esc(c.label)}</dt><dd>${gradePill(c.grade, c.finding)} ${esc(c.sentence || '')}</dd>`).join('')}
         <dt>After liquidation cascades</dt><dd>${gradePill(((r.cards || {}).cascade || {}).grade)} ${esc(((r.cards || {}).cascade || {}).sentence || '')}</dd>
         <dt>4h–7d session Odds</dt><dd><span class="tier NONE">${esc(ioTag(r.intraday_odds))}</span> ${esc(((r.intraday_odds || {}).evidence || {}).text || '')}</dd>
         <dt>Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>

@@ -32,7 +32,8 @@ def _line(grade: str, label: str, *, touch: Dict[str, Any], hold: Dict[str, Any]
     lead = next((f for f in (touch, hold) if f["finding"] not in ("NO DIFFERENCE",) and f["read"] == "holdout"), None)
     return {"grade": grade, "label": label, "n": (lead or hold)["n"], "effect": (lead or hold)["effect"],
             "low": (lead or hold)["low"], "high": (lead or hold)["high"], "unit": "percentage points vs other prices",
-            "study": _LEVELS, "as_of": "2026-12-10", "sentence": sentence, "touch": touch, "hold": hold}
+            "study": _LEVELS, "as_of": "2026-12-10", "sentence": sentence, "touch": touch, "hold": hold,
+            "finding": lead["finding"] if lead else "NO DIFFERENCE"}
 
 CARDS: Dict[str, Dict[str, Any]] = {
     "session_odds": {
@@ -109,8 +110,10 @@ _UNKNOWN = _untested("Unmeasured setup", "", "This kind of setup has not been me
 def lookup(key: Optional[str]) -> Dict[str, Any]:
     """The card for `key`, or an UNTESTED placeholder for no key or an unknown one."""
     if key and key in CARDS:
-        return dict(CARDS[key], key=key)
-    return dict(_UNKNOWN, key=key)
+        card = dict(CARDS[key], key=key)
+        card.setdefault("finding", card["grade"])
+        return card
+    return dict(_UNKNOWN, key=key, finding="UNTESTED")
 
 
 def has_edge(card: Dict[str, Any]) -> bool:

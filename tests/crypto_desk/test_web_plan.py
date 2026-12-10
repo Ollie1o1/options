@@ -103,6 +103,10 @@ ctx.planKey({ key: 'T', shiftKey: true, preventDefault: noop });
 if (S.levels.plan.target !== '70000') throw new Error('Shift+T did not set target');
 if (vm.runInContext("ioTag({ evidence: { grade: 'FAILED' } })", ctx) !== 'FAILED · TOO NARROW') throw new Error('ioTag');
 if (vm.runInContext('ioWord(undefined)', ctx) !== 'unchecked') throw new Error('ioWord default');
+const breaks = vm.runInContext("gradePill('LEAD', 'BREAKS')", ctx);
+if (!breaks.includes('BREAKS') || breaks.includes('tier LEAD')) throw new Error('a BREAKS finding must not look like a green edge: ' + breaks);
+const draws = vm.runInContext("gradePill('LEAD', 'DRAW')", ctx);
+if (!draws.includes('DRAW') || !draws.includes('tier LEAD')) throw new Error('DRAW pill: ' + draws);
 const full = ctx.levelsOut(S.levels);
 for (const tok of ['sweeps FAILED', 'Equal 1h highs / lows', 'Estimated liquidation cluster', 'After liquidation cascades',
                    'Once touched, yesterday']) {
