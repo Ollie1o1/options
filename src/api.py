@@ -315,12 +315,20 @@ def _build_desk_card(
     return build_desk_card(ticker, provider=provider)
 
 
+@app.get("/", response_class=HTMLResponse)
 @app.get("/desk", response_class=HTMLResponse)
 async def desk_terminal_page():
     """Serve the zero-reload Bloomberg × Amber CRT local Web Cockpit."""
     from .web_terminal import TERMINAL_HTML
 
     return HTMLResponse(content=TERMINAL_HTML)
+
+
+@app.get("/favicon.ico")
+async def desk_favicon():
+    from .web_terminal import _FAVICON_SVG
+
+    return Response(content=_FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/desk/api/overview")
@@ -635,10 +643,11 @@ async def crypto_desk_route(request: Request, rest: str = ""):
     from .crypto_desk.web import get_app
 
     body = await request.body()
+    raw_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     loop = asyncio.get_event_loop()
     reply = await loop.run_in_executor(
         _executor,
-        lambda: get_app().handle(request.method, request.url.path, headers=dict(request.headers), body=body),
+        lambda: get_app().handle(request.method, raw_path, headers=dict(request.headers), body=body),
     )
     if reply is None:
         raise HTTPException(status_code=404, detail="Not found")
