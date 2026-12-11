@@ -412,6 +412,10 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
         shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
         grade = f" [{shown}]" if shown else ""
         rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)") + grade, "", x["p_touch"]))
+    for x in o.get("intraday_levels") or []:
+        shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
+        grade = f" [{shown}]" if shown else ""
+        rows.append((x["price"], x["label"] + grade, GOOD if shown == "DRAW" else "", x.get("p_touch")))
     m = (o.get("liq") or {}).get("map")
     if isinstance(m, Mapping):
         wi = m.get("within_usd") or {}
@@ -658,6 +662,30 @@ def plan_card_panel(o: Mapping[str, Any]) -> RenderableType:
     p = o["provenance"]
     parts.append(Text(f"{p['fees']}; excludes {p['excluded']}. Seed {p['seed']}, {p['n_paths']} paths. Paper only.",
                       style=MUTED))
+    return Group(*parts)
+
+
+def suggest_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Suggested long and short plans (`opt crypto suggest`)."""
+    parts: List[RenderableType] = [Text.assemble(
+        (f"{o['coin']} suggested plans", "bold"), (f"   {px(o['price'])} · ATR {px(o['atr'])} · hold {num(o['hold_hours'], 0)}h", MUTED))]
+    for side in ("long", "short"):
+        got = o.get(side) or {}
+        if "card" not in got:
+            parts.append(Text(f"{side.title()}: {got.get('reason') or 'no plan'}", style=MUTED))
+            continue
+        s, c = got["suggestion"], got["card"]
+        moved = f" (moved past yesterday's {'low' if side == 'long' else 'high'} {px(s['stop_moved_past'])})" \
+            if s.get("stop_moved_past") else ""
+        parts.append(Text(f"{side.title()}: entry {px(s['entry'])} · stop {px(s['stop'])}{moved} · target {px(s['target'])} "
+                          f"at {s['target_label']} · {num(s['reward_r'], 1)}R", style="bold"))
+        nl = c.get("no_lean") or {}
+        be = c.get("break_even") or {}
+        parts.append(Text(f"   target first: geometry {pct(c['geometry']['p_target_no_lean'], 0)}"
+                          + (f", model {pct(nl.get('win_share_decided'), 0)} of decided" if nl.get("available") else "")
+                          + f" · break-even after fees {pct(be.get('win_share'), 0)}", style=MUTED))
+    for rule in o.get("rules") or []:
+        parts.append(Text(f"• {rule}", style=MUTED))
     return Group(*parts)
 
 

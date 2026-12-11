@@ -62,7 +62,7 @@ const timers = [];
 const setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
 const clearTimeout = () => {};
 function runTimers(maxMs) { const due = timers.splice(0).filter(t => { if (t.ms <= maxMs) return true; timers.push(t); return false; }); due.forEach(t => t.fn()); }
-const log = { created: 0, removed: 0, setData: 0, fit: 0, applied: 0, charts: [] };
+const log = { created: 0, removed: 0, setData: 0, fit: 0, ranges: [], applied: 0, charts: [] };
 const LC = {
   ColorType: { Solid: 'solid' }, CrosshairMode: { Normal: 0 }, LineStyle: { Solid: 0, Dotted: 1, Dashed: 2 },
   CandlestickSeries: { type: 'Candlestick' }, LineSeries: { type: 'Line' },
@@ -71,11 +71,11 @@ const LC = {
     const chart = { opts, series: [], removed: false,
       addSeries(def, o) { const s = { def, o, lines: [], data: null,
         setData(d) { log.setData++; s.data = d; }, createPriceLine(p) { s.lines.push(p); return p; },
-        removePriceLine(l) { s.lines = s.lines.filter(x => x !== l); }, applyOptions() { log.applied++; },
-        coordinateToPrice(y) { return 1000 + y; } };
+        removePriceLine(l) { s.lines = s.lines.filter(x => x !== l); }, applyOptions(oo) { log.applied++; s.lastOpts = oo; },
+        coordinateToPrice(y) { return 1000 + y; }, priceToCoordinate(px) { return px - 1000; } };
         chart.series.push(s); return s; },
       removeSeries(s) { chart.series = chart.series.filter(x => x !== s); },
-      timeScale() { return { fitContent() { log.fit++; } }; },
+      timeScale() { return { fitContent() { log.fit++; }, setVisibleLogicalRange(r) { log.ranges.push(r); } }; },
       subscribeCrosshairMove(fn) { chart.cross = fn; }, subscribeClick(fn) { chart.click = fn; },
       applyOptions(o) { log.applied++; chart.lastApplied = o; },
       remove() { log.removed++; chart.removed = true; } };
@@ -87,7 +87,7 @@ const window = { addEventListener() {}, innerWidth: 1400, innerHeight: 900,
 const store = {};
 const localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
 const kit = new Function('localStorage', 'document', 'window', 'setTimeout', 'clearTimeout', 'MutationObserver',
-  KIT + '\nreturn { pcMount, pcDispose, pcLoad };')(localStorage, document, window, setTimeout, clearTimeout, FakeObserver);
+  KIT + '\nreturn { pcMount, pcDispose, pcLoad, pcZoom };')(localStorage, document, window, setTimeout, clearTimeout, FakeObserver);
 const bars = n => Array.from({ length: n }, (_, i) => ({ time: 1700000000 + i * 86400, open: 10 + i, high: 12 + i, low: 9 + i, close: 11 + i }));
 const spec = (n, extra) => Object.assign({ kind: 'candles', data: bars(n), height: 300,
   lines: [{ price: 12, color: 'var(--crimson)', title: 'Liq' }, { price: 9, color: '#123456', title: 'Stop', dash: 2 }] }, extra || {});
@@ -138,11 +138,21 @@ const out = {};
   out.line = { series: c5.series.length, gap: c5.series[1].data[0], kept: c5.series[1].data[1] };
   // 9. a click on the chart hands the price under the cursor to the page; clicks off the plot are ignored
   const picked = [];
+  const pickInfos = [];
   host('h6');
-  kit.pcMount('h6', 'k6', spec(3, { onPick: v => picked.push(v) }));
+  kit.pcMount('h6', 'k6', spec(3, { onPick: (v, info) => { picked.push(v); pickInfos.push(info && info.y); } }));
   const c6 = log.charts[log.charts.length - 1];
   c6.click({ point: { x: 5, y: 50 } }); c6.click(null); c6.click({});
   out.pick = picked;
+  out.pickInfoY = pickInfos;
+  // 10. initialBars zooms recent candles cleanly, pcZoom toggles fit/recent, and scalePrices extends autoscale
+  host('h8');
+  kit.pcMount('h8', 'k8', spec(20, { initialBars: 8, rightOffset: 10, scalePrices: [5, 50] }));
+  const c8 = log.charts[log.charts.length - 1];
+  const auto = c8.series[0].o.autoscaleInfoProvider(() => ({ priceRange: { minValue: 10, maxValue: 30 } }));
+  const fitBefore = log.fit;
+  kit.pcZoom('k8', 'fit');
+  out.zoom = { range: log.ranges[log.ranges.length - 1], fitDelta: log.fit - fitBefore, autoRange: auto.priceRange };
   // 8. library missing: a script tag is added once; on error the page shows an SVG of the closes instead
   delete window.LightweightCharts;
   const kit2 = new Function('localStorage', 'document', 'window', 'setTimeout', 'clearTimeout', 'MutationObserver',
@@ -219,3 +229,11 @@ def test_without_the_library_the_page_falls_back_to_an_svg_line(kit_run: Dict[st
 
 def test_a_click_on_the_chart_reports_the_price_under_the_cursor(kit_run: Dict[str, Any]) -> None:
     assert kit_run["pick"] == [1050]
+    assert kit_run["pickInfoY"] == [50]
+
+
+def test_initial_bars_zoom_and_scale_prices_extend_autoscale(kit_run: Dict[str, Any]) -> None:
+    z = kit_run["zoom"]
+    assert z["range"] == {"from": 12, "to": 30}
+    assert z["fitDelta"] == 1
+    assert z["autoRange"] == {"minValue": 5, "maxValue": 50}

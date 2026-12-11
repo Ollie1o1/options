@@ -28,6 +28,7 @@ def test_page_calls_the_plan_card_and_journal_routes():
     assert "plans/log" in CRYPTO_HTML
     assert 'id="lv-plan"' in CRYPTO_HTML
     assert "'candles/'" in CRYPTO_HTML
+    assert "'suggest/'" in CRYPTO_HTML
 
 
 def _payloads() -> Any:
@@ -120,10 +121,50 @@ S.levels.iv = '15m';
 if (ctx.lvChartBars(S.levels).length !== 0) throw new Error('15m should be empty until fetched');
 S.levels.iv = '1d';
 if (ctx.lvChartBars(S.levels) !== (screen.chart || {}).daily && ctx.lvChartBars(S.levels).length !== ((screen.chart || {}).daily || []).length) throw new Error('daily bars');
+if (!ctx.planBox(screen).includes('data-plansuggest="1"')) throw new Error('no Suggest plans button');
+S.levels.suggest = { coin: 'BTC', loading: false, error: '', result: {
+  coin: 'BTC', rules: ['Stop 0.5 daily ATR from entry (rule of thumb, untested).'],
+  long: { suggestion: { side: 'long', entry: 100, stop: 98, target: 104, reward_r: 2, target_kind: 'equal_1h',
+                        target_label: 'equal 1h highs (2)', target_key: 'line:equal_1h', stop_moved_past: null, stop_key: null },
+          card: card },
+  short: { reason: 'No equal 1h high/low or round number below the price gives 1.5R to 6R with this stop.' } } };
+const sg = ctx.planBox(screen);
+for (const tok of ['Suggested plans', 'data-planuse="long"', 'equal 1h highs (2)', 'No equal 1h high/low', 'rule of thumb']) {
+  if (!sg.includes(tok)) throw new Error('suggestions missing ' + tok);
+}
+if (sg.includes('data-planuse="short"')) throw new Error('a side without a plan must not offer Use');
+ctx.useSuggested('long');
+if (S.levels.plan.stop !== '98' || S.levels.plan.target !== '104' || S.levels.plan.tctx !== 'line:equal_1h') throw new Error('Use did not load the plan');
+if (S.levels.planRes !== card) throw new Error('Use did not show the card');
 const full = ctx.levelsOut(S.levels);
 for (const tok of ['sweeps FAILED', 'Equal 1h highs / lows', 'Estimated liquidation cluster', 'After liquidation cascades',
-                   'Once touched, yesterday']) {
-  if (!full.includes(tok)) throw new Error('drawer missing ' + tok);
+                   'Once touched, yesterday', 'lv-plan-rib', 'lv-pick-bar', 'data-lvzoom="recent"', 'data-lvzoom="fit"']) {
+  if (!full.includes(tok)) throw new Error('drawer/chart missing ' + tok);
+}
+// Active trade plan draws STOP and TARGET on the price chart and includes them in scalePrices
+const chartLines = ctx.levelsChartLines(screen, []);
+if (!chartLines.some(l => l.title.startsWith('STOP'))) throw new Error('active plan STOP missing from chart lines');
+if (!chartLines.some(l => l.title.startsWith('TARGET'))) throw new Error('active plan TARGET missing from chart lines');
+// Measured intraday DRAW lines rank above BREAKS/NO DIFFERENCE and appear on the chart in green
+const withDraw = { ...screen, intraday_levels: [{ price: screen.price * 1.015, above: true, kind: 'equal_1h', label: 'equal 1h highs (2)', dist_atr: 0.5, dist_frac: 0.015, draw: true, p_touch: null, card_key: 'line:equal_1h', grade: 'LEAD', finding: 'DRAW' }] };
+const ranked = ctx.planLines(withDraw);
+if (ranked[0].finding !== 'DRAW' || ranked[0].key !== 'line:equal_1h') throw new Error('DRAW line did not rank first: ' + JSON.stringify(ranked[0]));
+const drawLines = ctx.levelsChartLines(withDraw, []);
+if (!drawLines.some(l => l.title.includes('DRAW') && l.color === 'var(--good)' && l.pick && l.pick.card_key === 'line:equal_1h')) {
+  throw new Error('DRAW line missing green color or card_key on chart');
+}
+// Pixel-distance chart click snaps to a line and preserves its card_key; empty canvas click inspects that price
+S.levels.pick = null;
+const drawLine = drawLines.find(l => l.pick && l.pick.card_key === 'line:equal_1h');
+ctx.lvChartPick(drawLines, drawLine.price, { y: 120, priceToCoordinate: p => p === drawLine.price ? 124 : 300 });
+if (!S.levels.pick || S.levels.pick.card_key !== 'line:equal_1h') throw new Error('pixel click did not preserve card_key');
+S.levels.pick = null;
+ctx.lvChartPick(drawLines, screen.price * 0.995, { y: 200, priceToCoordinate: () => 50 });
+if (!S.levels.pick || S.levels.pick.kind !== 'Chart') throw new Error('open-canvas click did not inspect chart price');
+// Clear plan removes STOP/TARGET from chart lines
+ctx.clearPlan();
+if (ctx.levelsChartLines(screen, []).some(l => l.title.startsWith('STOP') || l.title.startsWith('TARGET'))) {
+  throw new Error('clearPlan did not clear chart plan lines');
 }
 console.log('ok');
 """
