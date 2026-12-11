@@ -251,3 +251,12 @@ def test_coin_intraday_odds_and_trade_lab_k_prefix_with_micro_flow(env: Dict[str
 
     sim = env["desk"].simulate_trade("kpepe", side="long", stop_pct=0.04, hold_hours=24.0)
     assert sim["coin"] == "kPEPE" and sim["micro_flow"]["coin"] == "kPEPE" and sim.get("intraday_odds") is not None
+
+
+def test_every_map_read_is_logged_once_for_the_intraday_forward_record(env: Dict[str, Any]) -> None:  # noqa: F811
+    from src.crypto_desk.db import liq_map_intraday_count
+
+    wire(env)
+    env["desk"].coin_levels("AAA")
+    env["desk"].coin_levels("AAA")                       # same read, same sweep_ms: stored once
+    assert liq_map_intraday_count(db_path=env["desk"].market_db) == 1

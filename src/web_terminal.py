@@ -1021,6 +1021,14 @@ def build_reports_index_html() -> str:
     )
 
 
+_FAVICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    b'<rect width="32" height="32" rx="7" fill="#13161b"/>'
+    b'<polygon points="16,5 27,16 16,27 5,16" fill="#f5a623"/>'
+    b'</svg>'
+)
+
+
 def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Zero-dependency stdlib ThreadingHTTPServer serving `/desk` and all live JSON endpoints."""
 
@@ -1087,6 +1095,9 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             qs = urllib.parse.parse_qs(parsed.query)
             if path in ("/", "/desk"):
                 self._send(200, TERMINAL_HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path == "/favicon.ico":
+                self._send(200, _FAVICON_SVG, "image/svg+xml", {"Cache-Control": "public, max-age=86400"})
                 return
             if path == "/health":
                 self._send(200, b'{"status":"ok"}', "application/json")

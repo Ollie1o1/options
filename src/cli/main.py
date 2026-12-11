@@ -99,14 +99,39 @@ def _resolve_web_port(host: str, port: int) -> tuple[int, bool]:
     return int(port), False
 
 
+def _wait_for_health(host: str, port: int, *, timeout_sec: float = 30.0, poll_sec: float = 0.1) -> bool:
+    """Poll `/health` until the local web server answers HTTP 200 ok (or timeout expires)."""
+    import json
+    import time
+    import urllib.request
+
+    probe_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    deadline = time.monotonic() + max(0.1, float(timeout_sec))
+    health_url = f"http://{probe_host}:{int(port)}/health"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(health_url, timeout=0.5) as resp:
+                if int(resp.status) == 200:
+                    body = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    if isinstance(body, dict) and body.get("status") == "ok":
+                        return True
+        except Exception:
+            pass
+        time.sleep(max(0.02, float(poll_sec)))
+    return False
+
+
 @cli.command("web")
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind host for the local web cockpit.")
 @click.option("--port", type=int, default=8000, show_default=True, help="Bind port for the local web cockpit.")
 @click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
 def web_cmd(host: str, port: int, no_open: bool) -> None:
     """Launch the zero-reload Bloomberg × Amber CRT local Web Cockpit (`/desk`)."""
+    import threading
+
     chosen_port, already_running = _resolve_web_port(host, port)
-    url = f"http://{host}:{chosen_port}/desk"
+    open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    url = f"http://{open_host}:{chosen_port}/desk"
     if already_running:
         click.echo(f"Options Desk is already running at {url} — opening browser.")
         if not no_open:
@@ -122,25 +147,28 @@ def web_cmd(host: str, port: int, no_open: bool) -> None:
         click.echo(f"Port {port} is busy — automatically bound to free port {chosen_port}.")
     click.echo(f"Launching Bloomberg CRT Web Cockpit at {url}  (Ctrl+C to stop)")
     if not no_open:
-        import threading
-        import time
         import webbrowser
 
         def _open() -> None:
-            time.sleep(0.7)
+            if not _wait_for_health(open_host, chosen_port):
+                return
             try:
                 webbrowser.open(url)
             except Exception:
                 pass
 
-        threading.Thread(target=_open, daemon=True).start()
+        threading.Thread(target=_open, daemon=True, name="web-browser-open").start()
 
-    try:  # the crypto Levels map takes about four minutes to read; start it now rather than when the tab opens
-        from src.crypto_desk.web import warm_levels_map
+    def _warm_crypto() -> None:
+        # Importing crypto_desk pulls numpy/pandas (~2-3s); run off the main thread so the HTTP port binds immediately.
+        try:
+            from src.crypto_desk.web import warm_levels_map
 
-        warm_levels_map()
-    except Exception:
-        pass
+            warm_levels_map()
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm_crypto, daemon=True, name="crypto-warm-import").start()
 
     try:  # build the desk overview and Options intel now (a few seconds) so the first page load reuses them
         from src.web_terminal import warm_desk_caches

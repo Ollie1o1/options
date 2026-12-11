@@ -134,3 +134,91 @@ def test_pullback_plan_uses_tiered_margin_table_and_waiting_vol_wording():
     s = screen()
     if s["plan"] and s["plan"]["state"] == "waiting":
         assert any("today's volatility" in line for line in s["lines"])
+
+
+def test_levels_carry_report_card_grades():
+    s = screen()
+    for x in s["levels"]:
+        assert x["card_key"] in ("line:day_hl", "line:week_hl", "line:daily_key")
+        assert x["grade"]
+    assert ls.line_card_key(["swing_high"]) == "line:daily_key"
+    # The intraday holdout measured previous-day highs/lows (LEAD: they break more), so that card now wins ...
+    assert ls.line_card_key(["pdh"]) == "line:day_hl"
+    # ... while last week's (NO DIFFERENCE) ties with the daily study and the specific card wins the tie.
+    assert ls.line_card_key(["pwh"]) == "line:week_hl"
+
+
+def test_specific_card_wins_when_measured(monkeypatch):
+    from src.crypto_desk import report_cards as rc
+
+    monkeypatch.setitem(rc.CARDS, "line:day_hl", dict(rc.CARDS["line:day_hl"], grade="LEAD"))
+    monkeypatch.setitem(rc.CARDS, "line:week_hl", dict(rc.CARDS["line:week_hl"], grade="NO DIFFERENCE"))
+    assert ls.line_card_key(["pdh"]) == "line:day_hl"
+    assert ls.line_card_key(["pwl", "swing_low"]) == "line:week_hl"          # ties go to the specific card
+
+
+def test_daily_key_card_reflects_the_daily_study():
+    from src.crypto_desk import report_cards as rc
+
+    card = rc.lookup("line:daily_key")
+    assert card["grade"] == "NO DIFFERENCE" and card["study"] == "crypto-levels"
+
+
+def test_grade_rank_puts_measured_edges_first():
+    assert ls.grade_rank("LEAD") < ls.grade_rank("NO DIFFERENCE") < ls.grade_rank("UNTESTED")
+
+
+def test_cli_levels_panel_shows_each_line_grade():
+    import io as _io
+
+    from rich.console import Console
+
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    buf = _io.StringIO()
+    Console(file=buf, width=160, color_system=None).print(r.levels_panel(clean(screen())))
+    import re
+
+    out = buf.getvalue()
+    assert re.search(r"\[(DRAW|BREAKS|NO DIFFERENCE|UNTESTED|FAILED)\]", out)
+    assert "[LEAD]" not in out                     # a bare LEAD hides whether the line draws or breaks
+
+
+def test_screen_carries_the_setup_and_model_cards_for_the_page():
+    s = screen()
+    assert s["cards"]["sweep_reclaim"]["grade"] == "FAILED"
+    assert s["cards"]["cascade"]["grade"] == "NO DIFFERENCE"
+    assert s["cards"]["session_odds"]["grade"] == "FAILED"
+
+
+def test_sweep_sentence_uses_the_measured_tier():
+    from src.crypto_desk import report_cards as rc
+
+    assert ls.sweep_tier() == rc.lookup("setup:sweep_reclaim")["grade"] == "FAILED"
+
+
+def test_intraday_draw_levels_are_attached_when_15m_candles_are_provided():
+    import pandas as pd
+
+    b = trend_bars()
+    price = float(b.close[-1])
+    now_ms = TODAY * DAY_MS + 3_600_000
+    n = 96 * 3
+    t = now_ms - n * 900_000 + np.arange(n, dtype=np.int64) * 900_000
+    c15 = pd.DataFrame({"open_time_ms": t, "open": price, "high": price * 1.002, "low": price * 0.998, "close": price})
+    s = screen(candles_15m=c15)
+    ilv = s["intraday_levels"]
+    assert any(x["kind"] == "round" and x["finding"] == "DRAW" and x["card_key"] == "line:round" for x in ilv)
+    assert all(x["kind"] in ("equal_1h", "round") for x in ilv)
+
+
+
+def test_line_findings_say_draw_or_breaks():
+    from src.crypto_desk import report_cards as rc
+
+    assert rc.lookup("line:equal_1h")["finding"] == "DRAW"
+    assert rc.lookup("line:day_hl")["finding"] == "BREAKS"
+    assert rc.lookup("line:week_hl")["finding"] == "NO DIFFERENCE"
+    s = screen()
+    assert all(x["finding"] for x in s["levels"])

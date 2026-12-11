@@ -37,7 +37,7 @@ def test_session_seasonality_detects_us_open_and_quiet_weekends() -> None:
     o_asia = io.build_intraday_odds("BTC", df, price=float(df["close"].iloc[-1]),
                                     now_ms=int(asia_edge.timestamp() * 1000), n_paths=3000)
     assert o_us is not None and o_asia is not None
-    assert o_us["evidence"]["label"] == "unchecked"
+    assert o_us["evidence"]["label"] == "failed"          # docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md
     assert o_us["weekend_mult"] < 0.90
     assert o_us["next_4h_mult"] > o_asia["next_4h_mult"] * 1.25
     sess = {s["session"]: s["mult"] for s in o_us["sessions"]}
@@ -73,3 +73,16 @@ def test_too_little_history_returns_none() -> None:
     end_dt = dt.datetime(2026, 12, 9, 14, 0, tzinfo=dt.timezone.utc)
     df = _seasonal_hourly_df(100, end_dt=end_dt)
     assert io.build_intraday_odds("BTC", df, price=100.0, now_ms=int(end_dt.timestamp() * 1000)) is None
+
+
+def test_evidence_follows_the_session_odds_report_card() -> None:
+    from src.crypto_desk import report_cards as rc
+
+    end_dt = dt.datetime(2026, 12, 9, 14, 0, tzinfo=dt.timezone.utc)
+    df = _seasonal_hourly_df(720, end_dt=end_dt)
+    o = io.build_intraday_odds("BTC", df, price=float(df["close"].iloc[-1]), now_ms=int(end_dt.timestamp() * 1000),
+                               n_paths=500)
+    assert o is not None
+    card = rc.lookup("session_odds")
+    assert o["evidence"]["grade"] == card["grade"] == "FAILED"
+    assert o["evidence"]["text"] == card["sentence"]

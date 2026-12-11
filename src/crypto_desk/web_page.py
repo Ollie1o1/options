@@ -138,6 +138,28 @@ button.lv-pill:hover { border-color:var(--amber); color:var(--strong); }
 .lv-ladder-box .ladder { flex:1 1 auto; }
 .lv-insp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
 .lv-insp-head h2 { margin:0; }
+.lv-pl-h { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:4px 0 3px; }
+.lv-pl-list { display:flex; flex-direction:column; gap:3px; max-height:230px; overflow:auto; margin-bottom:8px; }
+.lv-pl-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto auto; gap:6px; align-items:center; font-size:11.5px; }
+.lv-pl-row .btn { min-height:22px; padding:1px 7px; font-size:11px; }
+.lv-pl-lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lv-pl-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(98px,1fr)); gap:6px; align-items:end; margin-bottom:6px; }
+.lv-pl-form label { display:flex; flex-direction:column; font-size:10.5px; color:var(--muted); gap:2px; }
+.lv-pl-form input { min-width:0; }
+.lv-sg { margin:0 0 8px; padding:6px 8px; border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:5px; background:var(--bg); }
+.lv-sg-row { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; font-size:11.5px; margin:3px 0; }
+.lv-sg-row .btn { min-height:22px; padding:1px 8px; font-size:11px; margin-left:auto; }
+.lv-sg-rules { font-size:11px; margin-top:4px; }
+.lv-sg-rules ul { margin:4px 0 0; padding-left:16px; }
+.lv-plan-rib { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; margin:0 0 7px; padding:6px 9px; border:1px solid color-mix(in srgb,var(--amber) 55%,var(--line)); border-left:3px solid var(--amber); border-radius:6px; background:color-mix(in srgb,var(--amber) 7%,var(--bg)); font-size:11.5px; }
+.lv-plan-rib.long { border-color:color-mix(in srgb,var(--long) 55%,var(--line)); border-left-color:var(--long); background:color-mix(in srgb,var(--long) 7%,var(--bg)); }
+.lv-plan-rib.short { border-color:color-mix(in srgb,var(--short) 55%,var(--line)); border-left-color:var(--short); background:color-mix(in srgb,var(--short) 7%,var(--bg)); }
+.lv-plan-rib .btn { min-height:24px; padding:2px 9px; font-size:11.5px; }
+.lv-chart-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:8px; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); font-size:12px; }
+.lv-chart-bar.picked { border-color:color-mix(in srgb,var(--amber) 65%,var(--line)); background:color-mix(in srgb,var(--amber) 8%,var(--bg)); }
+.lv-chart-bar .btn { min-height:24px; padding:2px 9px; font-size:11.5px; }
+.lv-subgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+@media (max-width:980px){ .lv-subgrid { grid-template-columns:1fr; } }
 .lv-insp-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; margin:8px 0; }
 .lv-insp-cell { background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:5px; padding:6px 8px; min-width:0; }
 .lv-insp-cell span { display:block; font-size:10.5px; color:var(--muted); }
@@ -251,8 +273,9 @@ const S = {
         order_mode:null, view_drift_pct:0, view_vol_mult:1, result:null, loading:false, error:'', seq:0 },
   odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 },
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
-           view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
-           layers:{ levels:true, liqs:true, gex:true, pain:true, range24h:true, sweeps:true, walls:true },
+           view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d', zoom:'recent', showPullback:false,
+           layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false, suggest:{ coin:'', result:null, loading:false, error:'' },
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
@@ -433,7 +456,7 @@ function renderDesk(s) {
   }).join('');
   const swCnt = S.levels.sweeps && S.levels.sweeps.result && Array.isArray(S.levels.sweeps.result.setups) ? S.levels.sweeps.result.setups.length : 0;
   const swDeskBadge = swCnt > 0
-    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (UNTESTED) →</button>`
+    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
     : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Your risk right now</h2>
@@ -789,7 +812,7 @@ function paintSimOutput() {
   const mfFlags = (d.micro_flow && Array.isArray(d.micro_flow.flags)) ? d.micro_flow.flags : [];
   const mfHtml = mfFlags.length ? `<div class="lv-pills" style="margin-top:8px">${mfFlags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}</div>` : '';
   const ioTc = d.intraday_odds && d.intraday_odds.trade_check && d.intraday_odds.trade_check.p_stop;
-  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · unchecked): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
+  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · ${esc(ioWord(d.intraday_odds))}): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
   const railHtml = `<div class="c12 box">
     <div class="pos" style="padding:0"><div class="top">
       <span class="name">${esc(d.coin)} ${esc(pl.side)} ${num(pl.leverage, 2)}x</span>
@@ -1161,86 +1184,320 @@ const LV_LAYERS = [
   ['sweeps', 'Sweeps', 'var(--amber)'],
   ['walls', 'Book Walls', 'var(--warn)'],
 ];
-function ladderToggleBar() {
+function ladderToggleBar(r) {
   const L = S.levels.layers;
+  const pl = r && r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
+  const pbBtn = pl ? `<button type="button" class="lv-tog${S.levels.showPullback ? ' on' : ''}" data-lvpullback="1" aria-pressed="${S.levels.showPullback ? 'true' : 'false'}" title="Daily pullback plan (${esc(pl.side)}, ${esc(pl.tier)})"><i style="background:var(--amber)"></i>Pullback${pl.tier === 'FAILED' ? ' (failed)' : ''}</button>` : '';
   return `<div class="lv-toggles" role="group" aria-label="Price ladder layers">${LV_LAYERS.map(([k, lbl, col]) =>
     `<button type="button" class="lv-tog${L[k] ? ' on' : ''}" data-lvlayer="${k}" aria-pressed="${L[k] ? 'true' : 'false'}"><i style="background:${col}"></i>${esc(lbl)}</button>`
-  ).join('')}</div>`;
+  ).join('')}${pbBtn}</div>`;
 }
-/* ── Levels price chart (shared pcMount kit; candles with the ladder's layers drawn as price lines) ── */
+/* ── Levels price chart (shared pcMount kit; candles with measured lines, liqs & active trade plan) ── */
 const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
                   swing_high: 'Swing H', swing_low: 'Swing L' };
-const LV_CHART_NOTE = `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Lines follow the layer buttons. PDH/PDL, PWH/PWL, PMH/PML: previous day, week and month high/low · EQH/EQL: equal highs/lows · Liq: a Hyperliquid liquidation cluster (a count of real positions; whether price is drawn to them is unread until 2027-06-01). Click near a line to inspect it · drag to pan · scroll to zoom.</p>`;
+const LV_INITIAL_BARS = { '1d': 72, '1h': 96, '15m': 96, '5m': 96 };
+const LV_CHART_NOTE = `<p class="muted" style="font-size:11px;margin:4px 0 0">DRAW = equal 1h H/L &amp; round numbers (reached more often in 2022–23 holdout) · BREAKS = yesterday's H/L (breaks more often once touched: stop caution) · Liq = Hyperliquid positions (unread until 2027-06-01). Drag to pan · scroll to zoom.</p>`;
+/* Chart intervals: 1D and 1H come with the Levels payload; 15M and 5M are fetched only when picked */
+const LV_IVS = [['1d', '1D'], ['1h', '1H'], ['15m', '15M'], ['5m', '5M']];
+const LV_IV_WORD = { '1d': 'daily', '1h': 'hourly', '15m': '15-minute', '5m': '5-minute' };
+function lvChartBars(o) {
+  const r = o.result; if (!r) return [];
+  if (o.iv === '1h') return (r.chart || {}).hourly || [];
+  if (o.iv === '15m' || o.iv === '5m') { const c = (o.candles || {})[r.coin + ':' + o.iv]; return c ? c.bars || [] : []; }
+  return (r.chart || {}).daily || [];
+}
+async function loadLevelsCandles(coin, iv) {
+  const o = S.levels, key = coin + ':' + iv, c = o.candles[key];
+  if (c && (c.loading || Date.now() - c.at < 60000)) return;          // at most one fetch a minute per coin/interval
+  o.candles[key] = { bars: c ? c.bars : [], at: c ? c.at : 0, loading: true, error: '' };
+  try {
+    const res = await api('candles/' + encodeURIComponent(coin) + '?interval=' + encodeURIComponent(iv));
+    o.candles[key] = { bars: res.bars || [], at: Date.now(), loading: false, error: '' };
+  } catch (err) {
+    o.candles[key] = { bars: c ? c.bars : [], at: Date.now(), loading: false, error: err.message };
+  }
+  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) mountLevelsChart();
+}
 function lvViewSwitch(o) {
-  const b = (attr, v, lbl, on) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}">${lbl}</button>`;
-  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${b('lviv', '1d', '1D', o.iv !== '1h')}${b('lviv', '1h', '1H', o.iv === '1h')}` : '';
+  const b = (attr, v, lbl, on, tip) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}"${tip ? ` title="${esc(tip)}"` : ''}>${lbl}</button>`;
+  const zm = o.zoom || 'recent';
+  const iv = o.view === 'chart'
+    ? `<span style="width:8px"></span>${LV_IVS.map(([v, lbl]) => b('lviv', v, lbl, (o.iv || '1d') === v)).join('')}` +
+      `<span style="width:8px"></span>${b('lvzoom', 'recent', 'Focus', zm !== 'fit', 'Zoom to recent candles for readable wicks')}${b('lvzoom', 'fit', 'All', zm === 'fit', 'Fit all loaded candles')}`
+    : '';
   return `<div class="lv-toggles" role="group" aria-label="Chart or ladder view">${b('lvview', 'chart', 'Chart', o.view === 'chart')}${b('lvview', 'ladder', 'Ladder', o.view === 'ladder')}${iv}</div>`;
 }
-/* Price lines for the chart, honouring the layer toggles and capped so the axis stays readable */
-function levelsChartLines(r) {
-  const L = S.levels.layers, price = r.price, out = [];
-  const add = (p, color, title, dash, width, pick) => { if (ok(p) && p > 0) out.push({ price: p, color, title, dash, width, pick }); };
+function activePlanState(r) {
+  const p = S.levels.plan || {};
+  if (!r || !ok(r.price) || (p.coin && p.coin !== r.coin)) return null;
+  const entry = p.entry !== '' && ok(+p.entry) && +p.entry > 0 ? +p.entry : r.price;
+  const customEntry = p.entry !== '' && ok(+p.entry) && +p.entry > 0;
+  const stop = p.stop !== '' && ok(+p.stop) && +p.stop > 0 ? +p.stop : null;
+  const target = p.target !== '' && ok(+p.target) && +p.target > 0 ? +p.target : null;
+  if (stop === null && target === null && !customEntry) return null;
+  const side = stop !== null ? (stop < entry ? 'long' : stop > entry ? 'short' : null)
+    : target !== null ? (target > entry ? 'long' : target < entry ? 'short' : null) : null;
+  const stopDist = stop !== null ? Math.abs(entry - stop) / entry : null;
+  const tgtDist = target !== null ? Math.abs(target - entry) / entry : null;
+  const validPair = stop !== null && target !== null && side !== null && (side === 'long' ? target > entry : target < entry);
+  const rr = validPair && stopDist > 0 ? tgtDist / stopDist : null;
+  const res = S.levels.planRes;
+  const liqPx = res && res.size && ok(res.size.liq_px_at_safe) ? res.size.liq_px_at_safe : null;
+  const liqLev = res && res.size ? (res.size.leverage_used_for_liq || res.size.safe_leverage) : null;
+  return { entry, customEntry, stop, target, side, stopDist, tgtDist, validPair, rr, liqPx, liqLev, res, ctx: p.ctx || '', tctx: p.tctx || '' };
+}
+/* Price lines for the chart: prioritized by actionability (Active Plan > Selected > DRAW/BREAKS > Liqs > Other) with collision pruning */
+function levelsChartLines(r, bars) {
+  const L = S.levels.layers, price = r.price, raw = [];
+  const iv = S.levels.iv || '1d';
+  const intraday = iv === '15m' || iv === '5m' || iv === '1h';
+  const add = (p, color, title, dash, width, prio, pick) => {
+    if (ok(p) && p > 0) raw.push({ price: p, color, title, dash, width, prio, pick });
+  };
   const nearest = (arr, n, at) => [
     ...arr.filter(x => at(x) > price).sort((a, b) => at(a) - at(b)).slice(0, n),
     ...arr.filter(x => at(x) <= price).sort((a, b) => at(b) - at(a)).slice(0, n)];
   const top = (arr, n, size) => [...arr].sort((a, b) => size(b) - size(a)).slice(0, n);
-  if (L.levels) nearest((r.levels || []).filter(x => ok(x.price)), 3, x => x.price).forEach(x =>
-    add(x.price, 'var(--muted)', (x.tags || []).map(t => LV_ABBR[t]).filter(Boolean).join('+') || 'Level', 1, 1,
-        { price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null }));
+
+  /* Visible candle span for collision pruning & off-scale filtering */
+  const list = Array.isArray(bars) ? bars : [];
+  const keep = S.levels.zoom === 'fit' ? list.length : (LV_INITIAL_BARS[iv] || 96);
+  const vis = list.length > keep ? list.slice(-keep) : list;
+  let visLo = price, visHi = price;
+  if (vis.length) {
+    visLo = Math.min(price, ...vis.map(b => b.l));
+    visHi = Math.max(price, ...vis.map(b => b.h));
+  } else if (ok(r.atr) && r.atr > 0) {
+    visLo = price - r.atr * 2; visHi = price + r.atr * 2;
+  }
+  const span = Math.max(visHi - visLo, price * (intraday ? 0.008 : 0.04));
+
+  /* Priority 1: User's active Trade Plan (Custom Entry, Stop, Target, Safe-lev Liq) — never pruned */
+  const ap = activePlanState(r);
+  if (ap) {
+    if (ap.customEntry) {
+      add(ap.entry, 'var(--blue)', 'ENTRY', 0, 2, 100,
+          { price: ap.entry, kind: 'Plan', label: 'Trade card entry', p_touch: null, usd: null, card_key: '' });
+    }
+    if (ap.stop !== null) {
+      const sLbl = `STOP ${spct((ap.stop - ap.entry) / ap.entry, 1)}`;
+      add(ap.stop, 'var(--warn)', sLbl, 2, 2, 99,
+          { price: ap.stop, kind: 'Plan', label: 'Trade card stop', p_touch: null, usd: null, card_key: ap.ctx });
+    }
+    if (ap.target !== null) {
+      const tLbl = ok(ap.rr) ? `TARGET ${num(ap.rr, 1)}R` : `TARGET ${spct((ap.target - ap.entry) / ap.entry, 1)}`;
+      add(ap.target, 'var(--good)', tLbl, 0, 2, 98,
+          { price: ap.target, kind: 'Plan', label: 'Trade card target', p_touch: null, usd: null, card_key: ap.tctx });
+    }
+    if (ok(ap.liqPx) && Math.abs(ap.liqPx - ap.entry) <= span * 2.5) {
+      add(ap.liqPx, 'var(--crimson)', `LIQ${ok(ap.liqLev) ? ' ' + num(ap.liqLev, 0) + 'x' : ''}`, 1, 2, 97,
+          { price: ap.liqPx, kind: 'Liq', label: 'Plan liquidation price (safe lev)', p_touch: null, usd: null, card_key: '' });
+    }
+  }
+
+  /* Priority 2: Currently selected / inspected line highlight */
+  const sel = S.levels.pick;
+  if (sel && ok(sel.price) && sel.price > 0) {
+    const dupPlan = raw.some(x => x.prio >= 95 && Math.abs(x.price - sel.price) / price < 0.0005);
+    if (!dupPlan) {
+      add(sel.price, 'var(--blue)', '▸ ' + shortLevelTag(sel.label || 'Selected'), 2, 2, 90, sel);
+    }
+  }
+
+  /* Priority 3: Active Sweep */
+  const sw0 = L.sweeps && Array.isArray(r.sweeps) && r.sweeps.length ? r.sweeps[0] : null;
+  if (sw0 && ok(sw0.entry) && ok(sw0.stop)) {
+    add(sw0.entry, sw0.side === 'long' ? 'var(--long)' : 'var(--short)', `${sw0.interval} sweep`, 0, 1, 80,
+        { price: sw0.entry, kind: 'Sweep', label: `${sw0.interval} ${sw0.side} sweep entry (FAILED rule)`, p_touch: null, usd: null, card_key: 'setup:sweep_reclaim', grade: 'FAILED', finding: 'FAILED' });
+    add(sw0.stop, 'var(--strong)', 'Sweep stop', 2, 1, 79,
+        { price: sw0.stop, kind: 'Sweep', label: `${sw0.interval} sweep stop`, p_touch: null, usd: null, card_key: 'setup:sweep_reclaim', grade: 'FAILED', finding: 'FAILED' });
+  }
+
+  /* Priority 4 & 5: Measured DRAW (equal_1h, round) in green and BREAKS (PDH/PDL) in amber dashed */
+  if (L.levels) {
+    (r.intraday_levels || []).filter(x => ok(x.price)).forEach(x => {
+      const isEq = x.kind === 'equal_1h';
+      const ttl = isEq ? `EQ 1h ${x.above ? 'H' : 'L'} · DRAW` : 'Round · DRAW';
+      add(x.price, 'var(--good)', ttl, isEq ? 0 : 2, isEq ? 2 : 1, isEq ? 74 : 70,
+          { price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null, card_key: x.card_key || '', grade: x.grade, finding: x.finding });
+    });
+    const daily = (r.levels || []).filter(x => ok(x.price));
+    daily.filter(x => x.finding === 'BREAKS').forEach(x => {
+      const tag = (x.tags || []).map(t => LV_ABBR[t]).filter(Boolean).slice(0, 2).join('+') || 'PDH/L';
+      add(x.price, 'var(--warn)', `${tag} · BREAKS`, 2, 2, 68,
+          { price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null, card_key: x.card_key || '', grade: x.grade, finding: x.finding });
+    });
+    nearest(daily.filter(x => x.finding !== 'BREAKS'), 2, x => x.price).forEach(x => {
+      const tag = (x.tags || []).map(t => LV_ABBR[t]).filter(Boolean).slice(0, 2).join('+') || 'Level';
+      add(x.price, 'var(--muted)', tag, 1, 1, 35,
+          { price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null, card_key: x.card_key || '', grade: x.grade, finding: x.finding });
+    });
+  }
+
+  /* Priority 6: HL Liquidation clusters (crimson exclusively for liquidations) */
   const m = r.liq && r.liq.map;
   if (L.liqs && m && Array.isArray(m.clusters)) ['long', 'short'].forEach(side =>
-    top(m.clusters.filter(c => c.side === side && ok(c.px)), 2, c => c.value_usd || 0).forEach(c =>
-      add(c.px, 'var(--crimson)', 'Liq ' + kbig(c.value_usd), 0, 2,
-          { price: c.px, kind: 'Liq', label: `HL ${side} liquidation cluster`, p_touch: c.p_touch, usd: c.value_usd })));
+    top(m.clusters.filter(c => c.side === side && ok(c.px)), 2, c => c.value_usd || 0).forEach((c, idx) =>
+      add(c.px, 'var(--crimson)', `Liq ${kbig(c.value_usd)} ${side === 'long' ? 'L' : 'S'}`, 0, idx === 0 ? 2 : 1, idx === 0 ? 60 : 52,
+          { price: c.px, kind: 'Liq', label: `HL ${side} liquidation cluster`, p_touch: c.p_touch, usd: c.value_usd, card_key: 'line:hl_liq', grade: 'UNTESTED', finding: 'UNTESTED' })));
+
+  /* Priority 7: Optional layers */
   if (L.walls) ['bid', 'ask'].forEach(side =>
     top((r.walls || []).filter(w => w.side === side && ok(w.px)), 2, w => w.usd || 0).forEach(w =>
-      add(w.px, side === 'bid' ? 'var(--good)' : 'var(--warn)', (side === 'bid' ? 'Bid ' : 'Ask ') + kbig(w.usd), 2, 1,
-          { price: w.px, kind: 'Wall', label: `Book ${side} wall`, p_touch: w.p_touch, usd: w.usd })));
+      add(w.px, side === 'bid' ? 'var(--good)' : 'var(--warn)', (side === 'bid' ? 'Bid ' : 'Ask ') + kbig(w.usd), 2, 1, 48,
+          { price: w.px, kind: 'Wall', label: `Book ${side} wall`, p_touch: w.p_touch, usd: w.usd, card_key: '' })));
   if (L.pain && r.positioning) top((r.positioning.pain_zones || []).filter(z => ok(z.px) && ok(z.value_usd) && z.value_usd > 0), 2, z => z.value_usd).forEach(z =>
-    add(z.px, z.side === 'long' ? 'var(--long)' : 'var(--short)', `Trapped ${z.side === 'long' ? 'L' : 'S'} ${kbig(z.value_usd)}`, 1, 1,
-        { price: z.px, kind: 'Pain', label: `Trapped ${z.side === 'long' ? 'longs' : 'shorts'}`, p_touch: z.p_touch, usd: z.value_usd }));
+    add(z.px, z.side === 'long' ? 'var(--long)' : 'var(--short)', `Trapped ${z.side === 'long' ? 'L' : 'S'} ${kbig(z.value_usd)}`, 1, 1, 46,
+        { price: z.px, kind: 'Pain', label: `Trapped ${z.side === 'long' ? 'longs' : 'shorts'}`, p_touch: z.p_touch, usd: z.value_usd, card_key: '' }));
   if (L.gex && r.gex) {
     const gx = r.gex;
-    if (gx.call_wall && ok(gx.call_wall.px)) add(gx.call_wall.px, 'var(--good)', 'Call wall', 2, 1, { price: gx.call_wall.px, kind: 'GEX', label: 'Deribit call wall', p_touch: null, usd: gx.call_wall.call_gex_1pct_usd });
-    if (gx.put_wall && ok(gx.put_wall.px)) add(gx.put_wall.px, 'var(--short)', 'Put wall', 2, 1, { price: gx.put_wall.px, kind: 'GEX', label: 'Deribit put wall', p_touch: null, usd: gx.put_wall.put_gex_1pct_usd });
-    if (ok(gx.gamma_flip)) add(gx.gamma_flip, 'var(--amber)', 'GEX flip', 2, 1, { price: gx.gamma_flip, kind: 'GEX', label: 'Estimated gamma flip', p_touch: null, usd: null });
+    if (gx.call_wall && ok(gx.call_wall.px)) add(gx.call_wall.px, 'var(--good)', 'Call wall', 2, 1, 50, { price: gx.call_wall.px, kind: 'GEX', label: 'Deribit call wall', p_touch: null, usd: gx.call_wall.call_gex_1pct_usd, card_key: '' });
+    if (gx.put_wall && ok(gx.put_wall.px)) add(gx.put_wall.px, 'var(--short)', 'Put wall', 2, 1, 50, { price: gx.put_wall.px, kind: 'GEX', label: 'Deribit put wall', p_touch: null, usd: gx.put_wall.put_gex_1pct_usd, card_key: '' });
+    if (ok(gx.gamma_flip)) add(gx.gamma_flip, 'var(--amber)', 'GEX flip', 2, 1, 49, { price: gx.gamma_flip, kind: 'GEX', label: 'Estimated gamma flip', p_touch: null, usd: null, card_key: '' });
   }
   const io = r.intraday_odds, h24 = L.range24h && io && Array.isArray(io.horizons) ? (io.horizons.find(h => h.hours === 24) || null) : null;
   if (h24 && Array.isArray(h24.band_80) && ok(h24.band_80[0]) && ok(h24.band_80[1])) {
-    add(price * (1 + h24.band_80[1]), 'var(--blue)', '24h 80% high', 1, 1, null);
-    add(price * (1 + h24.band_80[0]), 'var(--blue)', '24h 80% low', 1, 1, null);
+    add(price * (1 + h24.band_80[1]), 'var(--blue)', '24h 80% hi', 1, 1, 44, null);
+    add(price * (1 + h24.band_80[0]), 'var(--blue)', '24h 80% lo', 1, 1, 44, null);
   }
-  const sw0 = L.sweeps && Array.isArray(r.sweeps) && r.sweeps.length ? r.sweeps[0] : null;
-  if (sw0 && ok(sw0.entry) && ok(sw0.stop)) {
-    add(sw0.entry, sw0.side === 'long' ? 'var(--long)' : 'var(--short)', `${sw0.interval} sweep entry`, 0, 1, { price: sw0.entry, kind: 'Sweep', label: `${sw0.interval} ${sw0.side} sweep entry (untested)`, p_touch: null, usd: null });
-    add(sw0.stop, 'var(--strong)', 'Sweep stop', 2, 1, { price: sw0.stop, kind: 'Sweep', label: `${sw0.interval} sweep stop`, p_touch: null, usd: null });
-  }
-  const plan = r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
+  const plan = S.levels.showPullback && r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
   if (plan) {
-    add(plan.limit, 'var(--amber)', 'Pullback entry', 0, 2, { price: plan.limit, kind: 'Plan', label: `Pullback entry (${plan.side})`, p_touch: null, usd: null });
-    add(plan.stop, 'var(--strong)', 'Pullback stop', 2, 1, { price: plan.stop, kind: 'Plan', label: `Pullback stop (${plan.side})`, p_touch: null, usd: null });
-    add(plan.target, 'var(--good)', 'Pullback target', 0, 1, { price: plan.target, kind: 'Plan', label: `Pullback target (${plan.side})`, p_touch: null, usd: null });
+    add(plan.limit, 'var(--amber)', 'Pullback entry', 0, 2, 42, { price: plan.limit, kind: 'Plan', label: `Pullback entry (${plan.side})`, p_touch: null, usd: null, card_key: '' });
+    add(plan.stop, 'var(--strong)', 'Pullback stop', 2, 1, 41, { price: plan.stop, kind: 'Plan', label: `Pullback stop (${plan.side})`, p_touch: null, usd: null, card_key: '' });
+    add(plan.target, 'var(--good)', 'Pullback target', 0, 1, 40, { price: plan.target, kind: 'Plan', label: `Pullback target (${plan.side})`, p_touch: null, usd: null, card_key: '' });
   }
-  return out;
+
+  /* Collision & off-scale pruning so right-axis labels stay readable */
+  raw.sort((a, b) => b.prio - a.prio || Math.abs(a.price - price) - Math.abs(b.price - price));
+  const minSep = span * 0.048;
+  const maxMargin = span * (intraday ? 1.15 : 1.6);
+  const kept = [];
+  for (const item of raw) {
+    const pinned = item.prio >= 90;
+    if (!pinned && vis.length && (item.price > visHi + maxMargin || item.price < visLo - maxMargin)) continue;
+    if (!pinned && kept.some(k => Math.abs(k.price - item.price) < minSep)) continue;
+    kept.push(item);
+    if (kept.length >= 12) break;
+  }
+  return kept;
 }
-/* A click within 0.4% of a line inspects it, as clicking the ladder does */
-function lvChartPick(lines, v) {
+/* Snap clicks within 14px to a drawn line; interactive clicks on open canvas inspect that exact chart price */
+function lvChartPick(lines, v, info) {
   let best = null, bd = Infinity;
+  const hasCoord = info && ok(info.y) && typeof info.priceToCoordinate === 'function';
+  if (hasCoord) {
+    lines.forEach(l => {
+      if (!l.pick) return;
+      const ly = info.priceToCoordinate(l.price);
+      if (ok(ly)) { const d = Math.abs(ly - info.y); if (d < bd) { bd = d; best = l; } }
+    });
+    if (best && bd <= 14) { selectLadderLevel(best.pick); return; }
+    const curPx = S.levels.result && ok(S.levels.result.price) ? S.levels.result.price : null;
+    if (ok(v) && v > 0 && (!curPx || (v >= curPx * 0.4 && v <= curPx * 2.0))) {
+      const cleanPx = v >= 1000 ? Math.round(v * 10) / 10 : Number(v.toPrecision(5));
+      selectLadderLevel({ price: cleanPx, kind: 'Chart', label: 'Clicked chart price', p_touch: null, usd: null, card_key: '', grade: 'UNTESTED', finding: 'UNTESTED' });
+    }
+    return;
+  }
   lines.forEach(l => { if (l.pick) { const d = Math.abs(l.price - v) / l.price; if (d < bd) { bd = d; best = l; } } });
   if (best && bd <= 0.004) selectLadderLevel(best.pick);
+}
+function lvChartPlanRibbon(r) {
+  const ap = activePlanState(r);
+  if (!ap) return '';
+  const bits = [`<span>Entry <b class="mono">${esc(axp(ap.entry))}</b>${ap.customEntry ? '' : ' <span class="muted">(live)</span>'}</span>`];
+  if (ap.stop !== null) {
+    const sc = ap.res && ap.res.measured;
+    const sp = sc && sc.finding === 'BREAKS' ? ' ' + gradePill(sc.grade, sc.finding) : '';
+    bits.push(`<span>Stop <b class="mono">${esc(axp(ap.stop))}</b> <span class="muted">(${spct((ap.stop - ap.entry) / ap.entry, 1)})</span>${sp}</span>`);
+  }
+  if (ap.target !== null) {
+    const tc = ap.res && ap.res.measured_target;
+    const tp = tc && tc.finding === 'DRAW' ? ' ' + gradePill(tc.grade, tc.finding) : '';
+    bits.push(`<span>Target <b class="mono">${esc(axp(ap.target))}</b> <span class="muted">(${ok(ap.rr) ? num(ap.rr, 1) + 'R' : spct((ap.target - ap.entry) / ap.entry, 1)})</span>${tp}</span>`);
+  }
+  if (ap.res) {
+    const g = ap.res.geometry || {}, be = ap.res.break_even || {}, s = ap.res.size || {};
+    bits.push(`<span class="muted">Geo ${pct(g.p_target_no_lean, 0)} · BE ${pct(be.win_share, 0)}${ok(s.safe_leverage) ? ' · Safe ≤' + num(s.safe_leverage, 1) + 'x' : ''}${ok(ap.liqPx) ? ` · <span class="liq">Liq ${esc(axp(ap.liqPx))}</span>` : ''}</span>`);
+  } else if (ap.validPair) {
+    bits.push(`<button type="button" class="btn go" data-plancheck="1">Check odds</button>`);
+  }
+  const sideCls = ap.side === 'long' ? 'long' : ap.side === 'short' ? 'short' : '';
+  const sideTag = ap.side ? `<b class="lean-${ap.side}">${ap.side.toUpperCase()} PLAN</b>` : `<b>DRAFT PLAN</b>`;
+  const logBtn = ap.res ? `<button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log plan'}</button>` : '';
+  return `<div class="lv-plan-rib ${sideCls}">${sideTag}${bits.join('<span class="muted">·</span>')}<span style="margin-left:auto;display:inline-flex;gap:5px">${logBtn}<button type="button" class="btn" data-planclear="1" title="Clear active trade plan">Clear</button></span></div>`;
+}
+function lvChartPickBar(r) {
+  const pk = S.levels.pick;
+  if (!pk || !ok(pk.price)) {
+    return `<div class="lv-chart-bar"><span class="muted">Click any line or candle price on the chart to inspect wick risk and set <b>Stop</b>, <b>Target</b>, or <b>Entry</b> (keys: <code>Shift+S</code> / <code>Shift+T</code>).</span></div>`;
+  }
+  const price = r.price, atr = ok(r.atr) && r.atr > 0 ? r.atr : price * 0.02;
+  const distSigned = (pk.price - price) / price, distFrac = Math.abs(distSigned), distAtr = Math.abs(pk.price - price) / atr;
+  const side = pk.price < price ? 'long' : pk.price > price ? 'short' : (pk.side || 'long');
+  const key = [r.coin, side, Number(pk.price).toPrecision(6)].join('|');
+  const cachedApi = S.levels.inspectCache[key];
+  const pSrc = (cachedApi && cachedApi.trade_check && cachedApi.trade_check.p_stop) || cachedStopRisk(r, distFrac, side);
+  const p24 = pSrc && ok(pSrc['24']) ? pSrc['24'] : null;
+  const safeLev = distFrac >= 0.0005 ? estimateSafeLev(distFrac, side, r) : null;
+  const pill = pk.finding ? gradePill(pk.grade, pk.finding) : `<span class="lv-pill info">${esc(pk.kind || 'Price')}</span>`;
+  return `<div class="lv-chart-bar picked">
+    <b style="color:var(--strong)">${esc(pk.label || 'Selected')}</b>
+    <span class="mono" style="color:var(--amber);font-weight:700">${esc(px(pk.price))}</span>
+    <span class="muted mono">${spct(distSigned, 2)} (${num(distAtr, 2)} ATR)</span>
+    ${pill}
+    ${ok(p24) ? `<span class="muted">24h hit ~<b>${pct(p24, 0)}</b></span>` : ''}
+    ${ok(safeLev) ? `<span class="muted">safe ≤<b>${num(safeLev, 1)}x</b></span>` : ''}
+    <span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">
+      <button type="button" class="btn" data-lvplanpick="stop" title="Set as Stop (Shift+S)">Set Stop</button>
+      <button type="button" class="btn" data-lvplanpick="target" title="Set as Target (Shift+T)">Set Target</button>
+      <button type="button" class="btn" data-lvplanpick="entry" title="Set as Entry">Set Entry</button>
+      <button type="button" class="btn" data-lvclear="1" title="Clear selection">✕</button>
+    </span></div>`;
+}
+function lvChartLegend(r) {
+  const L = S.levels.layers;
+  const parts = [];
+  if (L.levels) {
+    parts.push('<span><i style="background:var(--good)"></i>DRAW (equal 1h / round)</span>');
+    parts.push('<span><i style="background:var(--warn)"></i>BREAKS (PDH/PDL stop trap)</span>');
+    parts.push('<span><i style="background:var(--muted)"></i>other key level</span>');
+  }
+  if (L.liqs) parts.push('<span><i style="background:var(--crimson)"></i>HL liquidations</span>');
+  if (activePlanState(r)) parts.push('<span><i style="background:var(--warn)"></i>stop / <i style="background:var(--good)"></i>target / <i style="background:var(--blue)"></i>custom entry</span>');
+  return `<div class="legend" style="margin-top:7px;margin-bottom:2px">${parts.join('')}</div>${LV_CHART_NOTE}`;
+}
+function lvPlanScalePrices(r, bars, iv) {
+  const ap = activePlanState(r);
+  if (!ap) return [];
+  const keep = S.levels.zoom === 'fit' ? bars.length : (LV_INITIAL_BARS[iv] || 96);
+  const vis = bars.length > keep ? bars.slice(-keep) : bars;
+  const visLo = vis.length ? Math.min(r.price, ...vis.map(b => b.l)) : r.price * 0.95;
+  const visHi = vis.length ? Math.max(r.price, ...vis.map(b => b.h)) : r.price * 1.05;
+  const span = Math.max(visHi - visLo, r.price * 0.01);
+  const maxExt = span * 2.2;
+  const pts = [];
+  [ap.stop, ap.target, ap.customEntry ? ap.entry : null].forEach(p => {
+    if (ok(p) && p > 0 && p >= visLo - maxExt && p <= visHi + maxExt) pts.push(p);
+  });
+  return pts;
 }
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
   if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
-  const hourly = o.iv === '1h', bars = (((r.chart || {})[hourly ? 'hourly' : 'daily']) || [])
-    .filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
-  const lines = levelsChartLines(r);
-  pcMount('lv-pc', 'levels:' + r.coin + ':' + o.iv, {
-    kind: 'candles', height: 460, intraday: hourly, fmt: axp, lines,
+  const iv = LV_IV_WORD[o.iv] ? o.iv : '1d', fetched = iv === '15m' || iv === '5m';
+  if (fetched) loadLevelsCandles(r.coin, iv);
+  const bars = lvChartBars(o).filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
+  const lines = levelsChartLines(r, bars);
+  const scalePrices = lvPlanScalePrices(r, bars, iv);
+  const c = (o.candles || {})[r.coin + ':' + iv];
+  pcMount('lv-pc', 'levels:' + r.coin + ':' + iv, {
+    kind: 'candles', height: 430, intraday: iv !== '1d', fmt: axp, lines, scalePrices,
+    initialBars: o.zoom === 'fit' ? 0 : (LV_INITIAL_BARS[iv] || 96), rightOffset: 10, subtleGrid: true,
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-    label: r.coin + (hourly ? ' hourly' : ' daily') + ' candles with key levels',
-    empty: hourly ? 'No hourly bars for this coin yet.' : 'No daily bars for this coin yet.',
-    onPick: v => lvChartPick(lines, v),
+    label: r.coin + ' ' + LV_IV_WORD[iv] + ' candles with key levels',
+    empty: fetched ? (c && c.error ? c.error : `Loading ${LV_IV_WORD[iv]} candles…`) : `No ${LV_IV_WORD[iv]} bars for this coin yet.`,
+    onPick: (v, info) => lvChartPick(lines, v, info),
   });
 }
 function ladderSvg(r, layerOverride) {
@@ -1251,9 +1508,11 @@ function ladderSvg(r, layerOverride) {
   const m = r.liq && r.liq.map;
   const bins = (L.liqs && m) ? (m.bins || []) : [];
   const levels = L.levels ? (r.levels || []) : [];
+  const intraLevels = L.levels ? (r.intraday_levels || []) : [];
   const walls = L.walls ? (r.walls || []) : [];
   const painZones = (L.pain && r.positioning) ? (r.positioning.pain_zones || []).filter(z => ok(z.px) && ok(z.value_usd) && z.value_usd > 0) : [];
-  const plan = r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
+  const plan = S.levels.showPullback && r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
+  const ap = activePlanState(r);
   const sw0 = (L.sweeps && Array.isArray(r.sweeps) && r.sweeps.length) ? r.sweeps[0] : null;
   const io = r.intraday_odds;
   const h24 = (L.range24h && io && Array.isArray(io.horizons))
@@ -1285,6 +1544,7 @@ function ladderSvg(r, layerOverride) {
   const vals = [
     price,
     ...levels.map(x => x.price),
+    ...intraLevels.map(x => x.price),
     ...walls.map(w => w.px),
     ...bins.flatMap(b => [b.lo_px, b.hi_px]),
     ...painZones.flatMap(z => [z.px, z.lo_px, z.hi_px]),
@@ -1292,6 +1552,7 @@ function ladderSvg(r, layerOverride) {
   ];
   if (r24) vals.push(r24.lo80, r24.hi80);
   if (plan) vals.push(plan.limit, plan.stop, plan.target);
+  if (ap) { vals.push(ap.entry); if (ap.stop !== null) vals.push(ap.stop); if (ap.target !== null) vals.push(ap.target); }
   if (sw0) vals.push(sw0.entry, sw0.stop, sw0.target, sw0.sweep_extreme);
   const fin = vals.filter(ok);
   let lo = Math.min(...fin), hi = Math.max(...fin);
@@ -1325,7 +1586,7 @@ function ladderSvg(r, layerOverride) {
   /* 1. 24h Session-Vol Range Bracket (50% & 80% around NOW) */
   if (r24) {
     const y80t = Yc(r24.hi80), y80b = Yc(r24.lo80), y50t = Yc(r24.hi50), y50b = Yc(r24.lo50);
-    const rTip = `24h session-vol range (unchecked): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
+    const rTip = `24h session-vol range (${ioWord(r.intraday_odds)}): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
       (ok(r24.dn20) ? ` · 20%-noise stop -${pct(r24.dn20, 1)} / +${pct(r24.up20, 1)}` : '');
     g += `<rect x="${X0}" y="${y80t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y80b - y80t).toFixed(1)}" fill="var(--blue)" fill-opacity=".06" data-tip="${esc(rTip)}"/>` +
       `<rect x="${X0}" y="${y50t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y50b - y50t).toFixed(1)}" fill="var(--blue)" fill-opacity=".10" data-tip="${esc(rTip)}"/>` +
@@ -1348,15 +1609,33 @@ function ladderSvg(r, layerOverride) {
     });
   }
 
-  /* 3. Daily Key Levels */
+  /* 3. Daily Key Levels + Measured Intraday DRAW Levels */
   levels.forEach(x => {
-    const y = Yc(x.price), eq = (x.tags || []).includes('equal_highs') || (x.tags || []).includes('equal_lows');
-    const tipTxt = `${x.label} · ${axp(x.price)} (${spct(x.dist_frac, 1)}${ok(x.p_touch) ? ', ' + pct(x.p_touch, 0) + ' 7d touch' : ''}) · click to inspect`;
-    const pid = regPick({ price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null });
+    const y = Yc(x.price), eq = (x.tags || []).includes('equal_highs') || (x.tags || []).includes('equal_lows'), brk = x.finding === 'BREAKS';
+    const tipTxt = `${x.label} · ${axp(x.price)} (${spct(x.dist_frac, 1)}${ok(x.p_touch) ? ', ' + pct(x.p_touch, 0) + ' 7d touch' : ''}${x.finding ? ' · ' + x.finding : ''}) · click to inspect`;
+    const pid = regPick({ price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null, card_key: x.card_key || '', grade: x.grade, finding: x.finding });
     x._pid = pid;
-    g += `<line x1="${X0}" x2="${LX}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--muted)" stroke-width="${eq ? 2.2 : 1.05}" stroke-opacity="${eq ? 0.88 : 0.65}"${x.draw ? '' : ' stroke-dasharray="2,3"'}/>` +
+    g += `<line x1="${X0}" x2="${LX}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${brk ? 'var(--warn)' : 'var(--muted)'}" stroke-width="${brk || eq ? 1.8 : 1.05}" stroke-opacity="${brk || eq ? 0.88 : 0.65}"${brk ? ' stroke-dasharray="5,3"' : x.draw ? '' : ' stroke-dasharray="2,3"'}/>` +
       `<rect class="lv-hit-line" x="${X0}" y="${(y - 5).toFixed(1)}" width="${LX - X0}" height="10" fill="transparent" data-lvpick="${pid}" data-tip="${esc(tipTxt)}"/>`;
   });
+  intraLevels.forEach(x => {
+    const y = Yc(x.price), isEq = x.kind === 'equal_1h';
+    const tipTxt = `${x.label} (DRAW) · ${axp(x.price)} (${spct(x.dist_frac, 1)}) · click to inspect`;
+    const pid = regPick({ price: x.price, kind: 'Level', label: x.label, p_touch: x.p_touch, usd: null, card_key: x.card_key || '', grade: x.grade, finding: x.finding });
+    x._pid = pid;
+    g += `<line x1="${X0}" x2="${LX}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--good)" stroke-width="${isEq ? 1.9 : 1.2}" stroke-opacity=".85"${isEq ? '' : ' stroke-dasharray="4,3"'}/>` +
+      `<rect class="lv-hit-line" x="${X0}" y="${(y - 5).toFixed(1)}" width="${LX - X0}" height="10" fill="transparent" data-lvpick="${pid}" data-tip="${esc(tipTxt)}"/>`;
+  });
+  if (ap) {
+    if (ap.stop !== null) {
+      g += `<rect x="${X0}" y="${Math.min(Yc(ap.entry), Yc(ap.stop)).toFixed(1)}" width="${LX - X0}" height="${Math.abs(Yc(ap.entry) - Yc(ap.stop)).toFixed(1)}" fill="var(--risk)" fill-opacity=".35"/>`;
+    }
+    [[ap.entry, 'var(--amber)', 'Your entry', ''], [ap.stop, 'var(--warn)', 'Your stop', '5,3'], [ap.target, 'var(--good)', 'Your target', '']].forEach(([v, c, lbl, dash]) => {
+      if (!ok(v)) return;
+      const y = Yc(v);
+      g += `<line x1="${X0}" x2="${LX}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${c}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+    });
+  }
 
   /* 4. Deribit GEX Walls / Flip / Pin */
   gexMarkers.forEach(q => {
@@ -1373,7 +1652,7 @@ function ladderSvg(r, layerOverride) {
   if (sw0 && ok(sw0.entry) && ok(sw0.stop) && ok(sw0.target)) {
     const yE = Yc(sw0.entry), yS = Yc(sw0.stop), yT = Yc(sw0.target), bx = LX - 8;
     const swCol = sw0.side === 'long' ? 'var(--long)' : 'var(--short)';
-    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (UNTESTED): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
+    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (${sw0.tier || 'UNTESTED'}): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
     g += `<rect x="${bx - 3}" y="${Math.min(yE, yT).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yT - yE)).toFixed(1)}" fill="var(--good)" fill-opacity=".30" data-tip="${esc(swTip)}"/>` +
       `<rect x="${bx - 3}" y="${Math.min(yE, yS).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yS - yE)).toFixed(1)}" fill="var(--warn)" fill-opacity=".42" data-tip="${esc(swTip)}"/>` +
       `<line x1="${bx}" x2="${bx}" y1="${Math.min(yS, yT).toFixed(1)}" y2="${Math.max(yS, yT).toFixed(1)}" stroke="${swCol}" stroke-width="2"/>` +
@@ -1449,19 +1728,26 @@ function ladderSvg(r, layerOverride) {
     });
   }
 
-  /* 10. Left Label Lane (Key Daily Levels) */
-  const levelItems = levels.map(x => ({ x, rawY: Yc(x.price), pref: x.above ? -4 : 11, y: Yc(x.price) + (x.above ? -4 : 11), prio: levelPriority(x) }));
+  /* 10. Left Label Lane (Key Daily + Measured Intraday Levels) */
+  const levelItems = [
+    ...intraLevels.map(x => ({ x, rawY: Yc(x.price), pref: x.above ? -4 : 11, y: Yc(x.price) + (x.above ? -4 : 11), prio: x.kind === 'equal_1h' ? 80 : 72, col: 'var(--good)', tag: (x.kind === 'equal_1h' ? (x.above ? 'EQ 1h H' : 'EQ 1h L') : 'Round') + ' · DRAW' })),
+    ...levels.map(x => ({ x, rawY: Yc(x.price), pref: x.above ? -4 : 11, y: Yc(x.price) + (x.above ? -4 : 11), prio: x.finding === 'BREAKS' ? 70 : levelPriority(x), col: x.finding === 'BREAKS' ? 'var(--warn)' : '', tag: shortLevelTag(x.label) + (x.finding === 'BREAKS' ? ' · BREAKS' : '') })),
+  ];
   placeLadderLabels(levelItems, top + 12, bot - 6, 15, 20).forEach(it => {
     const x = it.x;
     const tipTxt = `${x.label} · ${axp(x.price)} (${spct(x.dist_frac, 1)}${ok(x.p_touch) ? ', ' + pct(x.p_touch, 0) + ' 7d touch' : ''}) · click to inspect`;
     if (Math.abs(it.ly - (it.rawY + it.pref)) > 2.5) {
-      g += `<line x1="${X0}" y1="${it.rawY.toFixed(1)}" x2="${X0 + 6}" y2="${(it.ly - 3).toFixed(1)}" stroke="var(--muted)" stroke-opacity=".65" stroke-width="0.9"/>`;
+      g += `<line x1="${X0}" y1="${it.rawY.toFixed(1)}" x2="${X0 + 6}" y2="${(it.ly - 3).toFixed(1)}" stroke="${it.col || 'var(--muted)'}" stroke-opacity=".65" stroke-width="0.9"/>`;
     }
-    g += `<text class="lv-hit" x="${X0 + 8}" y="${it.ly.toFixed(1)}" data-lvpick="${x._pid}" data-tip="${esc(tipTxt)}">${esc(shortLevelTag(x.label))} ${esc(axp(x.price))}${ok(x.p_touch) ? ' · ' + pct(x.p_touch, 0) : ''}</text>`;
+    g += `<text class="lv-hit" x="${X0 + 8}" y="${it.ly.toFixed(1)}"${it.col ? ` fill="${it.col}"` : ''} data-lvpick="${x._pid}" data-tip="${esc(tipTxt)}">${esc(it.tag)} ${esc(axp(x.price))}${ok(x.p_touch) ? ' · ' + pct(x.p_touch, 0) : ''}</text>`;
   });
 
-  /* 11. Right-of-Canvas Label Lane (NOW, Sweeps, GEX, Pullback Plan) */
+  /* 11. Right-of-Canvas Label Lane (NOW, Your Plan, Sweeps, GEX, Pullback Plan) */
   const rightItems = [{ rawY: Yc(price), y: Yc(price) - 5, prio: 200, text: `NOW ${axp(price)}`, color: 'var(--strong)', cls: 'lv-now', pid: null, tip: '' }];
+  if (ap) {
+    if (ap.stop !== null) rightItems.push({ rawY: Yc(ap.stop), y: Yc(ap.stop) - 4, prio: 165, text: `STOP ${axp(ap.stop)}`, color: 'var(--warn)', cls: '', pid: null, tip: '' });
+    if (ap.target !== null) rightItems.push({ rawY: Yc(ap.target), y: Yc(ap.target) - 4, prio: 160, text: `TARGET ${axp(ap.target)}`, color: 'var(--good)', cls: '', pid: null, tip: '' });
+  }
   if (sw0 && ok(sw0.stop) && ok(sw0.target)) {
     const spid = regPick({ price: sw0.stop, kind: 'Sweep', label: `${sw0.interval} ${sw0.side} sweep stop`, p_touch: sw0.p_stop_24h, usd: null });
     const tpid = regPick({ price: sw0.target, kind: 'Sweep', label: `${sw0.interval} ${sw0.side} sweep target`, p_touch: null, usd: null });
@@ -1588,7 +1874,7 @@ function levelsBento(r) {
     const s0 = sws[0];
     t5Cls = s0.side === 'long' ? 'long' : 'short';
     t5Val = `${sws.length} Sweep${sws.length > 1 ? 's' : ''} · ${s0.interval} ${s0.side.toUpperCase()}`;
-    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · UNTESTED 0.5%`;
+    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · ${s0.tier || 'UNTESTED'} 0.5%`;
     const spArg = ok(s0.stop_frac) && s0.stop_frac * 100 <= 20 ? `|${(s0.stop_frac * 100).toFixed(1)}` : '';
     simArg = `${esc(r.coin)}|${esc(s0.side)}${spArg}`;
   } else if (pl) {
@@ -1602,7 +1888,7 @@ function levelsBento(r) {
   }
 
   return `<div class="c12 lv-bento">
-    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
+    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">${esc(ioTag(r.intraday_odds))}</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
     <div class="lv-kpi ${t2Cls}"><div class="lv-kpi-k"><span>Deribit GEX Regime</span><span class="muted">EST. SIGN</span></div><div class="lv-kpi-v">${esc(t2Val)}</div><div class="lv-kpi-s">${esc(t2Sub)}</div></div>
     <div class="lv-kpi ${t3Cls}"><div class="lv-kpi-k"><span>HL Positioning</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t3Val)}</div><div class="lv-kpi-s">${esc(t3Sub)}</div></div>
     <div class="lv-kpi ${t4Cls}"><div class="lv-kpi-k"><span>Intraday Flow</span><span class="muted">PERP/SPOT</span></div><div class="lv-kpi-v">${esc(t4Val)}</div><div class="lv-kpi-s">${esc(t4Sub)}</div></div>
@@ -1654,8 +1940,174 @@ function levelInspectorCard(r) {
       <div class="lv-insp-cell"><span>4h / 24h wick-hit risk</span><b class="${riskCls}">${ok(p4) ? pct(p4, 0) : na} / ${ok(p24) ? pct(p24, 0) : na}</b></div>
       <div class="lv-insp-cell"><span>${ok(pick.p_touch) ? '7d touch (Odds)' : ok(pick.usd) ? 'Size at level' : 'Risk source'}</span><b>${ok(pick.p_touch) ? pct(pick.p_touch, 0) : ok(pick.usd) ? esc(kbig(pick.usd)) : esc(pTag)}</b></div>
     </div>
-    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · unchecked).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
-    <div class="lv-acts"><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
+    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · ${esc(ioWord(r.intraday_odds))}).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
+    <div class="lv-acts"><button type="button" class="btn" data-lvplanpick="stop" title="Shift+S">Use as stop</button><button type="button" class="btn" data-lvplanpick="target" title="Shift+T">Use as target</button><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
+}
+/* ── Trade card: target before stop vs geometry and the fee break-even (paper only) ── */
+/* Session odds verdict (docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md), read from the model's own evidence field */
+const ioGrade = io => (io && io.evidence && io.evidence.grade) || 'UNCHECKED';
+const ioWord = io => ioGrade(io) === 'FAILED' ? 'failed check: too narrow' : ioGrade(io).toLowerCase();
+const ioTag = io => ioGrade(io) === 'FAILED' ? 'FAILED · TOO NARROW' : ioGrade(io);
+/* The 15m sweep-and-reclaim rule's measured grade: from the sweep rows, else the screen's report cards */
+const swTier = list => (Array.isArray(list) && list[0] && list[0].tier) || (S.levels.result && S.levels.result.cards && S.levels.result.cards.sweep_reclaim && S.levels.result.cards.sweep_reclaim.grade) || 'UNTESTED';
+/* A line's pill says what was found: DRAW (reached more often: green), BREAKS (a warning for stops), or the grade */
+const gradePill = (g, f) => f === 'BREAKS' ? `<span class="tier SPECULATIVE" title="${esc(g || '')}: breaks through more often than other prices">BREAKS</span>`
+  : f === 'DRAW' ? `<span class="tier LEAD" title="${esc(g || '')}: reached more often than other prices">DRAW</span>`
+  : `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
+const gradeRank = (g, f) => f === 'DRAW' ? 0 : f === 'BREAKS' ? 1 : ({ VALIDATED: 0, LEAD: 1, 'NO DIFFERENCE': 2, FAILED: 3 })[g] ?? 4;
+function planLines(r) {
+  const out = [
+    ...(r.intraday_levels || []).filter(x => ok(x.price)).map(x => ({ price: x.price, label: x.label || 'level', grade: x.grade || 'LEAD', finding: x.finding || 'DRAW', key: x.card_key || '', dist: Math.abs(x.price - r.price) / r.price })),
+    ...(r.levels || []).filter(x => ok(x.price)).map(x => ({ price: x.price, label: x.label || 'level', grade: x.grade || 'UNTESTED', finding: x.finding || '', key: x.card_key || '', dist: Math.abs(x.price - r.price) / r.price })),
+  ];
+  const m = r.liq && r.liq.map;
+  if (m && Array.isArray(m.clusters)) m.clusters.filter(c => ok(c.px)).forEach(c => out.push({ price: c.px, label: `HL ${c.side} liqs ${kbig(c.value_usd)}`, grade: 'UNTESTED', finding: '', key: 'line:hl_liq', dist: Math.abs(c.px - r.price) / r.price }));
+  return out.sort((a, b) => gradeRank(a.grade, a.finding) - gradeRank(b.grade, b.finding) || a.dist - b.dist).slice(0, 12);
+}
+function syncChartOverlays() {
+  const r = S.levels.result;
+  if (S.tab !== 'levels' || !r) return;
+  const rib = $('lv-plan-rib'); if (rib) rib.innerHTML = lvChartPlanRibbon(r);
+  const bar = $('lv-pick-bar'); if (bar) bar.innerHTML = lvChartPickBar(r);
+  const leg = $('lv-chart-leg'); if (leg) leg.innerHTML = lvChartLegend(r);
+  if (S.levels.view === 'chart') mountLevelsChart();
+  else { const lw = $('lv-ladder-wrap'); if (lw) lw.innerHTML = ladderSvg(r); }
+}
+function setPlanLine(role, price, cardKey) {
+  const p = S.levels.plan;
+  if (!['entry', 'stop', 'target'].includes(role) || !ok(+price)) return;
+  p[role] = String(price);
+  if (role === 'stop') p.ctx = cardKey || '';
+  else if (role === 'target') p.tctx = cardKey || '';
+  S.levels.planRes = null; S.levels.planErr = ''; S.levels.planLogged = false;
+  paintPlan();
+}
+function clearPlan() {
+  const p = S.levels.plan;
+  Object.assign(p, { entry: '', stop: '', target: '', ctx: '', tctx: '' });
+  S.levels.planRes = null; S.levels.planErr = ''; S.levels.planLogged = false;
+  paintPlan();
+}
+function autoCheckPlanIfReady() {
+  const ap = activePlanState(S.levels.result);
+  if (ap && ap.validPair) runPlanCard();
+}
+function planKey(e) {
+  const pick = S.levels.pick;
+  if (!pick || !ok(pick.price)) return;
+  e.preventDefault();
+  setPlanLine(e.key === 'S' ? 'stop' : 'target', pick.price, pick.card_key || '');
+}
+function planResultHtml(c) {
+  const g = c.geometry || {}, nl = c.no_lean || {}, be = c.break_even || {}, m = c.measured || {}, s = c.size || {}, i = c.inputs || {}, pv = c.provenance || {};
+  const nlTxt = nl.available ? `target ${pct(nl.p_target, 0)} · stop ${pct(nl.p_stop, 0)} · neither ${pct(nl.p_neither, 0)}` : esc(nl.reason || 'unavailable');
+  const ev = nl.available && ok(nl.expected_r) ? `<span class="${nl.expected_r >= 0 ? 'good' : 'bad'}">${nl.expected_r >= 0 ? '+' : ''}${num(nl.expected_r, 2)}R</span>` : na;
+  const liq = ok(s.safe_leverage) && s.safe_leverage >= 1 ? `up to ${num(s.safe_leverage, 1)}x isolated keeps liquidation 3 stops away${ok(s.liq_px_at_safe) ? ' (' + axp(s.liq_px_at_safe) + ')' : ''}` : 'stop too wide for a 3-stop liquidation buffer at 1x';
+  const when = ok(pv.as_of_ms) ? new Date(pv.as_of_ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  const stopPct = ok(g.stop_dist) ? (g.stop_dist * 100).toFixed(2) : '';
+  return `<div class="lv-insp-grid">
+      <div class="lv-insp-cell"><span>Geometry (no lean)</span><b>${pct(g.p_target_no_lean, 0)} target first</b></div>
+      <div class="lv-insp-cell"><span>Break-even after fees</span><b>${pct(be.win_share, 0)} (fees ${num(be.cost_r, 2)}R)</b></div>
+      <div class="lv-insp-cell"><span>No-lean odds${nl.available ? ' · ' + esc(nl.hours) + 'h · ' + esc(nl.grade || '') : ''}</span><b>${nlTxt}</b></div>
+      <div class="lv-insp-cell"><span>Expected R with no edge</span><b>${ev}</b></div>
+    </div>
+    <p style="font-size:12px;margin:6px 0"><span class="muted">Stop line:</span> ${gradePill(m.grade, m.finding)} <span class="muted">${esc(m.sentence || '')}</span></p>
+    ${c.measured_target ? `<p style="font-size:12px;margin:0 0 6px"><span class="muted">Target line:</span> ${gradePill(c.measured_target.grade, c.measured_target.finding)} <span class="muted">${esc(c.measured_target.label || '')}</span></p>` : ''}
+    <p style="font-size:12px;margin:0 0 6px">Size: risk <b>${usd(s.risk_usd)}</b> (${num(s.risk_pct, 2)}%${s.risk_capped ? ', capped: untested' : ''}) · position <b>${usd(s.notional_usd)}</b> = ${num(s.account_multiple, 2)}x account · ${esc(liq)}.</p>
+    <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
+    <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
+    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button><button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade Lab</button></div>`;
+}
+function planBox(r) {
+  const p = S.levels.plan;
+  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
+  if (S.levels.suggest.coin && S.levels.suggest.coin !== r.coin) S.levels.suggest = { coin: '', result: null, loading: false, error: '' };
+  const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade, x.finding)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
+  const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
+  const res = S.levels.planRes;
+  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><span class="lv-pill">paper only</span></div></div>
+    ${suggestHtml()}
+    <p class="muted" style="font-size:11.5px;margin:0 0 6px">Set a stop and a target from the lines (or type them; Shift+S / Shift+T use the clicked ladder line). The card shows the no-edge odds, the fee break-even and what history measured for this kind of line.</p>
+    <div class="lv-pl-h">Lines by evidence</div><div class="lv-pl-list">${rows || '<p class="muted">No lines within reach.</p>'}</div>
+    <form id="f-plan" class="lv-pl-form">${field('entry', 'Entry', 'live ' + axp(r.price))}${field('stop', 'Stop', 'price')}${field('target', 'Target', 'price')}${field('hold', 'Hold (h)', '72')}${field('risk', 'Risk %', 'profile')}<button class="btn go">Check odds</button></form>
+    ${S.levels.planErr ? `<div class="notice bad">${esc(S.levels.planErr)}</div>` : ''}
+    ${S.levels.planLoading ? '<p class="muted" role="status">Simulating paths…</p>' : res ? planResultHtml(res) : ''}`;
+}
+/* Suggested plans: placement from measured line behaviour (both sides; never a forecast) */
+function suggestHtml() {
+  const sg = S.levels.suggest;
+  if (sg.loading) return '<p class="muted" role="status">Placing plans from the measured lines…</p>';
+  if (sg.error) return `<div class="notice bad">${esc(sg.error)}</div>`;
+  const res = sg.result; if (!res) return '';
+  const row = side => {
+    const g = res[side] || {};
+    if (!g.card) return `<div class="lv-sg-row"><b>${side === 'long' ? 'Long' : 'Short'}</b> <span class="muted">${esc(g.reason || 'No plan.')}</span></div>`;
+    const sgg = g.suggestion, c = g.card, be = c.break_even || {}, geo = c.geometry || {};
+    const moved = ok(sgg.stop_moved_past) ? ` <span class="muted">(past yesterday's ${side === 'long' ? 'low' : 'high'})</span>` : '';
+    return `<div class="lv-sg-row"><b>${side === 'long' ? 'Long' : 'Short'}</b> <span class="mono">stop ${esc(axp(sgg.stop))}${moved} · target ${esc(axp(sgg.target))}</span> ${gradePill('LEAD', 'DRAW')} <span class="muted">${esc(sgg.target_label)} · ${num(sgg.reward_r, 1)}R · geometry ${pct(geo.p_target_no_lean, 0)} · break-even ${pct(be.win_share, 0)}</span> <button type="button" class="btn go" data-planuse="${side}">Use</button></div>`;
+  };
+  return `<div class="lv-sg"><div class="lv-pl-h">Suggested plans</div>${row('long')}${row('short')}
+    <details class="lv-sg-rules"><summary class="muted">How they were placed</summary><ul>${(res.rules || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul></details></div>`;
+}
+async function runSuggest() {
+  const o = S.levels, r = o.result; if (!r) return;
+  o.suggest = { coin: r.coin, result: null, loading: true, error: '' }; paintPlan();
+  const hold = o.plan.hold !== '' && ok(+o.plan.hold) ? o.plan.hold : '72';
+  try { const res = await api('suggest/' + encodeURIComponent(r.coin) + '?hold=' + encodeURIComponent(hold)); if (o.suggest.coin === r.coin) o.suggest = { coin: r.coin, result: res, loading: false, error: '' }; }
+  catch (err) { o.suggest = { coin: r.coin, result: null, loading: false, error: err.message }; }
+  paintPlan();
+}
+function useSuggested(side) {
+  const g = ((S.levels.suggest || {}).result || {})[side];
+  if (!g || !g.card) return;
+  const sgg = g.suggestion;
+  Object.assign(S.levels.plan, { entry: '', stop: String(sgg.stop), target: String(sgg.target), ctx: sgg.stop_key || '', tctx: sgg.target_key || '' });
+  S.levels.planRes = g.card; S.levels.planErr = ''; S.levels.planLogged = false;
+  paintPlan();
+}
+function planCsv(c) {
+  const i = c.inputs || {}, g = c.geometry || {}, nl = c.no_lean || {}, be = c.break_even || {}, s = c.size || {}, m = c.measured || {}, pv = c.provenance || {};
+  const cols = [['coin', i.coin], ['side', i.side], ['entry', i.entry], ['stop', i.stop], ['target', i.target], ['hold_hours', i.hold_hours],
+    ['reward_r', g.reward_r], ['p_target_geometry', g.p_target_no_lean], ['p_target_no_lean', nl.p_target], ['p_stop_no_lean', nl.p_stop],
+    ['p_neither_no_lean', nl.p_neither], ['break_even_win_share', be.win_share], ['cost_r', be.cost_r], ['expected_r_no_edge', nl.expected_r],
+    ['measured_grade', m.grade], ['measured_study', m.study], ['risk_usd', s.risk_usd], ['notional_usd', s.notional_usd],
+    ['account_multiple', s.account_multiple], ['safe_leverage', s.safe_leverage], ['seed', pv.seed], ['as_of_ms', pv.as_of_ms]];
+  const cell = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  return cols.map(x => x[0]).join(',') + '\n' + cols.map(x => cell(x[1])).join(',');
+}
+function planExport(kind) {
+  const c = S.levels.planRes; if (!c) return;
+  const body = kind === 'csv' ? planCsv(c) : JSON.stringify(c, null, 2);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: kind === 'csv' ? 'text/csv' : 'application/json' }));
+  a.download = `plan_${(c.inputs || {}).coin || 'coin'}_${(c.provenance || {}).as_of_ms || ''}.${kind === 'csv' ? 'csv' : 'json'}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function paintPlan() {
+  const el = $('lv-plan');
+  if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = planBox(S.levels.result);
+  syncChartOverlays();
+}
+async function runPlanCard() {
+  const o = S.levels, p = o.plan, r = o.result; if (!r) return;
+  if (p.stop === '' || p.target === '' || !ok(+p.stop) || !ok(+p.target)) { o.planErr = 'Pick a stop and a target (click a line or type a price).'; o.planRes = null; paintPlan(); return; }
+  const entry = p.entry !== '' && ok(+p.entry) ? +p.entry : r.price;
+  const qs = new URLSearchParams({ side: +p.stop < entry ? 'long' : 'short', stop: p.stop, target: p.target });
+  if (p.entry !== '') qs.set('entry', p.entry);
+  if (p.hold !== '') qs.set('hold', p.hold);
+  if (p.risk !== '') qs.set('risk', p.risk);
+  if (p.ctx) qs.set('context', p.ctx);
+  if (p.tctx) qs.set('target_context', p.tctx);
+  const seq = ++o.planSeq; o.planLoading = true; o.planErr = ''; o.planLogged = false; paintPlan();
+  try { const res = await api('plan-card/' + encodeURIComponent(r.coin) + '?' + qs.toString()); if (seq !== o.planSeq) return; o.planRes = res; }
+  catch (err) { if (seq !== o.planSeq) return; o.planRes = null; o.planErr = err.message; }
+  o.planLoading = false; paintPlan();
+}
+async function planLog() {
+  const c = S.levels.planRes; if (!c || S.levels.planLogged) return;
+  try { await api('plans/log', { card: c }); S.levels.planLogged = true; } catch (err) { S.levels.planErr = err.message; }
+  paintPlan();
 }
 async function fetchInspectOdds(coin, side, stopPx) {
   const r = S.levels.result;
@@ -1664,7 +2116,10 @@ async function fetchInspectOdds(coin, side, stopPx) {
   if (S.levels.inspectCache[key]) return;
   const seq = ++S.levels.inspect.seq;
   S.levels.inspect = { key, loading: true, data: null, error: '', seq };
-  const upd = () => { const el = $('lv-inspector'); if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = levelInspectorCard(S.levels.result); };
+  const upd = () => {
+    const el = $('lv-inspector'); if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = levelInspectorCard(S.levels.result);
+    const bar = $('lv-pick-bar'); if (S.tab === 'levels' && bar && S.levels.result) bar.innerHTML = lvChartPickBar(S.levels.result);
+  };
   upd();
   try {
     const res = await api('intraday-odds/' + encodeURIComponent(coin) + '?side=' + encodeURIComponent(side) + '&stop_px=' + encodeURIComponent(stopPx));
@@ -1682,7 +2137,8 @@ function selectLadderLevel(item) {
   if (!r || !item || !ok(item.price) || item.price <= 0) return;
   const side = item.price < r.price ? 'long' : item.price > r.price ? 'short' : (item.side || 'long');
   S.levels.pick = { ...item, side };
-  paintLevels();
+  syncChartOverlays();
+  const el = $('lv-inspector'); if (S.tab === 'levels' && el) el.innerHTML = levelInspectorCard(r);
   fetchInspectOdds(r.coin, side, item.price);
 }
 /* Age of the held account read, e.g. "45m" or "3.2h" */
@@ -1807,7 +2263,8 @@ function positioningCard(r) {
 }
 function sweepsCard(r) {
   const sws = r.sweeps || [];
-  const badge = '<div class="lv-pills" style="margin-top:0"><span class="tier NONE">UNTESTED</span><span class="lv-pill">0.5% risk cap · paper only</span></div>';
+  const swCard = (r.cards || {}).sweep_reclaim || {};
+  const badge = `<div class="lv-pills" style="margin-top:0"><span class="tier NONE" title="${esc(swCard.sentence || '')}">${esc(swTier(sws))}</span><span class="lv-pill">context only · 0.5% risk cap · paper only</span></div>`;
   if (!sws.length) {
     return `${badge}<p class="muted" style="font-size:12px;margin-bottom:0">No fresh 15m/1h sweep &amp; reclaim setup on ${esc(r.coin)} right now. Triggers only after a closed bar wicks past an unswept level or HL liq cluster and reclaims within 1–3 bars.</p>`;
   }
@@ -1838,7 +2295,7 @@ function sweepRadarPill(o) {
   if (sw.error) return `<span class="lv-pill warn" title="${esc(sw.error)}">Sweep Radar: error</span>`;
   if (!sw.result) return '<span class="lv-pill">Sweep Radar: ready</span>';
   const list = sw.result.setups || [], n = list.length;
-  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (UNTESTED)</button>`;
+  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (${esc(swTier(list))})</button>`;
   return `<span class="lv-pill ok">Sweep Radar: 0 active (${(sw.result.coins_scanned || []).length} scanned)</span>`;
 }
 function sweepsRadar(o) {
@@ -1848,7 +2305,7 @@ function sweepsRadar(o) {
   if (!sw.result) return '';
   const list = sw.result.setups || [];
   if (!list.length) return sw.open ? `<div class="lv-radar muted">Scanned ${esc((sw.result.coins_scanned || []).join(', '))}: no fresh 15m/1h sweep &amp; reclaim setups right now.</div>` : '';
-  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(UNTESTED · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
+  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(${esc(swTier(list))} · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
     const sym = item.coin, sd = item.side;
     const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
     return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
@@ -2009,7 +2466,7 @@ function liqSurvivalMeterHtml(io) {
     if (!obj) return `<div class="lv-liq-side"><div class="lv-liq-top"><span class="muted">${lbl}</span><span class="muted">n/a</span></div><div class="lv-liq-track"></div></div>`;
     const p24 = Math.max(0, Math.min(1, obj.p_24h || 0)), p48 = Math.max(p24, Math.min(1, obj.p_48h || 0));
     const hot = p24 >= 0.05 || p48 >= 0.15;
-    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (unchecked)`;
+    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (${ioWord(io)}; small chances ran 2-3x higher on history)`;
     return `<div class="lv-liq-side" data-tip="${esc(tipTxt)}">
       <div class="lv-liq-top"><span class="muted">${lbl}</span><span class="${hot ? 'liq' : 'good'}">${pct(p24, 0)} / ${pct(p48, 0)}</span></div>
       <div class="lv-liq-track"><i class="lv-liq-48" style="width:${(p48 * 100).toFixed(1)}%"></i><i class="lv-liq-24" style="width:${(p24 * 100).toFixed(1)}%"></i></div>
@@ -2023,7 +2480,7 @@ function liqSurvivalMeterHtml(io) {
 function intradayOddsCard(r) {
   const io = r.intraday_odds;
   if (!io) return '<p class="muted">Short-horizon 4h–48h session-volatility odds need at least 7 days of 1h candles.</p>';
-  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
+  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn" title="${esc((io.evidence || {}).text || '')}">${esc(ioTag(io))}</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
     ${sessionClockHtml(io)}
     ${intradayWhiskerSvg(io, r.price)}
     ${liqSurvivalMeterHtml(io)}
@@ -2043,14 +2500,20 @@ function levelsOut(o) {
       ${microFlowStrip(r)}${liqStatus(r)}
     </div>
     ${levelsBento(r)}
-    <div class="c8 box lv-ladder-box">
-      <div class="lv-head"><h2>${o.view === 'chart' ? 'Price Chart' : 'Unified Price Ladder'}</h2>${lvViewSwitch(o)}</div>
-      ${ladderToggleBar()}
-      ${o.view === 'chart' ? `<div id="lv-pc"></div>${LV_CHART_NOTE}` : ladderSvg(r)}
+    <div class="c8 lv-stack">
+      <div class="box lv-ladder-box">
+        <div class="lv-head"><h2>${o.view === 'chart' ? 'Price Chart' : 'Unified Price Ladder'}</h2>${lvViewSwitch(o)}</div>
+        ${ladderToggleBar(r)}
+        <div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>
+        ${o.view === 'chart' ? `<div id="lv-pc"></div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-leg">${lvChartLegend(r)}</div>` : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div>`}
+      </div>
+      <div class="lv-subgrid">
+        <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
+        <div class="box"><h2>Live 15m/1h Sweeps</h2>${sweepsCard(r)}</div>
+      </div>
     </div>
     <div class="c4 lv-stack">
-      <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
-      <div class="box"><h2>Live 15m/1h Sweeps</h2>${sweepsCard(r)}</div>
+      <div class="box" id="lv-plan">${planBox(r)}</div>
       <div class="box"><h2>Daily Pullback Plan</h2>${planCard(r)}</div>
     </div>
     <div class="c4 box"><h2>Session Vol &amp; Leverage (4h–48h)</h2>${intradayOddsCard(r)}</div>
@@ -2063,12 +2526,15 @@ function levelsOut(o) {
     </details>
     <details class="c12 box lv-drawer" id="lv-dr-tested"${testedOpen}>
       <summary><span class="lv-drawer-t"><b>What was tested</b> <span class="muted" style="font-weight:400;font-size:12px">(preregistration &amp; evidence ledger)</span></span>
-        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">UNTESTED</span><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
+        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">sweeps ${esc(swTier(r.sweeps))}</span><span class="lv-pill warn">session odds ${esc(ioTag(r.intraday_odds))}</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
       <div class="lv-drawer-body">
         <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
         <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
-        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
-        <dt>4h–48h session Odds &amp; Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
+        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">${esc(swTier(r.sweeps))}</span> ${esc(((r.cards || {}).sweep_reclaim || {}).sentence || '')}</dd>
+        ${(((r.cards || {}).all) || []).filter(c => String(c.key).startsWith('line:')).map(c => `<dt>${esc(c.label)}</dt><dd>${gradePill(c.grade, c.finding)} ${esc(c.sentence || '')}</dd>`).join('')}
+        <dt>After liquidation cascades</dt><dd>${gradePill(((r.cards || {}).cascade || {}).grade)} ${esc(((r.cards || {}).cascade || {}).sentence || '')}</dd>
+        <dt>4h–7d session Odds</dt><dd><span class="tier NONE">${esc(ioTag(r.intraday_odds))}</span> ${esc(((r.intraday_odds || {}).evidence || {}).text || '')}</dd>
+        <dt>Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
         <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>
         <p class="muted" style="margin-top:8px">${esc(ev.h1_text || '')} ${esc(ev.h1b_text || '')}</p>
         <p class="muted" style="margin-bottom:0">Results: ${esc(ev.result_doc || '')}. Forward study: ${esc(ev.forward_doc || '')}${fwd ? ` (${fwd.snapshots} snapshots on ${fwd.weeks} weeks so far; counts only)` : ''}.</p>
@@ -2086,14 +2552,14 @@ function syncLevelsHeader() {
 function renderLevels() {
   const o = S.levels, chips = ['BTC', 'ETH', 'SOL', 'HYPE'];
   if (!$('f-levels')) {
-    $('tab-levels').innerHTML = `<div class="grid"><div class="c12 box">
-      <div class="lv-head" style="margin-bottom:4px"><h2>Levels Cockpit — Ladder, Liquidations, GEX, Session Odds &amp; Sweeps</h2><span id="levels-radar-pill">${sweepRadarPill(o)}</span></div>
-      <p class="muted" style="margin-bottom:8px">Daily key highs &amp; lows, Hyperliquid 1,200-account liquidations &amp; cohorts, Deribit gamma walls, 4h–48h UTC session volatility, book walls, and 15m/1h sweeps on one price axis. Direction is never forecast.</p>
+    $('tab-levels').innerHTML = `<div class="grid"><div class="c12 box" style="padding:10px 14px">
+      <div class="lv-head" style="margin-bottom:6px"><h2>Levels &amp; Trade Map</h2><span id="levels-radar-pill">${sweepRadarPill(o)}</span></div>
       <form id="f-levels" class="lv-chips">${chips.map(c => `<button type="button" class="btn${o.coin === c ? ' on' : ''}" data-lvcoin="${c}">${c}</button>`).join('')}
-        <input name="coin" placeholder="any Hyperliquid coin" value="${chips.includes(o.coin) ? '' : esc(o.coin)}" style="max-width:180px"/><button class="btn go">Show</button>
+        <input name="coin" placeholder="any Hyperliquid coin" value="${chips.includes(o.coin) ? '' : esc(o.coin)}" style="max-width:170px"/><button class="btn go">Show</button>
+        <span class="muted" style="font-size:11.5px;margin-left:6px">Measured lines, HL liquidations &amp; paper trade cards · never forecasts direction</span>
         <button type="button" class="btn" data-lvsweeps="1" style="margin-left:auto">Scan majors for sweeps</button></form>
       <div id="levels-radar">${sweepsRadar(o)}</div>
-    </div></div><div id="levels-out" style="margin-top:16px">${levelsOut(o)}</div>`;
+    </div></div><div id="levels-out" style="margin-top:12px">${levelsOut(o)}</div>`;
     mountLevelsChart();
   } else {
     syncLevelsHeader();
@@ -2103,6 +2569,8 @@ function renderLevels() {
 function paintLevels() {
   if (S.tab !== 'levels') return;
   if (!$('f-levels')) { renderLevels(); return; }
+  const act = document.activeElement;
+  if (act && act.form && act.form.id === 'f-plan') { const pil = $('levels-radar-pill'); if (pil) pil.innerHTML = sweepRadarPill(S.levels); return; }
   const el = $('levels-out'); if (el) el.innerHTML = levelsOut(S.levels);
   const rad = $('levels-radar'); if (rad) rad.innerHTML = sweepsRadar(S.levels);
   const pil = $('levels-radar-pill'); if (pil) pil.innerHTML = sweepRadarPill(S.levels);
@@ -2255,11 +2723,25 @@ document.addEventListener('click', async e => {
     try { localStorage.setItem('crypto-levels-view', S.levels.view); } catch {}
     paintLevels();
   }
-  else if (ds.lviv) { S.levels.iv = ds.lviv === '1h' ? '1h' : '1d'; paintLevels(); }
+  else if (ds.lviv) { S.levels.iv = LV_IV_WORD[ds.lviv] ? ds.lviv : '1d'; paintLevels(); }
+  else if (ds.lvzoom) {
+    S.levels.zoom = ds.lvzoom === 'fit' ? 'fit' : 'recent';
+    if (S.levels.result) pcZoom('levels:' + S.levels.result.coin + ':' + (S.levels.iv || '1d'), S.levels.zoom);
+    paintLevels();
+  }
+  else if (ds.lvpullback) { S.levels.showPullback = !S.levels.showPullback; paintLevels(); }
   else if (ds.lvlayer) {
     if (ds.lvlayer in S.levels.layers) { S.levels.layers[ds.lvlayer] = !S.levels.layers[ds.lvlayer]; paintLevels(); }
   }
-  else if (ds.lvclear) { S.levels.pick = null; paintLevels(); }
+  else if (ds.lvclear) { S.levels.pick = null; syncChartOverlays(); const el = $('lv-inspector'); if (el && S.levels.result) el.innerHTML = levelInspectorCard(S.levels.result); }
+  else if (ds.lvplan) { const [role, p, key] = ds.lvplan.split('|'); setPlanLine(role, +p, key); autoCheckPlanIfReady(); }
+  else if (ds.lvplanpick) { const pk = S.levels.pick; if (pk) { setPlanLine(ds.lvplanpick, pk.price, pk.card_key || ''); autoCheckPlanIfReady(); } }
+  else if (ds.planclear) { clearPlan(); }
+  else if (ds.plancheck) { runPlanCard(); }
+  else if (ds.planexport) { planExport(ds.planexport); }
+  else if (ds.plansuggest) { runSuggest(); }
+  else if (ds.planuse) { useSuggested(ds.planuse); }
+  else if (ds.planlog) { planLog(); }
   else if (ds.lvradar) {
     S.levels.sweeps.open = !S.levels.sweeps.open;
     const rad = $('levels-radar');
@@ -2338,12 +2820,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('input', e => {
   const f = e.target.form; if (f && f.id==='f-odds' && e.target.name) S.odds[e.target.name] = e.target.value;
+  if (f && f.id==='f-plan' && e.target.name in S.levels.plan) { S.levels.plan[e.target.name] = e.target.value.trim(); S.levels.planRes = null; syncChartOverlays(); }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id==='tl-form') { runSim(); return; }
   if (f.id==='f-levels') { const c = (new FormData(f).get('coin') || '').trim(); if (c) { S.levels.coin = c; S.levels.result = null; S.levels.pick = null; document.activeElement.blur(); syncLevelsHeader(); runLevels(); } return; }
   if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
+  if (f.id==='f-plan') { const v = Object.fromEntries(new FormData(f)); ['entry','stop','target','hold','risk'].forEach(k => { S.levels.plan[k] = String(v[k] ?? '').trim(); }); document.activeElement.blur(); runPlanCard(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); showHudToast('Settings saved', 'good'); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
@@ -2403,6 +2887,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCryptoCmd(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
+  if (S.tab === 'levels' && e.shiftKey && (e.key === 'S' || e.key === 'T')) { planKey(e); return; }
   const tabs = ['desk','trade','signals','carry','book','lab','odds','levels'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='d') location.href = '/decide';

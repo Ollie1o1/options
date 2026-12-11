@@ -14,6 +14,10 @@
 - Crypto desk (Option B, ring-fenced in `src/crypto_desk/`): `opt crypto`, `opt crypto tui`, or `/crypto` under
   `opt web`. Guide: `docs/CRYPTO_DESK.md`. Never show shadow-book results before 2027-06-01; counts only.
 - Odds (move size, never direction): `opt odds stock SPY`, `opt crypto odds BTC`, `opt odds labels`. Guide `docs/ODDS.md`.
+- Crypto trade card (target before stop vs geometry and fee break-even): tab 8 or `opt crypto card BTC --side long --stop PX
+  --target PX`; journal `opt crypto plans`. What history measured per line kind lives in `src/crypto_desk/report_cards.py`
+  (keep it in step with the RESULT docs). Binance 15m/OI history: `opt crypto intraday-history download` into
+  `data/crypto_intraday/` (set `CRYPTO_INTRADAY_DIR` to the main folder's copy when working in a worktree).
   Labels live in `configs/probability_labels.json`; a new probability on any screen gets an entry there.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.

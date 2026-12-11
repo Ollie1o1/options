@@ -49,7 +49,7 @@ def test_bullish_single_bar_sweep_and_reclaim_with_oi_flush_vol_spike_and_cluste
     )
     assert len(got) == 1
     s = got[0]
-    assert s["side"] == "long" and s["tier"] == "UNTESTED" and s["risk_pct"] == pytest.approx(0.5)
+    assert s["side"] == "long" and s["tier"] == "FAILED" and s["risk_pct"] == pytest.approx(0.5)
     assert s["level_px"] == pytest.approx(100.0) and s["sweep_extreme"] == pytest.approx(99.0)
     assert s["stop"] < 99.0 and s["stop_frac"] < 0.03
     assert s["target"] == pytest.approx(106.5) and s["target_basis"] == "last week's high"
