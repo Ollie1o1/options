@@ -121,6 +121,8 @@ LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read i
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
+# Levels chart intervals fetched on demand: (lookback days, bars shown, refresh seconds)
+CHART_INTERVALS: Dict[str, Tuple[float, int, int]] = {"15m": (5.0, 480, 60), "5m": (2.0, 576, 30)}
 DAILY_LOOKBACK_DAYS: int = 260
 HOURLY_LOOKBACK_DAYS: float = 3.0
 # Thirty days of hourly funding costs about 90 weight a coin, so it is read only where a signal could need it: coins
@@ -302,6 +304,13 @@ class _Cached:
 
 
 # ── Engine ────────────────────────────────────────────────────────────────
+
+def _sweep_note() -> str:
+    from src.crypto_desk import report_cards as rc
+
+    card = rc.lookup("setup:sweep_reclaim")
+    return f"Intraday Sweep & Reclaim: {card['grade']}. {card['sentence']} Context only; risk capped at 0.5%, paper only."
+
 
 class CryptoDesk:
     def __init__(
@@ -1419,7 +1428,7 @@ class CryptoDesk:
         from src.crypto_desk import levels_screen as lsc
         from src.crypto_desk import odds as od
         from src.crypto_desk import odds_model as om
-        from src.crypto_desk.db import insert_liq_map_snapshot, liq_map_snapshot_counts
+        from src.crypto_desk.db import insert_liq_map_intraday, insert_liq_map_snapshot, liq_map_snapshot_counts
 
         now_ms = int(self.clock() * 1000)
         asset = self._resolve_asset(coin)
@@ -1535,6 +1544,13 @@ class CryptoDesk:
                 out["snapshot_stored"] = insert_liq_map_snapshot(coin, now_ms, snap, db_path=self.market_db)
             except Exception:  # noqa: BLE001
                 pass
+            if liq.get("sweep_ms"):
+                try:
+                    insert_liq_map_intraday(coin, sweep_ms=int(liq["sweep_ms"]), ts_ms=now_ms,
+                                            payload={**snap, "price": float(out.get("price") or 0.0)},
+                                            db_path=self.market_db)
+                except Exception:  # noqa: BLE001
+                    pass
         try:
             out["forward"] = liq_map_snapshot_counts(db_path=self.market_db)
         except Exception:  # noqa: BLE001
@@ -1597,7 +1613,7 @@ class CryptoDesk:
             "coins_scanned": scanned,
             "setups": setups,
             "errors": errors,
-            "note": "Intraday Sweep & Reclaim setups are UNTESTED in the research ledger; risk is capped at 0.5%, paper only.",
+            "note": _sweep_note(),
         }
 
     def coin_intraday_odds(
@@ -1627,6 +1643,95 @@ class CryptoDesk:
             raise DeskError(f"{coin} needs at least 7 days of 1h candles for intraday odds.")
         out.pop("_paths", None)
         return out
+
+    def plan_card(
+        self,
+        coin: str,
+        *,
+        side: str,
+        stop_px: float,
+        target_px: float,
+        entry_px: Optional[float] = None,
+        hold_hours: float = 72.0,
+        risk_pct: Optional[float] = None,
+        context_key: Optional[str] = None,
+        order_mode: Optional[str] = None,
+        target_context_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Target-before-stop odds vs geometry and break-even after fees, with sizing, for one trade idea."""
+        from src.crypto_desk import plan_card as pc
+
+        now_ms = int(self.clock() * 1000)
+        profile = self.profile()
+        asset = self._resolve_asset(coin)
+        price = float(asset.mark_px)
+        try:
+            hourly: Optional[pd.DataFrame] = self._candles(asset.coin, "1h", INTRADAY_ODDS_LOOKBACK_DAYS, 600, now_ms)
+        except Exception:
+            hourly = None                       # the card still shows geometry, fees and size
+        inp = pc.PlanInputs(
+            coin=asset.coin,
+            side=str(side or "").lower(),
+            entry=float(entry_px) if entry_px is not None else price,
+            stop=float(stop_px),
+            target=float(target_px),
+            hold_hours=float(hold_hours),
+            risk_pct=float(risk_pct) if risk_pct is not None else float(profile.risk_per_trade_pct),
+            equity_usd=float(profile.bankroll_usd),
+            order_mode=str(order_mode or profile.default_order_mode or "maker_alo"),
+            context_key=context_key or None,
+            target_key=target_context_key or None,
+        )
+        out = pc.build_plan_card(inp, hourly=hourly, now_ms=now_ms, max_leverage=int(asset.max_leverage),
+                                 margin_table=asset.margin_table)
+        out["provenance"]["coin_price"] = price
+        return out
+
+    def chart_candles(self, coin: str, interval: str) -> Dict[str, Any]:
+        """Recent 5m or 15m candles for the Levels chart, fetched only when the chart asks for them."""
+        spec = CHART_INTERVALS.get(str(interval))
+        if spec is None:
+            raise DeskError(f"Chart interval must be one of {', '.join(CHART_INTERVALS)}.")
+        days, limit, refresh = spec
+        now_ms = int(self.clock() * 1000)
+        asset = self._resolve_asset(coin)
+        try:
+            df = self._candles(asset.coin, str(interval), days, refresh, now_ms)
+        except Exception as exc:  # noqa: BLE001
+            raise DeskError(f"No {interval} candles for {asset.coin}: {exc}") from exc
+        # The last bar may still be forming (as on any live chart); missing bars stay gaps.
+        return {"coin": asset.coin, "interval": str(interval), "bars": _bars_payload(df, limit), "asof_ms": now_ms}
+
+    def log_plan(self, card: Mapping[str, Any]) -> Dict[str, Any]:
+        """Store a trade card as an open paper plan (the user's own journal)."""
+        from src.crypto_desk import plan_journal as pj
+
+        return {"id": pj.log_plan(card, db_path=self.paper_db, now_ms=int(self.clock() * 1000))}
+
+    def plans(self, *, limit: int = 100) -> Dict[str, Any]:
+        """Resolve open plans from completed 15m candles, then list plans and the calibration of resolved ones."""
+        from src.crypto_desk import plan_journal as pj
+
+        now_ms = int(self.clock() * 1000)
+        open_rows = pj.list_plans(db_path=self.paper_db, status=("open",), limit=500)
+        updates: List[Dict[str, Any]] = []
+        for coin in sorted({str(r["coin"]) for r in open_rows}):
+            mine = [r for r in open_rows if r["coin"] == coin]
+            days = min(50.0, max(1.0, (now_ms - min(int(r["logged_ms"]) for r in mine)) / 86_400_000 + 1.0))
+            try:
+                c15 = self._candles(coin, "15m", days, 300, now_ms)
+            except Exception:  # noqa: BLE001  (no candles now: the plan stays open)
+                continue
+            for r in mine:
+                u = pj.resolve_one(r, c15, now_ms=now_ms, interval_ms=900_000)
+                if u is not None:
+                    updates.append(u)
+        if updates:
+            pj.save_resolutions(updates, db_path=self.paper_db)
+        rows = pj.list_plans(db_path=self.paper_db, limit=limit)
+        return {"plans": [{k: v for k, v in r.items() if k != "card_json"} for r in rows],
+                "calibration": pj.calibration(pj.list_plans(db_path=self.paper_db, limit=100_000)),
+                "resolved_now": len(updates)}
 
     # ── Trade Lab simulation ──────────────────────────────────────────────
 

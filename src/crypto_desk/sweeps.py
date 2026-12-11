@@ -4,9 +4,9 @@ Pure, zero-I/O analysis. Detects when a completed 15m or 1h bar wicks through an
 or Hyperliquid liquidation cluster and closes back inside it within 1-3 bars, then builds a tight-stop
 paper plan sized with exact Hyperliquid tiered liquidation safety (`liq_buffer = 3.0`).
 
-Honesty rule: intraday Sweep & Reclaim is UNTESTED in the research ledger, so every setup carries tier
-`UNTESTED`, caps risk at 0.5% of bankroll, never forecasts direction, and surfaces counter-trend cautions
-plainly. Paper only.
+Honesty rule: the rule FAILED its registered 2020-23 test (docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md: -0.28R a
+trade after costs, -0.30R on the holdout), so every setup carries that tier from `report_cards`, caps risk at 0.5% of
+bankroll, never forecasts direction, and surfaces counter-trend cautions plainly. Context only; paper only.
 """
 from __future__ import annotations
 
@@ -38,6 +38,12 @@ DEFAULT_TARGET_R: float = 2.5
 VOL_SPIKE_RATIO: float = 1.5
 OI_FLUSH_PCT: float = -0.005                              # -0.5% drop in coin-denominated OI base
 UNPROVEN_RISK_PCT: float = 0.5
+
+
+def _tier() -> str:
+    from src.crypto_desk import report_cards as rc
+
+    return str(rc.lookup("setup:sweep_reclaim")["grade"])
 
 
 @dataclass(frozen=True)
@@ -342,7 +348,7 @@ def detect_sweeps(
             "coin": coin,
             "interval": interval,
             "side": trade_side,
-            "tier": "UNTESTED",
+            "tier": _tier(),
             "level_px": L,
             "level_label": ref.label,
             "level_kind": ref.kind,

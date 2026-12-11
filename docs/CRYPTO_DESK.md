@@ -148,7 +148,7 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
   pain-zone chips (breakeven supply/cover zones, all unchecked context). Binance and Bybit positions are invisible.
 - **Order book walls** from the existing book analyzer: green bids, amber asks; hollow markers ("easy to pull") mean one
   to three orders, solid markers mean deeper multi-order shelves.
-- **Intraday Sweep & Reclaim (`15m` / `1h`, UNTESTED).** Watches completed `15m` and `1h` bars for a wick through an unswept
+- **Intraday Sweep & Reclaim (`15m` / `1h`, FAILED its 2020-23 test; context only).** Watches completed `15m` and `1h` bars for a wick through an unswept
   daily level or Hyperliquid liquidation cluster followed by a close back inside within 1–3 bars, checking volume spikes,
   coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
   (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
@@ -187,6 +187,62 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
 - **The short pullback failed.** Its plan is shown with risk capped at 0.5%.
 - **Liquidation clusters are unchecked.** The day's first map per coin is stored for a forward check that reads on
   2027-06-01 (`docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md`); until then only counts are shown.
+
+## Trade card: target before stop (tab 8, `opt crypto card`)
+
+The honest form of "which way" for a leveraged swing trade is **the chance the target is reached before the stop**.
+With no lean, geometry alone sets it: stop / (stop + target) of trades that finish, so a 3R trade wins about 25% of the
+time with no edge at all. Every number on the card is shown against that.
+
+**Chart intervals:** the Levels chart shows **1D, 1H, 15M and 5M** candles with the same lines. 1D and 1H come with the
+screen; 15M (last 5 days) and 5M (last 2 days) are fetched from Hyperliquid only when you pick them, at most once a
+minute, so the tab loads as fast as before. The last candle may still be forming.
+
+**Flow on tab 8 (Levels):** the right-hand column starts with the trade card.
+
+1. **Lines by evidence** lists the nearby lines ranked by what history measured for that kind of line (report cards in
+   `src/crypto_desk/report_cards.py`), then by distance. Click **Stop** or **Target** on a line, or click a line on the
+   ladder and press **Shift+S** / **Shift+T** (or **Use as stop / Use as target** in the inspector). Type any price
+   instead if you like; the entry defaults to the live price.
+2. **Check odds** shows: the geometry number; the session model's no-lean chances (target first, stop first, neither
+   within the hold); the **break-even after fees** (fees and slippage counted in R, so a tight stop shows how much of the
+   risk fees eat); the measured grade for the stop's line; the size at your risk (position as a multiple of the account,
+   the most isolated leverage that keeps liquidation 3 stops away, and that liquidation price); and a one-line verdict.
+3. **Log paper plan** stores the card in your journal; **Export JSON / CSV** downloads it; **Open in Trade Lab** keeps
+   the deep dive.
+
+Leverage is an output, not an input: risk 1% of the account with a 0.5% stop and the position is about 1.7 times the
+account once fees are covered. Untested or failed setups keep the 0.5% risk cap.
+
+**Labels to read the card by:** the session model's odds **failed** their 2020-2026 check (`docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md`):
+its ranges are too narrow and small touch chances (stops, liquidations) came true two to three times as often as it
+says. The card therefore leans on the geometry number and calls the model's odds rough. Equal-distance trades split
+50/50 on history: no lean either way.
+
+**What history measured about the lines** (`docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md`, 15-minute Binance data,
+holdout July 2022 to May 2023, against random prices at the same distance in the same week):
+
+- **Reached more often (good places for a target):** equal 1-hour highs/lows (+6.5 points within 24 hours), round
+  numbers (+4.2) and the **estimated liquidation clusters** rebuilt from open interest (+3.5). LEAD, history only.
+- **Not walls:** once touched, yesterday's high or low broke through by a quarter-ATR 5.7 points more often than other
+  prices. A stop parked just beyond it is hit more often. No kind of line held price better than other prices.
+- **No difference:** last week's highs/lows, 1-hour swings; and after liquidation cascades, nothing reliable over 4 hours.
+- **The 15-minute sweep-and-reclaim scanner failed:** -0.28R a trade after costs (2020-22) and -0.30R on the holdout. It
+  stays on screen as context, labelled FAILED, risk capped at 0.5%.
+
+The card shows the stop line's and the target line's grades beside the odds. They never change the odds and never lift
+the risk cap: a line that is reached more often is a better place for a target, not a trade that wins.
+
+**Plan journal** (`opt crypto plans`, `GET /crypto/api/plans`): open plans resolve from later 15-minute candles when the
+desk is opened (limit entries wait for a fill; a candle reaching both levels counts as the stop; time exit at the hold).
+After 20 resolved plans it shows your predicted target-first rates against what happened.
+
+**Forward record:** every Hyperliquid liquidation-map read is now stored once (`liq_map_intraday`), separate from the
+locked first-of-day forward study, for a later intraday forward check.
+
+**Intraday history:** `opt crypto intraday-history download` fetches Binance 15-minute klines and 5-minute open interest
+for ten coins from the free public archive (`data/crypto_intraday/`, about 430 MB). Open interest exists from 2020-09 for
+BTC and from 2021-12 for the other nine.
 
 ## What is clear to trade
 

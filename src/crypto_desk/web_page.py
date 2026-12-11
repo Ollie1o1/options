@@ -138,6 +138,14 @@ button.lv-pill:hover { border-color:var(--amber); color:var(--strong); }
 .lv-ladder-box .ladder { flex:1 1 auto; }
 .lv-insp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
 .lv-insp-head h2 { margin:0; }
+.lv-pl-h { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:4px 0 3px; }
+.lv-pl-list { display:flex; flex-direction:column; gap:3px; max-height:230px; overflow:auto; margin-bottom:8px; }
+.lv-pl-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto auto; gap:6px; align-items:center; font-size:11.5px; }
+.lv-pl-row .btn { min-height:22px; padding:1px 7px; font-size:11px; }
+.lv-pl-lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lv-pl-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); gap:6px; align-items:end; margin-bottom:6px; }
+.lv-pl-form label { display:flex; flex-direction:column; font-size:10.5px; color:var(--muted); gap:2px; }
+.lv-pl-form input { min-width:0; }
 .lv-insp-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; margin:8px 0; }
 .lv-insp-cell { background:var(--bg); border:1px solid color-mix(in srgb,var(--line) 80%,transparent); border-radius:5px; padding:6px 8px; min-width:0; }
 .lv-insp-cell span { display:block; font-size:10.5px; color:var(--muted); }
@@ -252,7 +260,8 @@ const S = {
   odds:{ coin:'BTC', days:7, side:'', leverage:'', stop_px:'', target_px:'', result:null, loading:false, error:'', seq:0 },
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
            view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d',
-           layers:{ levels:true, liqs:true, gex:true, pain:true, range24h:true, sweeps:true, walls:true },
+           layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false,
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
@@ -431,7 +440,7 @@ function renderDesk(s) {
   }).join('');
   const swCnt = S.levels.sweeps && S.levels.sweeps.result && Array.isArray(S.levels.sweeps.result.setups) ? S.levels.sweeps.result.setups.length : 0;
   const swDeskBadge = swCnt > 0
-    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (UNTESTED) →</button>`
+    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
     : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
   $('tab-desk').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Your risk right now</h2>
@@ -787,7 +796,7 @@ function paintSimOutput() {
   const mfFlags = (d.micro_flow && Array.isArray(d.micro_flow.flags)) ? d.micro_flow.flags : [];
   const mfHtml = mfFlags.length ? `<div class="lv-pills" style="margin-top:8px">${mfFlags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}</div>` : '';
   const ioTc = d.intraday_odds && d.intraday_odds.trade_check && d.intraday_odds.trade_check.p_stop;
-  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · unchecked): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
+  const ioHtml = ioTc ? `<p class="muted" style="margin-top:6px">Session-vol stop touch risk (${esc(d.intraday_odds.current_session)}, next 4h ${num(d.intraday_odds.next_4h_mult, 2)}x typical · ${esc(ioWord(d.intraday_odds))}): <b>4h ${pct(ioTc['4'], 0)}</b> · <b>12h ${pct(ioTc['12'], 0)}</b> · <b>24h ${pct(ioTc['24'], 0)}</b> · <b>48h ${pct(ioTc['48'], 0)}</b>.</p>` : '';
   const railHtml = `<div class="c12 box">
     <div class="pos" style="padding:0"><div class="top">
       <span class="name">${esc(d.coin)} ${esc(pl.side)} ${num(pl.leverage, 2)}x</span>
@@ -1169,9 +1178,30 @@ function ladderToggleBar() {
 const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
                   swing_high: 'Swing H', swing_low: 'Swing L' };
 const LV_CHART_NOTE = `<p class="muted" style="font-size:11.5px;margin:6px 0 0">Lines follow the layer buttons. PDH/PDL, PWH/PWL, PMH/PML: previous day, week and month high/low · EQH/EQL: equal highs/lows · Liq: a Hyperliquid liquidation cluster (a count of real positions; whether price is drawn to them is unread until 2027-06-01). Click near a line to inspect it · drag to pan · scroll to zoom.</p>`;
+/* Chart intervals: 1D and 1H come with the Levels payload; 15M and 5M are fetched only when picked */
+const LV_IVS = [['1d', '1D'], ['1h', '1H'], ['15m', '15M'], ['5m', '5M']];
+const LV_IV_WORD = { '1d': 'daily', '1h': 'hourly', '15m': '15-minute', '5m': '5-minute' };
+function lvChartBars(o) {
+  const r = o.result; if (!r) return [];
+  if (o.iv === '1h') return (r.chart || {}).hourly || [];
+  if (o.iv === '15m' || o.iv === '5m') { const c = (o.candles || {})[r.coin + ':' + o.iv]; return c ? c.bars || [] : []; }
+  return (r.chart || {}).daily || [];
+}
+async function loadLevelsCandles(coin, iv) {
+  const o = S.levels, key = coin + ':' + iv, c = o.candles[key];
+  if (c && (c.loading || Date.now() - c.at < 60000)) return;          // at most one fetch a minute per coin/interval
+  o.candles[key] = { bars: c ? c.bars : [], at: c ? c.at : 0, loading: true, error: '' };
+  try {
+    const res = await api('candles/' + encodeURIComponent(coin) + '?interval=' + encodeURIComponent(iv));
+    o.candles[key] = { bars: res.bars || [], at: Date.now(), loading: false, error: '' };
+  } catch (err) {
+    o.candles[key] = { bars: c ? c.bars : [], at: Date.now(), loading: false, error: err.message };
+  }
+  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) mountLevelsChart();
+}
 function lvViewSwitch(o) {
   const b = (attr, v, lbl, on) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}">${lbl}</button>`;
-  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${b('lviv', '1d', '1D', o.iv !== '1h')}${b('lviv', '1h', '1H', o.iv === '1h')}` : '';
+  const iv = o.view === 'chart' ? `<span style="width:10px"></span>${LV_IVS.map(([v, lbl]) => b('lviv', v, lbl, (o.iv || '1d') === v)).join('')}` : '';
   return `<div class="lv-toggles" role="group" aria-label="Chart or ladder view">${b('lvview', 'chart', 'Chart', o.view === 'chart')}${b('lvview', 'ladder', 'Ladder', o.view === 'ladder')}${iv}</div>`;
 }
 /* Price lines for the chart, honouring the layer toggles and capped so the axis stays readable */
@@ -1230,14 +1260,16 @@ function lvChartPick(lines, v) {
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
   if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
-  const hourly = o.iv === '1h', bars = (((r.chart || {})[hourly ? 'hourly' : 'daily']) || [])
-    .filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
+  const iv = LV_IV_WORD[o.iv] ? o.iv : '1d', fetched = iv === '15m' || iv === '5m';
+  if (fetched) loadLevelsCandles(r.coin, iv);
+  const bars = lvChartBars(o).filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
   const lines = levelsChartLines(r);
-  pcMount('lv-pc', 'levels:' + r.coin + ':' + o.iv, {
-    kind: 'candles', height: 460, intraday: hourly, fmt: axp, lines,
+  const c = (o.candles || {})[r.coin + ':' + iv];
+  pcMount('lv-pc', 'levels:' + r.coin + ':' + iv, {
+    kind: 'candles', height: 460, intraday: iv !== '1d', fmt: axp, lines,
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-    label: r.coin + (hourly ? ' hourly' : ' daily') + ' candles with key levels',
-    empty: hourly ? 'No hourly bars for this coin yet.' : 'No daily bars for this coin yet.',
+    label: r.coin + ' ' + LV_IV_WORD[iv] + ' candles with key levels',
+    empty: fetched ? (c && c.error ? c.error : `Loading ${LV_IV_WORD[iv]} candles…`) : `No ${LV_IV_WORD[iv]} bars for this coin yet.`,
     onPick: v => lvChartPick(lines, v),
   });
 }
@@ -1323,7 +1355,7 @@ function ladderSvg(r, layerOverride) {
   /* 1. 24h Session-Vol Range Bracket (50% & 80% around NOW) */
   if (r24) {
     const y80t = Yc(r24.hi80), y80b = Yc(r24.lo80), y50t = Yc(r24.hi50), y50b = Yc(r24.lo50);
-    const rTip = `24h session-vol range (unchecked): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
+    const rTip = `24h session-vol range (${ioWord(r.intraday_odds)}): 50% ${axp(r24.lo50)}..${axp(r24.hi50)} · 80% ${axp(r24.lo80)}..${axp(r24.hi80)}` +
       (ok(r24.dn20) ? ` · 20%-noise stop -${pct(r24.dn20, 1)} / +${pct(r24.up20, 1)}` : '');
     g += `<rect x="${X0}" y="${y80t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y80b - y80t).toFixed(1)}" fill="var(--blue)" fill-opacity=".06" data-tip="${esc(rTip)}"/>` +
       `<rect x="${X0}" y="${y50t.toFixed(1)}" width="${LX - X0}" height="${Math.max(1, y50b - y50t).toFixed(1)}" fill="var(--blue)" fill-opacity=".10" data-tip="${esc(rTip)}"/>` +
@@ -1371,7 +1403,7 @@ function ladderSvg(r, layerOverride) {
   if (sw0 && ok(sw0.entry) && ok(sw0.stop) && ok(sw0.target)) {
     const yE = Yc(sw0.entry), yS = Yc(sw0.stop), yT = Yc(sw0.target), bx = LX - 8;
     const swCol = sw0.side === 'long' ? 'var(--long)' : 'var(--short)';
-    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (UNTESTED): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
+    const swTip = `${sw0.interval} ${sw0.side.toUpperCase()} sweep (${sw0.tier || 'UNTESTED'}): swept ${sw0.level_label} (${axp(sw0.level_px)}), stop ${axp(sw0.stop)} (${pct(sw0.stop_frac, 2)}), target ${axp(sw0.target)} (${num(sw0.r_multiple, 1)}R)`;
     g += `<rect x="${bx - 3}" y="${Math.min(yE, yT).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yT - yE)).toFixed(1)}" fill="var(--good)" fill-opacity=".30" data-tip="${esc(swTip)}"/>` +
       `<rect x="${bx - 3}" y="${Math.min(yE, yS).toFixed(1)}" width="6" height="${Math.max(2, Math.abs(yS - yE)).toFixed(1)}" fill="var(--warn)" fill-opacity=".42" data-tip="${esc(swTip)}"/>` +
       `<line x1="${bx}" x2="${bx}" y1="${Math.min(yS, yT).toFixed(1)}" y2="${Math.max(yS, yT).toFixed(1)}" stroke="${swCol}" stroke-width="2"/>` +
@@ -1586,7 +1618,7 @@ function levelsBento(r) {
     const s0 = sws[0];
     t5Cls = s0.side === 'long' ? 'long' : 'short';
     t5Val = `${sws.length} Sweep${sws.length > 1 ? 's' : ''} · ${s0.interval} ${s0.side.toUpperCase()}`;
-    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · UNTESTED 0.5%`;
+    t5Sub = `Safe ${ok(s0.max_safe_leverage) ? num(s0.max_safe_leverage, 1) + 'x' : 'n/a'} · ${s0.tier || 'UNTESTED'} 0.5%`;
     const spArg = ok(s0.stop_frac) && s0.stop_frac * 100 <= 20 ? `|${(s0.stop_frac * 100).toFixed(1)}` : '';
     simArg = `${esc(r.coin)}|${esc(s0.side)}${spArg}`;
   } else if (pl) {
@@ -1600,7 +1632,7 @@ function levelsBento(r) {
   }
 
   return `<div class="c12 lv-bento">
-    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
+    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">${esc(ioTag(r.intraday_odds))}</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
     <div class="lv-kpi ${t2Cls}"><div class="lv-kpi-k"><span>Deribit GEX Regime</span><span class="muted">EST. SIGN</span></div><div class="lv-kpi-v">${esc(t2Val)}</div><div class="lv-kpi-s">${esc(t2Sub)}</div></div>
     <div class="lv-kpi ${t3Cls}"><div class="lv-kpi-k"><span>HL Positioning</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t3Val)}</div><div class="lv-kpi-s">${esc(t3Sub)}</div></div>
     <div class="lv-kpi ${t4Cls}"><div class="lv-kpi-k"><span>Intraday Flow</span><span class="muted">PERP/SPOT</span></div><div class="lv-kpi-v">${esc(t4Val)}</div><div class="lv-kpi-s">${esc(t4Sub)}</div></div>
@@ -1652,8 +1684,113 @@ function levelInspectorCard(r) {
       <div class="lv-insp-cell"><span>4h / 24h wick-hit risk</span><b class="${riskCls}">${ok(p4) ? pct(p4, 0) : na} / ${ok(p24) ? pct(p24, 0) : na}</b></div>
       <div class="lv-insp-cell"><span>${ok(pick.p_touch) ? '7d touch (Odds)' : ok(pick.usd) ? 'Size at level' : 'Risk source'}</span><b>${ok(pick.p_touch) ? pct(pick.p_touch, 0) : ok(pick.usd) ? esc(kbig(pick.usd)) : esc(pTag)}</b></div>
     </div>
-    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · unchecked).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
-    <div class="lv-acts"><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
+    <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · ${esc(ioWord(r.intraday_odds))}).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
+    <div class="lv-acts"><button type="button" class="btn" data-lvplanpick="stop" title="Shift+S">Use as stop</button><button type="button" class="btn" data-lvplanpick="target" title="Shift+T">Use as target</button><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
+}
+/* ── Trade card: target before stop vs geometry and the fee break-even (paper only) ── */
+/* Session odds verdict (docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md), read from the model's own evidence field */
+const ioGrade = io => (io && io.evidence && io.evidence.grade) || 'UNCHECKED';
+const ioWord = io => ioGrade(io) === 'FAILED' ? 'failed check: too narrow' : ioGrade(io).toLowerCase();
+const ioTag = io => ioGrade(io) === 'FAILED' ? 'FAILED · TOO NARROW' : ioGrade(io);
+/* The 15m sweep-and-reclaim rule's measured grade: from the sweep rows, else the screen's report cards */
+const swTier = list => (Array.isArray(list) && list[0] && list[0].tier) || (S.levels.result && S.levels.result.cards && S.levels.result.cards.sweep_reclaim && S.levels.result.cards.sweep_reclaim.grade) || 'UNTESTED';
+/* A line's pill says what was found: DRAW (reached more often: green), BREAKS (a warning for stops), or the grade */
+const gradePill = (g, f) => f === 'BREAKS' ? `<span class="tier SPECULATIVE" title="${esc(g || '')}: breaks through more often than other prices">BREAKS</span>`
+  : f === 'DRAW' ? `<span class="tier LEAD" title="${esc(g || '')}: reached more often than other prices">DRAW</span>`
+  : `<span class="tier ${['LEAD', 'VALIDATED'].includes(g) ? 'LEAD' : 'NONE'}">${esc(g || 'UNTESTED')}</span>`;
+const gradeRank = g => ({ VALIDATED: 0, LEAD: 0, 'NO DIFFERENCE': 1, FAILED: 2 })[g] ?? 3;
+function planLines(r) {
+  const out = (r.levels || []).filter(x => ok(x.price)).map(x => ({ price: x.price, label: x.label || 'level', grade: x.grade || 'UNTESTED', finding: x.finding || '', key: x.card_key || '', dist: Math.abs(x.price - r.price) / r.price }));
+  const m = r.liq && r.liq.map;
+  if (m && Array.isArray(m.clusters)) m.clusters.filter(c => ok(c.px)).forEach(c => out.push({ price: c.px, label: `HL ${c.side} liqs ${kbig(c.value_usd)}`, grade: 'UNTESTED', key: 'line:hl_liq', dist: Math.abs(c.px - r.price) / r.price }));
+  return out.sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade) || a.dist - b.dist).slice(0, 10);
+}
+function setPlanLine(role, price, cardKey) {
+  const p = S.levels.plan;
+  if (!['stop', 'target'].includes(role) || !ok(+price)) return;
+  p[role] = String(price);
+  if (role === 'stop') p.ctx = cardKey || ''; else p.tctx = cardKey || '';
+  S.levels.planRes = null; S.levels.planErr = ''; S.levels.planLogged = false;
+  paintPlan();
+}
+function planKey(e) {
+  const pick = S.levels.pick;
+  if (!pick || !ok(pick.price)) return;
+  e.preventDefault();
+  setPlanLine(e.key === 'S' ? 'stop' : 'target', pick.price, pick.card_key || '');
+}
+function planResultHtml(c) {
+  const g = c.geometry || {}, nl = c.no_lean || {}, be = c.break_even || {}, m = c.measured || {}, s = c.size || {}, i = c.inputs || {}, pv = c.provenance || {};
+  const nlTxt = nl.available ? `target ${pct(nl.p_target, 0)} · stop ${pct(nl.p_stop, 0)} · neither ${pct(nl.p_neither, 0)}` : esc(nl.reason || 'unavailable');
+  const ev = nl.available && ok(nl.expected_r) ? `<span class="${nl.expected_r >= 0 ? 'good' : 'bad'}">${nl.expected_r >= 0 ? '+' : ''}${num(nl.expected_r, 2)}R</span>` : na;
+  const liq = ok(s.safe_leverage) && s.safe_leverage >= 1 ? `up to ${num(s.safe_leverage, 1)}x isolated keeps liquidation 3 stops away${ok(s.liq_px_at_safe) ? ' (' + axp(s.liq_px_at_safe) + ')' : ''}` : 'stop too wide for a 3-stop liquidation buffer at 1x';
+  const when = ok(pv.as_of_ms) ? new Date(pv.as_of_ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  const stopPct = ok(g.stop_dist) ? (g.stop_dist * 100).toFixed(2) : '';
+  return `<div class="lv-insp-grid">
+      <div class="lv-insp-cell"><span>Geometry (no lean)</span><b>${pct(g.p_target_no_lean, 0)} target first</b></div>
+      <div class="lv-insp-cell"><span>Break-even after fees</span><b>${pct(be.win_share, 0)} (fees ${num(be.cost_r, 2)}R)</b></div>
+      <div class="lv-insp-cell"><span>No-lean odds${nl.available ? ' · ' + esc(nl.hours) + 'h · ' + esc(nl.grade || '') : ''}</span><b>${nlTxt}</b></div>
+      <div class="lv-insp-cell"><span>Expected R with no edge</span><b>${ev}</b></div>
+    </div>
+    <p style="font-size:12px;margin:6px 0"><span class="muted">Stop line:</span> ${gradePill(m.grade, m.finding)} <span class="muted">${esc(m.sentence || '')}</span></p>
+    ${c.measured_target ? `<p style="font-size:12px;margin:0 0 6px"><span class="muted">Target line:</span> ${gradePill(c.measured_target.grade, c.measured_target.finding)} <span class="muted">${esc(c.measured_target.label || '')}</span></p>` : ''}
+    <p style="font-size:12px;margin:0 0 6px">Size: risk <b>${usd(s.risk_usd)}</b> (${num(s.risk_pct, 2)}%${s.risk_capped ? ', capped: untested' : ''}) · position <b>${usd(s.notional_usd)}</b> = ${num(s.account_multiple, 2)}x account · ${esc(liq)}.</p>
+    <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
+    <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
+    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button><button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade Lab</button></div>`;
+}
+function planBox(r) {
+  const p = S.levels.plan;
+  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
+  const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade, x.finding)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
+  const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
+  const res = S.levels.planRes;
+  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><span class="lv-pill">paper only</span></div>
+    <p class="muted" style="font-size:11.5px;margin:0 0 6px">Set a stop and a target from the lines (or type them; Shift+S / Shift+T use the clicked ladder line). The card shows the no-edge odds, the fee break-even and what history measured for this kind of line.</p>
+    <div class="lv-pl-h">Lines by evidence</div><div class="lv-pl-list">${rows || '<p class="muted">No lines within reach.</p>'}</div>
+    <form id="f-plan" class="lv-pl-form">${field('entry', 'Entry', 'live ' + axp(r.price))}${field('stop', 'Stop', 'price')}${field('target', 'Target', 'price')}${field('hold', 'Hold (h)', '72')}${field('risk', 'Risk %', 'profile')}<button class="btn go">Check odds</button></form>
+    ${S.levels.planErr ? `<div class="notice bad">${esc(S.levels.planErr)}</div>` : ''}
+    ${S.levels.planLoading ? '<p class="muted" role="status">Simulating paths…</p>' : res ? planResultHtml(res) : ''}`;
+}
+function planCsv(c) {
+  const i = c.inputs || {}, g = c.geometry || {}, nl = c.no_lean || {}, be = c.break_even || {}, s = c.size || {}, m = c.measured || {}, pv = c.provenance || {};
+  const cols = [['coin', i.coin], ['side', i.side], ['entry', i.entry], ['stop', i.stop], ['target', i.target], ['hold_hours', i.hold_hours],
+    ['reward_r', g.reward_r], ['p_target_geometry', g.p_target_no_lean], ['p_target_no_lean', nl.p_target], ['p_stop_no_lean', nl.p_stop],
+    ['p_neither_no_lean', nl.p_neither], ['break_even_win_share', be.win_share], ['cost_r', be.cost_r], ['expected_r_no_edge', nl.expected_r],
+    ['measured_grade', m.grade], ['measured_study', m.study], ['risk_usd', s.risk_usd], ['notional_usd', s.notional_usd],
+    ['account_multiple', s.account_multiple], ['safe_leverage', s.safe_leverage], ['seed', pv.seed], ['as_of_ms', pv.as_of_ms]];
+  const cell = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  return cols.map(x => x[0]).join(',') + '\n' + cols.map(x => cell(x[1])).join(',');
+}
+function planExport(kind) {
+  const c = S.levels.planRes; if (!c) return;
+  const body = kind === 'csv' ? planCsv(c) : JSON.stringify(c, null, 2);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: kind === 'csv' ? 'text/csv' : 'application/json' }));
+  a.download = `plan_${(c.inputs || {}).coin || 'coin'}_${(c.provenance || {}).as_of_ms || ''}.${kind === 'csv' ? 'csv' : 'json'}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function paintPlan() { const el = $('lv-plan'); if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = planBox(S.levels.result); }
+async function runPlanCard() {
+  const o = S.levels, p = o.plan, r = o.result; if (!r) return;
+  if (p.stop === '' || p.target === '' || !ok(+p.stop) || !ok(+p.target)) { o.planErr = 'Pick a stop and a target (click a line or type a price).'; o.planRes = null; paintPlan(); return; }
+  const entry = p.entry !== '' && ok(+p.entry) ? +p.entry : r.price;
+  const qs = new URLSearchParams({ side: +p.stop < entry ? 'long' : 'short', stop: p.stop, target: p.target });
+  if (p.entry !== '') qs.set('entry', p.entry);
+  if (p.hold !== '') qs.set('hold', p.hold);
+  if (p.risk !== '') qs.set('risk', p.risk);
+  if (p.ctx) qs.set('context', p.ctx);
+  if (p.tctx) qs.set('target_context', p.tctx);
+  const seq = ++o.planSeq; o.planLoading = true; o.planErr = ''; o.planLogged = false; paintPlan();
+  try { const res = await api('plan-card/' + encodeURIComponent(r.coin) + '?' + qs.toString()); if (seq !== o.planSeq) return; o.planRes = res; }
+  catch (err) { if (seq !== o.planSeq) return; o.planRes = null; o.planErr = err.message; }
+  o.planLoading = false; paintPlan();
+}
+async function planLog() {
+  const c = S.levels.planRes; if (!c || S.levels.planLogged) return;
+  try { await api('plans/log', { card: c }); S.levels.planLogged = true; } catch (err) { S.levels.planErr = err.message; }
+  paintPlan();
 }
 async function fetchInspectOdds(coin, side, stopPx) {
   const r = S.levels.result;
@@ -1805,7 +1942,8 @@ function positioningCard(r) {
 }
 function sweepsCard(r) {
   const sws = r.sweeps || [];
-  const badge = '<div class="lv-pills" style="margin-top:0"><span class="tier NONE">UNTESTED</span><span class="lv-pill">0.5% risk cap · paper only</span></div>';
+  const swCard = (r.cards || {}).sweep_reclaim || {};
+  const badge = `<div class="lv-pills" style="margin-top:0"><span class="tier NONE" title="${esc(swCard.sentence || '')}">${esc(swTier(sws))}</span><span class="lv-pill">context only · 0.5% risk cap · paper only</span></div>`;
   if (!sws.length) {
     return `${badge}<p class="muted" style="font-size:12px;margin-bottom:0">No fresh 15m/1h sweep &amp; reclaim setup on ${esc(r.coin)} right now. Triggers only after a closed bar wicks past an unswept level or HL liq cluster and reclaims within 1–3 bars.</p>`;
   }
@@ -1836,7 +1974,7 @@ function sweepRadarPill(o) {
   if (sw.error) return `<span class="lv-pill warn" title="${esc(sw.error)}">Sweep Radar: error</span>`;
   if (!sw.result) return '<span class="lv-pill">Sweep Radar: ready</span>';
   const list = sw.result.setups || [], n = list.length;
-  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (UNTESTED)</button>`;
+  if (n > 0) return `<button type="button" class="lv-pill warn" data-lvradar="1">⚡ ${n} live sweep${n > 1 ? 's' : ''} (${esc(swTier(list))})</button>`;
   return `<span class="lv-pill ok">Sweep Radar: 0 active (${(sw.result.coins_scanned || []).length} scanned)</span>`;
 }
 function sweepsRadar(o) {
@@ -1846,7 +1984,7 @@ function sweepsRadar(o) {
   if (!sw.result) return '';
   const list = sw.result.setups || [];
   if (!list.length) return sw.open ? `<div class="lv-radar muted">Scanned ${esc((sw.result.coins_scanned || []).join(', '))}: no fresh 15m/1h sweep &amp; reclaim setups right now.</div>` : '';
-  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(UNTESTED · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
+  return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(${esc(swTier(list))} · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
     const sym = item.coin, sd = item.side;
     const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
     return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
@@ -2007,7 +2145,7 @@ function liqSurvivalMeterHtml(io) {
     if (!obj) return `<div class="lv-liq-side"><div class="lv-liq-top"><span class="muted">${lbl}</span><span class="muted">n/a</span></div><div class="lv-liq-track"></div></div>`;
     const p24 = Math.max(0, Math.min(1, obj.p_24h || 0)), p48 = Math.max(p24, Math.min(1, obj.p_48h || 0));
     const hot = p24 >= 0.05 || p48 >= 0.15;
-    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (unchecked)`;
+    const tipTxt = `${lbl} liquidation @ ${axp(obj.liq_px)} (${pct(obj.dist_frac, 1)} away): ${pct(p24, 1)} in 24h · ${pct(p48, 1)} in 48h (${ioWord(io)}; small chances ran 2-3x higher on history)`;
     return `<div class="lv-liq-side" data-tip="${esc(tipTxt)}">
       <div class="lv-liq-top"><span class="muted">${lbl}</span><span class="${hot ? 'liq' : 'good'}">${pct(p24, 0)} / ${pct(p48, 0)}</span></div>
       <div class="lv-liq-track"><i class="lv-liq-48" style="width:${(p48 * 100).toFixed(1)}%"></i><i class="lv-liq-24" style="width:${(p24 * 100).toFixed(1)}%"></i></div>
@@ -2021,7 +2159,7 @@ function liqSurvivalMeterHtml(io) {
 function intradayOddsCard(r) {
   const io = r.intraday_odds;
   if (!io) return '<p class="muted">Short-horizon 4h–48h session-volatility odds need at least 7 days of 1h candles.</p>';
-  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
+  return `<div class="lv-pills" style="margin-top:0"><span class="lv-pill warn" title="${esc((io.evidence || {}).text || '')}">${esc(ioTag(io))}</span><span class="lv-pill ok">${esc(io.current_session)}${io.is_weekend_now ? ' · weekend' : ''}</span><span class="lv-pill">next 4h ${num(io.next_4h_mult, 2)}x · vol ${num(io.vol_regime_ratio, 2)}x</span></div>
     ${sessionClockHtml(io)}
     ${intradayWhiskerSvg(io, r.price)}
     ${liqSurvivalMeterHtml(io)}
@@ -2047,6 +2185,7 @@ function levelsOut(o) {
       ${o.view === 'chart' ? `<div id="lv-pc"></div>${LV_CHART_NOTE}` : ladderSvg(r)}
     </div>
     <div class="c4 lv-stack">
+      <div class="box" id="lv-plan">${planBox(r)}</div>
       <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
       <div class="box"><h2>Live 15m/1h Sweeps</h2>${sweepsCard(r)}</div>
       <div class="box"><h2>Daily Pullback Plan</h2>${planCard(r)}</div>
@@ -2061,12 +2200,15 @@ function levelsOut(o) {
     </details>
     <details class="c12 box lv-drawer" id="lv-dr-tested"${testedOpen}>
       <summary><span class="lv-drawer-t"><b>What was tested</b> <span class="muted" style="font-weight:400;font-size:12px">(preregistration &amp; evidence ledger)</span></span>
-        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">UNTESTED</span><span class="lv-pill warn">UNCHECKED</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
+        <span class="lv-dr-badges"><span class="muted" style="font-size:11px">long:</span>${tier(h2.long)}<span class="muted" style="font-size:11px">short:</span>${tier(h2.short)}<span class="tier NONE">sweeps ${esc(swTier(r.sweeps))}</span><span class="lv-pill warn">session odds ${esc(ioTag(r.intraday_odds))}</span><span class="lv-pill">liqs unread 2027-06-01</span></span></summary>
       <div class="lv-drawer-body">
         <dl><dt>Key highs and lows draw price?</dt><dd>${esc(words(ev.h1 || ''))}</dd><dt>Touched levels turn price back?</dt><dd>${esc(words(ev.h1b || ''))}</dd>
         <dt>Long pullback rule</dt><dd>${tier(h2.long)}</dd><dt>Short pullback rule</dt><dd>${tier(h2.short)}</dd>
-        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">UNTESTED</span></dd>
-        <dt>4h–48h session Odds &amp; Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
+        <dt>Intraday sweep &amp; reclaim</dt><dd><span class="tier NONE">${esc(swTier(r.sweeps))}</span> ${esc(((r.cards || {}).sweep_reclaim || {}).sentence || '')}</dd>
+        ${(((r.cards || {}).all) || []).filter(c => String(c.key).startsWith('line:')).map(c => `<dt>${esc(c.label)}</dt><dd>${gradePill(c.grade, c.finding)} ${esc(c.sentence || '')}</dd>`).join('')}
+        <dt>After liquidation cascades</dt><dd>${gradePill(((r.cards || {}).cascade || {}).grade)} ${esc(((r.cards || {}).cascade || {}).sentence || '')}</dd>
+        <dt>4h–7d session Odds</dt><dd><span class="tier NONE">${esc(ioTag(r.intraday_odds))}</span> ${esc(((r.intraday_odds || {}).evidence || {}).text || '')}</dd>
+        <dt>Deribit GEX</dt><dd><span class="tier NONE">UNCHECKED</span></dd>
         <dt>Liquidation clusters as magnets</dt><dd>unread until 2027-06-01</dd></dl>
         <p class="muted" style="margin-top:8px">${esc(ev.h1_text || '')} ${esc(ev.h1b_text || '')}</p>
         <p class="muted" style="margin-bottom:0">Results: ${esc(ev.result_doc || '')}. Forward study: ${esc(ev.forward_doc || '')}${fwd ? ` (${fwd.snapshots} snapshots on ${fwd.weeks} weeks so far; counts only)` : ''}.</p>
@@ -2101,6 +2243,8 @@ function renderLevels() {
 function paintLevels() {
   if (S.tab !== 'levels') return;
   if (!$('f-levels')) { renderLevels(); return; }
+  const act = document.activeElement;
+  if (act && act.form && act.form.id === 'f-plan') { const pil = $('levels-radar-pill'); if (pil) pil.innerHTML = sweepRadarPill(S.levels); return; }
   const el = $('levels-out'); if (el) el.innerHTML = levelsOut(S.levels);
   const rad = $('levels-radar'); if (rad) rad.innerHTML = sweepsRadar(S.levels);
   const pil = $('levels-radar-pill'); if (pil) pil.innerHTML = sweepRadarPill(S.levels);
@@ -2253,11 +2397,15 @@ document.addEventListener('click', async e => {
     try { localStorage.setItem('crypto-levels-view', S.levels.view); } catch {}
     paintLevels();
   }
-  else if (ds.lviv) { S.levels.iv = ds.lviv === '1h' ? '1h' : '1d'; paintLevels(); }
+  else if (ds.lviv) { S.levels.iv = LV_IV_WORD[ds.lviv] ? ds.lviv : '1d'; paintLevels(); }
   else if (ds.lvlayer) {
     if (ds.lvlayer in S.levels.layers) { S.levels.layers[ds.lvlayer] = !S.levels.layers[ds.lvlayer]; paintLevels(); }
   }
   else if (ds.lvclear) { S.levels.pick = null; paintLevels(); }
+  else if (ds.lvplan) { const [role, p, key] = ds.lvplan.split('|'); setPlanLine(role, +p, key); }
+  else if (ds.lvplanpick) { const pk = S.levels.pick; if (pk) setPlanLine(ds.lvplanpick, pk.price, pk.card_key || ''); }
+  else if (ds.planexport) { planExport(ds.planexport); }
+  else if (ds.planlog) { planLog(); }
   else if (ds.lvradar) {
     S.levels.sweeps.open = !S.levels.sweeps.open;
     const rad = $('levels-radar');
@@ -2336,12 +2484,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('input', e => {
   const f = e.target.form; if (f && f.id==='f-odds' && e.target.name) S.odds[e.target.name] = e.target.value;
+  if (f && f.id==='f-plan' && e.target.name in S.levels.plan) { S.levels.plan[e.target.name] = e.target.value.trim(); S.levels.planRes = null; }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id==='tl-form') { runSim(); return; }
   if (f.id==='f-levels') { const c = (new FormData(f).get('coin') || '').trim(); if (c) { S.levels.coin = c; S.levels.result = null; S.levels.pick = null; document.activeElement.blur(); syncLevelsHeader(); runLevels(); } return; }
   if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
+  if (f.id==='f-plan') { const v = Object.fromEntries(new FormData(f)); ['entry','stop','target','hold','risk'].forEach(k => { S.levels.plan[k] = String(v[k] ?? '').trim(); }); document.activeElement.blur(); runPlanCard(); return; }
   if (f.id==='f-man') { const v = Object.fromEntries(new FormData(f)); S.ticket = {manual:true, coin:S.coin, side:v.side, stop_px:v.stop_px, target_px:v.target_px, hold_hours:v.hold_hours}; $('cp-err').textContent=''; stage(); }
   if (f.id==='f-prof') { const m = $('prof-msg'); try { await api('profile', Object.fromEntries(new FormData(f))); m.className='good'; m.textContent='Saved. The next scan uses these settings.'; document.activeElement.blur(); showHudToast('Settings saved', 'good'); scan(); } catch (err) { m.className='liq'; m.textContent = err.message; } }
 });
@@ -2401,6 +2551,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCryptoCmd(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
+  if (S.tab === 'levels' && e.shiftKey && (e.key === 'S' || e.key === 'T')) { planKey(e); return; }
   const tabs = ['desk','trade','signals','carry','book','lab','odds','levels'];
   if (tabs[+e.key-1]) show(tabs[+e.key-1]);
   else if (e.key==='d') location.href = '/decide';

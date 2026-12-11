@@ -409,7 +409,9 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
     atr_v = float(o.get("atr") or price * 0.02)
     rows: List[Tuple[float, str, str, Optional[float]]] = []
     for x in o["levels"]:
-        rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)"), "", x["p_touch"]))
+        shown = x.get("finding") if x.get("finding") in ("DRAW", "BREAKS") else x.get("grade")
+        grade = f" [{shown}]" if shown else ""
+        rows.append((x["price"], x["label"] + ("" if x["draw"] else " (very close)") + grade, "", x["p_touch"]))
     m = (o.get("liq") or {}).get("map")
     if isinstance(m, Mapping):
         wi = m.get("within_usd") or {}
@@ -491,7 +493,8 @@ def levels_panel(o: Mapping[str, Any]) -> RenderableType:
             ))
     sws = o.get("sweeps") or []
     if sws:
-        stbl = Table(title="Intraday Sweep & Reclaim (UNTESTED · 0.5% risk cap)", show_header=True, box=None,
+        tier_ = str(sws[0].get("tier") or "UNTESTED")
+        stbl = Table(title=f"Intraday Sweep & Reclaim ({tier_} · 0.5% risk cap)", show_header=True, box=None,
                      padding=(0, 1), expand=False, title_justify="left")
         for col in ("TF", "Side", "Level swept", "Stop", "Target", "Safe Lev", "Checks"):
             stbl.add_column(col, justify="right" if col in ("Stop", "Target", "Safe Lev") else "left")
@@ -579,7 +582,7 @@ def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
     """Short-horizon (4h/12h/24h/48h) UTC session-volatility Odds panel (`opt crypto intraday-odds`)."""
     parts: List[RenderableType] = [Text.assemble(
         (f"{o['coin']} intraday odds", "bold"), (f"   {px(o['price'])}", MUTED),
-        ("   unchecked (move size only)", f"bold {WARN}"),
+        (f"   {str((o.get('evidence') or {}).get('label') or 'unchecked')} (move size only)", f"bold {WARN}"),
     )]
     for line in o.get("lines") or []:
         parts.append(Text(f"• {line}"))
@@ -618,8 +621,63 @@ def intraday_odds_panel(o: Mapping[str, Any]) -> RenderableType:
             f"4h {pct(ps.get('4'), 0)} · 12h {pct(ps.get('12'), 0)} · 24h {pct(ps.get('24'), 0)} · 48h {pct(ps.get('48'), 0)}",
             style="bold",
         ))
-    parts.append(Text("Unchecked model; never forecasts direction. Paper only.", style=MUTED))
+    ev = o.get("evidence") or {}
+    parts.append(Text(f"{ev.get('text') or 'Unchecked model.'} Never forecasts direction. Paper only.", style=MUTED))
     return Group(*parts)
+
+
+def plan_card_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Target-before-stop plan card (`opt crypto plan`)."""
+    i, g, nl, be, m, s = o["inputs"], o["geometry"], o["no_lean"], o["break_even"], o["measured"], o["size"]
+    parts: List[RenderableType] = [Text.assemble(
+        (f"{i['coin']} {i['side']}", "bold"),
+        (f"   entry {px(i['entry'])} · stop {px(i['stop'])} ({pct(g['stop_dist'], 2)}) · target {px(i['target'])} "
+         f"({pct(g['target_dist'], 2)}) · {num(g['reward_r'], 1)}R · {num(i['hold_hours'], 0)}h", MUTED),
+    )]
+    t = Table(show_header=False, box=None, padding=(0, 1), expand=False)
+    t.add_column(justify="left", style="bold")
+    t.add_column(justify="left")
+    t.add_row("Geometry (no lean)", f"target first in {pct(g['p_target_no_lean'], 0)} of decided trades")
+    if nl.get("available"):
+        t.add_row(f"No-lean odds ({nl['hours']}h)",
+                  f"target {pct(nl['p_target'], 0)} · stop {pct(nl['p_stop'], 0)} · neither {pct(nl['p_neither'], 0)}"
+                  f"  [{nl.get('grade')}]")
+        t.add_row("Expected R, no edge", Text(f"{nl['expected_r']:+.2f}R", style=signed_style(nl["expected_r"])))
+    else:
+        t.add_row("No-lean odds", Text(str(nl.get("reason") or "unavailable"), style=MUTED))
+    t.add_row("Break-even after fees", f"{pct(be['win_share'], 0)} of decided trades (fees = {num(be['cost_r'], 2)}R)")
+    t.add_row("Measured", f"{m.get('grade')} — {m.get('sentence')}")
+    cap = " (capped: untested)" if s.get("risk_capped") else ""
+    t.add_row("Size", f"risk {usd(s['risk_usd'])} ({num(s['risk_pct'], 2)}%){cap} · position {usd(s['notional_usd'])} "
+                      f"= {num(s['account_multiple'], 2)}x account")
+    liq = (f"up to {num(s['safe_leverage'], 1)}x isolated keeps liquidation 3 stops away"
+           + (f" (at {num(s['leverage_used_for_liq'], 0)}x: {px(s['liq_px_at_safe'])})" if s.get("liq_px_at_safe") else ""))
+    t.add_row("Leverage", liq if s["safe_leverage"] >= 1 else "stop too wide for a 3-stop liquidation buffer at 1x")
+    parts.append(t)
+    parts.append(Text(o["verdict"], style="bold"))
+    p = o["provenance"]
+    parts.append(Text(f"{p['fees']}; excludes {p['excluded']}. Seed {p['seed']}, {p['n_paths']} paths. Paper only.",
+                      style=MUTED))
+    return Group(*parts)
+
+
+def plans_panel(o: Mapping[str, Any]) -> RenderableType:
+    """Logged paper plans (`opt crypto plans`)."""
+    rows = o.get("plans") or []
+    if not rows:
+        return Text("No plans logged yet. Log one from the trade card on tab 8.", style=MUTED)
+    t = _table("Paper plans", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),
+                               ("No-lean", "r"), ("Break-even", "r"), ("Grade", "l"), ("Status", "l"), ("R", "r")], 120)
+    for p in rows:
+        t.add_row(str(p["id"]), p["coin"], p["side"], px(p["entry"]), px(p["stop"]), px(p["target"]),
+                  pct(p.get("p_target_no_lean"), 0), pct(p.get("break_even"), 0), str(p.get("measured_grade") or ""),
+                  str(p["status"]), num(p.get("r_multiple"), 2))
+    cal = o.get("calibration") or {}
+    note = (f"{cal.get('resolved', 0)} resolved; calibration shows after {cal.get('min', 20)}." if not cal.get("ready")
+            else "Predicted vs happened (decided plans): " + "; ".join(
+                f"{b['bucket']}: {pct(b['predicted'], 0)} vs {pct(b['happened'], 0)} (n {b['n']})"
+                for b in cal.get("buckets") or []))
+    return Group(t, Text(note, style=MUTED))
 
 
 def carry_table(s: Mapping[str, Any]) -> RenderableType:

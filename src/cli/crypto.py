@@ -264,6 +264,86 @@ def intraday_odds_cmd(ctx: click.Context, coin: str, side: Optional[str], stop_p
     _show(ctx, o, r.intraday_odds_panel(o))
 
 
+@crypto_group.command("card")
+@click.argument("coin")
+@click.option("--side", type=click.Choice(["long", "short"]), required=True)
+@click.option("--stop", "stop_px", type=float, required=True, help="Stop price.")
+@click.option("--target", "target_px", type=float, required=True, help="Target price.")
+@click.option("--entry", "entry_px", type=float, default=None, help="Entry price (default: live mark).")
+@click.option("--hold", "hold_hours", type=float, default=72.0, show_default=True, help="Hours, at most 168.")
+@click.option("--risk", "risk_pct", type=float, default=None, help="Risk %% of bankroll (default: profile).")
+@click.option("--context", "context_key", default=None, help="Report card of the stop's line, e.g. line:day_hl.")
+@click.option("--target-context", "target_context_key", default=None,
+              help="Report card of the target's line, e.g. line:equal_1h.")
+@click.pass_context
+def card_cmd(ctx: click.Context, coin: str, side: str, stop_px: float, target_px: float, entry_px: Optional[float],
+             hold_hours: float, risk_pct: Optional[float], context_key: Optional[str],
+             target_context_key: Optional[str]) -> None:
+    """Target-before-stop odds vs geometry and break-even after fees, with size and leverage (paper only).
+
+    e.g. `opt crypto card BTC --side long --stop 96700 --target 98700 --hold 24`.
+    """
+    from src.crypto_desk import render as r
+    from src.crypto_desk.live import DeskError
+    from src.crypto_desk.payload import clean
+
+    try:
+        o = _desk().plan_card(coin, side=side, stop_px=stop_px, target_px=target_px, entry_px=entry_px,
+                              hold_hours=hold_hours, risk_pct=risk_pct, context_key=context_key,
+                              target_context_key=target_context_key)
+    except (DeskError, ValueError) as exc:
+        _fail(str(exc))
+    o = clean(o)
+    _show(ctx, o, r.plan_card_panel(o))
+
+
+@crypto_group.command("plans")
+@click.pass_context
+def plans_cmd(ctx: click.Context) -> None:
+    """Your logged paper plans (resolved from later candles) and, after 20, predicted vs actual target-first rates."""
+    from src.crypto_desk import render as r
+    from src.crypto_desk.payload import clean
+
+    o = clean(_desk().plans())
+    _show(ctx, o, r.plans_panel(o))
+
+
+@crypto_group.group("intraday-history")
+def intraday_history_group() -> None:
+    """Binance USDT-perp 15m candles and 5m positioning metrics (free public archive) for the intraday studies."""
+
+
+@intraday_history_group.command("download")
+@click.option("--coins", default="", help="Comma-separated coins (default: the 10 study coins).")
+@click.option("--start", default="2020-09-01", show_default=True, help="First day (UTC).")
+@click.option("--end", default="2026-11-30", show_default=True, help="Last day (UTC).")
+@click.option("--data-dir", default=None, help="Folder (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+@click.option("--workers", default=8, show_default=True, type=int)
+def intraday_history_download(coins: str, start: str, end: str, data_dir: Optional[str], workers: int) -> None:
+    """Download what is not stored yet; prints counts, gaps and errors (never prices)."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+
+    picked = [c.strip().upper() for c in coins.split(",") if c.strip()] or list(bi.COINS)
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    out = bi.download(picked, start, end, folder, workers=workers, progress=lambda m: click.echo(m, err=True))
+    click.echo(json.dumps({"stored": out["stored"], "skipped": out["skipped"], "gaps": len(out["gaps"]),
+                           "errors": out["errors"][:20], "n_errors": len(out["errors"])}, indent=2))
+    click.echo(json.dumps(bi.coverage(folder), indent=2))
+
+
+@intraday_history_group.command("coverage")
+@click.option("--data-dir", default=None, help="Folder (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def intraday_history_coverage(data_dir: Optional[str]) -> None:
+    """Stored months, bar counts, missing bars and gaps per coin (no prices)."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+
+    click.echo(json.dumps(bi.coverage(Path(data_dir) if data_dir else None), indent=2))
+
+
 @crypto_group.command("high-risk")
 @click.argument("coin", required=False)
 @click.option("--side", type=click.Choice(["long", "short"]), default=None, help="Needed with --open.")
@@ -579,6 +659,94 @@ def validate_levels_cmd(do_run: bool, db_path: Optional[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
     shown = {k: v for k, v in out.items() if k != "h2"} | {"h2": {k: v for k, v in out["h2"].items() if k != "trades"}}
+    click.echo(json.dumps(shown, indent=2, default=float))
+    click.echo(f"Report: {path}")
+
+
+@crypto_group.command("validate-session-odds")
+@click.option("--run", "do_run", is_flag=True, help="Run the registered estimator. It runs once; a second run is refused.")
+@click.option("--data-dir", default=None, help="Intraday history (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def validate_session_odds_cmd(do_run: bool, data_dir: Optional[str]) -> None:
+    """Session odds (4h to 7 days) calibration on Binance hourly history: count, or with --run read once."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+    from src.crypto_desk import session_odds_study as study
+    from src.paths import repo_path
+
+    if do_run and list(Path(repo_path("reports")).glob("crypto_session_odds_*.json")):
+        _fail("The registered run has already been made. Its result is in docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md.")
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    olist = study.origins()
+    lo, hi = min(olist) - study.FIT_DAYS * study.DAY - study.HOUR, max(olist) + 169 * study.HOUR
+    hourly: Dict[str, Any] = {}
+    counts: Dict[str, Any] = {}
+    for coin in bi.COINS:
+        h = bi.to_hourly(bi.load_klines(coin, lo, hi, folder))
+        sealed = (h["open_time_ms"] >= study.SEALED[0]) & (h["open_time_ms"] < study.SEALED[1])
+        h = h[~sealed].reset_index(drop=True)                 # the sealed window is never even loaded
+        hourly[coin] = h
+        counts[coin] = {"hourly_bars": int(len(h))}
+    click.echo(json.dumps({"registered_origins": len(olist), "coins": counts}, indent=2))
+    if not do_run:
+        return
+    out = study.evaluate(hourly, progress=lambda m: click.echo(m, err=True))
+    path = Path(repo_path(f"reports/crypto_session_odds_{time.strftime('%Y%m%dT%H%M%S')}.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    click.echo(json.dumps({"reading": out["reading"], "primary": out["primary"]}, indent=2))
+    click.echo(f"Report: {path}")
+
+
+@crypto_group.command("validate-intraday-levels")
+@click.option("--phase", type=click.Choice(["discovery", "holdout"]), required=True)
+@click.option("--run", "do_run", is_flag=True, help="Run the phase once; a second run is refused.")
+@click.option("--data-dir", default=None, help="Intraday history (default $CRYPTO_INTRADAY_DIR or data/crypto_intraday).")
+def validate_intraday_levels_cmd(phase: str, do_run: bool, data_dir: Optional[str]) -> None:
+    """Intraday lines, sweeps and cascades on Binance 15m history: count, or with --run read one phase once."""
+    from pathlib import Path
+
+    from src.crypto_desk import binance_intraday as bi
+    from src.crypto_desk import intraday_levels_study as study
+    from src.paths import repo_path
+
+    reports = Path(repo_path("reports"))
+    stem = f"crypto_intraday_levels_{phase}_"
+    if do_run and list(reports.glob(f"{stem}*.json")):
+        _fail(f"The registered {phase} run has already been made. Its result is in "
+              "docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md.")
+    carried: Optional[Dict[str, int]] = None
+    if phase == "holdout" and do_run:
+        disc = sorted(reports.glob("crypto_intraday_levels_discovery_*.json"))
+        if not disc:
+            _fail("Run the discovery phase first; the holdout reads only what discovery carried.")
+        carried = {str(k): int(v) for k, v in json.loads(disc[-1].read_text(encoding="utf-8"))["carried"].items()}
+        prereg = Path(repo_path("docs/PREREG_CRYPTO_INTRADAY_LEVELS_20261210.md"))
+        text = prereg.read_text(encoding="utf-8") if prereg.exists() else ""
+        note = text.split("## Pre-holdout note", 1)[1] if "## Pre-holdout note" in text else ""
+        if not note or any(f"`{name}`" not in note for name in carried):
+            _fail("Commit the pre-holdout note (listing every carried candidate in backticks) in the prereg first.")
+    ph = study.PHASES[phase]
+    folder = Path(data_dir) if data_dir else bi.default_data_dir()
+    counts: Dict[str, Any] = {}
+    frames: Dict[str, Any] = {}
+    for coin in bi.COINS:
+        k = bi.load_klines(coin, ph.load_from, ph.end, folder)
+        m = bi.load_metrics(coin, ph.load_from, ph.end, folder)
+        counts[coin] = {"bars": int(len(k)), "metrics_rows": int(len(m))}
+        frames[coin] = (k, m)
+    click.echo(json.dumps({"phase": phase, "coins": counts}, indent=2))
+    if not do_run:
+        return
+    results = {}
+    for coin, (k, m) in frames.items():
+        click.echo(f"{coin}: running", err=True)
+        results[coin] = study.run_coin(coin, k, m, ph, progress=lambda msg: click.echo(msg, err=True))
+    out = study.evaluate(results, phase=ph, carried=carried)
+    path = reports / f"{stem}{time.strftime('%Y%m%dT%H%M%S')}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=2, default=float), encoding="utf-8")
+    shown = {k: v for k, v in out.items() if k not in ("trades",)}
     click.echo(json.dumps(shown, indent=2, default=float))
     click.echo(f"Report: {path}")
 

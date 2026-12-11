@@ -210,6 +210,33 @@ class CryptoWebApp:
             stop_px = _opt_float({"v": qs.get("stop_px", [None])[0]}, "v")
             target_px = _opt_float({"v": qs.get("target_px", [None])[0]}, "v")
             return _json(clean(self.desk.coin_intraday_odds(c, side=side, stop_px=stop_px, target_px=target_px)))
+        if path.startswith("/crypto/api/candles/"):
+            qs = urllib.parse.parse_qs(query)
+            return _json(clean(self.desk.chart_candles(urllib.parse.unquote(path.rsplit("/", 1)[1]),
+                                                       (qs.get("interval", [""])[0] or "").strip())))
+        if path == "/crypto/api/plans":
+            return _json(clean(self.desk.plans()))
+        if path.startswith("/crypto/api/plan-card/"):
+            qs = urllib.parse.parse_qs(query)
+
+            def num(key: str) -> Optional[float]:
+                return _opt_float({key: qs.get(key, [None])[0]}, key)
+
+            stop_px, target_px = num("stop"), num("target")
+            if stop_px is None or target_px is None:
+                return _error("A plan needs a stop and a target price.", 400)
+            hold = num("hold")
+            return _json(clean(self.desk.plan_card(
+                urllib.parse.unquote(path.rsplit("/", 1)[1]),
+                side=(qs.get("side", [""])[0] or "").strip().lower(),
+                stop_px=stop_px,
+                target_px=target_px,
+                entry_px=num("entry"),
+                hold_hours=72.0 if hold is None else hold,
+                risk_pct=num("risk"),
+                context_key=(qs.get("context", [""])[0] or "").strip() or None,
+                target_context_key=(qs.get("target_context", [""])[0] or "").strip() or None,
+            )))
         if path.startswith("/crypto/api/levels/"):
             return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":
@@ -285,6 +312,11 @@ class CryptoWebApp:
                 view_drift_pct=0.0 if v_drift is None else v_drift,
                 view_vol_mult=1.0 if v_vol is None else v_vol,
             ))
+        if path == "/crypto/api/plans/log":
+            card = d.get("card")
+            if not isinstance(card, dict):
+                return _error("Expected the trade card to log.", 400)
+            return _json(self.desk.log_plan(card))
         if path == "/crypto/api/levels-map":
             return _json({"started": self.desk.start_liq_sweep(force=True)})
         if path == "/crypto/api/odds":

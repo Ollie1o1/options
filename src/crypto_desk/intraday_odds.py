@@ -377,12 +377,17 @@ def build_intraday_odds(
         "leverage_table": lev_rows,
         "trade_check": trade_check,
         "lines": lines,
-        "evidence": {
-            "label": "unchecked",
-            "text": "Unchecked intraday session-volatility model (move size only, no drift; not yet calibrated like 7-day Crypto Odds).",
-        },
+        "evidence": _evidence(),
         "_paths": paths,  # stripped before JSON serialization by callers if desired
     }
+
+
+def _evidence() -> Dict[str, Any]:
+    """The registered check's verdict on this model (docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md)."""
+    from src.crypto_desk import report_cards as rc
+
+    card = rc.lookup("session_odds")
+    return {"label": str(card["grade"]).lower(), "grade": card["grade"], "text": card["sentence"]}
 
 
 def attach_sweep_stop_odds(sweeps: Sequence[Dict[str, Any]], paths: Optional[IntradayPaths], price: float) -> List[Dict[str, Any]]:

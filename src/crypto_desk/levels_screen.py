@@ -16,6 +16,7 @@ import numpy as np
 
 from src.crypto_desk import levels as lv
 from src.crypto_desk import odds_model as om
+from src.crypto_desk import report_cards as rc
 
 HORIZON = 7
 SHOW_ATR = lv.DRAW_MAX_ATR
@@ -67,6 +68,30 @@ def _labels(tags: Sequence[str]) -> str:
     order = ["equal_highs", "equal_lows", "pmh", "pml", "pwh", "pwl", "pdh", "pdl", "swing_high", "swing_low"]
     names = [lv.KIND_TEXT[t] for t in order if t in tags]
     return " + ".join(names) or "level"
+
+
+_GRADE_ORDER = {"VALIDATED": 0, "LEAD": 0, "NO DIFFERENCE": 1, "FAILED": 2}
+
+
+def sweep_tier() -> str:
+    """The 15m sweep-and-reclaim rule's measured grade (FAILED, docs/RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md)."""
+    return str(rc.lookup("setup:sweep_reclaim")["grade"])
+
+
+def grade_rank(grade: Optional[str]) -> int:
+    """Measured edges first, then measured no-difference, then failed, then untested."""
+    return _GRADE_ORDER.get(str(grade), 3)
+
+
+def line_card_key(tags: Sequence[str]) -> str:
+    """The report card for a daily zone: previous day / week tags have intraday cards; the rest the daily study."""
+    keys = []
+    if any(t in ("pdh", "pdl") for t in tags):
+        keys.append("line:day_hl")
+    if any(t in ("pwh", "pwl") for t in tags):
+        keys.append("line:week_hl")
+    keys.append("line:daily_key")
+    return min(keys, key=lambda k: (grade_rank(rc.lookup(k)["grade"]), keys.index(k)))
 
 
 def _touch(paths: Optional[om.Paths], px: float, price: float) -> Optional[float]:
@@ -218,7 +243,11 @@ def build_screen(
         "price": z.price, "above": z.above, "tags": list(z.tags), "label": _labels(z.tags), "members": z.members,
         "dist_atr": z.dist_atr, "dist_frac": (z.price - price) / price, "draw": z.dist_atr >= lv.DRAW_MIN_ATR,
         "p_touch": _touch(paths, z.price, price),
+        "card_key": line_card_key(z.tags),
     } for z in zs]
+    for x in levels:
+        card = rc.lookup(str(x["card_key"]))
+        x["grade"], x["finding"] = card["grade"], card["finding"]
 
     side, ret28, vs_sma = _lean(b, asof_day)
     seed = om.seed_for(coin, asof_day * lv.DAY_MS) + 7
@@ -293,6 +322,12 @@ def build_screen(
         "plan": plan, "liq": liq_out, "positioning": positioning, "sweeps": sweep_rows,
         "gex": gex, "intraday_odds": intraday, "micro_flow": micro, "walls": wall_rows,
         "odds": dict(odds_evidence) if odds_evidence else {"label": "unavailable"},
+        "cards": {name: {k: rc.lookup(key).get(k) for k in ("grade", "label", "sentence", "study")}
+                  for name, key in (("sweep_reclaim", "setup:sweep_reclaim"), ("cascade", "setup:cascade"),
+                                    ("session_odds", "session_odds"), ("est_liq", "line:est_liq"),
+                                    ("hl_liq", "line:hl_liq"))}
+        | {"all": [{"key": k, **{f: rc.lookup(k).get(f) for f in ("grade", "finding", "label", "sentence")}}
+                   for k in rc.CARDS if k != "session_odds"]},
         "evidence": {"h1": EVIDENCE["h1"], "h1b": EVIDENCE["h1b"], "h2": dict(EVIDENCE["h2"]),
                      "h1_text": h1_sentence(), "h1b_text": h1b_sentence(), "result_doc": RESULT_DOC,
                      "forward_doc": FORWARD_DOC},
@@ -428,7 +463,7 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
         s0 = sweeps[0]
         safe_txt = f", safe leverage up to {s0['max_safe_leverage']:.1f}x" if s0.get("max_safe_leverage") else ""
         lines.append(
-            f"Intraday sweep & reclaim ({s0['interval']}, UNTESTED): {s0['side']} reclaim of {s0['level_label']} "
+            f"Intraday sweep & reclaim ({s0['interval']}, {s0.get('tier') or sweep_tier()}): {s0['side']} reclaim of {s0['level_label']} "
             f"at {_px(s0['level_px'])} after wick to {_px(s0['sweep_extreme'])}; tight stop {_px(s0['stop'])} "
             f"({_pct(s0['stop_frac'])} away), target {_px(s0['target'])} ({s0['r_multiple']:.1f}R){safe_txt}."
         )
