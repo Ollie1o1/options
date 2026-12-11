@@ -10,6 +10,7 @@ import numpy as np
 
 from src.breakout.refresh import completed_session
 from src.radar.schema import RadarSnapshot
+from src.stamped_cache import StampedCache
 from .card import EvidenceCard, build_evidence_card
 from .lenses import NULL_LEDGER, LensContext, LensResult, build_context, run_lenses
 from .macro import MacroSnapshot, build_macro_snapshot
@@ -117,4 +118,33 @@ def build_hub(
     )
 
 
-__all__ = ["DiscoveryHub", "build_hub"]
+# Files `build_hub` reads with its default paths. `cached_hub` rebuilds when any of them changes.
+_HUB_INPUTS = (
+    "data/fred_cache.json", "data/discovery", "data/estimates_archive.db", "data/own_picks.db",
+    "data/longterm.db", "data/chain_archive.db", "data/edgar_events.db", "configs/playbooks.json",
+    "longterm_plan.json",
+)
+_HUB_CACHE = StampedCache(max_age_s=600.0)
+
+
+def cached_hub(
+    *,
+    ohlcv_db: str = "data/equity_ohlcv.db",
+    cache_path: str = "data/radar_cache.json",
+    refresh: bool = False,
+) -> DiscoveryHub:
+    """`build_hub(ohlcv_db=..., cache_path=...)`, shared across callers in this process.
+
+    Rebuilt when any input file changes, on a new calendar day, after ten minutes, or when ``refresh``.
+    The web desk builds a fresh provider per request; without this every overview, Discover and Evidence
+    Card request rebuilt the whole hub (about two seconds, mostly reloading the price archive).
+    """
+    return _HUB_CACHE.get(
+        ("hub", ohlcv_db, cache_path),
+        (ohlcv_db, cache_path, *_HUB_INPUTS),
+        lambda: build_hub(ohlcv_db=ohlcv_db, cache_path=cache_path),
+        refresh=refresh,
+    )
+
+
+__all__ = ["DiscoveryHub", "build_hub", "cached_hub"]

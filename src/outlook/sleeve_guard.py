@@ -90,7 +90,9 @@ def evaluate_local(ohlcv_db: str = "data/equity_ohlcv.db") -> Dict[str, Any]:
     """`evaluate` on the local price archive."""
     from src.radar.scanners import load_local_ohlcv_safe
 
-    ohlcv = load_local_ohlcv_safe(ohlcv_db)
+    # Only the benchmark and the sleeve's universe are read. BENCH first keeps the default SPY probe, so
+    # the lookback window and every loaded bar match a full load (which took about 1.2 s).
+    ohlcv = load_local_ohlcv_safe(ohlcv_db, symbols=[BENCH, *[tk for tk in UNIVERSE if tk != BENCH]])
     if BENCH not in ohlcv:          # no prices is not "nothing to judge yet"
         return {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": RULES}
     dates, cols = align_closes(ohlcv, UNIVERSE)

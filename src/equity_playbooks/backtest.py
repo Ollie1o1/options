@@ -83,6 +83,19 @@ class BenchmarkSeries:
         return c1 / c0 - 1.0
 
 
+# Every distinct ticker in `ohlcv` as CTE `t(tk)`, by an index skip-scan (one seek per ticker) rather than a
+# scan of every bar. The (ticker, date) primary key is the only index on `ohlcv`, so a query filtered or
+# grouped by date alone reads all ~6M bars (0.4-0.7 s); joining `t` to `ohlcv` on ticker turns it into one
+# keyed lookup per ticker. The last row of `t` is NULL: filter with `tk IS NOT NULL` or an equality join.
+OHLCV_TICKERS_CTE = (
+    "WITH RECURSIVE t(tk) AS ("
+    " SELECT MIN(ticker) FROM ohlcv"
+    " UNION ALL"
+    " SELECT (SELECT MIN(ticker) FROM ohlcv WHERE ticker > t.tk) FROM t WHERE t.tk IS NOT NULL"
+    ") "
+)
+
+
 def load_equity_ohlcv(
     db_path: str = "data/equity_ohlcv.db",
     symbols: Optional[Iterable[str]] = None,
@@ -105,13 +118,7 @@ def load_equity_ohlcv(
             # the tickers with an index skip-scan instead (one seek per
             # ticker), then range-scan each — identical rows, ~8x faster.
             keep_list = [
-                str(r[0]) for r in con.execute(
-                    "WITH RECURSIVE t(tk) AS ("
-                    " SELECT MIN(ticker) FROM ohlcv"
-                    " UNION ALL"
-                    " SELECT (SELECT MIN(ticker) FROM ohlcv WHERE ticker > t.tk) FROM t WHERE t.tk IS NOT NULL"
-                    ") SELECT tk FROM t WHERE tk IS NOT NULL"
-                )
+                str(r[0]) for r in con.execute(OHLCV_TICKERS_CTE + "SELECT tk FROM t WHERE tk IS NOT NULL")
             ]
             if not keep_list:
                 return {}

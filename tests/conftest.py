@@ -31,3 +31,16 @@ os.environ.setdefault(
     os.path.join(tempfile.gettempdir(), "options_test_pick_log.db"))
 # The stock-side Odds fetch SEC earnings dates and VIX; tests never call out (src/odds/service.py).
 os.environ.setdefault("OPTIONS_ODDS_OFFLINE", "1")
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_stamped_caches():
+    """Values memoized from local files (src/stamped_cache.py) never carry from one test to the next."""
+    from src.stamped_cache import clear_all_caches
+
+    clear_all_caches()
+    yield
+    clear_all_caches()

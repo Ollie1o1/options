@@ -52,7 +52,7 @@ from src.profile import UserProfile, load_profile
 from src.radar.live_options import options_execution_window_guidance
 from src.structure.staging import record_desk_real_fill
 from src.topdown.best_action import BestActionBundle, build_best_action
-from src.topdown.hub import DiscoveryHub, build_hub
+from src.topdown.hub import DiscoveryHub, cached_hub
 
 KNOWN_CRYPTO_PREFIXES: frozenset[str] = frozenset({
     "BTC", "ETH", "SOL", "XRP", "DOGE", "HYPE", "AVAX", "LINK", "SUI", "ARB", "OP", "ADA", "LTC", "BNB", "AAVE",
@@ -233,14 +233,15 @@ class DecisionHub:
 
     # ── Lazy Safe Data Loaders ────────────────────────────────────────────
 
-    def _get_equity_hub(self) -> Optional[DiscoveryHub]:
+    def _get_equity_hub(self, *, refresh: bool = False) -> Optional[DiscoveryHub]:
         if self._equity_hub_loader is not None:
             return self._equity_hub_loader()
         now = self.clock()
-        if self._cached_hub is not None and now - self._cached_hub_at < 300.0:
+        if not refresh and self._cached_hub is not None and now - self._cached_hub_at < 300.0:
             return self._cached_hub
         try:
-            self._cached_hub = build_hub()
+            # Shared with the /desk pages (src/topdown/hub.cached_hub): rebuilt only when its files change.
+            self._cached_hub = cached_hub(refresh=refresh)
             self._cached_hub_at = now
         except Exception:
             return self._cached_hub
@@ -303,7 +304,7 @@ class DecisionHub:
         if tgt in ("all", "equity"):
             self._cached_hub = None
             self._cached_hub_at = 0.0
-            self._get_equity_hub()
+            self._get_equity_hub(refresh=True)
             reloaded_equity = True
 
         if tgt in ("all", "crypto"):

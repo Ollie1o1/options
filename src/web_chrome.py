@@ -187,7 +187,7 @@ header.app-header {
   top: 0;
   z-index: 30;
   background: color-mix(in srgb, var(--panel) 94%, transparent);
-  backdrop-filter: blur(10px);
+  /* No backdrop blur: behind a 94%-opaque fill it was invisible, yet re-blurred on every scroll frame. */
   border-bottom: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
@@ -649,6 +649,8 @@ kbd, .kbd {
 }
 #hud-tip {
   position: fixed;
+  left: 0;
+  top: 0;
   pointer-events: none;
   z-index: 80;
   display: none;
@@ -656,7 +658,7 @@ kbd, .kbd {
   padding: 7px 10px;
   border-radius: 6px;
   background: var(--glass);
-  backdrop-filter: blur(8px);
+  will-change: transform;
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-lg);
   color: var(--strong);
@@ -808,6 +810,9 @@ function showHudToast(msg, tone) {
   _hudToastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
+// Hover tooltip. Mouse moves arrive every frame: the HTML is re-parsed and measured only when it changes,
+// and the box moves by transform, so a plain move costs no layout.
+let _hudTipHtml = null, _hudTipW = 200, _hudTipH = 40;
 function hudTip(e, html) {
   let el = document.getElementById('hud-tip');
   if (!el) {
@@ -815,15 +820,18 @@ function hudTip(e, html) {
     el.id = 'hud-tip';
     document.body.appendChild(el);
   }
-  if (!e || !html) { el.style.display = 'none'; return; }
-  el.innerHTML = html;
-  el.style.display = 'block';
-  const tw = el.offsetWidth || 200, th = el.offsetHeight || 40;
+  if (!e || !html) { el.style.display = 'none'; _hudTipHtml = null; return; }
+  if (html !== _hudTipHtml) {
+    el.innerHTML = html;
+    el.style.display = 'block';
+    _hudTipHtml = html;
+    _hudTipW = el.offsetWidth || 200;
+    _hudTipH = el.offsetHeight || 40;
+  }
   let x = e.clientX + 14, y = e.clientY + 14;
-  if (x + tw > window.innerWidth - 10) x = Math.max(8, e.clientX - tw - 14);
-  if (y + th > window.innerHeight - 10) y = Math.max(8, e.clientY - th - 14);
-  el.style.left = x + 'px';
-  el.style.top = y + 'px';
+  if (x + _hudTipW > window.innerWidth - 10) x = Math.max(8, e.clientX - _hudTipW - 14);
+  if (y + _hudTipH > window.innerHeight - 10) y = Math.max(8, e.clientY - _hudTipH - 14);
+  el.style.transform = `translate3d(${x}px,${y}px,0)`;
 }
 
 let _sparkUid = 0;

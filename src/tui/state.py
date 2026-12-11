@@ -107,9 +107,9 @@ class DeskDataProvider:
     def get_hub(self, *, refresh: bool = False) -> Any:
         """Top-down Discover bundle (① market, ② sector board, ③ lenses), built once per refresh."""
         if refresh or self._hub is None:
-            from src.topdown.hub import build_hub
+            from src.topdown.hub import cached_hub
 
-            self._hub = build_hub(ohlcv_db=self.ohlcv_db, cache_path=self.cache_path)
+            self._hub = cached_hub(ohlcv_db=self.ohlcv_db, cache_path=self.cache_path, refresh=refresh)
         return self._hub
 
     def get_card(self, ticker: str) -> Any:

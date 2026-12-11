@@ -93,7 +93,9 @@ def get_universe_coverage_stats(
             try:
                 con = sqlite3.connect(f"file:{full_o}?mode=ro", uri=True)
                 try:
-                    row = con.execute("SELECT COUNT(DISTINCT ticker) FROM ohlcv").fetchone()
+                    from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
+
+                    row = con.execute(OHLCV_TICKERS_CTE + "SELECT COUNT(*) FROM t WHERE tk IS NOT NULL").fetchone()
                     ohlcv_count = int(row[0] or 0) if row else 0
                 finally:
                     con.close()
