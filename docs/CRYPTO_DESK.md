@@ -194,16 +194,21 @@ The honest form of "which way" for a leveraged swing trade is **the chance the t
 With no lean, geometry alone sets it: stop / (stop + target) of trades that finish, so a 3R trade wins about 25% of the
 time with no edge at all. Every number on the card is shown against that.
 
-**Chart intervals:** the Levels chart shows **1D, 1H, 15M and 5M** candles with the same lines. 1D and 1H come with the
-screen; 15M (last 5 days) and 5M (last 2 days) are fetched from Hyperliquid only when you pick them, at most once a
-minute, so the tab loads as fast as before. The last candle may still be forming.
+**Chart intervals & readability:** the Levels chart shows **1D, 1H, 15M and 5M** candles with a **Focus / All** zoom
+switch (recent candles by default so wicks stay legible; pan or click **All** to see full loaded history). 1D and 1H
+come with the screen; 15M (last 5 days) and 5M (last 2 days) are fetched from Hyperliquid only when you pick them, at
+most once a minute. Lines are color-coded by what history measured — **green `DRAW`** for equal 1-hour highs/lows and
+round numbers, **amber dashed `BREAKS`** for yesterday's high/low (stop caution), **crimson** exclusively for
+Hyperliquid liquidation clusters — and collision-pruned so axis labels never stack. Your active Trade Card stop, target,
+custom entry, and safe-leverage liquidation draw live on the chart (with an **Active Plan** ribbon above and a
+**click-to-set** action bar directly underneath). The daily pullback plan stays off the chart unless toggled on.
 
-**Flow on tab 8 (Levels):** the right-hand column starts with the trade card.
+**Flow on tab 8 (Levels):** the chart and the trade card sit side by side.
 
-1. **Lines by evidence** lists the nearby lines ranked by what history measured for that kind of line (report cards in
-   `src/crypto_desk/report_cards.py`), then by distance. Click **Stop** or **Target** on a line, or click a line on the
-   ladder and press **Shift+S** / **Shift+T** (or **Use as stop / Use as target** in the inspector). Type any price
-   instead if you like; the entry defaults to the live price.
+1. **Lines by evidence** lists nearby measured lines (`DRAW` first, then `BREAKS`, `NO DIFFERENCE`, and `UNTESTED`
+   liquidation clusters), ranked by distance. Click **Stop** or **Target** on any line, or click any line or candle
+   price directly on the chart and use **Set Stop / Set Target / Set Entry** in the bar below the chart (or press
+   **Shift+S** / **Shift+T**). Setting both a stop and target draws them on the chart and computes the card right away.
 2. **Check odds** shows: the geometry number; the session model's no-lean chances (target first, stop first, neither
    within the hold); the **break-even after fees** (fees and slippage counted in R, so a tight stop shows how much of the
    risk fees eat); the measured grade for the stop's line; the size at your risk (position as a multiple of the account,
@@ -232,6 +237,20 @@ holdout July 2022 to May 2023, against random prices at the same distance in the
 
 The card shows the stop line's and the target line's grades beside the odds. They never change the odds and never lift
 the risk cap: a line that is reached more often is a better place for a target, not a trade that wins.
+
+**Suggest plans** (button on the trade card, `opt crypto suggest BTC [--hold 72]`, `GET /crypto/api/suggest/<coin>`):
+places a long and a short plan for you from what was measured, so you only choose the side:
+
+- stop 0.5 daily ATR from the entry (a rule of thumb, untested);
+- if yesterday's high or low sits just inside that stop, the stop moves a quarter ATR past it (those lines break more
+  often once touched);
+- target at the nearest equal 1-hour high/low or round number giving 1.5R to 6R (those are reached more often). Only the
+  nearest round number on each side was measured, so farther ones are not used; with wide ATRs most targets will be
+  equal highs/lows. When no measured line fits, that side says so instead of inventing a target.
+
+Each suggestion is a full trade card; **Use** loads it into the card. Neither side is a forecast, neither has a measured
+edge as a trade, and risk stays capped at 0.5%. Estimated liquidation clusters are not used live (they need Binance
+open-interest history the desk does not stream).
 
 **Plan journal** (`opt crypto plans`, `GET /crypto/api/plans`): open plans resolve from later 15-minute candles when the
 desk is opened (limit entries wait for a fill; a candle reaching both levels counts as the stop; time exit at the hold).

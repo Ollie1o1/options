@@ -198,6 +198,22 @@ def test_sweep_sentence_uses_the_measured_tier():
     assert ls.sweep_tier() == rc.lookup("setup:sweep_reclaim")["grade"] == "FAILED"
 
 
+def test_intraday_draw_levels_are_attached_when_15m_candles_are_provided():
+    import pandas as pd
+
+    b = trend_bars()
+    price = float(b.close[-1])
+    now_ms = TODAY * DAY_MS + 3_600_000
+    n = 96 * 3
+    t = now_ms - n * 900_000 + np.arange(n, dtype=np.int64) * 900_000
+    c15 = pd.DataFrame({"open_time_ms": t, "open": price, "high": price * 1.002, "low": price * 0.998, "close": price})
+    s = screen(candles_15m=c15)
+    ilv = s["intraday_levels"]
+    assert any(x["kind"] == "round" and x["finding"] == "DRAW" and x["card_key"] == "line:round" for x in ilv)
+    assert all(x["kind"] in ("equal_1h", "round") for x in ilv)
+
+
+
 def test_line_findings_say_draw_or_breaks():
     from src.crypto_desk import report_cards as rc
 
