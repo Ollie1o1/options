@@ -42,7 +42,7 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
         return
     from src.capture_health import ISSUE_LABELS
 
-    job_labels = {"no_receipt": "No receipt", "never_scheduled": "Never ran", "pending": "Pending"}
+    job_labels = {"no_receipt": "No receipt", "never_scheduled": "Never ran", "pending": "Pending", "caught_up": "Caught up late"}
     table = Table("Session", "State", "Chain job", "Chain symbols", "Exit quotes usable", "Price symbols",
                   "SPY close", "Research job", "Marks / gaps")
     table.columns[0].no_wrap = True

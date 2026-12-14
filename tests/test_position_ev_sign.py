@@ -26,6 +26,7 @@ into a credit they earn. Costs never flip:
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -131,6 +132,11 @@ class TestTheFrameCarriesThePositionsEv(unittest.TestCase):
         "iv_outlier_min_volume": 5, "moneyness_band": 0.30,
     }
 
+    def setUp(self):
+        # Both sides are priced at one instant. `enrich_and_score` otherwise reads the clock on each call, and one
+        # second between the two calls moves the values past the tolerance (CI, 2026-12-11).
+        self.as_of = datetime.now(timezone.utc)
+
     def _scored(self, mode, hv):
         from src.options_screener import enrich_and_score
         df = self._chain(4, hv)
@@ -143,7 +149,7 @@ class TestTheFrameCarriesThePositionsEv(unittest.TestCase):
             term_structure_spread=None, macro_risk_active=False,
             sector_perf={}, tnx_change_pct=0.0, short_interest=None,
             next_ex_div=None, earnings_move_data=None, hv_ewma=None,
-            news_data=None)
+            news_data=None, as_of=self.as_of)
 
     # Realized vol is set well inside `implausible_vol_gap`'s [0.55, 1.80]
     # band. Note the pipeline RE-SOLVES implied vol from each mid price

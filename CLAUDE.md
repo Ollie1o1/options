@@ -23,6 +23,9 @@
   `opt lab replay-archive`.
 - Scheduled jobs run windowless (`pythonw -m src.scheduled_run <job>`); their output is in
   `logs/scheduled/<job>_<date>.log`. Re-register tasks with `scripts/install_archive_task.ps1 [-Research]`.
+- `chain_snapshots` is what the locked selector and PoP studies choose expirations from: never add rows to it. Later
+  quotes of dropped contracts go to `chain_followups`. The 22:30 ET research run is the one that gets US prices; a
+  missed evening is caught up at the next start (`src/research_capture.py::catch_up`), never by back-filling picks.
 - Core sleeve stop rules: `python -m src.outlook.sleeve_guard` (state only; never print the sleeve's forward returns).
 
 ## Research rules

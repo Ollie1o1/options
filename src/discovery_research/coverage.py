@@ -5,13 +5,18 @@ import json
 import math
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from src.breakout.refresh import completed_session
-from src.data_quality import holiday_calendar_covers, is_trading_day
+from src.data_quality import holiday_calendar_covers
 from src.desk_kit import shell
+from src.exchange_calendar import is_toronto, last_session, sessions
+
+# States another download can fix. A past one-day move above 45% is not one of them: the provider returns the same
+# prices again, so it stays flagged for a person to review and does not keep the collection open.
+_RETRYABLE = frozenset({"missing", "stale", "unsettled", "unverified", "unknown"})
 
 
 def _readonly(path: str) -> sqlite3.Connection:
@@ -23,7 +28,7 @@ def price_coverage(path: str, symbols: list[str], start: str,
     expected = completed_session(now)
     report: dict = {"source": path, "expected_session": expected, "start": start,
                     "calendar_status": "known" if expected else "unknown holiday year",
-                    "reference": "Exact SPY dates plus maintained-year US sessions; no nearest-date matching or forward fill",
+                    "reference": "Exact SPY dates plus maintained-year US sessions (Toronto sessions for .TO); no nearest-date matching or forward fill",
                     "symbols": [], "status": "unknown"}
     try:
         with closing(_readonly(path)) as con:
@@ -48,19 +53,19 @@ def price_coverage(path: str, symbols: list[str], start: str,
                     invalid[sym] = invalid.get(sym, 0) + 1
             spy_dates = set(by_symbol.get("SPY", {}))
             expected_dates = set(spy_dates)
+            toronto_dates: set[str] = set()
             if expected:
-                day = date.fromisoformat(start)
-                while day.isoformat() <= expected:
-                    if holiday_calendar_covers(day.year) and is_trading_day(day):
-                        expected_dates.add(day.isoformat())
-                    day += timedelta(days=1)
+                expected_dates |= {d for d in sessions("SPY", start, expected) if holiday_calendar_covers(int(d[:4]))}
+                toronto_dates = sessions(".TO", start, expected)
             report["reference_last"] = max(spy_dates) if spy_dates else None
             for sym in dict.fromkeys(symbols):
                 prices = by_symbol.get(sym, {})
                 dates = sorted(prices)
                 first, last = (dates[0], dates[-1]) if dates else (None, None)
-                missing = sorted(d for d in expected_dates if first and d >= first and d not in prices)
-                unexpected = sorted(set(dates) - spy_dates) if spy_dates else []
+                own = toronto_dates if is_toronto(sym) else expected_dates
+                newest = last_session(sym, expected) if expected else None
+                missing = sorted(d for d in own if first and d >= first and d not in prices)
+                unexpected = sorted(set(dates) - (toronto_dates if is_toronto(sym) else spy_dates)) if spy_dates else []
                 jumps = [{"date": b, "return": prices[b] / prices[a] - 1}
                          for a, b in zip(dates, dates[1:]) if abs(prices[b] / prices[a] - 1) > .45]
                 state = (con.execute("SELECT source,adjustment,last_success,last_full FROM price_state WHERE ticker=?", (sym,)).fetchone()
@@ -71,9 +76,9 @@ def price_coverage(path: str, symbols: list[str], start: str,
                                  if "ohlcv_evidence" in tables else 0)
                 if not dates:
                     status = "missing"
-                elif expected is None or not spy_dates:
+                elif expected is None or newest is None or not spy_dates:
                     status = "unknown"
-                elif last is not None and last < expected:
+                elif last is not None and last < newest:
                     status = "stale"
                 elif last is not None and last > expected:
                     status = "unsettled"
@@ -84,7 +89,7 @@ def price_coverage(path: str, symbols: list[str], start: str,
                 else:
                     status = "current"
                 report["symbols"].append({"symbol": sym, "first": first, "last": last, "rows": len(prices),
-                    "status": status, "invalid_prices": invalid.get(sym, 0), "missing_spy_dates": missing,
+                    "status": status, "retry": bool(status in _RETRYABLE or missing or invalid.get(sym)), "invalid_prices": invalid.get(sym, 0), "missing_spy_dates": missing,
                     "dates_outside_spy": unexpected, "large_moves": jumps,
                     "source": state[0] if state else None, "adjustment": state[1] if state else None,
                     "evidence_rows": evidence_rows, "last_success": state[2] if state else None,

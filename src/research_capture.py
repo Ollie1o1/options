@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sqlite3
 import traceback
 from contextlib import closing
@@ -17,6 +18,8 @@ from src.chain_archive import DEFAULT_DB, ensure_db, reap_stale_runs
 from src.daily_archive import check_database_path, receipt
 from src.maintenance import _selector_study_enabled
 from src.paths import repo_path
+
+SELECTOR_LOOKBACK_DAYS = 7     # how far back an archived session the selector study missed is still captured
 
 
 def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, Any]:
@@ -36,8 +39,6 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         return {"status": "outside_window", "session": None}
 
     from src.selector_study.db import AGREED_SYMBOLS
-    from src.selector_study.workflow import run as selector_run
-    from src.topdown.expiry_replay import load_archived_earnings
 
     protocol = sector_forward.load_protocol()
     selector_enabled = _selector_study_enabled()
@@ -128,21 +129,73 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         result.update(status=_worse(result["status"], "partial"), catalyst_theses="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     if selector_enabled:
-        capture = receipt(day)
-        if not capture or capture[0] != "complete":
-            result.update(status=_worse(result["status"], "partial"), selector="waiting_for_archive")
-            return result
-        earnings = {}
-        for symbol in AGREED_SYMBOLS:
-            event = load_archived_earnings(symbol, day)
-            if event:
-                earnings[symbol] = (dt.date.fromisoformat(event.day) - local.date()).days
-        study = selector_run(sessions=[day], today=day, earnings=earnings)
-        if any(capture["run_status"] == "partial" for capture in study.get("captures", ())):
-            result.update(status=_worse(result["status"], "partial"), selector="capture_partial")
-        else:
-            result["selector"] = study["readout"]["paired"]["cross"]["resolved_pairs"]
+        result["selector"], finished = advance_selector(day)
+        if not finished:
+            result["status"] = _worse(result["status"], "partial")
     return result
+
+
+def advance_selector(day: str, *, db_path: Optional[str] = None) -> tuple[Any, bool]:
+    """Capture and mark `day` for the selector study, and any recent archived session it missed.
+
+    Returns the state for the receipt and whether everything due was captured. Each session is captured from its own
+    archived quotes with the earnings dates observed that night, so a late capture sees nothing later
+    (docs/PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md: the study captures every archived session).
+    """
+    from src.selector_study.workflow import run as selector_run
+
+    finished = True
+    for session in uncaptured_sessions(day, db_path=db_path):
+        try:
+            late = selector_run(sessions=[session], today=session, earnings=_archived_earnings(session))
+            finished &= not _capture_partial(late)
+        except Exception:      # an old session must not cost tonight's; it stays uncaptured and is tried again
+            finished = False
+    capture = receipt(day) if db_path is None else receipt(day, db_path=db_path)
+    if not capture or capture[0] != "complete":
+        return "waiting_for_archive", False
+    study = selector_run(sessions=[day], today=day, earnings=_archived_earnings(day))
+    if _capture_partial(study):
+        return "capture_partial", False
+    return study["readout"]["paired"]["cross"]["resolved_pairs"], finished
+
+
+def _capture_partial(study: dict[str, Any]) -> bool:
+    return any(capture["run_status"] == "partial" for capture in study.get("captures", ()))
+
+
+def _archived_earnings(day: str) -> dict[str, int]:
+    """Days to the next report for each agreed symbol, as the archive saw it on `day`."""
+    from src.selector_study.db import AGREED_SYMBOLS
+    from src.topdown.expiry_replay import load_archived_earnings
+
+    earnings = {}
+    for symbol in AGREED_SYMBOLS:
+        event = load_archived_earnings(symbol, day)
+        if event:
+            earnings[symbol] = (dt.date.fromisoformat(event.day) - dt.date.fromisoformat(day)).days
+    return earnings
+
+
+def uncaptured_sessions(day: str, *, db_path: Optional[str] = None) -> list[str]:
+    """Completely archived sessions of the last week, before `day` and after the study began, with no finished capture."""
+    from src.selector_study.db import DEFAULT_DB as STUDY_DB
+
+    start = (dt.date.fromisoformat(day) - dt.timedelta(days=SELECTOR_LOOKBACK_DAYS)).isoformat()
+    try:
+        with closing(_read_only(db_path or DEFAULT_DB)) as conn:
+            archived = {s for s, in conn.execute(
+                "SELECT DISTINCT session FROM archive_runs WHERE status='complete' AND session>=? AND session<?", (start, day))}
+        with closing(_read_only(os.environ.get("OPTIONS_SELECTOR_STUDY_DB") or STUDY_DB)) as conn:
+            began = conn.execute("SELECT MIN(session) FROM capture_runs").fetchone()[0]
+            captured = {s for s, in conn.execute("SELECT DISTINCT session FROM capture_runs WHERE status='complete'")}
+    except sqlite3.Error:
+        return []
+    return sorted(s for s in archived - captured if began is not None and s > began)
+
+
+def _read_only(path: str) -> sqlite3.Connection:
+    return sqlite3.connect(Path(repo_path(path)).resolve().as_uri() + "?mode=ro", uri=True)
 
 
 def _worse(current: str, other: str) -> str:
@@ -309,14 +362,77 @@ def refresh_price_cache(now: dt.datetime, *, collect: Optional[Any] = None, stat
     return "complete"
 
 
+def missed_session(local: dt.datetime, db_path: str) -> Optional[str]:
+    """The newest completed session whose evening window has closed without a finished research receipt.
+
+    None when there is nothing to finish, a run is still going, or no scheduled job has ever written a receipt here.
+    """
+    session = completed_session(local)
+    if session is None or (session == local.date().isoformat() and local.hour < 23):
+        return None
+    try:
+        with closing(_read_only(db_path)) as conn:
+            if not conn.execute("SELECT 1 FROM archive_runs UNION ALL SELECT 1 FROM research_runs LIMIT 1").fetchone():
+                return None
+            last = conn.execute("SELECT status FROM research_runs WHERE session=? ORDER BY id DESC LIMIT 1", (session,)).fetchone()
+    except sqlite3.Error:
+        return None
+    return None if last and last[0] in ("recorded", "caught_up", "running") else session
+
+
+def catch_up(session: str, *, db_path: Optional[str] = None) -> dict[str, Any]:
+    """Finish what can still be had honestly after a missed evening: the day's prices and the selector capture.
+
+    Both come from dated sources (provider history and the chains saved that evening). Records that only mean
+    something when made on the night (picks, theses, news volume, volatility context) stay missing for the session.
+    The sector study and the other forward logs catch up in the next evening run by their own rules.
+    """
+    from src.discovery_research import collection
+
+    notes = ["evening missed; prices and the study capture were recovered later, "
+             "same-night records (picks, theses, news volume) were not back-filled"]
+    failures: Optional[int] = None
+    status = "caught_up"
+    try:
+        collected = collection.collect() or {}
+        rows = ((collected.get("collection") or {}).get("symbols") or {}).values()
+        failures = sum(row["status"] in {"failed", "stale"} for row in rows)
+        if failures:
+            status = "partial"
+    except Exception as exc:  # no network yet after a start, provider or disk
+        status = "partial"
+        notes.append(f"prices: {describe(exc)}")
+    result: dict[str, Any] = {"session": session, "price_failures": failures}
+    if _selector_study_enabled():
+        try:
+            result["selector"], finished = advance_selector(session, db_path=db_path)
+            if not finished and result["selector"] != "waiting_for_archive":   # chains never saved cannot come back
+                status = "partial"
+        except Exception as exc:
+            status = "partial"
+            notes.append(f"selector study: {describe(exc)}")
+    return {**result, "status": status, "detail": "; ".join(notes)}
+
+
 def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, Any]:
-    """Keep a receipt even when an evening attempt stops before the study can advance."""
+    """Keep a receipt even when an evening attempt stops before the study can advance.
+
+    Windows starts a missed run when the computer is next on. Outside the evening window that start finishes the
+    missed session instead (`catch_up`).
+    """
     eastern = ZoneInfo("America/New_York")
     local = now.replace(tzinfo=eastern) if now.tzinfo is None else now.astimezone(eastern)
     session = local.date().isoformat()
-    if not 20 <= local.hour < 23 or completed_session(local) != session:
-        return {"status": "outside_window", "session": None}
     db_path = repo_path(db_path)
+    late = not 20 <= local.hour < 23 or completed_session(local) != session
+    if late:
+        if not Path(db_path).is_file():
+            return {"status": "outside_window", "session": None}
+        reap_stale_runs(db_path, now=now, tables=("research_runs",))   # a run cut off by a shutdown is not still going
+        missed = missed_session(local, db_path)
+        if missed is None:
+            return {"status": "outside_window", "session": None}
+        session = missed
     ensure_db(db_path)
     reap_stale_runs(db_path, now=now, tables=("research_runs",))
     with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -325,7 +441,7 @@ def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, A
             (session, now.isoformat(), "running"),
         ).lastrowid
     try:
-        result = run(now)
+        result = catch_up(session, db_path=db_path) if late else run(now)
     except Exception as exc:
         result = {"status": "failed", "session": session, "detail": describe(exc)}
     selector = result.get("selector")

@@ -22,7 +22,7 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from src.breakout.refresh import completed_session
-from src.chain_archive import DEFAULT_DB
+from src.chain_archive import DEFAULT_DB, quote_tables
 from src.data_quality import holiday_calendar_covers, is_trading_day
 from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
 from src.paths import repo_path
@@ -81,6 +81,7 @@ def _exit_quotes_uncached(chain_db: str, sessions: list[str]) -> dict[str, dict[
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chain_snapshots'").fetchone():
                 return out
             archived = [day for day, in conn.execute("SELECT DISTINCT snap_date FROM chain_snapshots ORDER BY snap_date")]
+            later = {f"later{i}": table for i, table in enumerate(quote_tables(conn))}
             for session in sessions:
                 if session not in archived:
                     continue
@@ -89,14 +90,19 @@ def _exit_quotes_uncached(chain_db: str, sessions: list[str]) -> dict[str, dict[
                     out[session] = {"previous": None, "checked": 0, "not_recaptured": 0, "one_sided": 0}
                     continue
                 previous = earlier[-1]
-                checked, missing, one_sided = conn.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(later.contract IS NULL), 0), "
-                    f"COALESCE(SUM(later.contract IS NOT NULL AND NOT ({_TWO_SIDED.format(t='later')})), 0) "
-                    "FROM chain_snapshots entry LEFT JOIN chain_snapshots later "
-                    "ON later.contract = entry.contract AND later.snap_date = ? "
-                    f"WHERE entry.snap_date = ? AND entry.expiration > ? AND {_TWO_SIDED.format(t='entry')}",
-                    (session, previous, session),
-                ).fetchone()
+                # A later quote counts whether the nightly selection kept the contract or a follow-up re-quoted it.
+                joins = " ".join(f"LEFT JOIN {table} {alias} ON {alias}.contract=entry.contract AND {alias}.snap_date=:session"
+                                 for alias, table in later.items())
+                found = " OR ".join(f"{alias}.contract IS NOT NULL" for alias in later)
+                usable = " OR ".join(f"COALESCE({_TWO_SIDED.format(t=alias)}, 0)" for alias in later)
+                checked = missing = one_sided = 0
+                for table in later.values():
+                    n, lost, weak = conn.execute(
+                        f"SELECT COUNT(*), COALESCE(SUM(NOT ({found})), 0), COALESCE(SUM(({found}) AND NOT ({usable})), 0) "
+                        f"FROM {table} entry {joins} WHERE entry.snap_date=:previous AND entry.expiration>:session "
+                        f"AND {_TWO_SIDED.format(t='entry')}", {"session": session, "previous": previous},
+                    ).fetchone()
+                    checked, missing, one_sided = checked + n, missing + lost, one_sided + weak
                 out[session] = {"previous": previous, "checked": checked, "not_recaptured": missing, "one_sided": one_sided}
     except sqlite3.Error:
         return {}
@@ -166,6 +172,8 @@ def classify(row: dict[str, Any], *, expected_equity: Optional[int]) -> dict[str
         add("provider_failure", f"Chain job {row['chain_job']}{detail}")
     elif row["chain_job"] in ("partial", "window_closed") and row.get("chain_detail"):
         add("provider_failure", f"Chain symbols not saved: {row['chain_detail']}")
+    if row["research_job"] == "caught_up":
+        add("skipped_job", "Research job missed its evening" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
     if row["research_job"] == "failed":
         add("provider_failure", "Research job failed" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
     elif row["research_job"] in ("stale_running", "interrupted"):
