@@ -26,17 +26,24 @@ def lab_group() -> None:
 @click.pass_context
 def lab_capture_health(ctx: click.Context, days: int) -> None:
     """Compare scheduled receipts, archive coverage and paper marks by exchange session."""
+    from src import cloud_records
     from src.capture_health import capture_health
     from src.doctor import REPAIR_COMMAND
     from src.install_check import live_task_problems
 
     report = capture_health(days=days)
+    report["cloud"] = cloud_records.store_status()
     report["task_problems"] = live_task_problems()
     if (ctx.obj or {}).get("json"):
         click.echo(json.dumps(report, indent=2))
         return
     for name, problem in report["task_problems"].items():
         click.echo(f"{name} will not run: {problem}. Fix: {REPAIR_COMMAND}")
+    if report["cloud"]:
+        cloud, latest = report["cloud"], report["latest_completed_session"]
+        behind = latest and str(cloud.get("session") or "") < latest
+        click.echo(f"Cloud recorder · last night {cloud.get('session')} · chains {cloud.get('chains')} · estimates {cloud.get('estimates')}"
+                   + (f" · nothing recorded for {latest} (`opt lab cloud-sync` downloads the newest nights)" if behind else ""))
     if not report["sessions"]:
         click.echo("Exchange session calendar unavailable.")
         return
@@ -77,6 +84,35 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
                 click.echo(f"  {row['session']} · {reason}")
     if report["unavailable_tables"]:
         click.echo("Unavailable tables · " + ", ".join(report["unavailable_tables"]))
+
+
+@lab_group.command("cloud-sync")
+@click.option("--setup", "url", metavar="URL", help="Clone the private records repository once, then import it")
+@click.pass_context
+def lab_cloud_sync(ctx: click.Context, url: str | None) -> None:
+    """Download the nights recorded on GitHub and add the ones this PC lacks to the local archives."""
+    from src import cloud_records
+
+    if url:
+        outcome = cloud_records.set_up(url)
+        if outcome not in ("ok", "already_set_up"):
+            raise click.ClickException(f"Set-up {outcome}")
+    result = cloud_records.sync_and_import()
+    if (ctx.obj or {}).get("json"):
+        click.echo(json.dumps(result, indent=2))
+    elif result["sync"] == "not_set_up":
+        click.echo("No cloud records on this PC. Set up once: opt lab cloud-sync --setup URL (docs/CLOUD_RECORDING.md)")
+    else:
+        chains, estimates = result["chains"], result["estimates"]
+        click.echo(f"Download · {result['sync']}")
+        click.echo(f"Chains · {chains['files']} new night(s), {chains['symbols']} symbol records, {chains['followups']} follow-up quotes")
+        click.echo(f"Estimates · {estimates['files']} new night(s), {estimates['symbols']} symbol records, "
+                   f"{estimates['actions']} analyst actions")
+        unread = sorted({*chains.get("failed", ()), *estimates.get("failed", ())})
+        if unread:
+            click.echo(f"Could not read · {', '.join(unread)}")
+    if result["sync"] != "ok" or any(result[part].get("failed") for part in ("chains", "estimates")):
+        raise click.exceptions.Exit(1)
 
 
 @lab_group.command("replay-archive")

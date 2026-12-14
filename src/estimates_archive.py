@@ -29,6 +29,7 @@ import math
 import os
 import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -154,7 +155,7 @@ def archive_symbols(symbols: Iterable[str], *, db_path: Optional[str] = None,
     counts: Dict[str, Any] = {"symbols": 0, "with_estimates": 0, "failed": 0,
                               "rows": 0, "new_actions": 0, "aborted": False}
     consecutive = 0
-    with connect(db_path) as conn:
+    with closing(connect(db_path)) as conn, conn:
         for sym in symbols:
             if consecutive >= _ABORT_AFTER_CONSECUTIVE_FAILURES:
                 counts["aborted"] = True

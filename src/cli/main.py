@@ -170,6 +170,13 @@ def web_cmd(host: str, port: int, no_open: bool) -> None:
 
     threading.Thread(target=_warm_crypto, daemon=True, name="crypto-warm-import").start()
 
+    try:  # nights recorded on GitHub while this PC was off
+        from src.cloud_records import sync_in_background
+
+        sync_in_background()
+    except Exception:
+        pass
+
     try:  # build the desk overview and Options intel now (a few seconds) so the first page load reuses them
         from src.web_terminal import warm_desk_caches
 

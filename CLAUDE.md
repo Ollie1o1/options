@@ -26,6 +26,9 @@
 - `chain_snapshots` is what the locked selector and PoP studies choose expirations from: never add rows to it. Later
   quotes of dropped contracts go to `chain_followups`. The 22:30 ET research run is the one that gets US prices; a
   missed evening is caught up at the next start (`src/research_capture.py::catch_up`), never by back-filling picks.
+- Cloud recording (`docs/CLOUD_RECORDING.md`): the private `options-data` repo records chains and estimates each night with
+  this repo's code from `main`, so a change to `daily_archive`, `chain_archive` or `estimates_archive` also changes that job.
+  This repo is public: never put market data or study records in it, its Actions cache, artifacts or logs.
 - Core sleeve stop rules: `python -m src.outlook.sleeve_guard` (state only; never print the sleeve's forward returns).
 
 ## Research rules
