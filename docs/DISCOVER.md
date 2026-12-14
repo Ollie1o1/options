@@ -65,6 +65,11 @@ checks the configured archive and verifies local database access without fetchin
 with `-Check` to verify the Eastern timezone and project interpreter before registering a task. The
 installer checks `.venv` first, then `venv`. `-PythonPath` selects an explicit environment.
 
+After the night's archive is saved, the same job quotes again every unexpired contract from the last ten days that
+tonight's selection left out (its expiration rotated out, or its strike left the 15% band). These go to
+`chain_followups`, a separate table: the forward studies choose expirations from `chain_snapshots`, so nothing is
+added there. Replay exits and capture health read both tables; entry menus read only the snapshots.
+
 A task stores full paths. After moving the folder, run `scripts/setup_windows.ps1`; `opt lab capture-health` says when a
 task can no longer run.
 
@@ -72,13 +77,22 @@ Run the installer with `-Research` to register the separate research job at 20:1
 It refreshes the frozen study's symbols and updates the two forward study records. The forward-study view shows
 resolved and missing observations while the readouts are locked. [Sector study protocol](SECTOR_RELATIVE_FORWARD_STUDY.md)
 
+The price provider usually finishes the day's US bars only around 22:00 ET, so **the 22:30 run is the one that
+completes the night: leave the computer on until about 22:50 ET.** Earlier runs stop after eight unfinished bars and
+collect only symbols that miss an earlier session; a later run asks only for what is still missing.
+
+If the computer was off, Windows starts the job when it is next on, and that start finishes the missed session: it
+fetches the day's prices and captures the selector study from the chains saved that evening, with the earnings dates
+seen that night. Picks, theses, news volume and other same-night records are never back-filled. Capture health shows
+the session as **Caught up late** and still counts it as a missed evening.
+
 `opt lab capture-health` checks the last five completed exchange sessions. It shows option archive receipts
 and symbol counts, SPY price coverage, research receipts, and the marks and gaps recorded for the paper study.
 Each session is **Verified**, **Pending** (a job's evening window is still open) or lists its issues, kept
-separate by kind: a **skipped job** (no receipt after the window closed), a **provider failure** (a failed job or
+separate by kind: a **skipped job** (no receipt after the window closed, or finished late), a **provider failure** (a failed job or
 an error, empty response or feed outage for a symbol), **missing stock prices** (daily bars or the stock price
 saved with option rows), and an **unusable exit quote** (an open contract from the previous archived session
-that was not re-captured or lacks a two-sided quote). Coverage counts list the affected dates.
+that was not quoted again, by the nightly selection or a follow-up, or lacks a two-sided quote). Coverage counts list the affected dates.
 Add `--days` for a longer window or run `opt --json lab capture-health` for the underlying counts.
 
 ### Guided paper comparison
