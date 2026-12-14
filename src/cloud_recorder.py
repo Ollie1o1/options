@@ -33,12 +33,6 @@ def _read(store: Path, name: str, default: Any) -> Any:
         return default
 
 
-def _write(store: Path, name: str, value: Any) -> None:
-    path = store / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-
-
 def estimate_symbols() -> list[str]:
     """The watchlists plus every archived stock, so a snapshot can clear the revisions study's floor of 40 symbols."""
     return sorted({*estimates_archive.universe(), *maintenance.chain_archive_symbols(ledger=None)})
@@ -96,7 +90,7 @@ def _record_chains(store: Path, work: Path, session: str, clock: Callable[[], dt
     if maintenance._selector_study_enabled():
         for symbol, expirations in study_holdings(db, session).items():
             held[symbol] = sorted({*held.get(symbol, ()), *expirations})
-    _write(store, HELD, {symbol: expirations for symbol, expirations in held.items() if expirations})
+    cr.write_status(store, HELD, {symbol: expirations for symbol, expirations in held.items() if expirations})
     cr.save_chain_day(db, session, store)
     later = result.get("followups") or {}
     unfinished = not later or later.get("stopped") or later.get("failed")
@@ -146,7 +140,7 @@ def record(store: cr.PathLike, *, clock: Callable[[], dt.datetime] = lambda: dt.
         if night.get("estimates") != "complete":
             night.update(_record_estimates(folder, work, session, clock(), fetch_estimates, pause))
     night["recorded_at"] = clock().astimezone(dt.timezone.utc).isoformat(timespec="seconds")
-    _write(folder, cr.STATUS_FILE, night)
+    cr.write_status(folder, cr.STATUS_FILE, night)
     return {**night, "status": "recorded"}
 
 

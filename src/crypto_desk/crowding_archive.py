@@ -25,6 +25,7 @@ from src.paths import repo_path
 
 DEFAULT_DB = "data/crypto_crowding_archive.db"
 COINS: Tuple[str, ...] = ("BTC", "ETH", "SOL")
+OTHER_VENUES = 2     # Kraken Futures and Bybit
 TIMEOUT_S = 12
 
 HL_INFO_URL = "https://api.hyperliquid.xyz/info"
@@ -573,11 +574,12 @@ def record(
             if (mark_px and oracle_px and oracle_px > 0) else None
         )
 
-        # Cross-venue funding spread (Hyperliquid minus median of other venues, annualized).
+        # Cross-venue funding spread (Hyperliquid minus median of other venues, annualized). Blank unless every venue
+        # answered: the median of fewer is a different measure (Bybit refuses US servers).
         other_rates = cross_ann.get(coin, [])
         cv_spread = (
             round(hl_fund_ann - float(np.median(other_rates)), 5)
-            if (hl_fund_ann is not None and other_rates) else None
+            if (hl_fund_ann is not None and len(other_rates) == OTHER_VENUES) else None
         )
 
         # Hyperliquid ±2% L2 orderbook depth.
