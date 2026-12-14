@@ -493,6 +493,7 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                     stats: Optional[Dict[str, Any]] = None,
                     max_consecutive_failures: int = 6,
                     earnings_db: str = "data/dolt_options.db",
+                    earnings_source: str = "DoltHub earnings cache",
                     can_continue: Optional[Callable[[], bool]] = None) -> int:
     """Snapshot each symbol once for `today`. Idempotent per (symbol, day);
     per-symbol failures are isolated. Returns rows written.
@@ -568,7 +569,7 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                 if rows and sym in scheduled:
                     conn.execute(
                         "INSERT OR IGNORE INTO archive_earnings VALUES (?,?,?,?,?)",
-                        (sym, today, scheduled[sym], calendar_observed_at, "DoltHub earnings cache"),
+                        (sym, today, scheduled[sym], calendar_observed_at, earnings_source),
                     )
                 _record_attempt(conn, today, sym, "archived" if rows else "no_rows",
                                 None if rows else "provider returned no rows inside the archive filter")

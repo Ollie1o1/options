@@ -19,7 +19,9 @@ from src.daily_archive import check_database_path, receipt
 from src.maintenance import _selector_study_enabled
 from src.paths import repo_path
 
-SELECTOR_LOOKBACK_DAYS = 7     # how far back an archived session the selector study missed is still captured
+# How far back an archived session the selector study missed is still captured. The cloud recorder keeps archiving
+# while the PC is off, so a session can arrive weeks later, and the study registered every archived session.
+SELECTOR_LOOKBACK_DAYS = 60
 
 
 def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, Any]:
@@ -178,7 +180,7 @@ def _archived_earnings(day: str) -> dict[str, int]:
 
 
 def uncaptured_sessions(day: str, *, db_path: Optional[str] = None) -> list[str]:
-    """Completely archived sessions of the last week, before `day` and after the study began, with no finished capture."""
+    """Completely archived sessions inside the lookback, before `day` and after the study began, with no finished capture."""
     from src.selector_study.db import DEFAULT_DB as STUDY_DB
 
     start = (dt.date.fromisoformat(day) - dt.timedelta(days=SELECTOR_LOOKBACK_DAYS)).isoformat()
@@ -455,11 +457,24 @@ def run_scheduled(now: dt.datetime, *, db_path: str = DEFAULT_DB) -> dict[str, A
     return result
 
 
+def import_cloud_records() -> None:
+    """Bring in the nights recorded on GitHub first, so the studies see every session. Never blocks the job."""
+    from src import cloud_records
+
+    try:
+        note: Any = cloud_records.sync_and_import()
+    except Exception as exc:
+        note = f"failed: {describe(exc)}"
+    print(json.dumps({"cloud_records": note}))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
     try:
+        if not check:
+            import_cloud_records()
         result = run(check=True) if check else run_scheduled(dt.datetime.now(dt.timezone.utc))
     except (OSError, ValueError, sqlite3.Error) as exc:
         result = {"status": "failed", "session": None, "detail": str(exc)}

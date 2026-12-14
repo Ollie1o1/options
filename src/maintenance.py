@@ -21,7 +21,7 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 try:
     import fcntl
@@ -551,13 +551,11 @@ def _chain_archive_settings() -> dict:
         return {}
 
 
-def _run_chain_archive(*, today=None, db_path=None, can_continue=None):
-    """Snapshot today's option chains (free CBOE) per config → data_archive."""
+def chain_archive_symbols(*, ledger: Optional[str] = "paper_trades.db", extra: Iterable[str] = ()) -> list[str]:
+    """Every symbol the nightly archive covers: configured, the selector study's, recently traded, then `extra`."""
     from src import chain_archive
 
     cfg = _chain_archive_settings()
-    if not cfg.get("enabled", False):
-        return 0
     configured = list(cfg.get("symbols") or [])
     if _selector_study_enabled():
         # The paper selector study needs its agreed symbols archived every session
@@ -565,12 +563,26 @@ def _run_chain_archive(*, today=None, db_path=None, can_continue=None):
         from src.selector_study.db import AGREED_SYMBOLS
         configured += [s for s in AGREED_SYMBOLS if s not in configured]
     symbols = chain_archive.archive_universe(
-        configured, "paper_trades.db",
-        lookback_days=int(cfg.get("ledger_lookback_days", 30) or 0))
+        configured, ledger, lookback_days=int(cfg.get("ledger_lookback_days", 30) or 0))
+    return symbols + [s for s in extra if s not in symbols]
+
+
+def _run_chain_archive(*, today=None, db_path=None, can_continue=None, symbols=None, **source):
+    """Snapshot today's option chains (free CBOE) per config → data_archive.
+
+    `symbols` and `source` (quote fetcher, earnings dates) let the cloud recorder run these same rules elsewhere.
+    """
+    from src import chain_archive
+
+    cfg = _chain_archive_settings()
+    if not cfg.get("enabled", False):
+        return 0
+    if symbols is None:
+        symbols = chain_archive_symbols()
     if not symbols:
         return 0
     stats: dict = {}
-    capture = {}
+    capture = dict(source)
     if today is not None:
         capture["today"] = today
     if db_path is not None:
