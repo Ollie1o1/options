@@ -25,6 +25,7 @@ import pandas as pd
 
 from src.crypto_desk import crowding_archive as ca
 from src.crypto_desk import odds_model as om
+from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH
 from src.odds.pop_forward import ReadLocked
 from src.paths import repo_path
 
@@ -305,14 +306,14 @@ def read(
     return out
 
 
-def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL"), *, market_db: Optional[str] = None) -> Dict[str, Any]:
+def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL"), *, market_db: str = DEFAULT_MARKET_DB_PATH) -> Dict[str, Any]:
     """The nightly Levels snapshot for docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md (first per coin per UTC day).
 
     Reads the liquidation map in the foreground (about four minutes), then stores each coin's screen. Counts only.
     """
     from src.crypto_desk.live import CryptoDesk
 
-    desk = CryptoDesk(record_shadow=False, **({"market_db": market_db} if market_db else {}))
+    desk = CryptoDesk(record_shadow=False, market_db=market_db)
     desk.liq_run_async = lambda fn: fn()
     desk.start_liq_sweep(force=True)
     out: Dict[str, Any] = {"map": desk.liq_status()["status"]}
