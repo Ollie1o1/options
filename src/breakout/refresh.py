@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from src.data_quality import holiday_calendar_covers, is_trading_day
+from src.exchange_calendar import is_toronto, last_session, previous_session, sessions
 from .data import DEFAULT_DB, _conn
 
 SOURCE = "Yahoo Finance via yfinance"
@@ -28,6 +29,7 @@ ADJUSTMENT = "Adj Close; High/Low scaled by Adj Close / Close; provider split-ad
 OVERLAP_DAYS = 35
 FULL_REFRESH_DAYS = 30
 PRICE_TOLERANCE = 1e-6
+NOT_READY_AFTER = 8       # unfinished New York bars in a row, none finished, before the run stops asking for more
 REQUEST_DEADLINE = 60.0   # seconds; a safeguard so one stuck provider call cannot hold the evening job
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS price_fetches (
@@ -244,6 +246,10 @@ def refresh_universe(db_path: str, tickers: list[str], *,
     outside a 35-day overlap are checked by the monthly full refresh. Intraday
     and future bars are rejected. Latest dates alone never prove continuity.
     Each provider call is abandoned after `request_deadline` seconds.
+
+    The provider usually prices the day's New York bars only around 22:00 ET. Once the first `NOT_READY_AFTER` answers
+    all lack that price, symbols that already hold every earlier session are left `stale` without a request, for a
+    later run. A symbol missing an earlier session is still fetched: that bar is out even when tonight's is not.
     """
     if attempts < 1:
         raise ValueError("attempts must be positive")
@@ -260,6 +266,7 @@ def refresh_universe(db_path: str, tickers: list[str], *,
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     results: dict[str, dict] = {}
     consecutive_failed = 0
+    unfinished_bars, publishing = 0, False
     with closing(_conn(db_path)) as con:
         con.executescript(_SCHEMA)
         for ticker in dict.fromkeys(s.strip().upper() for s in tickers if s.strip()):
@@ -278,6 +285,11 @@ def refresh_universe(db_path: str, tickers: list[str], *,
             if last and last > through:
                 # A historical --through must not rewrite a newer stored history.
                 result["error"] = "Archive extends beyond requested completed session"
+                continue
+            if (not publishing and unfinished_bars >= NOT_READY_AFTER and not is_toronto(ticker)
+                    and last and previous_session(ticker, through) <= last < through):
+                result.update(status="stale", last=last,
+                              error=f"Provider has not published the {through} prices yet; a later run asks again")
                 continue
             for request in range(2):  # overlap, then full rebase if needed
                 rows = None
@@ -369,13 +381,14 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 # exact benchmark dates and maintained-calendar sessions.
                 all_dates = set(old) | set(incoming)
                 first = min(all_dates)
-                reference = {r[0] for r in con.execute(
-                    "SELECT date FROM ohlcv WHERE ticker='SPY' AND date>=? AND date<=?", (first, through))}
-                day = date.fromisoformat(max(first, through[:4] + "-01-01"))
-                while day.isoformat() <= through:
-                    if holiday_calendar_covers(day.year) and is_trading_day(day):
-                        reference.add(day.isoformat())
-                    day += timedelta(days=1)
+                year_start = max(first, through[:4] + "-01-01")
+                if is_toronto(ticker):
+                    reference = sessions(ticker, year_start, through)
+                else:
+                    reference = {r[0] for r in con.execute(
+                        "SELECT date FROM ohlcv WHERE ticker='SPY' AND date>=? AND date<=?", (first, through))}
+                    if holiday_calendar_covers(int(through[:4])):
+                        reference |= sessions(ticker, year_start, through)
                 # A full refresh may have just repaired a legacy NULL close.
                 # Inspect the accepted values instead of coercing that old NULL.
                 values = {d: incoming[d]["close"] if d in incoming else float(old[d][0]) for d in all_dates}
@@ -383,12 +396,15 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 large_moves = [{"date": b, "return": values[b] / values[a] - 1}
                                for a, b in zip(dates, dates[1:])
                                if values[a] > 0 and abs(values[b] / values[a] - 1) > .45]
-                status = ("stale" if max(all_dates) < through else
+                status = ("stale" if max(all_dates) < last_session(ticker, through) else
                           "quality_review" if reference - all_dates else "updated")
                 result.update(status=status, error=None,
                               last=max(incoming), full_refresh=full, large_moves=large_moves)
                 if unfinished:
                     result["unfinished"] = unfinished
+                if not is_toronto(ticker):
+                    unfinished_bars += status == "stale" and unfinished is not None
+                    publishing = publishing or max(incoming) == through
                 break
             consecutive_failed = consecutive_failed + 1 if result["status"] == "failed" else 0
             if pause:
