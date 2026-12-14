@@ -132,3 +132,22 @@ archive also covers the 40 study symbols.
   read-date lock, and an end-to-end synthetic multi-session run.
 - `opt lab study demo` (synthetic, 85 sessions, 6 symbols) runs the full workflow to a verdict.
   Synthetic results say nothing about markets.
+
+## Note 2026-12-13: the archive's strike band is 25% since 2026-11-29
+
+Added with the owner's approval, from capture records and entry strikes only. No return was read. No rule, arm, mark,
+cost, read date or minimum count changes, and the text above is left as registered.
+
+- **What changed.** The limitation above says the archive keeps strikes within ±15% of spot. That was true at
+  registration and for the 2026-11-25 session. Commit `60fd099` (2026-11-29) widened `data_archive.moneyness_band` to
+  25%, and `max_dte` from 120 to 240, for reasons unrelated to this study. Every study session from 2026-11-30 on was
+  archived at 25%. The 14–58 DTE window is inside both `max_dte` values, so that second change does not reach the study.
+- **Effect on entries.** Both arms choose from the same wider slice, so the wider band changes some picks. Of the 103
+  pairs entered from 2026-11-30 through 2026-12-11, 12 have a long leg more than 15% from spot (in 6 selector and 12
+  baseline entries); every short leg is within 15%. Under the old band those picks could not have been made. The 6
+  pairs of 2026-11-25 were chosen at 15%.
+- **Effect on marks.** A leg now shows as `missing_leg` only once it is more than 25% from spot, so gaps are rarer.
+- **At the readout.** Report this note with the result. The sessions stay in the study.
+- **Late capture.** The research job did not run on 2026-12-11 (computer off). That session was captured on 2026-12-13
+  from the chains archived at 18:15–18:19 ET on 2026-12-11, with the earnings dates archived that evening, as section 1
+  allows for any archived session.
