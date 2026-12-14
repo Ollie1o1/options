@@ -602,7 +602,7 @@ def archive_followups(today: str, *, db_path: str = DEFAULT_DB,
     """Quote again every unexpired contract quoted in the last `FOLLOW_DAYS` days that today's snapshot left out.
 
     The nightly selection moves: the fallback feed keeps a few expirations near fixed days-to-expiry targets, and
-    strikes leave the ±15% band as the stock moves. A contract that drops out would otherwise never have an exit
+    strikes leave the configured moneyness band as the stock moves. A contract that drops out would otherwise never have an exit
     quote. Run after `archive_symbols`; only symbols already archived today are followed, at that snapshot's spot.
 
     Writes `chain_followups`, never `chain_snapshots`: the selector and PoP forward studies choose "the archived
