@@ -66,7 +66,7 @@ with `-Check` to verify the Eastern timezone and project interpreter before regi
 installer checks `.venv` first, then `venv`. `-PythonPath` selects an explicit environment.
 
 After the night's archive is saved, the same job quotes again every unexpired contract from the last ten days that
-tonight's selection left out (its expiration rotated out, or its strike left the 15% band). These go to
+tonight's selection left out (its expiration rotated out, or its strike left the band around the stock price, `data_archive.moneyness_band`, now 25%). These go to
 `chain_followups`, a separate table: the forward studies choose expirations from `chain_snapshots`, so nothing is
 added there. Replay exits and capture health read both tables; entry menus read only the snapshots.
 

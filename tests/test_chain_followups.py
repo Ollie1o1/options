@@ -1,7 +1,7 @@
 """Every contract quoted at one session is quoted again at the next, without changing what the studies see.
 
 Between 2026-12-04 and 2026-12-11 the archive lost up to 7,566 of 21,393 open contracts overnight: the fallback feed
-keeps six expirations near fixed days-to-expiry targets and that choice rotates, and strikes drift out of the 15% band.
+keeps six expirations near fixed days-to-expiry targets and that choice rotates, and strikes drift out of the configured moneyness band (25%).
 The follow-up quotes go to their own table, because the selector and PoP studies pick "the archived expiration nearest
 35 days" from `chain_snapshots`, and extra expirations there would change their picks part-way.
 """
