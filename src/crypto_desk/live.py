@@ -364,6 +364,7 @@ class CryptoDesk:
         self._liq_saved = False          # the held read was loaded from disk, not read by this desk
         self._liq_saved_checked = False
         self._liq_state: Dict[str, Any] = {"status": "idle", "progress": [0, 0], "error": ""}
+        self._last_levels_screen: Dict[str, Dict[str, Any]] = {}
 
     @property
     def last(self) -> Optional[DeskSnapshot]:
@@ -1073,6 +1074,12 @@ class CryptoDesk:
                 out["lines"] = [*out["lines"][:-1], *ctx["lines"], out["lines"][-1]]
         except Exception:  # noqa: BLE001 - context overlay must never break core Odds
             out.setdefault("context_flags", [])
+        try:
+            from src.crypto_desk.chart_read import build_odds_cone_read
+
+            out["chart_read"] = build_odds_cone_read(out, profile=self.profile())
+        except Exception:  # noqa: BLE001
+            out["chart_read"] = None
         return out
 
     def stage_call(
@@ -1216,7 +1223,7 @@ class CryptoDesk:
         atr = compute_atr(daily, 14)
         oi_df = load_oi_snapshots(coin, venue="hyperliquid", start_ms=now_ms - 7 * DAY_MS, db_path=self.market_db)
         f7 = funding["funding_rate"].astype(float) if not funding.empty else pd.Series(dtype=float)
-        return {
+        detail: Dict[str, Any] = {
             "coin": coin,
             "asof_ms": now_ms,
             "mark_px": asset.mark_px,
@@ -1248,6 +1255,15 @@ class CryptoDesk:
             "spread_bps": ((book.best_ask - book.best_bid) / book.mid_px * 10_000.0)
             if book is not None and book.best_ask and book.best_bid and book.mid_px else None,
         }
+        try:
+            from src.crypto_desk.chart_read import build_coin_dialog_read
+
+            detail["chart_read"] = build_coin_dialog_read(
+                detail, profile=profile, book_state=self._book_state(profile, now_ms),
+            )
+        except Exception:  # noqa: BLE001
+            detail["chart_read"] = None
+        return detail
 
     # ── Levels: key highs and lows, liquidation clusters, walls, pullback plan ──
 
@@ -1539,6 +1555,28 @@ class CryptoDesk:
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc
         out["chart"] = {"daily": _bars_payload(daily, 180), "hourly": _bars_payload(c1h, 168)}
+        try:
+            from src.crypto_desk.chart_read import build_screen_chart_reads
+
+            reads, strip = build_screen_chart_reads(
+                out,
+                daily_bars=daily,
+                hourly_bars=c1h,
+                m15_bars=c15m,
+                profile=profile,
+                book_state=state,
+                max_leverage=int(asset.max_leverage),
+                margin_table=asset.margin_table,
+            )
+            out["chart_reads"] = reads
+            out["timeframe_strip"] = strip
+        except Exception:  # noqa: BLE001 - chart read must never break levels screen
+            out["chart_reads"] = {}
+            out["timeframe_strip"] = []
+        with self._lock:
+            self._last_levels_screen[coin] = {k: v for k, v in out.items() if k not in ("chart", "chart_reads")}
+            while len(self._last_levels_screen) > 16:
+                self._last_levels_screen.pop(next(iter(self._last_levels_screen)))
         out["snapshot_stored"] = False
         # A read loaded from disk after a restart is shown, but never stored for the forward study.
         snap = None if liq.get("saved") else lsc.snapshot_payload(out, paths)
@@ -1733,7 +1771,52 @@ class CryptoDesk:
         except Exception as exc:  # noqa: BLE001
             raise DeskError(f"No {interval} candles for {asset.coin}: {exc}") from exc
         # The last bar may still be forming (as on any live chart); missing bars stay gaps.
-        return {"coin": asset.coin, "interval": str(interval), "bars": _bars_payload(df, limit), "asof_ms": now_ms}
+        payload_bars = _bars_payload(df, limit)
+        chart_read: Optional[Dict[str, Any]] = None
+        strip_item: Optional[Dict[str, Any]] = None
+        try:
+            from src.crypto_desk.chart_read import _strip_entry, build_chart_read
+
+            with self._lock:
+                cached_screen = dict(self._last_levels_screen.get(asset.coin) or {})
+            live_px = float(asset.mark_px)
+            if not cached_screen:
+                cached_screen = {
+                    "coin": asset.coin,
+                    "price": live_px,
+                    "atr": live_px * 0.03,
+                    "atr_frac": 0.03,
+                }
+            else:
+                cached_screen["price"] = live_px
+            profile = self.profile()
+            state = self._book_state(profile, now_ms)
+            strip_item = _strip_entry(str(interval), df, live_px)
+            strip = list(cached_screen.get("timeframe_strip") or [])
+            if strip:
+                strip = [strip_item if str(x.get("iv")) == str(interval) else x for x in strip]
+            chart_read = build_chart_read(
+                asset.coin,
+                str(interval),
+                df,
+                cached_screen,
+                profile=profile,
+                book_state=state,
+                max_leverage=int(asset.max_leverage),
+                margin_table=asset.margin_table,
+                timeframe_strip=strip,
+            )
+        except Exception:  # noqa: BLE001
+            chart_read = None
+            strip_item = None
+        return {
+            "coin": asset.coin,
+            "interval": str(interval),
+            "bars": payload_bars,
+            "asof_ms": now_ms,
+            "chart_read": chart_read,
+            "strip_item": strip_item,
+        }
 
     def log_plan(self, card: Mapping[str, Any]) -> Dict[str, Any]:
         """Store a trade card as an open paper plan (the user's own journal)."""
