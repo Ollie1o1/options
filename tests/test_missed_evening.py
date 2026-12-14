@@ -7,6 +7,7 @@ study's capture stayed missing.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import sqlite3
 from contextlib import closing
 
@@ -49,7 +50,7 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "run", selector)
     monkeypatch.setattr(expiry_replay, "load_archived_earnings", lambda *a, **k: None)
     monkeypatch.setattr(research_capture, "_selector_study_enabled", lambda: True)
-    monkeypatch.setattr(research_capture, "SELECTOR_DB", str(tmp_path / "selector.db"))
+    monkeypatch.setenv("OPTIONS_SELECTOR_STUDY_DB", str(tmp_path / "selector.db"))
     return db, calls
 
 
@@ -136,7 +137,7 @@ def test_the_next_evening_also_captures_an_archived_session_the_study_missed(des
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("INSERT INTO archive_runs (session,started_at,status) VALUES (?,?,?)", (monday, "x", "complete"))
         con.execute("INSERT INTO archive_runs (session,started_at,status) VALUES ('2026-12-10','x','complete')")
-    with closing(sqlite3.connect(research_capture.SELECTOR_DB)) as con, con:
+    with closing(sqlite3.connect(os.environ["OPTIONS_SELECTOR_STUDY_DB"])) as con, con:
         con.execute("CREATE TABLE capture_runs (session TEXT, status TEXT)")
         con.execute("INSERT INTO capture_runs VALUES ('2026-12-10','complete')")
     state, ok = research_capture.advance_selector(monday, db_path=db)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sqlite3
 import traceback
 from contextlib import closing
@@ -18,7 +19,6 @@ from src.daily_archive import check_database_path, receipt
 from src.maintenance import _selector_study_enabled
 from src.paths import repo_path
 
-SELECTOR_DB = "data/selector_study.db"
 SELECTOR_LOOKBACK_DAYS = 7     # how far back an archived session the selector study missed is still captured
 
 
@@ -179,12 +179,14 @@ def _archived_earnings(day: str) -> dict[str, int]:
 
 def uncaptured_sessions(day: str, *, db_path: Optional[str] = None) -> list[str]:
     """Completely archived sessions of the last week, before `day` and after the study began, with no finished capture."""
+    from src.selector_study.db import DEFAULT_DB as STUDY_DB
+
     start = (dt.date.fromisoformat(day) - dt.timedelta(days=SELECTOR_LOOKBACK_DAYS)).isoformat()
     try:
         with closing(_read_only(db_path or DEFAULT_DB)) as conn:
             archived = {s for s, in conn.execute(
                 "SELECT DISTINCT session FROM archive_runs WHERE status='complete' AND session>=? AND session<?", (start, day))}
-        with closing(_read_only(SELECTOR_DB)) as conn:
+        with closing(_read_only(os.environ.get("OPTIONS_SELECTOR_STUDY_DB") or STUDY_DB)) as conn:
             began = conn.execute("SELECT MIN(session) FROM capture_runs").fetchone()[0]
             captured = {s for s, in conn.execute("SELECT DISTINCT session FROM capture_runs WHERE status='complete'")}
     except sqlite3.Error:

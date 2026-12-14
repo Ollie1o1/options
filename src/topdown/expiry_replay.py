@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 from zoneinfo import ZoneInfo
 
+from src.chain_archive import quote_tables
 from src.paths import repo_path
 
 ARCHIVE_DB = "data/chain_archive.db"
@@ -449,15 +450,15 @@ def load_archive_health(
             return ArchiveHealth(completed_session, capture_status, last, len(valid), 0, 0)
         columns = {col[1] for col in conn.execute("PRAGMA table_info(chain_snapshots)")}
         source = "later.source" if "source" in columns else "NULL"
-        later_quotes = conn.execute(
-            f"SELECT DISTINCT entry.contract,{source} FROM chain_snapshots entry JOIN chain_snapshots later "
+        later_quotes = [row for table in quote_tables(conn) for row in conn.execute(
+            f"SELECT DISTINCT entry.contract,{source} FROM chain_snapshots entry JOIN {table} later "
             "ON later.contract=entry.contract AND later.symbol=entry.symbol AND later.expiration=entry.expiration "
             "AND later.strike=entry.strike AND LOWER(later.type)=LOWER(entry.type) "
             "AND later.snap_date>entry.snap_date AND later.snap_date<entry.expiration AND later.snap_date<=? "
             "WHERE entry.symbol=? AND entry.snap_date=? AND later.bid>0 AND later.ask>=later.bid "
             "AND later.ask<1e308",
             (completed_session, symbol, entry_session),
-        )
+        )]
         matched: set[str] = set()
         changed: set[str] = set()
         for contract, provider in later_quotes:
@@ -494,11 +495,11 @@ def load_replay_timeline(
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='archive_quote_times'").fetchone():
             join, time = "LEFT JOIN archive_quote_times t ON q.contract=t.contract AND q.snap_date=t.snap_date ", "t.quote_at"
         placeholders = ",".join("?" for _ in quotes)
-        rows = conn.execute(
-            f"SELECT q.snap_date,q.contract,q.bid,q.ask,{provenance},{time} FROM chain_snapshots q {join}"
+        rows = [row for table in quote_tables(conn) for row in conn.execute(
+            f"SELECT q.snap_date,q.contract,q.bid,q.ask,{provenance},{time} FROM {table} q {join}"
             f"WHERE q.symbol=? AND q.snap_date BETWEEN ? AND ? AND q.contract IN ({placeholders})",
             (first.symbol, comparison_day or first.snapshot_date, end, *(q.contract for q in quotes)),
-        )
+        )]
         found = {(day, contract): (bid, ask, provider, stock, stamp, quoted) for
                  day, contract, bid, ask, provider, stock, stamp, quoted in rows}
 

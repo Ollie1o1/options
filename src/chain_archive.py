@@ -10,23 +10,26 @@ trade — cost: $0 and patience.
 Storage: ``data/chain_archive.db`` table ``chain_snapshots``, one row per
 contract per day, filtered to tradeable territory (DTE ≤ max, moneyness within
 a band) to keep growth sane (~10-15k rows/day for ~15 liquid symbols ≈
-a few MB/month). Runs inside startup maintenance (parent only), throttled to
+a few MB/month). Contracts that drop out of that selection are quoted again in
+``chain_followups`` until they expire (``archive_followups``). Runs inside startup maintenance (parent only), throttled to
 once per weekday afternoon — same self-healing model as the other jobs.
 
 Config (config.json → data_archive): enabled, symbols, max_dte, moneyness_band.
 """
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 from src.paths import repo_path
 
 DEFAULT_DB = repo_path(os.path.join("data", "chain_archive.db"))
+FOLLOW_DAYS = 10     # calendar days a contract may go unquoted and still be picked up again
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chain_snapshots (
@@ -42,6 +45,21 @@ CREATE TABLE IF NOT EXISTS chain_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_snap_symbol_date
     ON chain_snapshots (symbol, snap_date);
+-- Later quotes of contracts that left the nightly selection (see archive_followups). Same columns, separate table:
+-- studies choose expirations from chain_snapshots, so nothing may be added there.
+CREATE TABLE IF NOT EXISTS chain_followups (
+    symbol TEXT NOT NULL,
+    snap_date TEXT NOT NULL,
+    contract TEXT NOT NULL,
+    type TEXT, strike REAL, expiration TEXT,
+    bid REAL, ask REAL, bid_size REAL, ask_size REAL,
+    iv REAL, delta REAL, gamma REAL, theta REAL, vega REAL, rho REAL,
+    open_interest REAL, volume REAL,
+    last_trade_time TEXT, spot REAL, snapshot_ts TEXT, source TEXT,
+    PRIMARY KEY (contract, snap_date)
+);
+CREATE INDEX IF NOT EXISTS idx_followup_symbol_date
+    ON chain_followups (symbol, snap_date);
 CREATE TABLE IF NOT EXISTS archive_attempts (
     snap_date TEXT NOT NULL,
     symbol TEXT NOT NULL,
@@ -244,6 +262,88 @@ def study_expirations(today: str, *, db_path: Optional[str] = None) -> Dict[str,
     return held
 
 
+def _number(v: Any) -> Optional[float]:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _yfinance_row(sym: str, exp: str, dte: int, opt_type: str, rec: Dict[str, Any], spot: float, r_rate: float,
+                  snap_ts: str) -> Dict[str, Any]:
+    """One Yahoo contract as a `chain_snapshots` row, with Greeks from its own two-sided quote when there is one."""
+    from src.data_quality import implied_vol_from_price
+    from src.structure.chain_data import cached_dividend_yield
+    from src.utils import bs_delta, bs_gamma, bs_theta, bs_vega
+
+    T = max(dte, 1) / 365.0
+    strike = float(rec["strike"])
+    bid, ask = _number(rec.get("bid")), _number(rec.get("ask"))
+    q_yield = cached_dividend_yield(sym)
+    iv = None
+    if bid is not None and ask is not None and bid > 0 and ask >= bid:
+        iv = implied_vol_from_price(opt_type, spot, strike, T, r_rate, 0.5 * (bid + ask), q_yield)
+    if iv is None:
+        raw_iv = _number(rec.get("impliedVolatility"))
+        if raw_iv is not None and 0.02 <= raw_iv <= 4.0:
+            iv = raw_iv
+    delta = gamma = theta = vega = None
+    if iv is not None and 0.02 <= iv <= 4.0:
+        try:
+            delta = float(bs_delta(opt_type, spot, strike, T, r_rate, iv, q_yield))
+            gamma = float(bs_gamma(spot, strike, T, r_rate, iv, q_yield))
+            theta = float(bs_theta(opt_type, spot, strike, T, r_rate, iv, q_yield))
+            vega = float(bs_vega(spot, strike, T, r_rate, iv, q_yield))
+        except Exception:
+            pass
+    contract = str(rec.get("contractSymbol")
+                   or f"{sym}{exp.replace('-', '')[2:]}{opt_type[0].upper()}{int(round(strike * 1000)):08d}")
+    return {
+        "symbol": sym,
+        "contract": contract,
+        "type": opt_type,
+        "strike": strike,
+        "expiration": exp,
+        "bid": bid,
+        "ask": ask,
+        "bid_size": None,
+        "ask_size": None,
+        "iv": iv,
+        "delta": delta,
+        "gamma": gamma,
+        "theta": theta,
+        "vega": vega,
+        "rho": None,
+        "open_interest": _number(rec.get("openInterest")) or 0.0,
+        "volume": _number(rec.get("volume")) or 0.0,
+        "last_trade_time": str(rec.get("lastTradeDate") or ""),
+        "spot": spot,
+        "snapshot_ts": snap_ts,
+        "source": "yfinance",
+    }
+
+
+def fetch_yfinance_expiration(symbol: str, expiration: str, spot: float) -> List[Dict[str, Any]]:
+    """Every strike Yahoo lists for one expiration: no distance or open-interest filter. Raises when the feed fails."""
+    import yfinance as yf
+
+    from src.radar.wide_spread_rule import risk_free_rate
+
+    sym = symbol.upper().strip()
+    dte = (datetime.strptime(expiration, "%Y-%m-%d").date() - datetime.now(ZoneInfo("America/New_York")).date()).days
+    snap_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    r_rate, _ = risk_free_rate()
+    chain = yf.Ticker(sym).option_chain(expiration)
+    rows: List[Dict[str, Any]] = []
+    for opt_type, df in (("call", chain.calls), ("put", chain.puts)):
+        for rec in (df.to_dict("records") if df is not None and not df.empty else ()):
+            strike = _number(rec.get("strike"))
+            if strike is not None and strike > 0:
+                rows.append(_yfinance_row(sym, expiration, dte, opt_type, rec, spot, r_rate, snap_ts))
+    return rows
+
+
 def fetch_yfinance_chain(
     symbol: str,
     *,
@@ -258,17 +358,14 @@ def fetch_yfinance_chain(
     (`opt alpha skew`, `opt alpha gex`, SVI RND, archived ETF spreads) continue to work
     even when CBOE returns HTTP 403.
     """
-    import math
-    from datetime import date, timezone
+    from datetime import date
 
     try:
         import yfinance as yf
     except ImportError:
         return []
 
-    from src.data_quality import implied_vol_from_price
     from src.radar.wide_spread_rule import risk_free_rate
-    from src.utils import bs_delta, bs_gamma, bs_theta, bs_vega
 
     sym = (symbol or "").upper().strip()
     if not sym:
@@ -317,16 +414,8 @@ def fetch_yfinance_chain(
     else:
         chosen_exps = valid_exps
 
-    def _f(v: Any) -> Optional[float]:
-        try:
-            x = float(v)
-            return x if math.isfinite(x) else None
-        except (TypeError, ValueError):
-            return None
-
     rows: List[Dict[str, Any]] = []
     for dte, exp in chosen_exps:
-        T = max(dte, 1) / 365.0
         try:
             ch = tkr.option_chain(exp)
         except Exception:
@@ -335,58 +424,13 @@ def fetch_yfinance_chain(
             if df is None or df.empty:
                 continue
             for rec in df.to_dict("records"):
-                strike = _f(rec.get("strike"))
+                strike = _number(rec.get("strike"))
                 if strike is None or strike <= 0 or abs(strike / spot - 1.0) > moneyness_band:
                     continue
-                bid = _f(rec.get("bid"))
-                ask = _f(rec.get("ask"))
-                oi = _f(rec.get("openInterest")) or 0.0
-                vol = _f(rec.get("volume")) or 0.0
-                if oi < 1 and (bid is None or bid <= 0):
+                bid = _number(rec.get("bid"))
+                if (_number(rec.get("openInterest")) or 0.0) < 1 and (bid is None or bid <= 0):
                     continue
-                from src.structure.chain_data import cached_dividend_yield
-
-                q_yield = cached_dividend_yield(sym)
-                iv = None
-                if bid is not None and ask is not None and bid > 0 and ask >= bid:
-                    iv = implied_vol_from_price(opt_type, spot, strike, T, r_rate, 0.5 * (bid + ask), q_yield)
-                if iv is None:
-                    raw_iv = _f(rec.get("impliedVolatility"))
-                    if raw_iv is not None and 0.02 <= raw_iv <= 4.0:
-                        iv = raw_iv
-                delta = gamma = theta = vega = None
-                if iv is not None and 0.02 <= iv <= 4.0:
-                    try:
-                        delta = float(bs_delta(opt_type, spot, strike, T, r_rate, iv, q_yield))
-                        gamma = float(bs_gamma(spot, strike, T, r_rate, iv, q_yield))
-                        theta = float(bs_theta(opt_type, spot, strike, T, r_rate, iv, q_yield))
-                        vega = float(bs_vega(spot, strike, T, r_rate, iv, q_yield))
-                    except Exception:
-                        pass
-                contract = str(rec.get("contractSymbol") or f"{sym}{exp.replace('-', '')[2:]}{opt_type[0].upper()}{int(round(strike * 1000)):08d}")
-                rows.append({
-                    "symbol": sym,
-                    "contract": contract,
-                    "type": opt_type,
-                    "strike": strike,
-                    "expiration": exp,
-                    "bid": bid,
-                    "ask": ask,
-                    "bid_size": None,
-                    "ask_size": None,
-                    "iv": iv,
-                    "delta": delta,
-                    "gamma": gamma,
-                    "theta": theta,
-                    "vega": vega,
-                    "rho": None,
-                    "open_interest": oi,
-                    "volume": vol,
-                    "last_trade_time": str(rec.get("lastTradeDate") or ""),
-                    "spot": spot,
-                    "snapshot_ts": snap_ts,
-                    "source": "yfinance",
-                })
+                rows.append(_yfinance_row(sym, exp, dte, opt_type, rec, spot, r_rate, snap_ts))
     try:
         from src.cache_release import release_yfinance_caches
 
@@ -551,6 +595,81 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
     return written
 
 
+def archive_followups(today: str, *, db_path: str = DEFAULT_DB,
+                      fetcher: Optional[Callable[[str, str, float], List[Dict[str, Any]]]] = None,
+                      can_continue: Optional[Callable[[], bool]] = None,
+                      max_consecutive_failures: int = 6) -> Dict[str, Any]:
+    """Quote again every unexpired contract quoted in the last `FOLLOW_DAYS` days that today's snapshot left out.
+
+    The nightly selection moves: the fallback feed keeps a few expirations near fixed days-to-expiry targets, and
+    strikes leave the ±15% band as the stock moves. A contract that drops out would otherwise never have an exit
+    quote. Run after `archive_symbols`; only symbols already archived today are followed, at that snapshot's spot.
+
+    Writes `chain_followups`, never `chain_snapshots`: the selector and PoP forward studies choose "the archived
+    expiration nearest 35 days" from the snapshots, and extra expirations would change their choices part-way.
+    One request per (symbol, expiration). Idempotent; what failed is asked for again by the next run.
+    """
+    fetch = fetcher or fetch_yfinance_expiration
+    since = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=FOLLOW_DAYS)).strftime("%Y-%m-%d")
+    out: Dict[str, Any] = {"wanted": 0, "requests": 0, "saved": 0, "failed": [], "stopped": None}
+    ensure_db(db_path)
+    streak = 0
+    with closing(sqlite3.connect(db_path)) as conn:
+        spots = {s: float(p) for s, p in conn.execute(
+            "SELECT symbol, MAX(spot) FROM chain_snapshots WHERE snap_date=? AND spot>0 GROUP BY symbol", (today,))}
+        recent = " UNION ".join(
+            f"SELECT symbol, expiration, contract FROM {table} WHERE snap_date>=:since AND snap_date<:today AND expiration>:today"
+            for table in ("chain_snapshots", "chain_followups"))
+        done = " UNION ALL ".join(f"SELECT contract FROM {table} WHERE snap_date=:today"
+                                  for table in ("chain_snapshots", "chain_followups"))
+        wanted: Dict[tuple[str, str], set[str]] = {}
+        for sym, exp, contract in conn.execute(f"SELECT * FROM ({recent}) WHERE contract NOT IN ({done})",
+                                               {"since": since, "today": today}):
+            if sym in spots:
+                wanted.setdefault((str(sym), str(exp)), set()).add(str(contract))
+        out["wanted"] = sum(map(len, wanted.values()))
+        for (sym, exp), contracts in sorted(wanted.items()):
+            if can_continue is not None and not can_continue():
+                out["stopped"] = "window_closed"
+                break
+            if streak >= max_consecutive_failures:
+                out["stopped"] = "feed_down"
+                break
+            out["requests"] += 1
+            try:
+                rows = fetch(sym, exp, spots[sym])
+            except Exception:
+                out["failed"].append(f"{sym} {exp}")
+                streak += 1
+                continue
+            streak = 0
+            fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for r in rows:
+                if r["contract"] not in contracts:
+                    continue
+                values = [sym, today] + [r.get(c) for c in _COLUMNS[2:]]
+                saved = conn.execute(f"INSERT OR IGNORE INTO chain_followups ({','.join(_COLUMNS)}) "
+                                     f"VALUES ({','.join('?' * len(_COLUMNS))})", values).rowcount
+                if saved == 1:
+                    out["saved"] += 1
+                    conn.execute("INSERT OR IGNORE INTO archive_quote_times VALUES (?,?,?,?)",
+                                 (r["contract"], today, r.get("quote_at"), fetched_at))
+            conn.commit()
+    try:
+        from src.cache_release import release_yfinance_caches
+
+        release_yfinance_caches()
+    except Exception:
+        pass
+    return out
+
+
+def quote_tables(conn: sqlite3.Connection) -> List[str]:
+    """Tables holding later quotes of a contract, follow-ups first; an older archive has only the snapshots."""
+    have = {n for n, in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return [t for t in ("chain_followups", "chain_snapshots") if t in have]
+
+
 def archive_complete(stats: Dict[str, Any], tolerance: float = 0.10) -> bool:
     """True when a run covered (nearly) the whole universe for the day.
 
@@ -583,7 +702,6 @@ def archive_universe(symbols: Sequence[str], ledger_path: Optional[str],
     has already covered the core list. The ledger is opened read-only, and a
     missing or unreadable ledger leaves the configured list unchanged.
     """
-    from datetime import timedelta
     out: List[str] = []
     for s in symbols:
         s = str(s).upper()
@@ -622,7 +740,6 @@ def health_lines(db_path: str = DEFAULT_DB, days: int = 14,
     the run is not due until the afternoon. Days with no rows at all are the
     unit; one symbol failing on an otherwise good day is ordinary.
     """
-    from datetime import timedelta
     from .candidate_marks import missing_trading_days
     today = today or datetime.now().strftime("%Y-%m-%d")
     since = (datetime.strptime(today, "%Y-%m-%d")

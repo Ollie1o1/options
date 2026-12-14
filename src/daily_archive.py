@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from src.chain_archive import DEFAULT_DB, ensure_db, reap_stale_runs
+from src.chain_archive import DEFAULT_DB, archive_followups, ensure_db, reap_stale_runs
 from src.data_quality import holiday_calendar_covers, is_trading_day
 from src.maintenance import _chain_archive_settings, _run_chain_archive
 from src.paths import load_project_env, repo_path
@@ -42,7 +42,7 @@ def check_database_path(db_path: str) -> None:
 
 def run(
     *, db_path: str = DEFAULT_DB, clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc),
-    archive: Callable[..., Any] = _run_chain_archive, check: bool = False,
+    archive: Callable[..., Any] = _run_chain_archive, followups: Callable[..., Any] = archive_followups, check: bool = False,
 ) -> dict[str, Any]:
     now = clock()
     session = capture_session(now)
@@ -86,6 +86,12 @@ def run(
             (clock().isoformat(), result["status"], result["requested"], result["covered"], result["rows"],
              result["detail"], run_id),
         )
+    # After the receipt, so a slow or failed follow-up can never hold back or downgrade the night's archive.
+    if result["status"] in {"complete", "partial"}:
+        try:
+            result["followups"] = followups(session, db_path=db_path, can_continue=lambda: capture_session(clock()) == session)
+        except Exception as exc:
+            result["followups"] = {"stopped": f"{type(exc).__name__}: {exc}"}
     return {**result, "session": session}
 
 
