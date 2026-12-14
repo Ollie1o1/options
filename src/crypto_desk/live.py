@@ -1818,14 +1818,32 @@ class CryptoDesk:
             "strip_item": strip_item,
         }
 
-    def log_plan(self, card: Mapping[str, Any]) -> Dict[str, Any]:
+    def log_plan(
+        self,
+        card: Mapping[str, Any],
+        *,
+        thesis_note: Optional[str] = None,
+        setup_tag: Optional[str] = None,
+        chart_read_stance: Optional[str] = None,
+        chart_read_interval: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Store a trade card as an open paper plan (the user's own journal)."""
         from src.crypto_desk import plan_journal as pj
 
-        return {"id": pj.log_plan(card, db_path=self.paper_db, now_ms=int(self.clock() * 1000))}
+        return {
+            "id": pj.log_plan(
+                card,
+                db_path=self.paper_db,
+                now_ms=int(self.clock() * 1000),
+                thesis_note=thesis_note,
+                setup_tag=setup_tag,
+                chart_read_stance=chart_read_stance,
+                chart_read_interval=chart_read_interval,
+            )
+        }
 
     def plans(self, *, limit: int = 100) -> Dict[str, Any]:
-        """Resolve open plans from completed 15m candles, then list plans and the calibration of resolved ones."""
+        """Resolve open plans from completed 15m candles, then list plans, forensics, and calibration."""
         from src.crypto_desk import plan_journal as pj
 
         now_ms = int(self.clock() * 1000)
@@ -1845,9 +1863,13 @@ class CryptoDesk:
         if updates:
             pj.save_resolutions(updates, db_path=self.paper_db)
         rows = pj.list_plans(db_path=self.paper_db, limit=limit)
-        return {"plans": [{k: v for k, v in r.items() if k != "card_json"} for r in rows],
-                "calibration": pj.calibration(pj.list_plans(db_path=self.paper_db, limit=100_000)),
-                "resolved_now": len(updates)}
+        all_rows = pj.list_plans(db_path=self.paper_db, limit=100_000)
+        return {
+            "plans": [{k: v for k, v in r.items() if k != "card_json"} for r in rows],
+            "calibration": pj.calibration(all_rows),
+            "forensics": pj.forensics_summary(all_rows),
+            "resolved_now": len(updates),
+        }
 
     # ── Trade Lab simulation ──────────────────────────────────────────────
 

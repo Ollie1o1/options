@@ -694,12 +694,21 @@ def plans_panel(o: Mapping[str, Any]) -> RenderableType:
     rows = o.get("plans") or []
     if not rows:
         return Text("No plans logged yet. Log one from the trade card on tab 8.", style=MUTED)
-    t = _table("Paper plans", [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),
-                               ("No-lean", "r"), ("Break-even", "r"), ("Grade", "l"), ("Status", "l"), ("R", "r")], 120)
+    t = _table(
+        "Paper plans",
+        [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),
+         ("No-lean", "r"), ("Status", "l"), ("R", "r"), ("MAE/MFE", "r"), ("Eff", "r"), ("Tag", "l")],
+        132,
+    )
     for p in rows:
-        t.add_row(str(p["id"]), p["coin"], p["side"], px(p["entry"]), px(p["stop"]), px(p["target"]),
-                  pct(p.get("p_target_no_lean"), 0), pct(p.get("break_even"), 0), str(p.get("measured_grade") or ""),
-                  str(p["status"]), num(p.get("r_multiple"), 2))
+        mae = p.get("mae_r")
+        mfe = p.get("mfe_r")
+        mm = f"{num(mae, 2)}/{num(mfe, 2)}" if mae is not None or mfe is not None else "n/a"
+        t.add_row(
+            str(p["id"]), p["coin"], p["side"], px(p["entry"]), px(p["stop"]), px(p["target"]),
+            pct(p.get("p_target_no_lean"), 0), str(p["status"]), num(p.get("r_multiple"), 2),
+            mm, pct(p.get("edge_efficiency"), 0), str(p.get("setup_tag") or ""),
+        )
     cal = o.get("calibration") or {}
     note = (f"{cal.get('resolved', 0)} resolved; calibration shows after {cal.get('min', 20)}." if not cal.get("ready")
             else "Predicted vs happened (decided plans): " + "; ".join(

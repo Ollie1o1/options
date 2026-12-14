@@ -81,6 +81,7 @@ def compute_portfolio_heat(
                             "strike", "long_strike", "type", "entry_price", "quantity",
                             "spread_width", "net_credit", "max_loss_usd", "capital_at_risk",
                             "status", "exit_price", "exit_date", "pnl_usd", "pnl_pct", "exit_reason",
+                            "thesis_note", "setup_tag", "chart_read_stance", "chart_read_interval",
                         )
                         if c in cols
                     ]
@@ -275,8 +276,12 @@ def build_trade_staging_ticket(
                     "msg": f"O1 circuit breaker tripped: {o1_v.get('reason', 'realized k > 0.35')}.",
                 })
 
-    # 3. Pre-Mortem kill-switches (local cache, zero network)
+    # 3. Pre-Mortem kill-switches & auto-attached Chart Read stance (local cache, zero network)
+    cr_stance = str(payload.get("chart_read_stance") or "").strip()[:80]
+    cr_interval = str(payload.get("chart_read_interval") or "").strip()[:16]
+    cr_tone = str(payload.get("chart_read_tone") or "info").strip()[:16] or "info"
     try:
+        from dataclasses import asdict as _asdict
         from src.alpha.macro_plumbing import load_macro_plumbing
         from src.alpha.premortem import build_premortem
         from src.tui.state import DeskDataProvider
@@ -286,6 +291,34 @@ def build_trade_staging_ticket(
         pm = build_premortem(ticker, dos, macro=load_macro_plumbing(), account_type=prof.account_type)
         for sw in (pm.kill_switches or [])[:3]:
             gates.append({"level": "AMBER", "code": "PREMORTEM", "msg": str(sw)})
+        if not cr_stance:
+            if asset_type == "option":
+                try:
+                    from src.options_chart_read import build_chain_surface_read
+
+                    mat = prov.get_chain_matrix(ticker, expiration=expiration or None, allow_live=False)
+                    if mat is not None:
+                        c_read = build_chain_surface_read(_asdict(mat), profile=prof)
+                        cr_stance = str(c_read.get("stance") or "")[:80]
+                        cr_interval = str(c_read.get("context_label") or c_read.get("interval_label") or "CHAIN")[:16]
+                        cr_tone = str(c_read.get("stance_tone") or "info")[:16]
+                except Exception:
+                    pass
+            if not cr_stance:
+                try:
+                    from src.options_chart_read import build_equity_chart_read
+                    from src.web_terminal import desk_price_history
+
+                    ph = desk_price_history(ticker, repo_path(ohlcv_db), days=252)
+                    if ph and ph.get("dates") and ph.get("close"):
+                        e_read = build_equity_chart_read(
+                            ticker, ph, dos.to_dict(), window_key="3M", window_days=63, profile=prof,
+                        )
+                        cr_stance = str(e_read.get("stance") or "")[:80]
+                        cr_interval = str(e_read.get("interval_label") or "3M")[:16]
+                        cr_tone = str(e_read.get("stance_tone") or "info")[:16]
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -514,6 +547,34 @@ def build_trade_staging_ticket(
 
     is_o1_cand = ticker == "SPY" and "bull put" in strat_low
     default_struct = f"O1 {strategy} {strikes_label} {expiration}".strip() if is_o1_cand else f"{strategy} {strikes_label}".strip()
+    thesis_note_in = str(payload.get("thesis_note") or "").strip()[:280]
+    setup_tag_in = str(payload.get("setup_tag") or "").strip().upper()[:48]
+    if not setup_tag_in:
+        if is_o1_cand:
+            setup_tag_in = "O1_BULL_PUT"
+        elif "pullback" in strat_low:
+            setup_tag_in = "PULLBACK"
+        elif "covered call" in strat_low:
+            setup_tag_in = "COVERED_CALL"
+        elif "debit" in strat_low or "vertical" in strat_low:
+            setup_tag_in = "DEBIT_VERTICAL"
+        elif "bull put" in strat_low or "bear call" in strat_low or "iron condor" in strat_low:
+            setup_tag_in = "VOL_VRP"
+
+    def _opt_f(val: Any) -> Optional[float]:
+        if val in (None, ""):
+            return None
+        try:
+            v = float(val)
+            return v if math.isfinite(v) else None
+        except (TypeError, ValueError):
+            return None
+
+    raw_eiv = _opt_f(payload.get("iv"))
+    if raw_eiv is None:
+        raw_eiv = _opt_f(payload.get("iv_pct"))
+    if raw_eiv is not None and raw_eiv > 2.5:
+        raw_eiv = round(raw_eiv / 100.0, 4)
 
     return {
         "ticker": ticker,
@@ -523,6 +584,14 @@ def build_trade_staging_ticket(
         "is_credit": is_credit,
         "side": "SELL" if is_credit else "BUY",
         "tfsa_legal": tfsa_legal,
+        "spot": round(spot, 2) if spot > 0 else None,
+        "expiration": expiration[:10] if expiration else "",
+        "strikes_label": strikes_label,
+        "strike": _opt_f(payload.get("strike")),
+        "long_strike": _opt_f(payload.get("long_strike")),
+        "opt_type": str(payload.get("opt_type") or ("put" if "put" in strat_low else "call")).lower(),
+        "entry_iv": raw_eiv,
+        "entry_delta": _opt_f(payload.get("entry_delta")),
         "bid": round(bid, 2),
         "ask": round(ask, 2),
         "mid": round(mid, 2),
@@ -542,6 +611,13 @@ def build_trade_staging_ticket(
         "o1_verdict": o1_v,
         "o1_fill_meter": o1_progress_line(o1_v),
         "heat_status": heat["status"],
+        "thesis_lock": {
+            "thesis_note": thesis_note_in,
+            "setup_tag": setup_tag_in,
+            "chart_read_stance": cr_stance,
+            "chart_read_interval": cr_interval,
+            "chart_read_tone": cr_tone,
+        },
     }
 
 
@@ -625,6 +701,10 @@ def record_desk_real_fill(payload: Dict[str, Any], *, fills_db: str = DEFAULT_FI
     raw_wait = payload.get("wait_seconds")
     wait_seconds = int(float(raw_wait)) if (raw_wait is not None and raw_wait != "") else None
     notes = str(payload.get("notes") or "")
+    thesis_note = str(payload.get("thesis_note") or "").strip()[:280]
+    setup_tag = str(payload.get("setup_tag") or "").strip().upper()[:48]
+    chart_read_stance = str(payload.get("chart_read_stance") or "").strip()[:80]
+    chart_read_interval = str(payload.get("chart_read_interval") or "").strip()[:16]
 
     fid = log_real_fill(
         broker=broker,
@@ -638,6 +718,10 @@ def record_desk_real_fill(payload: Dict[str, Any], *, fills_db: str = DEFAULT_FI
         fill_price=fill_price,
         wait_seconds=wait_seconds,
         notes=notes,
+        thesis_note=thesis_note,
+        setup_tag=setup_tag,
+        chart_read_stance=chart_read_stance,
+        chart_read_interval=chart_read_interval,
         db_path=repo_path(fills_db),
     )
     eff_px = fill_price if fill_price is not None else limit_posted

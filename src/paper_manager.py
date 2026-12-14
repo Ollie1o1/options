@@ -499,7 +499,7 @@ def _leg_strike(value: Any) -> Optional[float]:
         return None
     return f
 
-_SCHEMA_VERSION = 25
+_SCHEMA_VERSION = 26
 _MIGRATIONS = {
     1: [],
     2: ["ALTER TABLE trades ADD COLUMN pnl_usd REAL"],
@@ -811,6 +811,14 @@ _MIGRATIONS = {
         # honest backfill: the flag was discarded at insert time. This is
         # instrumentation only; nothing gates or sizes on it.
         "ALTER TABLE trades ADD COLUMN origin TEXT",
+    ],
+    26: [
+        # Optional pre-trade thesis lock metadata (1-line thesis, setup tag,
+        # auto-attached Chart Read stance & interval). NULL on legacy rows.
+        "ALTER TABLE trades ADD COLUMN thesis_note TEXT",
+        "ALTER TABLE trades ADD COLUMN setup_tag TEXT",
+        "ALTER TABLE trades ADD COLUMN chart_read_stance TEXT",
+        "ALTER TABLE trades ADD COLUMN chart_read_interval TEXT",
     ],
 }
 
@@ -1779,7 +1787,8 @@ class PaperManager:
             short_call_bid_entry, short_call_ask_entry, long_call_bid_entry, long_call_ask_entry,
             short_put_bid_exit, short_put_ask_exit, long_put_bid_exit, long_put_ask_exit,
             short_call_bid_exit, short_call_ask_exit, long_call_bid_exit, long_call_ask_exit,
-            earnings_state, origin
+            earnings_state, origin,
+            thesis_note, setup_tag, chart_read_stance, chart_read_interval
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -1797,7 +1806,8 @@ class PaperManager:
             ?, ?, ?, ?,
             ?, ?, ?, ?,
             ?, ?, ?, ?,
-            ?, ?
+            ?, ?,
+            ?, ?, ?, ?
         )
         """
 
@@ -1810,6 +1820,17 @@ class PaperManager:
                 return fv if np.isfinite(fv) else None
             except (ValueError, TypeError):
                 return None
+
+        def _text_or_none(key: str, max_len: int, upper: bool = False) -> Optional[str]:
+            raw = trade_dict.get(key)
+            if raw is None:
+                return None
+            s = str(raw).strip()
+            if not s:
+                return None
+            if upper:
+                s = s.upper()
+            return s[:max_len]
 
         params = (
             trade_dict.get("date", now),
@@ -1907,6 +1928,10 @@ class PaperManager:
             _float_or_none("long_call_bid_exit"), _float_or_none("long_call_ask_exit"),
             trade_dict.get("earnings_state"),
             "auto" if trade_dict.get("auto_log") else "manual",
+            _text_or_none("thesis_note", 280),
+            _text_or_none("setup_tag", 48, upper=True),
+            _text_or_none("chart_read_stance", 80),
+            _text_or_none("chart_read_interval", 16),
         )
 
         with self._get_connection() as conn:

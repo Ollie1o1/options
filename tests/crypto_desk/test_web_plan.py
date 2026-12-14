@@ -26,7 +26,9 @@ def test_default_layers_are_the_quiet_set():
 def test_page_calls_the_plan_card_and_journal_routes():
     assert "'plan-card/'" in CRYPTO_HTML
     assert "plans/log" in CRYPTO_HTML
+    assert "api('plans')" in CRYPTO_HTML
     assert 'id="lv-plan"' in CRYPTO_HTML
+    assert 'id="book-plans-wrap"' in CRYPTO_HTML
     assert "'candles/'" in CRYPTO_HTML
     assert "'suggest/'" in CRYPTO_HTML
 
@@ -166,7 +168,82 @@ ctx.clearPlan();
 if (ctx.levelsChartLines(screen, []).some(l => l.title.startsWith('STOP') || l.title.startsWith('TARGET'))) {
   throw new Error('clearPlan did not clear chart plan lines');
 }
-console.log('ok');
+// Phase 1: Pre-Trade Thesis Lock on Trade Card & Plan Journal UI in Tab 5 Book
+S.levels.result = {
+  ...screen,
+  chart_reads: { '1d': { interval: '1d', interval_label: '1D', stance: 'LONG PULLBACK · CLEAN DRAW', stance_tone: 'good', headline: 'x' } },
+};
+S.levels.iv = '1d';
+S.levels.planRes = card;
+S.levels.plan.thesis = 'Reclaim PDL into equal 1h highs';
+S.levels.plan.setup = 'SWEEP_RECLAIM';
+const lockHtml = ctx.planBox(S.levels.result);
+for (const tok of ['Pre-Trade Thesis Lock', 'id="pl-thesis"', 'id="pl-setup"', 'LONG PULLBACK', 'data-openjournal="1"']) {
+  if (!lockHtml.includes(tok)) throw new Error('thesis lock missing ' + tok);
+}
+if (/NaN|undefined/.test(lockHtml)) throw new Error('NaN/undefined in thesis lock card');
+
+// Verify planLog POST payload includes thesis_note, setup_tag, chart_read_stance, chart_read_interval
+let postedBody = null;
+ctx.fetch = (url, opt) => {
+  if (String(url).includes('plans/log')) postedBody = JSON.parse(opt.body);
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 7, plans: [], calibration: { ready: false, resolved: 0, min: 20, buckets: [] }, forensics: { total: 0 } }) });
+};
+S.levels.planLogged = false;
+ctx.planLog().then(() => {
+  if (!postedBody || postedBody.thesis_note !== 'Reclaim PDL into equal 1h highs' || postedBody.setup_tag !== 'SWEEP_RECLAIM' || postedBody.chart_read_stance !== 'LONG PULLBACK · CLEAN DRAW' || postedBody.chart_read_interval !== '1d') {
+    throw new Error('planLog did not send thesis lock metadata: ' + JSON.stringify(postedBody));
+  }
+  // Tab 5 Book Plan Journal: <20 calibration progress + MAE-vs-MFE scatter + table
+  S.plans.data = {
+    resolved_now: 1,
+    plans: [
+      { id: 1, logged_ms: Date.now() - 3600000, coin: 'BTC', side: 'long', entry: 95000, stop: 94000, target: 98000,
+        p_target_no_lean: 0.28, p_target_geometry: 0.25, status: 'target', r_multiple: 3.0, mae_r: -0.35, mfe_r: 3.0,
+        edge_efficiency: 1.0, time_to_fill_min: 15, hold_min: 180,
+        thesis_note: 'Reclaim PDL', setup_tag: 'SWEEP_RECLAIM', chart_read_stance: 'LONG PULLBACK', chart_read_interval: '1h' },
+      { id: 2, logged_ms: Date.now() - 7200000, coin: 'ETH', side: 'short', entry: 3500, stop: 3550, target: 3350,
+        p_target_no_lean: 0.24, status: 'stop', r_multiple: -1.0, mae_r: -1.0, mfe_r: 1.2, edge_efficiency: -0.8333,
+        time_to_fill_min: 0, hold_min: 90, thesis_note: '', setup_tag: 'LEVEL_FADE', chart_read_stance: 'CHOP', chart_read_interval: '15m' },
+      { id: 3, logged_ms: Date.now() - 600000, coin: 'SOL', side: 'long', entry: 210, stop: 205, target: 225,
+        p_target_no_lean: 0.26, status: 'open', r_multiple: null, mae_r: null, mfe_r: null, edge_efficiency: null,
+        time_to_fill_min: null, hold_min: null, thesis_note: 'Watching 1h reclaim', setup_tag: 'PULLBACK', chart_read_stance: '', chart_read_interval: '' },
+    ],
+    calibration: { ready: false, resolved: 2, decided: 2, min: 20, buckets: [] },
+    forensics: {
+      total: 3, open: 1, resolved: 2, unfilled: 0, targets: 1, stops: 1, time_exits: 0, n_with_path: 2,
+      mean_r: 1.0, median_mae_r: -0.675, median_mfe_r: 2.1, median_edge_efficiency: 0.083,
+      winners_median_mae_r: -0.35, losers_median_mfe_r: 1.2, median_time_to_fill_min: 7.5, median_hold_min: 135,
+      by_setup_tag: [{ setup_tag: 'SWEEP_RECLAIM', total: 1, resolved: 1, wins: 1, mean_r: 3.0 }],
+      by_stance: [],
+    },
+  };
+  S.plans.filter = 'all';
+  const jHtml = ctx.planJournalSection();
+  for (const tok of ['Paper plan journal', 'Calibration Reliability', 'MAE vs MFE Path Scatter', '1R stop', 'SWEEP_RECLAIM', 'LONG PULLBACK', 'Reclaim PDL', '2 / 20']) {
+    if (!jHtml.includes(tok)) throw new Error('planJournalSection missing ' + tok);
+  }
+  if (/NaN|undefined/.test(jHtml)) throw new Error('NaN/undefined in planJournalSection: ' + jHtml.match(/.{40}(NaN|undefined).{40}/));
+
+  // Calibration chart once ready (>=20 resolved)
+  const calReadyHtml = ctx.planCalSvg({
+    ready: true, resolved: 22, decided: 20, min: 20, mean_r: 0.42, mean_expected_r_no_edge: -0.10,
+    buckets: [{ bucket: '20-30%', n: 12, predicted: 0.25, happened: 0.333 }, { bucket: '40-50%', n: 8, predicted: 0.45, happened: 0.50 }],
+  });
+  if (!calReadyHtml.includes('<svg') || !calReadyHtml.includes('<circle') || !calReadyHtml.includes('Mean R')) {
+    throw new Error('ready calibration svg missing elements: ' + calReadyHtml);
+  }
+  if (/NaN|undefined/.test(calReadyHtml)) throw new Error('NaN/undefined in planCalSvg');
+
+  // Filter to open only (table tbody filters while scatter above retains resolved points)
+  S.plans.filter = 'open';
+  const openHtml = ctx.planJournalSection();
+  const tbody = openHtml.split('<tbody>')[1] || '';
+  if (!tbody.includes('SOL') || tbody.includes('Reclaim PDL')) {
+    throw new Error('open filter did not filter plans table cleanly');
+  }
+  console.log('ok');
+}).catch(err => { console.error(err); process.exit(1); });
 """
 
 

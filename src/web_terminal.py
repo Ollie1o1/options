@@ -278,6 +278,16 @@ def build_desk_overview(
     except Exception:
         pass
 
+    options_forensics: Dict[str, Any] = {}
+    try:
+        from src.options_forensics import build_options_forensics
+
+        options_forensics = build_options_forensics(
+            paper_db=prov.paper_db, chain_db=prov.chain_db, limit=100,
+        )
+    except Exception:
+        pass
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
@@ -286,6 +296,7 @@ def build_desk_overview(
             "execution_window": exec_window,
             "portfolio_heat": portfolio_heat,
             "attribution": attribution,
+            "options_forensics": options_forensics,
             "capture_health": capture_health_data,
             "universe_stats": universe_stats,
             "morning_ritual": morning_ritual,
@@ -741,7 +752,23 @@ def run_desk_log_pick(payload: Dict[str, Any]) -> Dict[str, Any]:
     stop = float(payload["stop_price"]) if payload.get("stop_price") not in (None, "") else None
     tgt = float(payload["target_price"]) if payload.get("target_price") not in (None, "") else None
     note = str(payload.get("notes") or "")
-    pid = log_equity_pick(tk, px, shares=sh, stop_price=stop, target_price=tgt, playbook_id=pb, notes=note)
+    thesis = str(payload.get("thesis_note") or "")
+    setup_tag = str(payload.get("setup_tag") or "")
+    cr_stance = str(payload.get("chart_read_stance") or "")
+    cr_iv = str(payload.get("chart_read_interval") or "")
+    pid = log_equity_pick(
+        tk,
+        px,
+        shares=sh,
+        stop_price=stop,
+        target_price=tgt,
+        playbook_id=pb,
+        notes=note,
+        thesis_note=thesis,
+        setup_tag=setup_tag,
+        chart_read_stance=cr_stance,
+        chart_read_interval=cr_iv,
+    )
     return _clean_json({"ok": True, "pick_id": pid, "ticker": tk})
 
 
@@ -993,8 +1020,35 @@ def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
         max_loss_usd=float(payload["max_loss_usd"]) if payload.get("max_loss_usd") not in (None, "") else None,
         entry_iv=float(payload["entry_iv"]) if payload.get("entry_iv") not in (None, "") else None,
         entry_delta=float(payload["entry_delta"]) if payload.get("entry_delta") not in (None, "") else None,
+        thesis_note=str(payload["thesis_note"]) if payload.get("thesis_note") not in (None, "") else None,
+        setup_tag=str(payload["setup_tag"]) if payload.get("setup_tag") not in (None, "") else None,
+        chart_read_stance=(
+            str(payload["chart_read_stance"]) if payload.get("chart_read_stance") not in (None, "") else None
+        ),
+        chart_read_interval=(
+            str(payload["chart_read_interval"]) if payload.get("chart_read_interval") not in (None, "") else None
+        ),
     )
     return _clean_json({"ok": bool(ok)})
+
+
+def build_desk_options_forensics(
+    *,
+    provider: Optional[Any] = None,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """Reconstruct MAE/MFE, 50%-TP/21-DTE counterfactual, and Δ/Θ/Vega P&L split for closed paper options."""
+    from src.options_forensics import build_options_forensics
+    from src.tui.state import DeskDataProvider
+
+    prov = provider or DeskDataProvider()
+    return _clean_json(
+        build_options_forensics(
+            paper_db=prov.paper_db,
+            chain_db=prov.chain_db,
+            limit=max(1, min(500, int(limit))),
+        )
+    )
 
 
 def build_desk_options_intel(*, provider: Optional[Any] = None) -> Dict[str, Any]:
@@ -1236,6 +1290,14 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             if path == "/desk/api/options/intel":
                 try:
                     data = build_desk_options_intel()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/api/options/forensics":
+                try:
+                    lim = int(qs.get("limit", ["100"])[0])
+                    data = build_desk_options_forensics(limit=lim)
                     self._send(200, json.dumps(data).encode("utf-8"), "application/json")
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
@@ -1567,7 +1629,7 @@ svg { width:100%; height:auto; display:block; }
       <div class="card c7">
         <h3><span>Open &amp; Closed Stock/ETF Picks (data/own_picks.db)</span><span id="lg-size-hint" class="sub-note"></span></h3>
         <div class="form-grid picks-grid">
-          <label class="f">Ticker<input id="lg-tk" class="inp" placeholder="NVDA"/></label>
+          <label class="f">Ticker<input id="lg-tk" class="inp" placeholder="NVDA" oninput="syncPickChartReadBadge()"/></label>
           <label class="f">Entry $<input id="lg-px" class="inp" placeholder="125.00" oninput="autoSizePickShares()"/></label>
           <label class="f">Stop $<input id="lg-st" class="inp" placeholder="116.00" oninput="autoSizePickShares()"/></label>
           <label class="f">Shares<input id="lg-sh" class="inp" placeholder="Auto"/></label>
@@ -1579,7 +1641,25 @@ svg { width:100%; height:auto; display:block; }
           </select></label>
           <button class="btn good-btn" style="min-height:var(--ctrl-h)" onclick="submitLogPick()">+ Log Pick</button>
         </div>
-        <div class="scroll"><table id="b-picks"><thead><tr><th>ID</th><th>Date</th><th>Ticker</th><th>Playbook</th><th class="num">Entry</th><th class="num">Now</th><th class="num">P&amp;L%</th><th>Status / Action</th></tr></thead><tbody></tbody></table></div>
+        <div class="thesis-lock">
+          <div class="thesis-lock-head">
+            <span>Pre-Trade Thesis Lock (optional)</span>
+            <span id="lg-cr-badge" class="thesis-lock-meta"><span class="muted">Chart Read auto-attaches from Evidence Card</span></span>
+          </div>
+          <div class="thesis-lock-row">
+            <input id="lg-thesis" maxlength="280" autocomplete="off" placeholder="1-line thesis (e.g. RSI(2) pullback to 50d SMA in FAVOR sector)"/>
+            <select id="lg-setup" aria-label="Pick setup tag">
+              <option value="">Setup tag (optional)</option>
+              <option value="PULLBACK">Uptrend Pullback</option>
+              <option value="BREAKOUT">Breakout</option>
+              <option value="VOL_MANAGED">Vol-Managed Core</option>
+              <option value="EVENT_CATALYST">Catalyst / Drift</option>
+              <option value="MEAN_REVERT">Mean Reversion</option>
+              <option value="DISCRETIONARY">Discretionary</option>
+            </select>
+          </div>
+        </div>
+        <div class="scroll"><table id="b-picks"><thead><tr><th>ID</th><th>Date</th><th>Ticker</th><th>Playbook / Thesis</th><th class="num">Entry</th><th class="num">Now</th><th class="num">P&amp;L%</th><th>Status / Action</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c5">
         <h3>CRA TFSA Safety, 15% Tax-Drag &amp; Wealthsimple Sync</h3>
@@ -1600,7 +1680,11 @@ svg { width:100%; height:auto; display:block; }
       </div>
       <div class="card c12">
         <h3><span>Open Paper Options Book (paper_trades.db)</span><span class="sub-note">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
-        <div class="scroll"><table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table></div>
+        <div class="scroll"><table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy / Thesis</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <div class="card c12" id="b-opt-forensics-card">
+        <h3><span>Options Path Forensics (MAE / MFE · 50%-TP / 21-DTE Counterfactual · Δ/Θ/Vega Split)</span><span id="b-of-meta" class="sub-note">Reconstructed strictly from archived two-sided chain quotes</span></h3>
+        <div id="b-opt-forensics"><span class="muted">Loading closed options path forensics…</span></div>
       </div>
     </div>
   </div>
@@ -1897,6 +1981,26 @@ svg { width:100%; height:auto; display:block; }
     <div id="tm-gates"></div>
     <div id="tm-sizing" class="subcard" style="margin:8px 0"></div>
     <div id="tm-book-impact" class="subcard" style="margin:8px 0;display:none"></div>
+    <div class="thesis-lock" id="tm-thesis-wrap">
+      <div class="thesis-lock-head">
+        <span>Pre-Trade Thesis Lock (optional)</span>
+        <span id="tm-cr-badge" class="thesis-lock-meta"></span>
+      </div>
+      <div class="thesis-lock-row">
+        <input id="tm-thesis" maxlength="280" autocomplete="off" placeholder="1-line thesis (saved with paper log / pick / fill)"/>
+        <select id="tm-setup" aria-label="Staged setup tag">
+          <option value="">Setup tag (optional)</option>
+          <option value="O1_BULL_PUT">O1 Bull Put</option>
+          <option value="PULLBACK">Uptrend Pullback</option>
+          <option value="COVERED_CALL">Covered Call</option>
+          <option value="DEBIT_VERTICAL">Debit Vertical</option>
+          <option value="VOL_VRP">Rich Vol / VRP</option>
+          <option value="BREAKOUT">Breakout</option>
+          <option value="EVENT_CATALYST">Catalyst / Drift</option>
+          <option value="DISCRETIONARY">Discretionary</option>
+        </select>
+      </div>
+    </div>
     <pre id="tm-ladder" class="mono-pre" style="padding:8px;background:var(--panel);border-radius:3px;font-size:11px;margin-bottom:8px"></pre>
     <div class="subcard" style="margin-bottom:8px">
       <div class="form-row" style="justify-content:space-between;margin-bottom:6px">
@@ -1907,6 +2011,7 @@ svg { width:100%; height:auto; display:block; }
         <span class="btn-pair">
           <button class="btn good-btn" onclick="quickLogFill(true)">✓ Log Limit Filled</button>
           <button class="btn" onclick="quickLogFill(false)">✕ Log Limit Aborted</button>
+          <button class="btn" id="tm-log-paper-btn" onclick="logStagedWithThesis()">+ Paper Log with Thesis</button>
         </span>
         <button class="btn" onclick="copyStagedTicket()">Copy Broker Ticket</button>
       </div>
@@ -1958,6 +2063,8 @@ let CLOSING_PICK_ID = null;
 let CLOSING_OPT_ID = null;
 let LAST_TICKET_TEXT = '';
 let LAST_STAGED_TICKET = '';
+let LAST_STAGED_OBJ = null;
+let LAST_SCAN_READ = null;
 let RADAR_DIVERSIFY = false;
 let SB_INIT_DONE = false;
 let OH_INTEL_LOADED = false;
@@ -2419,15 +2526,42 @@ async function applyRebalanceWeb() {
   else setToast('Rebalance save error: ' + (d.error || ''), 'bad');
 }
 
+function activePickChartRead(ticker) {
+  const tk = String(ticker || '').trim().toUpperCase();
+  if (tk && _CARD_DATA && String(_CARD_DATA.ticker || '').toUpperCase() === tk) {
+    const r = (_CARD_DATA.chart_reads || {})[_CARD_TF] || (_CARD_DATA.chart_reads || {})['1Y'] || null;
+    if (r && r.stance) return { stance: r.stance, interval: r.interval_label || _CARD_TF || '1Y', tone: r.stance_tone || 'info' };
+  }
+  return null;
+}
+function syncPickChartReadBadge() {
+  const badge = document.getElementById('lg-cr-badge');
+  if (!badge) return;
+  const tk = (document.getElementById('lg-tk')?.value || '').trim().toUpperCase();
+  const cr = activePickChartRead(tk);
+  if (cr) {
+    const tone = String(cr.tone || 'info').replace(/[^a-z]/g, '') || 'info';
+    badge.innerHTML = `<span class="cr-stance tone-${tone}" title="Auto-attached from Evidence Card">${esc(cr.interval)} · ${esc(cr.stance)}</span>`;
+  } else {
+    badge.innerHTML = '<span class="muted">Chart Read auto-attaches from Evidence Card</span>';
+  }
+}
+
 async function submitLogPick() {
   if (!document.getElementById('lg-sh').value) autoSizePickShares();
+  const tk = document.getElementById('lg-tk').value.trim().toUpperCase();
+  const cr = activePickChartRead(tk);
   const body = {
-    ticker: document.getElementById('lg-tk').value.trim().toUpperCase(),
+    ticker: tk,
     price: Number(document.getElementById('lg-px').value),
     shares: Number(document.getElementById('lg-sh').value || 1),
     stop_price: document.getElementById('lg-st').value || null,
     target_price: document.getElementById('lg-tg').value || null,
     playbook_id: document.getElementById('lg-pb').value,
+    thesis_note: (document.getElementById('lg-thesis')?.value || '').trim(),
+    setup_tag: (document.getElementById('lg-setup')?.value || '').trim(),
+    chart_read_stance: cr ? cr.stance : '',
+    chart_read_interval: cr ? cr.interval : '',
   };
   if (!body.ticker || !(body.price > 0) || !(body.shares > 0)) { setToast('Enter valid ticker, price & shares'); return; }
   const resp = await fetch('/desk/api/log-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -2437,6 +2571,9 @@ async function submitLogPick() {
     document.getElementById('lg-tk').value = '';
     document.getElementById('lg-px').value = '';
     document.getElementById('lg-sh').value = '';
+    if (document.getElementById('lg-thesis')) document.getElementById('lg-thesis').value = '';
+    if (document.getElementById('lg-setup')) document.getElementById('lg-setup').value = '';
+    syncPickChartReadBadge();
     await loadAll(false);
   } else setToast('Log error: ' + (d.error || 'failed'), 'bad');
 }
@@ -2559,7 +2696,8 @@ function setCardTimeframe(tf) {
   const readEl = document.getElementById('c-chart-read');
   const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
   if (readEl) {
-    const acts = `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
+    const acts = `<button type="button" class="btn good-btn" onclick="stageActiveCardStock()">Stage Shares</button>` +
+      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
       `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">Inspect Option Chain</button>`;
     readEl.innerHTML = read ? renderChartReadCard(read, {
       title: 'Personalized Chart Read',
@@ -2572,6 +2710,25 @@ function setCardTimeframe(tf) {
       btn.onclick = () => setCardTimeframe(btn.getAttribute('data-card-tf'));
     });
   }
+  syncPickChartReadBadge();
+}
+function stageActiveCardStock() {
+  const d = _CARD_DATA;
+  if (!d) return;
+  const spot = Number(d.dossier?.spot || (d.price_history?.close || []).slice(-1)[0] || 0);
+  const read = (d.chart_reads || {})[_CARD_TF] || (d.chart_reads || {})['1Y'] || null;
+  openStageTicket({
+    asset_type: 'stock',
+    ticker: d.ticker,
+    strategy: 'TFSA Shares',
+    spot,
+    price: spot,
+    stop_price: spot > 0 ? Number((spot * 0.93).toFixed(2)) : null,
+    tfsa_legal: true,
+    chart_read_stance: read ? (read.stance || '') : '',
+    chart_read_interval: read ? (read.interval_label || _CARD_TF) : _CARD_TF,
+    chart_read_tone: read ? (read.stance_tone || 'info') : 'info',
+  });
 }
 async function openCard(ticker) {
   const seq = ++_cardSeq;
@@ -2855,6 +3012,9 @@ function stageRadarOpp(idx) {
       ask: Number(ex.credit_mid || 0) + 0.05,
       max_risk_usd: Number(ex.max_risk_usd || 0),
       expiration: ex.expiration || '',
+      strike: ex.short_strike ?? null,
+      long_strike: ex.long_strike ?? null,
+      opt_type: String(o.playbook_label || '').toLowerCase().includes('call') ? 'call' : 'put',
       strikes_label: ex.short_strike != null ? `${ex.short_strike}/${ex.long_strike}` : '',
       iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
     });
@@ -2889,6 +3049,9 @@ function stageLiveEtf(idx) {
     ask: Number(ex.credit_mid || 0) + 0.05,
     max_risk_usd: Number(ex.max_risk_usd || 0),
     expiration: ex.expiration || '',
+    strike: ex.short_strike ?? null,
+    long_strike: ex.long_strike ?? null,
+    opt_type: String(o.playbook_label || '').toLowerCase().includes('call') ? 'call' : 'put',
     strikes_label: `${ex.short_strike ?? ''}/${ex.long_strike ?? ''}`,
     iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
   });
@@ -3174,8 +3337,19 @@ async function loadAll(refresh = false) {
       <div class="muted" style="font-size:11px">Target: $0 unforced rule-break drag</div>
     </div>`;
 
+  function _thesisMetaHtml(obj) {
+    const bits = [];
+    if (obj.setup_tag) bits.push(`<span class="pf-tag setup">${esc(obj.setup_tag)}</span>`);
+    if (obj.chart_read_stance) {
+      const iv = obj.chart_read_interval ? esc(obj.chart_read_interval) + ' · ' : '';
+      bits.push(`<span class="pf-tag stance">${iv}${esc(obj.chart_read_stance)}</span>`);
+    }
+    if (obj.thesis_note) bits.push(`<span class="pf-note">${esc(obj.thesis_note)}</span>`);
+    return bits.length ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${bits.join('')}</div>` : '';
+  }
+
   document.querySelector('#b-open-opts tbody').innerHTML = (ht.open_options || []).map(o => `<tr>
-    <td>#${o.entry_id}</td><td><b>${esc(o.ticker)}</b></td><td>${esc(o.strategy_name)}</td>
+    <td>#${o.entry_id}</td><td><b>${esc(o.ticker)}</b></td><td>${esc(o.strategy_name)}${_thesisMetaHtml(o)}</td>
     <td>${esc((o.expiration||'').slice(0,10))} (${o.dte!=null?o.dte+'d':'—'})</td>
     <td>${o.strike ?? '—'}${o.long_strike!=null ? ' / '+o.long_strike : ''}</td>
     <td class="num">$${Number(o.net_credit || o.entry_price || 0).toFixed(2)}</td>
@@ -3184,6 +3358,15 @@ async function loadAll(refresh = false) {
     <td class="${o.exit_alert?'bad':'muted'}">${esc(o.exit_alert || 'HOLD')}</td>
     <td><button class="btn" onclick="openCloseOptModal(${o.entry_id},'${esc(o.ticker)}','${esc(o.strategy_name)}',${Number(o.net_credit || o.entry_price || 0)})">Close</button></td></tr>`).join('') || '<tr><td colspan="10" class="muted">No open paper option positions in paper_trades.db.</td></tr>';
 
+  const ofEl = document.getElementById('b-opt-forensics');
+  if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(STATE.options_forensics);
+  const ofMeta = document.getElementById('b-of-meta');
+  if (ofMeta && STATE.options_forensics) {
+    const of = STATE.options_forensics;
+    const rng = Array.isArray(of.chain_archive_range) ? ` · archive ${of.chain_archive_range[0]}..${of.chain_archive_range[1]}` : '';
+    ofMeta.textContent = `${of.reconstructed_count || 0}/${of.total_closed || 0} closed with archived paths${rng}`;
+  }
+
   const race = STATE.ghost_race || {};
   document.getElementById('b-race-meta').textContent = `${(race.dates||[])[0]||''} .. ${(race.dates||[]).slice(-1)[0]||''}`;
   document.getElementById('b-race-svg').innerHTML = renderGhostSVG(race);
@@ -3191,7 +3374,7 @@ async function loadAll(refresh = false) {
   if (raceReadEl) raceReadEl.innerHTML = STATE.ghost_race_read ? renderChartReadCard(STATE.ghost_race_read, { title: 'Portfolio Curve & Heat Read', factorsOpen: false }) : '';
   document.querySelector('#b-picks tbody').innerHTML = (STATE.book?.equity_picks || []).map(p => `<tr>
     <td>#${p.pick_id}</td><td>${esc((p.date||'').slice(0,10))}</td><td><b>${esc(p.ticker)}</b></td>
-    <td>${esc(p.playbook_id)}</td><td class="num">$${Number(p.entry_price||0).toFixed(2)}</td>
+    <td>${esc(p.playbook_id)}${_thesisMetaHtml(p)}</td><td class="num">$${Number(p.entry_price||0).toFixed(2)}</td>
     <td class="num">${p.current_price!=null?'$'+Number(p.current_price).toFixed(2):'—'}</td>
     <td class="num ${(p.unrealized_pct||0)>=0?'good':'bad'}">${p.unrealized_pct!=null?Number(p.unrealized_pct).toFixed(1)+'%':'—'}</td>
     <td>${p.status === 'OPEN'
@@ -3255,6 +3438,123 @@ async function loadAll(refresh = false) {
     <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
 }
 
+// ── Options Path Forensics Renderer (Tab 4 Book) ──
+function _fmtSignedUsd(v) {
+  if (v == null || !isFinite(Number(v))) return '—';
+  const n = Number(v);
+  return (n >= 0 ? '+$' : '-$') + Math.abs(Math.round(n)).toLocaleString();
+}
+function renderOptionsGreeksSvg(sum) {
+  if (!sum || !(sum.greeks_count > 0)) {
+    return '<p class="muted" style="font-size:12px;margin:4px 0">Step-by-step Δ / Θ / Vega P&amp;L split requires at least 2 archived quote days per closed trade.</p>';
+  }
+  const items = [
+    { label: 'Delta', val: Number(sum.total_delta_usd || 0) },
+    { label: 'Gamma', val: Number(sum.total_gamma_usd || 0) },
+    { label: 'Theta', val: Number(sum.total_theta_usd || 0) },
+    { label: 'Vega', val: Number(sum.total_vega_usd || 0) },
+    { label: 'Resid', val: Number(sum.total_residual_usd || 0) },
+  ];
+  const maxAbs = Math.max(10, ...items.map(x => Math.abs(x.val)));
+  const W = 360, rowH = 28, H = items.length * rowH + 16, xMid = 195, halfW = 100;
+  let g = `<line x1="${xMid}" x2="${xMid}" y1="6" y2="${H - 8}" stroke="var(--line-strong)"/>`;
+  items.forEach((it, idx) => {
+    const cy = 18 + idx * rowH;
+    const bw = Math.max(2, (Math.abs(it.val) / maxAbs) * halfW);
+    const bx = it.val >= 0 ? xMid : xMid - bw;
+    const col = it.label === 'Resid' ? 'var(--muted)' : (it.val >= 0 ? 'var(--good)' : 'var(--bad)');
+    g += `<text x="6" y="${cy + 3.5}" style="fill:var(--ink);font-weight:600">${it.label}</text>`;
+    g += `<rect x="${bx.toFixed(1)}" y="${cy - 7}" width="${bw.toFixed(1)}" height="14" rx="2" fill="${col}" fill-opacity=".85"/>`;
+    g += `<text x="${W - 4}" y="${cy + 3.5}" text-anchor="end" style="fill:${col};font-weight:700">${_fmtSignedUsd(it.val)}</text>`;
+  });
+  return `<svg class="pf-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Approximate Greek P&amp;L attribution">${g}</svg>
+    <p class="muted" style="font-size:11px;margin:4px 0 0">Approximate Taylor decomposition across ${sum.greeks_count} reconstructed closed trade(s); Residual = higher-order / spread / unobserved gaps.</p>`;
+}
+function renderOptionsMaeMfeSvg(trades) {
+  const pts = (trades || []).filter(t => t.path_available && t.mae_usd != null && t.mfe_usd != null);
+  if (!pts.length) {
+    return '<p class="muted" style="font-size:12px;margin:4px 0">MAE vs MFE plot starts once closed paper options overlap archived chain snapshots.</p>';
+  }
+  const maxMae = Math.max(50, ...pts.map(t => Math.abs(Number(t.mae_usd)))) * 1.1;
+  const maxMfe = Math.max(50, ...pts.map(t => Math.max(0, Number(t.mfe_usd)))) * 1.1;
+  const W = 360, H = 170, m = { l: 48, r: 16, t: 12, b: 26 };
+  const X = v => m.l + (Math.max(0, v) / maxMae) * (W - m.l - m.r);
+  const Y = v => H - m.b - (Math.max(0, v) / maxMfe) * (H - m.t - m.b);
+  let g = '';
+  for (let i = 0; i <= 3; i++) {
+    const yv = maxMfe * i / 3, xv = maxMae * i / 3;
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(yv).toFixed(1)}" y2="${Y(yv).toFixed(1)}" stroke="var(--line)" stroke-opacity=".4"/>`;
+    g += `<text x="${m.l - 6}" y="${(Y(yv) + 3.5).toFixed(1)}" text-anchor="end">+$${Math.round(yv)}</text>`;
+    g += `<text x="${X(xv).toFixed(1)}" y="${H - 8}" text-anchor="middle">-$${Math.round(xv)}</text>`;
+  }
+  const diag = Math.min(maxMae, maxMfe);
+  g += `<line x1="${X(0).toFixed(1)}" y1="${Y(0).toFixed(1)}" x2="${X(diag).toFixed(1)}" y2="${Y(diag).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="4 3" stroke-opacity=".5"/>`;
+  pts.forEach(t => {
+    const ax = Math.abs(Number(t.mae_usd)), ay = Math.max(0, Number(t.mfe_usd));
+    const col = Number(t.realized_pnl_usd || 0) >= 0 ? 'var(--good)' : 'var(--bad)';
+    const title = `#${t.entry_id} ${t.ticker} ${t.strategy_name}: Realized ${_fmtSignedUsd(t.realized_pnl_usd)} · MAE ${_fmtSignedUsd(t.mae_usd)} · MFE ${_fmtSignedUsd(t.mfe_usd)}`;
+    g += `<circle cx="${X(ax).toFixed(1)}" cy="${Y(ay).toFixed(1)}" r="4.5" fill="${col}" fill-opacity=".85" stroke="var(--surface)" stroke-width="1.3"><title>${esc(title)}</title></circle>`;
+  });
+  return `<svg class="pf-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Options MAE vs MFE scatter">${g}</svg>
+    <p class="muted" style="font-size:11px;margin:4px 0 0">|MAE| drawdown ($) vs MFE peak ($) across ${pts.length} reconstructed trade(s).</p>`;
+}
+function renderOptionsForensicsHtml(of) {
+  if (!of || !(of.total_closed > 0)) {
+    return '<p class="muted">No closed paper option trades in <code>paper_trades.db</code> yet. Close an open paper option to see MAE/MFE, 50%-TP/21-DTE counterfactual, and Δ/Θ/Vega attribution.</p>';
+  }
+  const sum = of.summary || {};
+  const trades = Array.isArray(of.trades) ? of.trades : [];
+  const cfTr = sum.cf_triggers || {};
+  const rng = Array.isArray(of.chain_archive_range) ? `${of.chain_archive_range[0]} .. ${of.chain_archive_range[1]}` : 'none';
+  const covNote = of.missing_quotes_count > 0
+    ? `<p class="muted" style="font-size:11.5px;margin:0 0 10px"><b>Quote coverage:</b> ${of.reconstructed_count} of ${of.total_closed} closed trades overlap archived chains (${esc(rng)}). Missing dates are never fabricated or interpolated.</p>`
+    : '';
+  const kpis = `<div class="pf-kpis">
+    <div class="pf-kpi"><span>Closed Options</span><b>${of.total_closed}</b><small>${of.reconstructed_count || 0} with archived paths</small></div>
+    <div class="pf-kpi"><span>Realized P&amp;L</span><b class="${Number(sum.realized_pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.realized_pnl_usd)}</b><small>ledger closed total</small></div>
+    <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${_fmtSignedUsd(sum.median_mfe_usd)}</span> / <span class="bad">${_fmtSignedUsd(sum.median_mae_usd)}</span></b><small>giveback ${sum.giveback_total_usd!=null?'$'+Math.round(sum.giveback_total_usd).toLocaleString():'—'}</small></div>
+    <div class="pf-kpi"><span>Median Edge Eff</span><b>${sum.median_edge_efficiency!=null?Math.round(Number(sum.median_edge_efficiency)*100)+'%':'—'}</b><small>realized / peak MFE</small></div>
+    <div class="pf-kpi"><span>50%TP / 21DTE CF Δ</span><b class="${Number(sum.cf_delta_total_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.cf_delta_total_usd)}</b><small>${sum.cf_count||0} trades (${cfTr['50% TP']||0} TP · ${cfTr['21 DTE']||0} 21d)</small></div>
+    <div class="pf-kpi"><span>Greek Split (Δ/Θ/V)</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
+  </div>`;
+  const charts = `<div class="pf-charts">
+    <div class="pf-chart-box"><h3><span>Approximate Δ / Γ / Θ / Vega Split</span><span class="muted" style="font-size:11px">USD</span></h3>${renderOptionsGreeksSvg(sum)}</div>
+    <div class="pf-chart-box"><h3><span>Closed Trade MAE vs MFE</span><span class="muted" style="font-size:11px">drawdown vs peak</span></h3>${renderOptionsMaeMfeSvg(trades)}</div>
+  </div>`;
+  const rowsHtml = trades.slice(0, 40).map(t => {
+    const cf = t.counterfactual || {};
+    const gk = t.greeks_pnl || {};
+    const cfTxt = cf.available
+      ? `<span class="pill ${Number(cf.delta_vs_actual_usd||0)>0?'warn':'good'}">${esc(cf.trigger || '')}</span> <span class="${Number(cf.delta_vs_actual_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(cf.delta_vs_actual_usd)}</span>`
+      : '<span class="muted">—</span>';
+    const gkTxt = gk.available
+      ? `<span class="mono" style="font-size:11px">Δ${_fmtSignedUsd(gk.delta_usd)} · Θ${_fmtSignedUsd(gk.theta_usd)} · V${_fmtSignedUsd(gk.vega_usd)}</span>`
+      : '<span class="muted">—</span>';
+    const pathVals = Array.isArray(t.path_points) ? t.path_points.map(p => Number(p.pnl_usd)) : [];
+    const spark = pathVals.length >= 2 && typeof sparkSvg === 'function' ? sparkSvg(pathVals, { w: 72, h: 20 }) : '';
+    const metaBits = [];
+    if (t.setup_tag) metaBits.push(`<span class="pf-tag setup">${esc(t.setup_tag)}</span>`);
+    if (t.chart_read_stance) metaBits.push(`<span class="pf-tag stance">${esc(t.chart_read_stance)}</span>`);
+    if (t.thesis_note) metaBits.push(`<span class="pf-note">${esc(t.thesis_note)}</span>`);
+    const pathCell = t.path_available
+      ? `${spark} <span class="muted" style="font-size:10.5px">${t.quote_days}d</span>${metaBits.length ? ' ' + metaBits.join(' ') : ''}`
+      : `<span class="muted" style="font-size:11px">${esc(t.note || 'No archived quotes')}</span>${metaBits.length ? ' ' + metaBits.join(' ') : ''}`;
+    return `<tr>
+      <td>#${t.entry_id}</td>
+      <td><b>${esc(t.ticker)}</b> ${esc(t.strategy_name)}<br/><span class="muted" style="font-size:10.5px">${esc(t.strikes_label)}</span></td>
+      <td>${esc(t.entry_date)} → ${esc(t.exit_date)}<br/><span class="muted" style="font-size:10.5px">exp ${esc(t.expiration)}</span></td>
+      <td class="num ${Number(t.realized_pnl_usd||0)>=0?'good':'bad'}"><b>${_fmtSignedUsd(t.realized_pnl_usd)}</b></td>
+      <td class="num">${t.path_available ? `<span class="bad">${_fmtSignedUsd(t.mae_usd)}</span> / <span class="good">${_fmtSignedUsd(t.mfe_usd)}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="num">${t.edge_efficiency!=null?Math.round(Number(t.edge_efficiency)*100)+'%':'—'}</td>
+      <td>${cfTxt}</td>
+      <td>${gkTxt}</td>
+      <td>${pathCell}</td>
+    </tr>`;
+  }).join('');
+  return `${covNote}${kpis}${charts}
+    <div class="scroll"><table id="b-opt-forensics-tbl"><thead><tr><th>ID</th><th>Trade</th><th>Window</th><th class="num">Realized</th><th class="num">MAE / MFE</th><th class="num">Eff</th><th>50%TP / 21DTE CF</th><th>Δ / Θ / Vega</th><th>Path &amp; Thesis</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+}
+
 // ── Unified Trade Staging Modal & Real Fill Logger ──
 async function openStageTicket(payload, focusFill = false) {
   setToast(`Staging ticket for ${payload.ticker || ''}…`);
@@ -3265,6 +3565,7 @@ async function openStageTicket(payload, focusFill = false) {
     const d = await resp.json();
     if (!d.ok || !d.ticket) { setToast('Stage error: ' + (d.error || '')); return; }
     const tk = d.ticket;
+    LAST_STAGED_OBJ = { ticket: tk, request: payload };
     document.getElementById('tm-title').textContent = `Stage Ticket // ${tk.ticker} ${tk.strategy} (${tk.tfsa_legal ? 'TFSA OK' : 'TAXABLE ONLY'})`;
     document.getElementById('tm-gates').innerHTML = (tk.gates || []).map(g => {
       const cls = g.level === 'GREEN' ? 'good' : (g.level === 'RED' ? 'bad' : 'warn');
@@ -3274,6 +3575,28 @@ async function openStageTicket(payload, focusFill = false) {
     document.getElementById('tm-sizing').innerHTML =
       `<b>Auto-Size (${esc(tk.heat_status || 'OK')}):</b> <span class="${sz.fits_cap?'good':'bad'}">${esc(sz.note || '')}</span>` +
       (tk.market_vs_model != null ? ` · <span class="${tk.market_vs_model < 1.15 ? 'warn' : 'good'}">IV/GARCH ${Number(tk.market_vs_model).toFixed(2)}x</span>` : '');
+    const tl = tk.thesis_lock || {};
+    const thEl = document.getElementById('tm-thesis');
+    if (thEl) thEl.value = tl.thesis_note || '';
+    const suEl = document.getElementById('tm-setup');
+    if (suEl) suEl.value = tl.setup_tag || '';
+    const crBadge = document.getElementById('tm-cr-badge');
+    if (crBadge) {
+      if (tl.chart_read_stance) {
+        const tCls = String(tl.chart_read_tone || 'info').replace(/[^a-z]/g, '') || 'info';
+        const ivP = tl.chart_read_interval ? `${esc(tl.chart_read_interval)} · ` : '';
+        crBadge.innerHTML = `<span class="cr-stance tone-${tCls}" title="Auto-attached Chart Read stance">${ivP}${esc(tl.chart_read_stance)}</span>`;
+      } else {
+        crBadge.innerHTML = '<span class="muted">No cached Chart Read</span>';
+      }
+    }
+    const logBtn = document.getElementById('tm-log-paper-btn');
+    if (logBtn) {
+      const canOptLog = tk.asset_type === 'option' && tk.strike != null && tk.expiration;
+      const canStockLog = tk.asset_type === 'stock' && (Number(tk.spot || tk.mid || 0) > 0);
+      logBtn.style.display = (canOptLog || canStockLog) ? '' : 'none';
+      logBtn.textContent = tk.asset_type === 'stock' ? '+ Log Stock Pick' : '+ Paper Log Option';
+    }
     const bi = tk.book_impact || null;
     const biEl = document.getElementById('tm-book-impact');
     if (biEl) {
@@ -3316,6 +3639,50 @@ async function openStageTicket(payload, focusFill = false) {
     setToast(`Staged ${tk.ticker}`);
   } catch (err) {
     setToast('Stage ticket error: ' + err);
+  }
+}
+
+function currentStagedThesisMeta() {
+  const tl = (LAST_STAGED_OBJ && LAST_STAGED_OBJ.ticket && LAST_STAGED_OBJ.ticket.thesis_lock) || {};
+  return {
+    thesis_note: (document.getElementById('tm-thesis')?.value || '').trim(),
+    setup_tag: (document.getElementById('tm-setup')?.value || '').trim(),
+    chart_read_stance: tl.chart_read_stance || '',
+    chart_read_interval: tl.chart_read_interval || '',
+  };
+}
+
+async function logStagedWithThesis() {
+  if (!LAST_STAGED_OBJ || !LAST_STAGED_OBJ.ticket) return;
+  const tk = LAST_STAGED_OBJ.ticket;
+  const meta = currentStagedThesisMeta();
+  if (tk.asset_type === 'stock') {
+    const px = Number(tk.spot || tk.mid || 0);
+    const sh = Math.max(0.01, Number((tk.sizing || {}).qty || 1));
+    const stopPx = (tk.sizing || {}).stop_price ?? null;
+    const pb = String(tk.strategy || '').toLowerCase().includes('pullback') ? 'equity_pullback' : 'discretionary';
+    const resp = await fetch('/desk/api/log-pick', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ ticker: tk.ticker, price: px, shares: sh, stop_price: stopPx, playbook_id: pb, ...meta }),
+    });
+    const d = await resp.json();
+    setToast(d.ok ? `Logged stock pick #${d.pick_id} (${tk.ticker}) with thesis` : ('Pick log err: ' + (d.error || '')), d.ok ? 'good' : 'bad');
+    if (d.ok) { hideTicketModal(); await loadAll(false); }
+  } else {
+    if (tk.strike == null || !tk.expiration) { setToast('Missing strike/expiration for paper log', 'warn'); return; }
+    const qty = Math.max(1, Number((tk.sizing || {}).qty || 1));
+    const resp = await fetch('/desk/api/options/paper-log', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        ticker: tk.ticker, strategy_name: tk.strategy, expiration: tk.expiration,
+        strike: tk.strike, long_strike: tk.long_strike ?? null, opt_type: tk.opt_type || 'put',
+        entry_price: tk.mid, quantity: qty, max_loss_usd: (tk.sizing || {}).risk_per_contract_usd ?? null,
+        entry_iv: tk.entry_iv ?? null, entry_delta: tk.entry_delta ?? null, ...meta,
+      }),
+    });
+    const d = await resp.json();
+    setToast(d.ok ? `Paper-logged ${tk.ticker} ${tk.strategy} with thesis` : ('Paper log err: ' + (d.error || '')), d.ok ? 'good' : 'bad');
+    if (d.ok) { hideTicketModal(); await loadAll(false); }
   }
 }
 
@@ -3380,6 +3747,7 @@ async function quickLogFill(filled) {
     wait_seconds: document.getElementById('lf-wait').value !== '' ? parseInt(document.getElementById('lf-wait').value, 10) : null,
     filled: !!filled,
     notes: document.getElementById('lf-notes').value.trim() || (filled ? '1-click filled' : '1-click aborted'),
+    ...currentStagedThesisMeta(),
   };
   if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
     setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
@@ -3410,6 +3778,7 @@ async function submitRealFill() {
     wait_seconds: document.getElementById('lf-wait').value !== '' ? parseInt(document.getElementById('lf-wait').value, 10) : null,
     filled: document.getElementById('lf-filled').checked,
     notes: document.getElementById('lf-notes').value.trim(),
+    ...currentStagedThesisMeta(),
   };
   if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
     setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
@@ -3552,6 +3921,10 @@ function stageOptScanRow(idx, focusFill = false) {
   if (!r) return;
   const mid = Number(r.mid_price || 0);
   const half = Math.max(0.02, mid * Number(r.friction_pct || 0.08) * 0.5);
+  const legs = r.legs || [];
+  const primary = legs.find(l => l.side === 'SELL') || legs[0] || null;
+  const wing = legs.find(l => l !== primary) || null;
+  const cr = LAST_SCAN_READ && LAST_SCAN_READ.ticker === r.ticker ? LAST_SCAN_READ.read : null;
   openStageTicket({
     asset_type: 'option',
     ticker: r.ticker,
@@ -3564,8 +3937,17 @@ function stageOptScanRow(idx, focusFill = false) {
     ask: Number((mid + half).toFixed(2)),
     max_risk_usd: Number(r.max_risk_usd || 0),
     expiration: (r.expiration || '').slice(0, 10),
+    strike: primary ? primary.strike : null,
+    long_strike: wing ? wing.strike : null,
+    opt_type: primary ? primary.opt_type : 'put',
+    entry_delta: r.short_delta ?? null,
     strikes_label: r.strikes_label || '',
     iv_pct: r.iv_pct ?? null,
+    thesis_note: (document.getElementById('oh-scan-thesis')?.value || '').trim(),
+    setup_tag: (document.getElementById('oh-scan-setup')?.value || '').trim(),
+    chart_read_stance: cr ? (cr.stance || '') : '',
+    chart_read_interval: cr ? (cr.context_label || cr.interval_label || 'SURFACE') : '',
+    chart_read_tone: cr ? (cr.stance_tone || 'info') : 'info',
   }, focusFill);
 }
 
@@ -3574,6 +3956,7 @@ async function inspectOptRow(idx) {
   if (!r) return;
   const box = document.getElementById('oh-scan-insp');
   let heatHtml = '', ladHtml = '', greekHtml = '', readHtml = '';
+  LAST_SCAN_READ = null;
   if (r.legs && r.legs.length) {
     try {
       const resp = await fetch('/desk/api/options/analyze', {
@@ -3586,11 +3969,22 @@ async function inspectOptRow(idx) {
         greekHtml = `<p class="muted">Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}% · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')}</p>`;
         heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an);
         ladHtml = `<pre class="mono-pre" style="margin-top:8px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.step2_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
-        if (d.chart_read) readHtml = renderChartReadCard(d.chart_read, { compact: true, title: 'Candidate Risk Surface Read', factorsOpen: false });
+        if (d.chart_read) {
+          LAST_SCAN_READ = { ticker: r.ticker, read: d.chart_read };
+          readHtml = renderChartReadCard(d.chart_read, { compact: true, title: 'Candidate Risk Surface Read', factorsOpen: false });
+        }
       }
     } catch {}
   }
   const calHtml = r.cal_pop_note ? `<p class="good" style="font-size:12px">${esc(r.cal_pop_note)}</p>` : '';
+  const crSt = LAST_SCAN_READ?.read?.stance ? `<span class="cr-stance tone-${String(LAST_SCAN_READ.read.stance_tone||'info').replace(/[^a-z]/g,'')}">${esc(LAST_SCAN_READ.read.stance)}</span>` : '<span class="muted">Chart Read auto-attaches</span>';
+  const thesisLockHtml = `<div class="thesis-lock">
+    <div class="thesis-lock-head"><span>Pre-Trade Thesis Lock (optional)</span><span class="thesis-lock-meta">${crSt}</span></div>
+    <div class="thesis-lock-row">
+      <input id="oh-scan-thesis" maxlength="280" autocomplete="off" placeholder="1-line thesis for Paper / Stage"/>
+      <select id="oh-scan-setup" aria-label="Scanner setup tag"><option value="">Setup tag</option><option value="O1_BULL_PUT">O1 Bull Put</option><option value="VOL_VRP">Rich Vol / VRP</option><option value="COVERED_CALL">Covered Call</option><option value="DEBIT_VERTICAL">Debit Vertical</option><option value="DISCRETIONARY">Discretionary</option></select>
+    </div>
+  </div>`;
   box.innerHTML = `
     <div class="form-row" style="justify-content:space-between">
       <b>${esc(r.ticker)} ${esc(r.strategy)} ${esc(r.strikes_label)}</b>
@@ -3602,7 +3996,7 @@ async function inspectOptRow(idx) {
       </span>
     </div>
     <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${r.dte}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
-    ${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
+    ${thesisLockHtml}${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 
 function openWebChainFromScan(tk, exp) {
@@ -3617,6 +4011,7 @@ async function paperLogWebScan(idx) {
   const legs = r.legs || [];
   const primary = legs.find(l => l.side === 'SELL') || legs[0] || { strike: r.spot, opt_type: 'put' };
   const wing = legs.find(l => l !== primary) || null;
+  const cr = LAST_SCAN_READ && LAST_SCAN_READ.ticker === r.ticker ? LAST_SCAN_READ.read : null;
   const resp = await fetch('/desk/api/options/paper-log', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -3624,6 +4019,10 @@ async function paperLogWebScan(idx) {
       strike: primary.strike, long_strike: wing ? wing.strike : null, opt_type: primary.opt_type,
       entry_price: r.mid_price, quantity: 1, max_loss_usd: r.max_risk_usd,
       entry_iv: r.iv_pct ? r.iv_pct/100 : null, entry_delta: r.short_delta,
+      thesis_note: (document.getElementById('oh-scan-thesis')?.value || '').trim(),
+      setup_tag: (document.getElementById('oh-scan-setup')?.value || '').trim(),
+      chart_read_stance: cr ? (cr.stance || '') : '',
+      chart_read_interval: cr ? (cr.context_label || cr.interval_label || 'SURFACE') : '',
     }),
   });
   const d = await resp.json();
@@ -3806,6 +4205,9 @@ function stageWebChainLegs() {
   const an = window._OH_LAST_ANALYSIS;
   if (!an || !OH_CHAIN) return;
   const half = Math.max(0.02, Math.abs(Number(an.net_mid || 0) - Number(an.net_cross || an.net_mid || 0)));
+  const primary = OH_LEGS.find(l => l.side === 'SELL') || OH_LEGS[0] || null;
+  const wing = OH_LEGS.find(l => l !== primary) || null;
+  const cr = window._OH_LAST_READ || OH_CHAIN_READ || null;
   openStageTicket({
     asset_type: 'option',
     ticker: OH_CHAIN.ticker,
@@ -3818,8 +4220,17 @@ function stageWebChainLegs() {
     ask: Number((Number(an.net_mid || 0) + half).toFixed(2)),
     max_risk_usd: Number(an.max_risk_usd || 0),
     expiration: (OH_CHAIN.expiration || '').slice(0, 10),
+    strike: primary ? primary.strike : null,
+    long_strike: wing ? wing.strike : null,
+    opt_type: primary ? primary.opt_type : 'put',
+    entry_delta: primary ? primary.delta : null,
     strikes_label: OH_LEGS.map(l => `${l.strike}${l.opt_type[0].toUpperCase()}`).join('/'),
     iv_pct: OH_CHAIN.atm_iv_pct ?? null,
+    thesis_note: (document.getElementById('oh-ch-thesis')?.value || '').trim(),
+    setup_tag: (document.getElementById('oh-ch-setup')?.value || '').trim(),
+    chart_read_stance: cr ? (cr.stance || '') : '',
+    chart_read_interval: cr ? (cr.context_label || cr.interval_label || 'CHAIN') : '',
+    chart_read_tone: cr ? (cr.stance_tone || 'info') : 'info',
   });
 }
 
@@ -3828,6 +4239,7 @@ async function paperLogWebChainLegs() {
   if (!an || !OH_CHAIN || !OH_LEGS.length) return;
   const primary = OH_LEGS.find(l => l.side === 'SELL') || OH_LEGS[0];
   const wing = OH_LEGS.find(l => l !== primary) || null;
+  const cr = window._OH_LAST_READ || OH_CHAIN_READ || null;
   const resp = await fetch('/desk/api/options/paper-log', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -3835,6 +4247,10 @@ async function paperLogWebChainLegs() {
       strike: primary.strike, long_strike: wing ? wing.strike : null, opt_type: primary.opt_type,
       entry_price: an.net_mid, quantity: 1, max_loss_usd: an.max_risk_usd,
       entry_iv: primary.iv || null, entry_delta: primary.delta || null,
+      thesis_note: (document.getElementById('oh-ch-thesis')?.value || '').trim(),
+      setup_tag: (document.getElementById('oh-ch-setup')?.value || '').trim(),
+      chart_read_stance: cr ? (cr.stance || '') : '',
+      chart_read_interval: cr ? (cr.context_label || cr.interval_label || 'CHAIN') : '',
     }),
   });
   const d = await resp.json();
@@ -3846,6 +4262,8 @@ async function analyzeWebLegs() {
   if (!OH_CHAIN || !OH_LEGS.length) { renderWebChainDefaultInspector(); return; }
   const days = parseInt(document.getElementById('oh-t-sl').value || '0', 10);
   const ivShk = parseFloat(document.getElementById('oh-iv-sl').value || '0');
+  const prevThesis = document.getElementById('oh-ch-thesis')?.value || '';
+  const prevSetup = document.getElementById('oh-ch-setup')?.value || '';
   const resp = await fetch('/desk/api/options/analyze', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ ticker: OH_CHAIN.ticker, spot: OH_CHAIN.spot, legs: OH_LEGS, days_elapsed: days, iv_shock_pct: ivShk }),
@@ -3854,7 +4272,17 @@ async function analyzeWebLegs() {
   if (!d.ok || !d.analysis) return;
   const an = d.analysis;
   window._OH_LAST_ANALYSIS = an;
+  window._OH_LAST_READ = d.chart_read || OH_CHAIN_READ || null;
+  const cr = window._OH_LAST_READ;
+  const crSt = cr && cr.stance ? `<span class="cr-stance tone-${String(cr.stance_tone||'info').replace(/[^a-z]/g,'')}">${esc(cr.stance)}</span>` : '<span class="muted">Chart Read auto-attaches</span>';
   const legLines = OH_LEGS.map(l => `<span class="pill ${l.side==='BUY'?'good':'bad'}">${l.side} ${l.strike}${l.opt_type[0].toUpperCase()}</span>`).join(' ');
+  const chThesisHtml = `<div class="thesis-lock">
+    <div class="thesis-lock-head"><span>Pre-Trade Thesis Lock (optional)</span><span class="thesis-lock-meta">${crSt}</span></div>
+    <div class="thesis-lock-row">
+      <input id="oh-ch-thesis" maxlength="280" autocomplete="off" placeholder="1-line thesis for Stage / Paper Log" value="${esc(prevThesis)}"/>
+      <select id="oh-ch-setup" aria-label="Chain setup tag"><option value="">Setup tag</option><option value="O1_BULL_PUT" ${prevSetup==='O1_BULL_PUT'?'selected':''}>O1 Bull Put</option><option value="VOL_VRP" ${prevSetup==='VOL_VRP'?'selected':''}>Rich Vol / VRP</option><option value="COVERED_CALL" ${prevSetup==='COVERED_CALL'?'selected':''}>Covered Call</option><option value="DEBIT_VERTICAL" ${prevSetup==='DEBIT_VERTICAL'?'selected':''}>Debit Vertical</option><option value="DISCRETIONARY" ${prevSetup==='DISCRETIONARY'?'selected':''}>Discretionary</option></select>
+    </div>
+  </div>`;
   document.getElementById('oh-ch-insp').innerHTML = `
     <div class="form-row" style="justify-content:space-between">
       <span><b>${esc(an.structure_name)}</b> ${an.tfsa_legal?'<span class="pill good">TFSA OK</span>':'<span class="pill warn">TAXABLE</span>'}</span>
@@ -3866,6 +4294,7 @@ async function analyzeWebLegs() {
     <div style="margin:6px 0">${legLines}</div>
     <p class="muted" style="font-size:12px">Net ${an.is_credit?'Credit':'Debit'} <b>$${an.net_mid}</b> · Fric ${(an.friction_pct*100).toFixed(1)}% · Risk $${Number(an.max_risk_usd).toLocaleString()} · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')||'—'}<br>
     Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}%</p>
+    ${chThesisHtml}
     ${renderHeatmapHTML(an)}
     <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.abort_label)}</pre>
     ${d.chart_read ? renderChartReadCard(d.chart_read, { compact: true, title: '2D Risk Surface & Greek Read', factorsOpen: false }) : ''}`;

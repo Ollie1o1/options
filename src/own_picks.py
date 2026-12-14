@@ -501,9 +501,21 @@ CREATE TABLE IF NOT EXISTS picks (
     exit_price REAL,
     status TEXT NOT NULL DEFAULT 'OPEN',
     notes TEXT DEFAULT '',
-    close_tag TEXT DEFAULT ''
+    close_tag TEXT DEFAULT '',
+    thesis_note TEXT DEFAULT '',
+    setup_tag TEXT DEFAULT '',
+    chart_read_stance TEXT DEFAULT '',
+    chart_read_interval TEXT DEFAULT ''
 );
 """
+
+_EQUITY_PICKS_MIGRATIONS = (
+    ("close_tag", "TEXT DEFAULT ''"),
+    ("thesis_note", "TEXT DEFAULT ''"),
+    ("setup_tag", "TEXT DEFAULT ''"),
+    ("chart_read_stance", "TEXT DEFAULT ''"),
+    ("chart_read_interval", "TEXT DEFAULT ''"),
+)
 
 
 def _init_equity_picks_db(db_path: str = OWN_PICKS_DB) -> None:
@@ -514,8 +526,9 @@ def _init_equity_picks_db(db_path: str = OWN_PICKS_DB) -> None:
     try:
         con.executescript(_EQUITY_PICKS_SCHEMA)
         cols = {r[1] for r in con.execute("PRAGMA table_info(picks)").fetchall()}
-        if "close_tag" not in cols:
-            con.execute("ALTER TABLE picks ADD COLUMN close_tag TEXT DEFAULT ''")
+        for col, col_def in _EQUITY_PICKS_MIGRATIONS:
+            if col not in cols:
+                con.execute(f"ALTER TABLE picks ADD COLUMN {col} {col_def}")
         con.commit()
     finally:
         con.close()
@@ -532,10 +545,14 @@ def log_equity_pick(
     target_price: Optional[float] = None,
     playbook_id: str = "discretionary",
     notes: str = "",
+    thesis_note: str = "",
+    setup_tag: str = "",
+    chart_read_stance: str = "",
+    chart_read_interval: str = "",
     entry_date: Optional[str] = None,
     db_path: str = OWN_PICKS_DB,
 ) -> int:
-    """Log a manual stock/ETF pick tagged with its Playbook ID into `data/own_picks.db::picks`."""
+    """Log a manual stock/ETF pick tagged with its Playbook ID and optional pre-trade thesis lock."""
     if float(entry_price) <= 0:
         raise ValueError("entry_price must be positive")
     if float(shares) <= 0:
@@ -545,14 +562,19 @@ def log_equity_pick(
         raise ValueError(f"side must be LONG or SHORT, got {side!r}")
     _init_equity_picks_db(db_path)
     d_str = entry_date or date.today().isoformat()
+    thesis_s = str(thesis_note or "").strip()[:280]
+    tag_s = str(setup_tag or "").strip().upper()[:48]
+    stance_s = str(chart_read_stance or "").strip()[:80]
+    iv_s = str(chart_read_interval or "").strip()[:16]
     con = sqlite3.connect(db_path)
     try:
         cur = con.execute(
             """
             INSERT INTO picks (
                 date, ticker, asset_class, side, entry_price, shares,
-                stop_price, target_price, playbook_id, status, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                stop_price, target_price, playbook_id, status, notes,
+                thesis_note, setup_tag, chart_read_stance, chart_read_interval
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?)
             """,
             (
                 d_str,
@@ -565,6 +587,10 @@ def log_equity_pick(
                 None if target_price is None else float(target_price),
                 str(playbook_id or "discretionary"),
                 str(notes or ""),
+                thesis_s,
+                tag_s,
+                stance_s,
+                iv_s,
             ),
         )
         con.commit()
