@@ -166,6 +166,8 @@ def classify(row: dict[str, Any], *, expected_equity: Optional[int]) -> dict[str
         add("provider_failure", f"Chain job {row['chain_job']}{detail}")
     elif row["chain_job"] in ("partial", "window_closed") and row.get("chain_detail"):
         add("provider_failure", f"Chain symbols not saved: {row['chain_detail']}")
+    if row["research_job"] == "caught_up":
+        add("skipped_job", "Research job missed its evening" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
     if row["research_job"] == "failed":
         add("provider_failure", "Research job failed" + (f": {row['research_detail']}" if row.get("research_detail") else ""))
     elif row["research_job"] in ("stale_running", "interrupted"):
