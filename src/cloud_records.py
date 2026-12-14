@@ -30,6 +30,7 @@ from src.paths import repo_path
 PathLike = Union[str, Path]
 CHAINS, ESTIMATES = "chains", "estimates"
 STATUS_FILE = "state/last_night.json"
+CRYPTO_STATUS_FILE = "state/last_crypto_night.json"
 KNOWN_ACTIONS = "state/known_actions.db.xz"
 NOTE = "recorded in the cloud"
 
@@ -64,7 +65,7 @@ def _columns(conn: sqlite3.Connection, table: str, schema: str = "main") -> list
     return [str(row[1]) for row in conn.execute(f"PRAGMA {schema}.table_info({table})")]
 
 
-def _copy(conn: sqlite3.Connection, table: str, *, source: str, verb: str = "INSERT OR IGNORE", where: str = "1",
+def copy_rows(conn: sqlite3.Connection, table: str, *, source: str, verb: str = "INSERT OR IGNORE", where: str = "1",
           args: tuple = (), tail: str = "") -> int:
     """Copy rows of one table between attached databases by column name. Row ids are never carried over."""
     theirs = set(_columns(conn, table, source))
@@ -74,8 +75,9 @@ def _copy(conn: sqlite3.Connection, table: str, *, source: str, verb: str = "INS
     return conn.total_changes - before
 
 
-def _write_night(target: Path, source: PathLike, schema: Callable[[str], Any], picks: dict[str, tuple[str, tuple]]) -> Path:
-    """Write the picked rows of `source` as one compressed database, replacing `target` in one step."""
+def write_night(target: Path, source: PathLike, schema: Callable[[str], Any], picks: dict[str, tuple[str, tuple]],
+                extra: Optional[Callable[[sqlite3.Connection], None]] = None) -> Path:
+    """Write the picked rows of `source`, and what `extra` adds, as one compressed database, replacing `target` in one step."""
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         plain = os.path.join(folder, "night.db")
@@ -83,7 +85,9 @@ def _write_night(target: Path, source: PathLike, schema: Callable[[str], Any], p
         with closing(sqlite3.connect(plain)) as conn:
             conn.execute("ATTACH DATABASE ? AS src", (str(source),))
             for table, (where, args) in picks.items():
-                _copy(conn, table, source="src", where=where, args=args)
+                copy_rows(conn, table, source="src", where=where, args=args)
+            if extra is not None:
+                extra(conn)
             conn.commit()
         partial = target.with_name(target.name + ".tmp")
         with open(plain, "rb") as raw, lzma.open(partial, "wb") as packed:
@@ -102,7 +106,7 @@ def night_file(store: PathLike, dataset: str, day: str) -> Path:
 
 
 def save_chain_day(db_path: PathLike, day: str, store: PathLike) -> Path:
-    return _write_night(night_file(store, CHAINS, day), db_path, chain_archive.ensure_db,
+    return write_night(night_file(store, CHAINS, day), db_path, chain_archive.ensure_db,
                         {table: (f"{key}=?", (day,)) for table, key in _CHAIN_TABLES.items()})
 
 
@@ -113,14 +117,14 @@ def estimates_schema(path: str) -> None:
 def save_estimates_day(db_path: PathLike, day: str, store: PathLike) -> Path:
     """The day's estimates, and only the analyst actions first seen that day."""
     midnight = dt.datetime.fromisoformat(day).replace(tzinfo=ZoneInfo("America/New_York"))
-    return _write_night(night_file(store, ESTIMATES, day), db_path, estimates_schema, {
+    return write_night(night_file(store, ESTIMATES, day), db_path, estimates_schema, {
         "estimate_snapshots": ("snap_date=?", (day,)),
         "analyst_actions": ("first_seen>=?", (midnight.astimezone(dt.timezone.utc).isoformat(),))})
 
 
 def save_known_actions(db_path: PathLike, store: PathLike) -> Path:
     """Every analyst action this PC has seen, so the cloud does not stamp old ones as new."""
-    return _write_night(Path(store) / KNOWN_ACTIONS, db_path, estimates_schema, {"analyst_actions": ("1", ())})
+    return write_night(Path(store) / KNOWN_ACTIONS, db_path, estimates_schema, {"analyst_actions": ("1", ())})
 
 
 # ---- merging ----------------------------------------------------------------------------------------------------
@@ -152,17 +156,17 @@ def merge_chain_day(conn: sqlite3.Connection, day: str, *, note: str = "") -> di
     conn.execute("DELETE FROM temp.taken")
     conn.executemany("INSERT INTO temp.taken VALUES (?)", [(symbol,) for symbol, _ in taken])
     ours = "snap_date=? AND symbol IN (SELECT symbol FROM temp.taken)"
-    rows = _copy(conn, "chain_snapshots", source="night", where=ours, args=(day,))
-    followups = _copy(conn, "chain_followups", source="night", where=ours, args=(day,))
-    _copy(conn, "archive_earnings", source="night", where=ours, args=(day,))
-    _copy(conn, "archive_attempts", source="night", where=ours, args=(day,), verb="INSERT OR REPLACE")
-    _copy(conn, "archive_attempts", source="night", where="snap_date=?", args=(day,))
-    _copy(conn, "archive_quote_times", source="night", args=(day,), where=(
+    rows = copy_rows(conn, "chain_snapshots", source="night", where=ours, args=(day,))
+    followups = copy_rows(conn, "chain_followups", source="night", where=ours, args=(day,))
+    copy_rows(conn, "archive_earnings", source="night", where=ours, args=(day,))
+    copy_rows(conn, "archive_attempts", source="night", where=ours, args=(day,), verb="INSERT OR REPLACE")
+    copy_rows(conn, "archive_attempts", source="night", where="snap_date=?", args=(day,))
+    copy_rows(conn, "archive_quote_times", source="night", args=(day,), where=(
         "snap_date=? AND contract IN (SELECT contract FROM night.chain_snapshots WHERE symbol IN (SELECT symbol FROM temp.taken) "
         "UNION SELECT contract FROM night.chain_followups WHERE symbol IN (SELECT symbol FROM temp.taken))"))
     last = conn.execute("SELECT status FROM main.archive_runs WHERE session=? ORDER BY id DESC LIMIT 1", (day,)).fetchone()
     if new and (last is None or last[0] != "complete"):
-        _copy(conn, "archive_runs", source="night", where="id=(SELECT MAX(id) FROM night.archive_runs WHERE session=?)", args=(day,))
+        copy_rows(conn, "archive_runs", source="night", where="id=(SELECT MAX(id) FROM night.archive_runs WHERE session=?)", args=(day,))
         if note:
             conn.execute("UPDATE main.archive_runs SET detail=? || COALESCE('; ' || NULLIF(detail, ''), '') "
                          "WHERE id=(SELECT MAX(id) FROM main.archive_runs WHERE session=?)", (note, day))
@@ -178,9 +182,9 @@ def merge_estimates(conn: sqlite3.Connection, *, snapshots: bool = True) -> dict
         symbols = conn.execute(
             "INSERT INTO temp.wanted SELECT DISTINCT n.snap_date, n.symbol FROM night.estimate_snapshots n WHERE NOT EXISTS "
             "(SELECT 1 FROM main.estimate_snapshots h WHERE h.snap_date=n.snap_date AND h.symbol=n.symbol)").rowcount
-        rows = _copy(conn, "estimate_snapshots", source="night",
+        rows = copy_rows(conn, "estimate_snapshots", source="night",
                      where="(snap_date, symbol) IN (SELECT snap_date, symbol FROM temp.wanted)")
-    actions = _copy(conn, "analyst_actions", source="night", verb="INSERT", tail=(
+    actions = copy_rows(conn, "analyst_actions", source="night", verb="INSERT", tail=(
         "ON CONFLICT(symbol, grade_date, firm, action) DO UPDATE SET first_seen=excluded.first_seen "
         "WHERE excluded.first_seen < first_seen"))
     return {"symbols": symbols, "rows": rows, "actions": actions}
@@ -188,7 +192,7 @@ def merge_estimates(conn: sqlite3.Connection, *, snapshots: bool = True) -> dict
 
 # ---- import on the PC -------------------------------------------------------------------------------------------
 
-def _import(store: PathLike, dataset: str, db_path: PathLike, schema: Callable[[str], Any],
+def import_nights(store: PathLike, dataset: str, db_path: PathLike, schema: Callable[[str], Any],
             merge: Callable[[sqlite3.Connection, str], dict[str, int]], keys: tuple[str, ...]) -> dict[str, Any]:
     """Merge every saved night not merged before. A night that cannot be read is reported and tried again next time."""
     out: dict[str, Any] = {"files": 0, **dict.fromkeys(keys, 0)}
@@ -221,12 +225,12 @@ def _import(store: PathLike, dataset: str, db_path: PathLike, schema: Callable[[
 
 
 def import_chains(store: PathLike, db_path: PathLike = chain_archive.DEFAULT_DB) -> dict[str, Any]:
-    return _import(store, CHAINS, db_path, chain_archive.ensure_db,
+    return import_nights(store, CHAINS, db_path, chain_archive.ensure_db,
                    lambda conn, day: merge_chain_day(conn, day, note=NOTE), ("symbols", "rows", "followups"))
 
 
 def import_estimates(store: PathLike, db_path: PathLike = estimates_archive.DEFAULT_DB) -> dict[str, Any]:
-    return _import(store, ESTIMATES, db_path, estimates_schema,
+    return import_nights(store, ESTIMATES, db_path, estimates_schema,
                    lambda conn, _day: merge_estimates(conn), ("symbols", "rows", "actions"))
 
 
@@ -255,13 +259,16 @@ def set_up(url: str, store: Optional[PathLike] = None) -> str:
 
 
 def sync_and_import(store: Optional[PathLike] = None, *, chain_db: PathLike = chain_archive.DEFAULT_DB,
-                    estimates_db: PathLike = estimates_archive.DEFAULT_DB) -> dict[str, Any]:
+                    estimates_db: PathLike = estimates_archive.DEFAULT_DB, crypto_files: Any = None) -> dict[str, Any]:
     """Download new nights and copy them in. Without a network, what was downloaded before is still imported."""
     folder = Path(store or default_store())
     if not (folder / ".git").exists():
         return {"sync": "not_set_up"}
     sync = _outcome(*_git("-C", str(folder), "pull", "--ff-only", "--quiet"))
-    return {"sync": sync, "chains": import_chains(folder, chain_db), "estimates": import_estimates(folder, estimates_db)}
+    from src.cloud_crypto import import_crypto      # it builds on this module
+
+    return {"sync": sync, "chains": import_chains(folder, chain_db), "estimates": import_estimates(folder, estimates_db),
+            "crypto": import_crypto(folder, crypto_files)}
 
 
 def sync_in_background(run_async: Optional[Callable[[Callable[[], None]], Any]] = None) -> bool:
@@ -279,10 +286,25 @@ def sync_in_background(run_async: Optional[Callable[[Callable[[], None]], Any]] 
     return True
 
 
-def store_status(store: Optional[PathLike] = None) -> Optional[dict[str, Any]]:
-    """What the cloud job last reported, or None when this PC has no cloud records."""
+def _status(store: Optional[PathLike], name: str) -> Optional[dict[str, Any]]:
     try:
-        status = json.loads((Path(store or default_store()) / STATUS_FILE).read_text(encoding="utf-8"))
+        status = json.loads((Path(store or default_store()) / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return status if isinstance(status, dict) else None
+
+
+def store_status(store: Optional[PathLike] = None) -> Optional[dict[str, Any]]:
+    """What the cloud job last reported, or None when this PC has no cloud records."""
+    return _status(store, STATUS_FILE)
+
+
+def crypto_status(store: Optional[PathLike] = None) -> Optional[dict[str, Any]]:
+    """The same for the nightly crypto job."""
+    return _status(store, CRYPTO_STATUS_FILE)
+
+
+def write_status(store: PathLike, name: str, value: Any) -> None:
+    path = Path(store) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")

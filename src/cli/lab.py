@@ -32,7 +32,7 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
     from src.install_check import live_task_problems
 
     report = capture_health(days=days)
-    report["cloud"] = cloud_records.store_status()
+    report["cloud"], report["cloud_crypto"] = cloud_records.store_status(), cloud_records.crypto_status()
     report["task_problems"] = live_task_problems()
     if (ctx.obj or {}).get("json"):
         click.echo(json.dumps(report, indent=2))
@@ -44,6 +44,10 @@ def lab_capture_health(ctx: click.Context, days: int) -> None:
         behind = latest and str(cloud.get("session") or "") < latest
         click.echo(f"Cloud recorder · last night {cloud.get('session')} · chains {cloud.get('chains')} · estimates {cloud.get('estimates')}"
                    + (f" · nothing recorded for {latest} (`opt lab cloud-sync` downloads the newest nights)" if behind else ""))
+    if report["cloud_crypto"]:
+        crypto = report["cloud_crypto"]
+        click.echo(f"Cloud crypto · last day {crypto.get('day')} (UTC) · "
+                   + " · ".join(f"{part} {crypto.get(part)}" for part in ("crowding", "maps", "pullbacks")))
     if not report["sessions"]:
         click.echo("Exchange session calendar unavailable.")
         return
@@ -108,10 +112,14 @@ def lab_cloud_sync(ctx: click.Context, url: str | None) -> None:
         click.echo(f"Chains · {chains['files']} new night(s), {chains['symbols']} symbol records, {chains['followups']} follow-up quotes")
         click.echo(f"Estimates · {estimates['files']} new night(s), {estimates['symbols']} symbol records, "
                    f"{estimates['actions']} analyst actions")
-        unread = sorted({*chains.get("failed", ()), *estimates.get("failed", ())})
+        crypto = result.get("crypto") or {}
+        if crypto:
+            click.echo(f"Crypto · {crypto['files']} new day(s), {crypto['snapshots']} coin snapshots, {crypto['maps']} liquidation maps, "
+                       f"{crypto['log_rows']} study rows")
+        unread = sorted({day for part in (chains, estimates, crypto) for day in part.get("failed", ())})
         if unread:
             click.echo(f"Could not read · {', '.join(unread)}")
-    if result["sync"] != "ok" or any(result[part].get("failed") for part in ("chains", "estimates")):
+    if result["sync"] != "ok" or any(result.get(part, {}).get("failed") for part in ("chains", "estimates", "crypto")):
         raise click.exceptions.Exit(1)
 
 

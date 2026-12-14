@@ -25,6 +25,7 @@ import pandas as pd
 
 from src.crypto_desk import crowding_archive as ca
 from src.crypto_desk import odds_model as om
+from src.crypto_desk.db import DEFAULT_MARKET_DB_PATH
 from src.odds.pop_forward import ReadLocked
 from src.paths import repo_path
 
@@ -121,14 +122,16 @@ def record(
     adb = archive_db or repo_path(ca.DEFAULT_DB)
     log = Path(log_path or repo_path(LOG))
 
+    existing = {(r["coin"], r["origin"]) for r in read_log(str(log))}
+    # A coin already logged today keeps the snapshot it was logged from.
+    missing = [coin for coin in ca.COINS if (coin, day) not in existing]
     snap_res: Dict[str, Any] = {"snap_date": day, "coins_written": 0}
-    if capture_snapshot:
-        snap_res = ca.record(snap_date=day, db_path=adb)
+    if capture_snapshot and missing:
+        snap_res = ca.record(snap_date=day, db_path=adb, coins=missing)
 
     if today < FIRST_DATE:
         return {"snap": snap_res, "logged": 0, "total": len(read_log(str(log)))}
 
-    existing = {(r["coin"], r["origin"]) for r in read_log(str(log))}
     loader = bars_loader or _default_bars
     new_rows: List[Dict[str, Any]] = []
 
@@ -303,14 +306,14 @@ def read(
     return out
 
 
-def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL")) -> Dict[str, Any]:
+def record_levels(coins: Sequence[str] = ("BTC", "ETH", "SOL"), *, market_db: str = DEFAULT_MARKET_DB_PATH) -> Dict[str, Any]:
     """The nightly Levels snapshot for docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md (first per coin per UTC day).
 
     Reads the liquidation map in the foreground (about four minutes), then stores each coin's screen. Counts only.
     """
     from src.crypto_desk.live import CryptoDesk
 
-    desk = CryptoDesk(record_shadow=False)
+    desk = CryptoDesk(record_shadow=False, market_db=market_db)
     desk.liq_run_async = lambda fn: fn()
     desk.start_liq_sweep(force=True)
     out: Dict[str, Any] = {"map": desk.liq_status()["status"]}
@@ -329,7 +332,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(counts(), indent=2))
         return 0
     if cmd == "record":
-        out = record()
+        # Days recorded on GitHub come first, so a day both machines could record is not recorded twice.
+        try:
+            from src import cloud_records
+
+            cloud: Any = cloud_records.sync_and_import()
+        except Exception as exc:  # noqa: BLE001 - an import must never cost tonight's capture
+            cloud = {"error": str(exc)}
+        out = {**record(), "cloud": cloud}
         try:
             out["levels"] = record_levels()
         except Exception as exc:  # noqa: BLE001 - the levels snapshot must never break the crowding capture

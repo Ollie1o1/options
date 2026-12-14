@@ -7,13 +7,13 @@ evening, so GitHub records them, and the PC copies in what it lacks the next tim
 
 | Where | What |
 |---|---|
-| `options-data`, a **private** repository | The scheduled job (`.github/workflows/record.yml`), its logs, and one file per night and dataset |
-| This repository, public | The code: `src/cloud_recorder.py` (records) and `src/cloud_records.py` (file format and import). No data, ever |
+| `options-data`, a **private** repository | The scheduled jobs (`.github/workflows/record.yml` and `record_crypto.yml`), their logs, and one file per night and dataset |
+| This repository, public | The code: `src/cloud_recorder.py` and `src/cloud_crypto.py` (record), `src/cloud_records.py` (file format and import). No data, ever |
 | The PC | A clone in `data/cloud_records/` (ignored by git) |
 
-The job needs no password or key in this repository. It reads this public code and writes to its own repository.
+The jobs need no password or key in this repository. They read this public code and write to their own repository.
 
-## The nightly job
+## The stock and options job
 
 - It starts several times between 18:00 and 20:00 ET, because GitHub can start a scheduled run late or skip it. A start
   before 18:00 ET does nothing, and a finished night is skipped in seconds.
@@ -34,6 +34,24 @@ The selector and PoP studies choose expirations from `chain_snapshots`, so the c
 - Earnings dates come from Yahoo's calendar and are labelled `Yahoo Calendar`. They only set warning flags in the study.
 - Greeks use the same 4% default rate as the PC, whose rates cache holds no 3-month bill rate.
 
+## The crypto job
+
+It runs every UTC day, weekends included, soon after 00:00 UTC (19:00 ET in winter, 20:00 in summer), with the PC's own
+recorders. It feeds three forward studies that are locked until 2027-06-01:
+
+| Part | Study | Done when |
+|---|---|---|
+| Crowding snapshot and stated 7-day ranges | `crypto-crowding-odds-forward` | BTC, ETH and SOL are saved |
+| Hyperliquid liquidation map | `crypto-liq-map-forward` | 3 maps are saved |
+| Long pullback scan | `crypto-pullback-forward` | At least 90% of the coins were read |
+
+- Nothing is recorded from 04:00 UTC on. The crowding study's origin is 00:00 UTC, and a snapshot taken hours later would
+  hold information the origin did not have.
+- Bybit and Binance refuse US servers, where GitHub runs. The Coinbase premium and the funding gap against other exchanges
+  are therefore blank on cloud days. They are shown on the desk only; no locked study reads them.
+- On the PC, a coin's day it recorded itself is left alone. Two records follow their study's own rule whichever machine
+  made them: the **first** map of a coin's UTC day, and the **earliest** signal of a pullback leg.
+
 ## On the PC
 
 Set up once, with a GitHub login that can read the private repository:
@@ -42,8 +60,8 @@ Set up once, with a GitHub login that can read the private repository:
 opt lab cloud-sync --setup https://github.com/<owner>/options-data.git
 ```
 
-After that, new nights are downloaded and imported when `opt web` opens, when the evening research job runs (Windows
-starts a missed run when the computer is next on), and with `opt lab cloud-sync`.
+After that, new nights are downloaded and imported when `opt web` opens, when the evening research job or the crypto job
+runs (Windows starts a missed run when the computer is next on), and with `opt lab cloud-sync`.
 
 - A symbol's night is copied whole, and only where the PC has no quotes for that symbol and day. Two capture times never mix.
 - An analyst action keeps the earliest time either side saw it.
@@ -60,5 +78,6 @@ need recording: past days can be downloaded at any time.
 
 - **Extra symbols:** `state/extra_symbols.json` in `options-data`. The cloud cannot see the paper ledger, which adds
   recently traded tickers on the PC.
-- **Testing a branch:** set the variable `OPTIONS_REF` in `options-data` to the branch name, and remove it afterwards.
+- **Testing a branch:** set the variable `OPTIONS_REF` (stock job) or `CRYPTO_REF` (crypto job) in `options-data` to the
+  branch name, and remove it afterwards.
 - **Size:** about 3 MB a night, or roughly 750 MB a year.

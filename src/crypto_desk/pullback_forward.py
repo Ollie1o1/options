@@ -291,6 +291,7 @@ def record(
     return {
         "signal_date": signal_date.isoformat(),
         "scanned": scanned,
+        "universe": sum(not _is_excluded_coin(coin) for coin, _ in universe),
         "logged": len(new_rows),
         "total": len(prior_rows) + len(new_rows),
         "coins_with_signals": [str(r["coin"]) for r in new_rows],
