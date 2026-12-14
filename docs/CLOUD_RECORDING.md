@@ -61,4 +61,4 @@ need recording: past days can be downloaded at any time.
 - **Extra symbols:** `state/extra_symbols.json` in `options-data`. The cloud cannot see the paper ledger, which adds
   recently traded tickers on the PC.
 - **Testing a branch:** set the variable `OPTIONS_REF` in `options-data` to the branch name, and remove it afterwards.
-- **Size:** about 2.5 MB a night, or roughly 600 MB a year.
+- **Size:** about 3 MB a night, or roughly 750 MB a year.

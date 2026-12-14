@@ -103,7 +103,7 @@ def test_a_night_finished_by_a_later_cloud_run_is_topped_up(cloud, tmp_path):
 
 
 def test_an_unreadable_file_does_not_cost_the_other_nights(cloud, tmp_path):
-    (cloud / "chains" / "2026-12-11.db.gz").write_bytes(b"not a gzip file")
+    (cloud / "chains" / "2026-12-11.db.xz").write_bytes(b"not an xz file")
     got = cr.import_chains(cloud, str(tmp_path / "pc.db"))
     assert got["symbols"] == 2 and got["failed"] == ["2026-12-11"]
 
@@ -241,7 +241,7 @@ def test_only_actions_not_seen_before_are_stamped_tonight(small, tmp_path):
                                       now=dt.datetime(2026, 11, 25, 21, tzinfo=dt.timezone.utc))
     cr.save_known_actions(pc, store)
     feed.run(store, EVENING)
-    with cr.opened(store / "estimates" / f"{MON}.db.gz") as con:
+    with cr.opened(store / "estimates" / f"{MON}.db.xz") as con:
         assert con.execute("SELECT symbol FROM analyst_actions").fetchall() == [("MSFT",)]
 
 

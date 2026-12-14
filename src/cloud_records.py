@@ -1,7 +1,7 @@
 """Nights recorded by the cloud job (`src/cloud_recorder.py`) and how they reach this PC.
 
 The PC cannot be on every evening, and no free source serves yesterday's option quotes or analyst estimates. A job in
-the private repository `options-data` records them each night, one gzipped SQLite file per night and dataset with the
+the private repository `options-data` records them each night, one compressed (xz) SQLite file per night and dataset with the
 same tables as the local databases. The PC keeps a clone in `data/cloud_records/` and copies in what it lacks.
 
 A symbol's night is one unit: snapshots, follow-ups, quote times and the earnings date come from one capture. A symbol
@@ -10,9 +10,9 @@ the PC captured itself that evening is left alone, so two capture times never mi
 from __future__ import annotations
 
 import datetime as dt
-import gzip
 import hashlib
 import json
+import lzma
 import os
 import shutil
 import sqlite3
@@ -30,7 +30,7 @@ from src.paths import repo_path
 PathLike = Union[str, Path]
 CHAINS, ESTIMATES = "chains", "estimates"
 STATUS_FILE = "state/last_night.json"
-KNOWN_ACTIONS = "state/known_actions.db.gz"
+KNOWN_ACTIONS = "state/known_actions.db.xz"
 NOTE = "recorded in the cloud"
 
 _CHAIN_TABLES = {"chain_snapshots": "snap_date", "chain_followups": "snap_date", "archive_attempts": "snap_date",
@@ -48,7 +48,7 @@ def default_store() -> Path:
 def _unpacked(path: PathLike) -> Iterator[str]:
     with tempfile.TemporaryDirectory() as folder:
         plain = os.path.join(folder, "night.db")
-        with gzip.open(path, "rb") as packed, open(plain, "wb") as out:
+        with lzma.open(path, "rb") as packed, open(plain, "wb") as out:
             shutil.copyfileobj(packed, out)
         yield plain
 
@@ -75,7 +75,7 @@ def _copy(conn: sqlite3.Connection, table: str, *, source: str, verb: str = "INS
 
 
 def _write_night(target: Path, source: PathLike, schema: Callable[[str], Any], picks: dict[str, tuple[str, tuple]]) -> Path:
-    """Write the picked rows of `source` as one gzipped database, replacing `target` in one step."""
+    """Write the picked rows of `source` as one compressed database, replacing `target` in one step."""
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         plain = os.path.join(folder, "night.db")
@@ -86,7 +86,7 @@ def _write_night(target: Path, source: PathLike, schema: Callable[[str], Any], p
                 _copy(conn, table, source="src", where=where, args=args)
             conn.commit()
         partial = target.with_name(target.name + ".tmp")
-        with open(plain, "rb") as raw, open(partial, "wb") as out, gzip.GzipFile("", "wb", mtime=0, fileobj=out) as packed:
+        with open(plain, "rb") as raw, lzma.open(partial, "wb") as packed:
             shutil.copyfileobj(raw, packed)
     os.replace(partial, target)
     return target
@@ -94,11 +94,11 @@ def _write_night(target: Path, source: PathLike, schema: Callable[[str], Any], p
 
 def night_files(store: PathLike, dataset: str) -> list[tuple[str, Path]]:
     """(day, file) of every saved night of one dataset, oldest first."""
-    return sorted((path.name[:10], path) for path in (Path(store) / dataset).glob("????-??-??.db.gz"))
+    return sorted((path.name[:10], path) for path in (Path(store) / dataset).glob("????-??-??.db.xz"))
 
 
 def night_file(store: PathLike, dataset: str, day: str) -> Path:
-    return Path(store) / dataset / f"{day}.db.gz"
+    return Path(store) / dataset / f"{day}.db.xz"
 
 
 def save_chain_day(db_path: PathLike, day: str, store: PathLike) -> Path:
@@ -209,7 +209,7 @@ def _import(store: PathLike, dataset: str, db_path: PathLike, schema: Callable[[
                 counts = merge(conn, day)
                 conn.execute("INSERT OR REPLACE INTO main.cloud_imports VALUES (?,?,?)",
                              (path.name, digest, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
-        except (OSError, EOFError, sqlite3.Error):
+        except (OSError, EOFError, lzma.LZMAError, sqlite3.Error):
             failed.append(day)
             continue
         out["files"] += 1
