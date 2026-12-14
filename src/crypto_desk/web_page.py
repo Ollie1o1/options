@@ -1062,7 +1062,8 @@ function oddsOut(o) {
       ${cryptoContextPills(r.context_flags)}
       ${cryptoFanSvg(r)}
       ${levSlider}
-      <details open style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:12px">What this means (${r.lines.length} notes)</summary>
+      ${r.chart_read ? renderChartReadCard(r.chart_read, { title: 'Probability Cone Read', factorsOpen: false }) : ''}
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:12px">Raw model notes (${r.lines.length} notes)</summary>
         <ul style="margin:6px 0 0;padding-left:18px">${r.lines.map(l => `<li class="${l.startsWith('Warning')?'liq':''}" style="margin-bottom:5px">${esc(l)}</li>`).join('')}</ul>
       </details></div>
     <div class="c4 box"><h2>Where the price ends</h2><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Low</th><th class="n">High</th><th class="n">Move</th></tr></thead><tbody>${bands}</tbody></table></div>
@@ -1209,14 +1210,20 @@ function lvChartBars(o) {
 async function loadLevelsCandles(coin, iv) {
   const o = S.levels, key = coin + ':' + iv, c = o.candles[key];
   if (c && (c.loading || Date.now() - c.at < 60000)) return;          // at most one fetch a minute per coin/interval
-  o.candles[key] = { bars: c ? c.bars : [], at: c ? c.at : 0, loading: true, error: '' };
+  o.candles[key] = { bars: c ? c.bars : [], chart_read: c ? c.chart_read : null, at: c ? c.at : 0, loading: true, error: '' };
   try {
     const res = await api('candles/' + encodeURIComponent(coin) + '?interval=' + encodeURIComponent(iv));
-    o.candles[key] = { bars: res.bars || [], at: Date.now(), loading: false, error: '' };
+    o.candles[key] = { bars: res.bars || [], chart_read: res.chart_read || null, at: Date.now(), loading: false, error: '' };
+    if (res.strip_item && o.result && o.result.coin === coin && Array.isArray(o.result.timeframe_strip)) {
+      o.result.timeframe_strip = o.result.timeframe_strip.map(x => x.iv === iv ? res.strip_item : x);
+    }
   } catch (err) {
-    o.candles[key] = { bars: c ? c.bars : [], at: Date.now(), loading: false, error: err.message };
+    o.candles[key] = { bars: c ? c.bars : [], chart_read: c ? c.chart_read : null, at: Date.now(), loading: false, error: err.message };
   }
-  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) mountLevelsChart();
+  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) {
+    mountLevelsChart();
+    const cr = $('lv-chart-read'); if (cr) cr.innerHTML = lvChartReadHtml(o);
+  }
 }
 function lvViewSwitch(o) {
   const b = (attr, v, lbl, on, tip) => `<button type="button" class="lv-tog${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on ? 'true' : 'false'}"${tip ? ` title="${esc(tip)}"` : ''}>${lbl}</button>`;
@@ -1454,6 +1461,64 @@ function lvChartPickBar(r) {
       <button type="button" class="btn" data-lvplanpick="entry" title="Set as Entry">Set Entry</button>
       <button type="button" class="btn" data-lvclear="1" title="Clear selection">✕</button>
     </span></div>`;
+}
+function lvActiveChartRead(o) {
+  const r = o && o.result;
+  if (!r) return null;
+  const iv = LV_IV_WORD[o.iv] ? o.iv : '1d';
+  const c = (o.candles || {})[r.coin + ':' + iv];
+  const base = (c && c.chart_read) || ((r.chart_reads || {})[iv]) || ((r.chart_reads || {})['1d']) || null;
+  if (!base) return null;
+  const strip = Array.isArray(r.timeframe_strip) && r.timeframe_strip.length ? r.timeframe_strip : (base.timeframe_strip || []);
+  return { ...base, timeframe_strip: strip };
+}
+function lvChartReadHtml(o) {
+  const r = o && o.result;
+  if (!r) return '';
+  const iv = LV_IV_WORD[o.iv] ? o.iv : '1d';
+  const c = (o.candles || {})[r.coin + ':' + iv];
+  if (iv === '5m' && c && c.loading && !c.chart_read) {
+    return `<div class="cr-panel tone-info"><div class="cr-head"><span class="cr-kicker">Chart Read</span><span class="cr-iv">5M</span><span class="cr-stance tone-info scanning">Analyzing 5M bars…</span></div><p class="muted" style="margin:0;font-size:12px">Loading 5-minute candles and recomputing microstructure, stop floor, and fee-to-stop drag…</p></div>`;
+  }
+  const read = lvActiveChartRead(o);
+  if (!read) return '';
+  const L = o.layers || {};
+  const banners = [];
+  const ap = activePlanState(r);
+  if (ap && ap.stop !== null && ok(r.price)) {
+    const brkHit = (r.levels || []).find(x => x.finding === 'BREAKS' && ok(x.price) && Math.abs(x.price - ap.stop) / r.price <= 0.0045);
+    const minStop = read.personal && ok(read.personal.stop_floor_frac) ? read.personal.stop_floor_frac : null;
+    const notes = [];
+    if (brkHit) notes.push(`Your draft stop (${axp(ap.stop)}) sits right on ${brkHit.label} (${axp(brkHit.price)}, BREAKS +5.7pp) — step past it to avoid stop-run sweeps.`);
+    if (minStop && ok(ap.stopDist) && ap.stopDist < minStop * 0.85) notes.push(`Draft stop (${pct(ap.stopDist, 2)}) is tighter than the ${read.interval_label} noise floor (${pct(minStop, 2)}).`);
+    if (ap.validPair && ok(ap.rr) && ap.rr < 1.2) notes.push(`Draft R:R is only ${num(ap.rr, 2)}R — break-even requires a high win share after fees.`);
+    if (notes.length) {
+      banners.push(`<div class="cr-live-note"><span><b>Draft Plan Audit:</b> ${esc(notes.join(' '))}</span></div>`);
+    } else if (ap.validPair) {
+      banners.push(`<div class="cr-live-note good"><span><b>Draft Plan Audit:</b> ${esc(ap.side.toUpperCase())} ${num(ap.rr, 1)}R clears the ${esc(read.interval_label)} noise floor and avoids nearby PDH/PDL traps.</span></div>`);
+    }
+  } else {
+    const layerLabels = { gex: 'GEX Walls', liqs: 'HL Liqs', pain: 'Pain Zones', range24h: '24h Range', sweeps: 'Sweeps', walls: 'Book Walls', levels: 'Levels' };
+    const hidden = (read.factors || []).filter(f => f.layer && f.weight >= 2 && f.layer in L && !L[f.layer]);
+    if (hidden.length) {
+      const f0 = hidden[0];
+      banners.push(`<div class="cr-live-note info"><span><b>Hidden Layer Signal:</b> ${esc(f0.name)} (${esc(f0.metric)}) is active on this coin while <b>${esc(layerLabels[f0.layer] || f0.layer)}</b> is toggled off.</span><button type="button" class="btn" data-lvlayer="${esc(f0.layer)}">Show ${esc(layerLabels[f0.layer] || f0.layer)}</button></div>`);
+    }
+  }
+  const setups = Array.isArray(read.quick_setups) ? read.quick_setups : [];
+  const actBtns = setups.map(s =>
+    `<button type="button" class="btn" data-crsetup="${esc(s.side)}" title="Stop ${esc(axp(s.stop))} (${esc(s.stop_note)}) · Target ${esc(axp(s.target))} (${esc(s.target_note)})">Load ${s.side === 'long' ? 'Long' : 'Short'} Draft (${num(s.r_multiple, 1)}R)</button>`
+  );
+  actBtns.push(`<button type="button" class="btn go" data-sim="${esc(r.coin)}">Trade Lab</button>`);
+  return renderChartReadCard(read, {
+    title: o.view === 'ladder' ? 'Ladder & Structure Read' : 'Personalized Chart Read',
+    activeIv: iv,
+    tfAttr: 'data-lviv',
+    extraBannerHtml: banners.join(''),
+    actionsHtml: actBtns.join(''),
+    factorsOpen: true,
+    badgeRight: read.arena ? `Arena: ${read.arena}` : '',
+  });
 }
 function lvChartLegend(r) {
   const L = S.levels.layers;
@@ -1970,6 +2035,7 @@ function syncChartOverlays() {
   const rib = $('lv-plan-rib'); if (rib) rib.innerHTML = lvChartPlanRibbon(r);
   const bar = $('lv-pick-bar'); if (bar) bar.innerHTML = lvChartPickBar(r);
   const leg = $('lv-chart-leg'); if (leg) leg.innerHTML = lvChartLegend(r);
+  const cr = $('lv-chart-read'); if (cr) cr.innerHTML = lvChartReadHtml(S.levels);
   if (S.levels.view === 'chart') mountLevelsChart();
   else { const lw = $('lv-ladder-wrap'); if (lw) lw.innerHTML = ladderSvg(r); }
 }
@@ -2505,7 +2571,7 @@ function levelsOut(o) {
         <div class="lv-head"><h2>${o.view === 'chart' ? 'Price Chart' : 'Unified Price Ladder'}</h2>${lvViewSwitch(o)}</div>
         ${ladderToggleBar(r)}
         <div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>
-        ${o.view === 'chart' ? `<div id="lv-pc"></div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-leg">${lvChartLegend(r)}</div>` : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div>`}
+        ${o.view === 'chart' ? `<div id="lv-pc"></div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div><div id="lv-chart-leg">${lvChartLegend(r)}</div>` : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div>`}
       </div>
       <div class="lv-subgrid">
         <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
@@ -2687,6 +2753,7 @@ async function coinPanel(c) {
   const dp = d.atr14 ? d.atr14*2 : d.mark_px*0.05, sug = side => Number((side==='long'?d.mark_px-dp:d.mark_px+dp).toPrecision(5));
   openDlg(dlgHead(`${esc(c)} ${px(d.mark_px)} <span class="${sgn(d.return_24h)}">${spct(d.return_24h)}</span>`)+`
   ${CALL_COINS.includes(c)?'<h3>Coin call</h3><div id="cc-call"><p class="muted scanning">Reading the trend and the options…</p></div>':''}<div id="ch-px"></div>
+  ${d.chart_read ? renderChartReadCard(d.chart_read, { compact: true, title: 'Daily Chart Read', actionsHtml: `<button type="button" class="btn go" data-levels="${esc(c)}">Open Full Levels &amp; Timeframes</button>` }) : ''}
   <div class="two" style="margin-top:12px"><dl><dt>Funding now</dt><dd>${spct(d.funding_apr)} a year</dd><dt>7-day average</dt><dd>${spct(d.funding_7d_avg_apr)}</dd><dt>Realized vol, 20 days</dt><dd>${pct(d.rv20,0)}</dd><dt>Daily range (ATR)</dt><dd>${pct(d.atr_pct)}</dd></dl><dl><dt>Open interest</dt><dd>${big(d.open_interest_usd)}</dd><dt>24h volume</dt><dd>${big(d.day_volume_usd)}</dd><dt>Spread</dt><dd>${ok(d.spread_bps)?num(d.spread_bps,1)+' bps':na}</dd><dt>Venue maximum</dt><dd>${d.max_leverage}x</dd></dl></div>
   <div class="two"><div><h3>Funding, last 7 days</h3><div id="ch-f"></div><p class="muted">Above zero, longs pay shorts.</p></div><div><h3>Highest safe leverage by stop distance</h3><div id="ch-lv"></div></div></div>
   <h3>Plan your own trade</h3><form id="f-man"><div class="row2"><label class="f">Side<select name="side"><option>long</option><option>short</option></select></label><label class="f">Stop price<input name="stop_px" type="number" step="any" required value="${sug('long')}"/></label><label class="f">Target price, optional<input name="target_px" type="number" step="any"/></label><label class="f">Hold, hours<input name="hold_hours" type="number" min="1" value="72"/></label><button class="btn go" style="margin-bottom:10px">Size it</button><button type="button" class="btn" style="margin-bottom:10px" data-sim="${esc(c)}">Open in Trade Lab</button></div></form><p class="err" id="cp-err" role="alert"></p>
@@ -2723,7 +2790,21 @@ document.addEventListener('click', async e => {
     try { localStorage.setItem('crypto-levels-view', S.levels.view); } catch {}
     paintLevels();
   }
-  else if (ds.lviv) { S.levels.iv = LV_IV_WORD[ds.lviv] ? ds.lviv : '1d'; paintLevels(); }
+  else if (ds.lviv) {
+    S.levels.iv = LV_IV_WORD[ds.lviv] ? ds.lviv : '1d';
+    if (S.levels.view !== 'chart') S.levels.view = 'chart';
+    paintLevels();
+  }
+  else if (ds.crsetup) {
+    const read = lvActiveChartRead(S.levels);
+    const s = read && Array.isArray(read.quick_setups) ? read.quick_setups.find(x => x.side === ds.crsetup) : null;
+    if (s) {
+      Object.assign(S.levels.plan, { entry: '', stop: String(s.stop), target: String(s.target), ctx: s.stop_key || '', tctx: s.target_key || '' });
+      S.levels.planRes = null; S.levels.planErr = ''; S.levels.planLogged = false;
+      paintPlan();
+      autoCheckPlanIfReady();
+    }
+  }
   else if (ds.lvzoom) {
     S.levels.zoom = ds.lvzoom === 'fit' ? 'fit' : 'recent';
     if (S.levels.result) pcZoom('levels:' + S.levels.result.coin + ':' + (S.levels.iv || '1d'), S.levels.zoom);
@@ -2750,7 +2831,7 @@ document.addEventListener('click', async e => {
   else if (ds.tab) show(ds.tab);
   else if (ds.sim) { const [c, sd, sp] = ds.sim.split('|'); openTradeLab(c, sd, sp); }
   else if (ds.odds) { Object.assign(S.odds, {coin:ds.odds, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); }
-  else if (ds.lvcoin || ds.levels) { S.levels.coin = ds.lvcoin || ds.levels; S.levels.result = null; S.levels.pick = null; show('levels'); syncLevelsHeader(); runLevels(); }
+  else if (ds.lvcoin || ds.levels) { if ($('dlg') && $('dlg').open) $('dlg').close(); S.levels.coin = ds.lvcoin || ds.levels; S.levels.result = null; S.levels.pick = null; show('levels'); syncLevelsHeader(); runLevels(); }
   else if (ds.lvmap) { try { await api('levels-map', {}); } catch {} pollLevels(); }
   else if (ds.lvsweeps) { runSweeps(true); }
   else if (ds.lvodds) { const [c, sd, st, tg] = ds.lvodds.split('|'); Object.assign(S.odds, {coin:c, side:sd, stop_px:st, target_px:tg, result:null}); show('odds'); runOdds(); }

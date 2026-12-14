@@ -112,3 +112,20 @@ def test_chart_candles_route_serves_intraday_bars(app: CryptoWebApp, interval: s
 def test_chart_candles_route_refuses_other_intervals(app: CryptoWebApp) -> None:
     r = app.handle("GET", "/crypto/api/candles/AAA?interval=1m", headers=HOST)
     assert r is not None and r.status == 400
+
+
+def test_levels_and_candles_routes_include_timeframe_chart_reads(app: CryptoWebApp) -> None:
+    r_lv = app.handle("GET", "/crypto/api/levels/AAA", headers=HOST)
+    assert r_lv is not None and r_lv.status == 200
+    lv_data = json.loads(r_lv.body.decode())
+    assert set(lv_data["chart_reads"].keys()) >= {"1d", "1h", "15m"}
+    assert [s["iv"] for s in lv_data["timeframe_strip"]] == ["5m", "15m", "1h", "1d"]
+    assert lv_data["chart_reads"]["15m"]["interval_label"] == "15M"
+    assert lv_data["chart_reads"]["15m"]["headline"]
+
+    r_5m = app.handle("GET", "/crypto/api/candles/AAA?interval=5m", headers=HOST)
+    assert r_5m is not None and r_5m.status == 200
+    c_data = json.loads(r_5m.body.decode())
+    assert c_data["chart_read"]["interval"] == "5m"
+    assert c_data["chart_read"]["interval_label"] == "5M"
+    assert c_data["strip_item"]["iv"] == "5m"

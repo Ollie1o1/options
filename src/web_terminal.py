@@ -266,6 +266,18 @@ def build_desk_overview(
     except Exception:
         pass
 
+    rrg_read: Optional[Dict[str, Any]] = None
+    ghost_race_read: Optional[Dict[str, Any]] = None
+    try:
+        from src.options_chart_read import build_ghost_race_read, build_rrg_read
+
+        rrg_read = build_rrg_read(sector_board)
+        ghost_race_read = build_ghost_race_read(
+            ghost_race, heat=portfolio_heat, sleeve_guard=sleeve_guard, profile=prof,
+        )
+    except Exception:
+        pass
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
@@ -281,6 +293,7 @@ def build_desk_overview(
             "cash_yield_label": y_lbl,
             "tfsa_safety": tfsa_safety,
             "sector_board": sector_board,
+            "rrg_read": rrg_read,
             "spy_spark": spy_spark,
             "cross_asset_regime": cross_asset_regime,
             "alpha": {
@@ -293,6 +306,7 @@ def build_desk_overview(
                 "finra_flow": finra_flow,
             },
             "ghost_race": ghost_race,
+            "ghost_race_read": ghost_race_read,
             "book": book,
             "rebalance": rebalance,
             "sleeve_guard": sleeve_guard,
@@ -426,6 +440,24 @@ def build_desk_card(
         macro=mac,
         account_type=prof.account_type,
     )
+    dos_dict = card.dossier.to_dict()
+    pm_dict = pm.to_dict()
+    ph = desk_price_history(tk, getattr(prov, "ohlcv_db", ""), days=756)
+    chart_reads: Dict[str, Any] = {}
+    tf_strip: List[Dict[str, Any]] = []
+    try:
+        from src.options_chart_read import build_equity_timeframe_reads
+
+        chart_reads, tf_strip = build_equity_timeframe_reads(
+            tk,
+            ph,
+            dos_dict,
+            card={"verdict": card.verdict, "reasons": list(card.reasons), "warnings": list(card.warnings)},
+            premortem=pm_dict,
+            profile=prof,
+        )
+    except Exception:
+        pass
     return _clean_json(
         {
             "ticker": tk,
@@ -433,9 +465,11 @@ def build_desk_card(
             "verdict_style": card.verdict_style,
             "reasons": list(card.reasons),
             "warnings": list(card.warnings),
-            "dossier": card.dossier.to_dict(),
-            "premortem": pm.to_dict(),
-            "price_history": desk_price_history(tk, getattr(prov, "ohlcv_db", "")),
+            "dossier": dos_dict,
+            "premortem": pm_dict,
+            "price_history": ph,
+            "chart_reads": chart_reads,
+            "timeframe_strip": tf_strip,
         }
     )
 
@@ -665,24 +699,30 @@ def build_desk_express(
                 curve_v.append(round(max(-max_r, lin), 2))
             vehicle_payoffs.append(curve_v)
 
-    return _clean_json(
-        {
-            "ticker": tk,
-            "spot": round(spot, 2),
-            "iv_pct": round(iv * 100.0, 1),
-            "rnd_source": rnd_source,
-            "view": asdict(view),
-            "verdict": plain_english_vehicle_verdict(vehicles, view),
-            "vehicles": [asdict(v) for v in vehicles],
-            "curve": {
-                "prices": [round(float(x), 2) for x in grid],
-                "pdf_norm": pdf_norm,
-                "share_pnl": share_pnl,
-                "vehicle_payoffs": vehicle_payoffs,
-                "target_price": round(spot * (1.0 + t_move), 2),
-            },
-        }
-    )
+    out_express: Dict[str, Any] = {
+        "ticker": tk,
+        "spot": round(spot, 2),
+        "iv_pct": round(iv * 100.0, 1),
+        "rnd_source": rnd_source,
+        "view": asdict(view),
+        "verdict": plain_english_vehicle_verdict(vehicles, view),
+        "vehicles": [asdict(v) for v in vehicles],
+        "curve": {
+            "prices": [round(float(x), 2) for x in grid],
+            "pdf_norm": pdf_norm,
+            "share_pnl": share_pnl,
+            "vehicle_payoffs": vehicle_payoffs,
+            "target_price": round(spot * (1.0 + t_move), 2),
+        },
+    }
+    try:
+        from src.options_chart_read import build_sandbox_reads
+        from src.profile import load_profile
+
+        out_express["chart_reads"] = build_sandbox_reads(out_express, profile=load_profile())
+    except Exception:
+        out_express["chart_reads"] = []
+    return _clean_json(out_express)
 
 
 def run_desk_live_quotes(tickers: List[str]) -> Dict[str, Any]:
@@ -880,7 +920,16 @@ def build_desk_options_chain(
     )
     if mat is None:
         return _clean_json({"found": False, "ticker": ticker.upper(), "error": f"No chain found for {ticker.upper()}"})
-    return _clean_json({"found": True, "chain": asdict(mat)})
+    chain_dict = asdict(mat)
+    chart_read: Optional[Dict[str, Any]] = None
+    try:
+        from src.options_chart_read import build_chain_surface_read
+        from src.profile import load_profile
+
+        chart_read = build_chain_surface_read(chain_dict, profile=load_profile())
+    except Exception:
+        chart_read = None
+    return _clean_json({"found": True, "chain": chain_dict, "chart_read": chart_read})
 
 
 def run_desk_options_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -915,7 +964,16 @@ def run_desk_options_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not legs:
         raise ValueError("At least one option leg is required")
     an = analyze_custom_legs(tk, spot, legs, days_elapsed=days_elapsed, iv_shock_pct=iv_shock_pct)
-    return _clean_json({"ok": True, "analysis": asdict(an)})
+    an_dict = asdict(an)
+    chart_read: Optional[Dict[str, Any]] = None
+    try:
+        from src.options_chart_read import build_position_heatmap_read
+        from src.profile import load_profile
+
+        chart_read = build_position_heatmap_read(an_dict, profile=load_profile())
+    except Exception:
+        chart_read = None
+    return _clean_json({"ok": True, "analysis": an_dict, "chart_read": chart_read})
 
 
 def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1451,6 +1509,7 @@ svg { width:100%; height:auto; display:block; }
       <div class="card c6">
         <h3><span>4-Quadrant Sector Rotation Graph (RRG)</span><span class="sub-note">RS 3m vs Acceleration</span></h3>
         <div id="s-rrg"></div>
+        <div id="s-rrg-read"></div>
       </div>
       <div class="card c6">
         <h3>16-ETF Outlook Ranking (PROVEN Order)</h3>
@@ -1503,6 +1562,7 @@ svg { width:100%; height:auto; display:block; }
       <div class="card c12">
         <h3><span>Ghost Benchmark Race (Normalized Base = 100)</span><span id="b-race-meta" class="sub-note"></span></h3>
         <div id="b-race-svg"></div>
+        <div id="b-race-read"></div>
       </div>
       <div class="card c7">
         <h3><span>Open &amp; Closed Stock/ETF Picks (data/own_picks.db)</span><span id="lg-size-hint" class="sub-note"></span></h3>
@@ -1597,6 +1657,7 @@ svg { width:100%; height:auto; display:block; }
       <div class="card c6">
         <h3>SVI / Market Probability Curve &amp; Share Payoff</h3>
         <div id="sb-svg"></div>
+        <div id="sb-chart-read"></div>
       </div>
       <div class="card c6">
         <h3>Vehicle Comparison &amp; Walk-Away Ticket <button class="btn" onclick="copyTicket()">Copy Ticket</button></h3>
@@ -2223,6 +2284,9 @@ function showTicket(idx) {
   if (!v) return;
   if (window._SB_DATA) {
     document.getElementById('sb-svg').innerHTML = renderSandboxSVG(window._SB_DATA, idx);
+    const sbReadEl = document.getElementById('sb-chart-read');
+    const sbRead = (window._SB_DATA.chart_reads || [])[idx] || null;
+    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'Sandbox Payoff & Density Read', factorsOpen: false }) : '';
   }
   const lines = [
     `ORDER TICKET // ${v.vehicle} (${v.tfsa_legal ? 'TFSA LEGAL' : 'TAXABLE ONLY'})`,
@@ -2449,6 +2513,65 @@ async function handleWsFile(file) {
 })();
 
 let _cardSeq = 0;
+let _CARD_DATA = null;
+let _CARD_TF = '1Y';
+const _CARD_TF_DAYS = { '1M': 21, '3M': 63, '6M': 126, '1Y': 252, 'MAX': null };
+function setCardTimeframe(tf) {
+  const d = _CARD_DATA;
+  if (!d) return;
+  const key = (tf in _CARD_TF_DAYS) ? tf : '1Y';
+  _CARD_TF = key;
+  const tk = String(d.ticker || '').toUpperCase();
+  const bar = document.getElementById('c-tf-bar');
+  if (bar) {
+    bar.querySelectorAll('button[data-card-tf]').forEach(b => {
+      const on = b.getAttribute('data-card-tf') === key;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  const ph = d.price_history;
+  const allDates = (ph && Array.isArray(ph.dates)) ? ph.dates : [];
+  const allCloses = (ph && Array.isArray(ph.close)) ? ph.close : [];
+  const allS50 = (ph && Array.isArray(ph.sma50)) ? ph.sma50 : [];
+  const allS200 = (ph && Array.isArray(ph.sma200)) ? ph.sma200 : [];
+  const lim = _CARD_TF_DAYS[key];
+  const st = (lim != null && allDates.length > lim) ? (allDates.length - lim) : 0;
+  const dates = allDates.slice(st), closes = allCloses.slice(st), s50 = allS50.slice(st), s200 = allS200.slice(st);
+  const overlays = [];
+  if (s50.some(v => v != null && isFinite(v))) {
+    overlays.push({ name: 'SMA 50', color: 'var(--blue)', data: dates.map((t, i) => ({ time: t, value: s50[i] })) });
+  }
+  if (s200.some(v => v != null && isFinite(v))) {
+    overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
+  }
+  pcMount('c-px', 'card:' + tk + ':' + key, {
+    kind: 'line',
+    name: 'Adj Close',
+    height: 290,
+    fmt: v => '$' + Number(v).toFixed(2),
+    label: tk + ' ' + key + ' adjusted daily close with 50- and 200-day averages',
+    empty: 'No price history in local OHLCV cache for ' + tk + '.',
+    data: dates.map((t, i) => ({ time: t, value: closes[i] })),
+    overlays,
+  });
+  const readEl = document.getElementById('c-chart-read');
+  const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
+  if (readEl) {
+    const acts = `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
+      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">Inspect Option Chain</button>`;
+    readEl.innerHTML = read ? renderChartReadCard(read, {
+      title: 'Personalized Chart Read',
+      activeIv: key,
+      tfAttr: 'data-card-tf',
+      actionsHtml: acts,
+      factorsOpen: true,
+    }) : '';
+    readEl.querySelectorAll('[data-card-tf]').forEach(btn => {
+      btn.onclick = () => setCardTimeframe(btn.getAttribute('data-card-tf'));
+    });
+  }
+}
 async function openCard(ticker) {
   const seq = ++_cardSeq;
   showTab('card');
@@ -2458,17 +2581,25 @@ async function openCard(ticker) {
     const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
     const d = await resp.json();
     if (seq !== _cardSeq) return;
+    _CARD_DATA = d;
     const tk = String(d.ticker || ticker).toUpperCase();
     const dos = d.dossier || {};
     const prem = d.premortem || {};
     const risks = (prem.kill_switches || []).map(x => `<li class="warn">${esc(x)}</li>`).join('');
     const flags = (dos.risk_flags || []).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
     const swatch = col => `<i style="display:inline-block;width:10px;height:2px;background:${col};vertical-align:middle;margin:0 4px 2px 6px"></i>`;
+    const tfBtns = ['1M', '3M', '6M', '1Y', 'MAX'].map(k =>
+      `<button type="button" class="btn${k === '1Y' ? ' active' : ''}" data-card-tf="${k}" aria-pressed="${k === '1Y' ? 'true' : 'false'}" onclick="setCardTimeframe('${k}')">${k}</button>`
+    ).join('');
     document.getElementById('c-body').innerHTML = `
       <div class="grid">
         <div class="card c12">
-          <h3>Adjusted Daily Close (1Y) <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></h3>
+          <h3>
+            <span>Adjusted Daily Close <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></span>
+            <span id="c-tf-bar" class="btn-pair" role="group" aria-label="Chart timeframe">${tfBtns}</span>
+          </h3>
           <div id="c-px"></div>
+          <div id="c-chart-read"></div>
           <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist. Drag to pan · scroll to zoom.</p>
         </div>
         <div class="card c6">
@@ -2484,28 +2615,7 @@ async function openCard(ticker) {
           <ul>${risks || '<li class="good">No immediate deterministic red flags.</li>'}</ul>
         </div>
       </div>`;
-    const ph = d.price_history;
-    const dates = (ph && Array.isArray(ph.dates)) ? ph.dates : [];
-    const closes = (ph && Array.isArray(ph.close)) ? ph.close : [];
-    const s50 = (ph && Array.isArray(ph.sma50)) ? ph.sma50 : [];
-    const s200 = (ph && Array.isArray(ph.sma200)) ? ph.sma200 : [];
-    const overlays = [];
-    if (s50.some(v => v != null && isFinite(v))) {
-      overlays.push({ name: 'SMA 50', color: 'var(--blue)', data: dates.map((t, i) => ({ time: t, value: s50[i] })) });
-    }
-    if (s200.some(v => v != null && isFinite(v))) {
-      overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
-    }
-    pcMount('c-px', 'card:' + tk, {
-      kind: 'line',
-      name: 'Adj Close',
-      height: 280,
-      fmt: v => '$' + Number(v).toFixed(2),
-      label: tk + ' adjusted daily close with 50- and 200-day averages',
-      empty: 'No price history in local OHLCV cache for ' + tk + '.',
-      data: dates.map((t, i) => ({ time: t, value: closes[i] })),
-      overlays,
-    });
+    setCardTimeframe('1Y');
   } catch (err) {
     if (seq !== _cardSeq) return;
     document.getElementById('c-body').innerHTML = `<span class="bad">Failed to load card: ${esc(err)}</span>`;
@@ -2986,6 +3096,8 @@ async function loadAll(refresh = false) {
   // [2] Sectors + RRG
   const rows = STATE.sector_board || [];
   document.getElementById('s-rrg').innerHTML = renderRRG(rows);
+  const rrgReadEl = document.getElementById('s-rrg-read');
+  if (rrgReadEl) rrgReadEl.innerHTML = STATE.rrg_read ? renderChartReadCard(STATE.rrg_read, { title: 'Sector Rotation Read', factorsOpen: false }) : '';
   const maxRs63 = Math.max(8, ...rows.map(r => Math.abs(Number(r.rs_63d_pct || 0))));
   document.querySelector('#s-board tbody').innerHTML = rows.map(r => {
     const rs63 = r.rs_63d_pct != null ? Number(r.rs_63d_pct) : null;
@@ -3074,6 +3186,8 @@ async function loadAll(refresh = false) {
   const race = STATE.ghost_race || {};
   document.getElementById('b-race-meta').textContent = `${(race.dates||[])[0]||''} .. ${(race.dates||[]).slice(-1)[0]||''}`;
   document.getElementById('b-race-svg').innerHTML = renderGhostSVG(race);
+  const raceReadEl = document.getElementById('b-race-read');
+  if (raceReadEl) raceReadEl.innerHTML = STATE.ghost_race_read ? renderChartReadCard(STATE.ghost_race_read, { title: 'Portfolio Curve & Heat Read', factorsOpen: false }) : '';
   document.querySelector('#b-picks tbody').innerHTML = (STATE.book?.equity_picks || []).map(p => `<tr>
     <td>#${p.pick_id}</td><td>${esc((p.date||'').slice(0,10))}</td><td><b>${esc(p.ticker)}</b></td>
     <td>${esc(p.playbook_id)}</td><td class="num">$${Number(p.entry_price||0).toFixed(2)}</td>
@@ -3313,6 +3427,7 @@ async function submitRealFill() {
 // ── [8] OPTIONS HUB (Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) ──
 let OH_SCAN_ROWS = [];
 let OH_CHAIN = null;
+let OH_CHAIN_READ = null;
 let OH_LEGS = [];
 
 function showOptSub(sub) {
@@ -3457,7 +3572,7 @@ async function inspectOptRow(idx) {
   const r = (window._OH_VIEW_ROWS || [])[idx];
   if (!r) return;
   const box = document.getElementById('oh-scan-insp');
-  let heatHtml = '', ladHtml = '', greekHtml = '';
+  let heatHtml = '', ladHtml = '', greekHtml = '', readHtml = '';
   if (r.legs && r.legs.length) {
     try {
       const resp = await fetch('/desk/api/options/analyze', {
@@ -3470,6 +3585,7 @@ async function inspectOptRow(idx) {
         greekHtml = `<p class="muted">Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}% · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')}</p>`;
         heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an);
         ladHtml = `<pre class="mono-pre" style="margin-top:8px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.step2_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
+        if (d.chart_read) readHtml = renderChartReadCard(d.chart_read, { compact: true, title: 'Candidate Risk Surface Read', factorsOpen: false });
       }
     } catch {}
   }
@@ -3485,7 +3601,7 @@ async function inspectOptRow(idx) {
       </span>
     </div>
     <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${r.dte}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
-    ${calHtml}${greekHtml}${heatHtml}${ladHtml}`;
+    ${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 
 function openWebChainFromScan(tk, exp) {
@@ -3529,6 +3645,7 @@ async function loadWebChain(live = false, forceExp = null) {
       return;
     }
     OH_CHAIN = d.chain;
+    OH_CHAIN_READ = d.chart_read || null;
     OH_LEGS = [];
     const expSel = document.getElementById('oh-ch-exp');
     expSel.innerHTML = (OH_CHAIN.available_expirations || []).map(([e, dt]) =>
@@ -3665,6 +3782,7 @@ function renderWebChainDefaultInspector() {
     ${renderGexSvg(OH_CHAIN)}
     ${renderIvSmileSvg(OH_CHAIN)}
     ${renderChainTermSvg(OH_CHAIN.term_points) || `<p style="font-size:11px;margin-top:6px">Term IV: ${term || '—'}</p>`}
+    ${OH_CHAIN_READ ? renderChartReadCard(OH_CHAIN_READ, { compact: true, title: 'Chain Surface Read & Playbook', factorsOpen: false }) : ''}
     <p class="muted" style="margin-top:8px;font-size:11px">Click +B / -S on any strike row to stage 1–4 legs and simulate live T+Nd &amp; IV-shocked 2D Risk Surface.</p>`;
 }
 
@@ -3748,7 +3866,8 @@ async function analyzeWebLegs() {
     <p class="muted" style="font-size:12px">Net ${an.is_credit?'Credit':'Debit'} <b>$${an.net_mid}</b> · Fric ${(an.friction_pct*100).toFixed(1)}% · Risk $${Number(an.max_risk_usd).toLocaleString()} · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')||'—'}<br>
     Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}%</p>
     ${renderHeatmapHTML(an)}
-    <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
+    <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.abort_label)}</pre>
+    ${d.chart_read ? renderChartReadCard(d.chart_read, { compact: true, title: '2D Risk Surface & Greek Read', factorsOpen: false }) : ''}`;
 }
 // ── [9] BROAD MARKET DISCOVERY (11 Evidence Lenses + 800+ Stock/ETF Screener) ──
 let DISCOVER_DATA = null;
