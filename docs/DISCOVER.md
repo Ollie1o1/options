@@ -81,6 +81,9 @@ The price provider usually finishes the day's US bars only around 22:00 ET, so *
 completes the night: leave the computer on until about 22:50 ET.** Earlier runs stop after eight unfinished bars and
 collect only symbols that miss an earlier session; a later run asks only for what is still missing.
 
+With [cloud recording](CLOUD_RECORDING.md) set up, GitHub saves the option chains and analyst estimates of evenings the
+computer is off, and this job imports them before it looks for missed sessions.
+
 If the computer was off, Windows starts the job when it is next on, and that start finishes the missed session: it
 fetches the day's prices and captures the selector study from the chains saved that evening, with the earnings dates
 seen that night. Picks, theses, news volume and other same-night records are never back-filled. Capture health shows

@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, Union
@@ -261,6 +262,21 @@ def sync_and_import(store: Optional[PathLike] = None, *, chain_db: PathLike = ch
         return {"sync": "not_set_up"}
     sync = _outcome(*_git("-C", str(folder), "pull", "--ff-only", "--quiet"))
     return {"sync": sync, "chains": import_chains(folder, chain_db), "estimates": import_estimates(folder, estimates_db)}
+
+
+def sync_in_background(run_async: Optional[Callable[[Callable[[], None]], Any]] = None) -> bool:
+    """Import new nights without holding up the app. False when this PC has no cloud records."""
+    if not (default_store() / ".git").exists():
+        return False
+
+    def work() -> None:
+        try:
+            sync_and_import()
+        except Exception:      # the next start, the evening job or `opt lab cloud-sync` tries again
+            pass
+
+    (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="cloud-records").start()))(work)
+    return True
 
 
 def store_status(store: Optional[PathLike] = None) -> Optional[dict[str, Any]]:

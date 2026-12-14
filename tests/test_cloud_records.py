@@ -318,3 +318,54 @@ def test_the_store_status_says_which_night_was_recorded_last(small, tmp_path):
     Feed().run(store, EVENING)
     got = cr.store_status(store)
     assert got is not None and (got["session"], got["chains"], got["estimates"]) == (MON, "complete", "complete")
+
+
+def test_opening_the_app_imports_in_the_background_and_survives_a_failure(tmp_path, monkeypatch):
+    queued, calls = [], []
+
+    def broken():
+        calls.append(1)
+        raise OSError("disk")
+    monkeypatch.setattr(cr, "sync_and_import", broken)
+    monkeypatch.setenv("OPTIONS_CLOUD_RECORDS", str(tmp_path))
+    assert cr.sync_in_background(queued.append) is False and not queued
+    (tmp_path / ".git").mkdir()
+    assert cr.sync_in_background(queued.append) is True and not calls
+    queued[0]()
+    assert calls == [1]
+
+
+def test_the_command_reports_what_arrived(monkeypatch):
+    from click.testing import CliRunner
+    from src.cli.lab import lab_group
+
+    monkeypatch.setattr(cr, "sync_and_import", lambda: {
+        "sync": "ok", "chains": {"files": 2, "symbols": 128, "rows": 46000, "followups": 5}, "estimates": {
+            "files": 2, "symbols": 90, "rows": 9000, "actions": 12, "failed": ["2026-12-11"]}})
+    got = CliRunner().invoke(lab_group, ["cloud-sync"], obj={})
+    assert got.exit_code == 1      # an unreadable night must not look like success
+    assert "Chains · 2 new night(s), 128 symbol records, 5 follow-up quotes" in got.output
+    assert "Estimates · 2 new night(s), 90 symbol records, 12 analyst actions" in got.output
+    assert "Could not read · 2026-12-11" in got.output
+
+
+def test_the_command_says_how_to_set_up_when_there_is_no_store():
+    from click.testing import CliRunner
+    from src.cli.lab import lab_group
+
+    got = CliRunner().invoke(lab_group, ["cloud-sync"], obj={})
+    assert got.exit_code == 1 and "opt lab cloud-sync --setup" in got.output
+
+
+@pytest.mark.parametrize("latest, said", [(MON, "last night 2026-12-14 · chains complete · estimates complete"),
+                                          (TUE, "nothing recorded for 2026-12-15")])
+def test_capture_health_shows_whether_the_cloud_recorded_the_last_session(monkeypatch, latest, said):
+    from click.testing import CliRunner
+    from src.cli import lab
+
+    monkeypatch.setattr("src.capture_health.capture_health", lambda days: {
+        "latest_completed_session": latest, "sessions": [], "unavailable_tables": [], "coverage": {}, "verified_sessions": []})
+    monkeypatch.setattr("src.install_check.live_task_problems", lambda: {})
+    monkeypatch.setattr(cr, "store_status", lambda: {"session": MON, "chains": "complete", "estimates": "complete"})
+    got = CliRunner().invoke(lab.lab_group, ["capture-health"], obj={"no_color": True})
+    assert said in got.output
