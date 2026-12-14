@@ -2545,7 +2545,7 @@ function setCardTimeframe(tf) {
   if (s200.some(v => v != null && isFinite(v))) {
     overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
   }
-  pcMount('c-px', 'card:' + tk + ':' + key, {
+  pcMount('c-px', 'card:' + tk, {
     kind: 'line',
     name: 'Adj Close',
     height: 290,
@@ -2555,6 +2555,7 @@ function setCardTimeframe(tf) {
     data: dates.map((t, i) => ({ time: t, value: closes[i] })),
     overlays,
   });
+  if (typeof pcZoom === 'function') pcZoom('card:' + tk, 'fit');
   const readEl = document.getElementById('c-chart-read');
   const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
   if (readEl) {
