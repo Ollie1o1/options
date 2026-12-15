@@ -2,7 +2,7 @@
 
 Generated from `configs/research_ledger.json` by `python -m scripts.research_ledger`. Edit the JSON, not this page.
 
-**3 validated · 7 lead · 14 locked · 5 inconclusive · 9 null · 25 closed · 3 recorded** across 66 questions.
+**3 validated · 7 lead · 14 locked · 5 inconclusive · 9 null · 25 closed · 4 recorded** across 67 questions.
 
 ## Status meanings
 
@@ -81,6 +81,7 @@ Generated from `configs/research_ledger.json` by `python -m scripts.research_led
 | CLOSED | Short-squeeze path signals in shares | Failed across all arms. | — | [PREREG_SQUEEZE_PATH_EQUITY_20261124](PREREG_SQUEEZE_PATH_EQUITY_20261124.md) | [RESULT_SQUEEZE_PATH_EQUITY_20261124](RESULT_SQUEEZE_PATH_EQUITY_20261124.md) |
 | CLOSED | Does carry on Hyperliquid stock perps beat Treasury bills after costs? | Failed (t 0.36): +0.4% a year over bills. Funding was about 11% and the hedge tracked, but two liquidations in 46 weeks took most of it, and weeks since August were negative. | — | [PREREG_STOCK_PERP_CARRY_20261130](PREREG_STOCK_PERP_CARRY_20261130.md) | [RESULT_STOCK_PERP_CARRY_20261130](RESULT_STOCK_PERP_CARRY_20261130.md) |
 | CLOSED | Do three sleeve refinements beat the live rotation? | All three arms failed; the live sleeve is unchanged. | — | [PREREG_VM_OUTLOOK_V2_20261127](PREREG_VM_OUTLOOK_V2_20261127.md) | [RESULT_VM_OUTLOOK_V2_20261127](RESULT_VM_OUTLOOK_V2_20261127.md) |
+| RECORDED | On the unread 2022-07..2023-05 Binance hourly holdout, does Session-Odds v2 (90d variance-targeted Student-t GJR-GARCH(1,1) + quantile-matched empirical OHLC intra-bar wick replay) fix v1's too-narrow 4h-48h bands and beat v1 on touch Brier skill and 0-10% rare-touch calibration? | Preregistered 2026-12-14 before reading the unread 2022-07-01..2023-05-31 holdout. | — | [PREREG_CRYPTO_SESSION_ODDS_V2_20261214](PREREG_CRYPTO_SESSION_ODDS_V2_20261214.md) | — |
 | RECORDED | Do gate-passed candidates beat refused ones within the same chain? | Per-strategy separation is in the result; an earlier long-put inversion was an artifact and is retracted. | — | [PREREG_GATE_SEPARATION_20260929](PREREG_GATE_SEPARATION_20260929.md) | [GATE_SEPARATION_RESULT_20260929](GATE_SEPARATION_RESULT_20260929.md) |
 | RECORDED | Does the candidate ranker order outcomes? | Specification and outcome definitions; see the linked documents. | — | [PREREG_RANKER_TEST](PREREG_RANKER_TEST.md) | [PREREG_RANKER_TEST_SPEC](PREREG_RANKER_TEST_SPEC.md) |
 | RECORDED | Does structure profitability differ by sector? | The segment result and its robustness checks are written into the registration. | — | [PREREG_SECTOR_CONDITIONING_20260813](PREREG_SECTOR_CONDITIONING_20260813.md) | — |
