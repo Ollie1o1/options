@@ -2083,6 +2083,7 @@ svg { width:100%; height:auto; display:block; }
       <button class="btn" onclick="hideTicketModal()">✕ Close</button>
     </h3>
     <div id="tm-h4-banner" style="display:none"></div>
+    <div id="tm-cooldown-banner" style="display:none"></div>
     <div id="tm-gates"></div>
     <div id="tm-sizing" class="subcard" style="margin:8px 0"></div>
     <div id="tm-book-impact" class="subcard" style="margin:8px 0;display:none"></div>
@@ -3545,6 +3546,25 @@ async function loadAll(refresh = false) {
   loadExecutionCoach();
 }
 
+function renderTicketCooldownBanner(tk) {
+  const el = document.getElementById('tm-cooldown-banner');
+  if (!el) return;
+  const tg = tk && tk.tilt_guard ? tk.tilt_guard : null;
+  if (!tg || !tg.triggered) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  const hi = tg.severity === 'high_tilt';
+  const rTxt = (tg.reasons || []).map(r => esc(r)).join(' ');
+  el.style.display = 'block';
+  el.className = 'tilt-banner' + (hi ? ' high' : '');
+  el.innerHTML = `<div class="ec-banner-head"><span>SOFT COOLDOWN GUARD (${hi ? 'HIGH TILT' : 'SOFT COOLDOWN'})</span><span class="pill ${hi ? 'bad' : 'warn'}">${tg.consecutive_losses || 0} loss streak · ${Number(tg.daily_loss_util_pct || 0).toFixed(0)}% daily cap</span></div>` +
+    `<div>${rTxt}</div>` +
+    `<div class="muted" style="font-size:11.5px;margin-top:3px">${esc(tg.prompt || '')}</div>` +
+    `<label class="tilt-ack"><input type="checkbox" id="tm-tilt-ack"/> I paused and confirm this trade still passes my written rules (optional soft check)</label>`;
+}
+
 function renderTicketH4Banner(tk) {
   const el = document.getElementById('tm-h4-banner');
   if (!el) return;
@@ -3779,6 +3799,7 @@ async function openStageTicket(payload, focusFill = false) {
     LAST_STAGED_OBJ = { ticket: tk, request: payload };
     document.getElementById('tm-title').textContent = `Stage Ticket // ${tk.ticker} ${tk.strategy} (${tk.tfsa_legal ? 'TFSA OK' : 'TAXABLE ONLY'})`;
     renderTicketH4Banner(tk);
+    renderTicketCooldownBanner(tk);
     document.getElementById('tm-gates').innerHTML = (tk.gates || []).map(g => {
       const cls = g.level === 'GREEN' ? 'good' : (g.level === 'RED' ? 'bad' : 'warn');
       return `<div class="gate-row"><span class="pill ${cls}">${esc(g.code)}</span><span>${esc(g.msg)}</span></div>`;

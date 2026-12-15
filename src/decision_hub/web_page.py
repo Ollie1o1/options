@@ -210,7 +210,10 @@ const S = {
   bookInput: '',
   bookBusy: false,
   unifiedPortfolio: null,
-  unifiedBusy: false
+  unifiedBusy: false,
+  weeklyReview: null,
+  weeklyDays: 7,
+  weeklyBusy: false
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -1454,6 +1457,82 @@ function breakdownTable(title, rows) {
   </tbody></table></div></div>`;
 }
 
+function weeklyReviewCardHtml() {
+  const wr = S.weeklyReview;
+  const days = S.weeklyDays;
+  const seg = `<div class="seg" role="group" aria-label="Review window">${[[7,'7d'],[30,'30d'],[0,'All']].map(([d,l]) => `<button type="button" class="${days===d?'on':''}" data-wrdays="${d}">${l}</button>`).join('')}</div>`;
+  if (!wr) {
+    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>${seg}</div><p class="muted busy" style="margin:8px 0 0">Analyzing closed trades &amp; plans across both desks…</p></div>`;
+  }
+  if (wr.error) {
+    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>${seg}</div><p class="err">${esc(wr.error)}</p></div>`;
+  }
+  const m = wr.matrix_2x2 || {};
+  const dw = m.deserved_win || {}, dl = m.disciplined_loss || {}, lw = m.lucky_win || {}, sl = m.self_inflicted_loss || {};
+  const plt = wr.post_loss_tilt || {}, te = plt.tilt_entries || {}, ce = plt.calm_entries || {};
+  const cr = wr.chart_read_adherence || {}, adh = cr.adhered || {}, ovr = cr.overridden || {};
+  const brk = wr.breaks_stop_traps || {};
+  const br = wr.broke_rules || {};
+  const tg = wr.tilt_guard || {};
+
+  const cdBanner = tg.triggered
+    ? `<div class="tilt-banner${tg.severity==='high_tilt'?' high':''}" style="margin-top:8px">
+        <div class="ec-banner-head"><span>BEHAVIORAL TILT GUARD ACTIVE (${esc(String(tg.severity||'soft_cooldown').replace(/_/g,' ').toUpperCase())})</span><span class="badge ${tg.severity==='high_tilt'?'b-red':'b-amber'}">${tg.consecutive_losses||0} consec. losses · ${num(tg.daily_loss_util_pct,0)}% daily cap</span></div>
+        <div>${esc((tg.reasons||[]).join(' '))}</div>
+        <div class="muted" style="font-size:11.5px;margin-top:3px">${esc(tg.prompt||'')}</div>
+      </div>`
+    : `<div class="muted" style="font-size:12px;margin:6px 0">Tilt Guard: <span class="good">CLEAR</span> (${tg.consecutive_losses||0} consecutive losses · ${num(tg.daily_loss_util_pct,0)}% of $${Math.round(tg.daily_loss_limit_usd||0).toLocaleString()} daily loss cap used).</div>`;
+
+  const cell = (cls, title, sub, c) => `<div class="wr-cell ${cls}">
+    <div class="wr-cell-head"><b>${title}</b><span class="mono">${c.count||0} (${num(c.pct,0)}%)</span></div>
+    <div class="mono"><span class="${sgn(c.total_pnl_usd)}">${susd(c.total_pnl_usd,0)}</span>${ok(c.avg_r)?' · '+(c.avg_r>=0?'+':'')+num(c.avg_r,2)+'R avg':''}</div>
+    <div class="muted" style="font-size:11px;margin-top:2px">${sub}</div>
+  </div>`;
+
+  const tiltEx = (plt.examples || []).length
+    ? `<div class="muted" style="font-size:11.5px;margin-top:6px">Recent &lt;4h post-loss entries: ${(plt.examples||[]).map(x => `<span class="mono">${esc(x.symbol)} (${x.gap_min}m after loss, ${susd(x.pnl_usd,0)})</span>`).join(' · ')}</div>`
+    : '';
+  const takes = (wr.takeaways || []).map(t => `<li>${esc(t)}</li>`).join('');
+
+  return `<div class="c12 box" id="weekly-review-card">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>
+      <span class="badge b-blue">${esc(wr.window_label || '')} · ${wr.total_closed || 0} closed</span>
+      <span style="margin-left:auto">${seg}</span>
+    </div>
+    ${cdBanner}
+    <div class="pf-kpis" style="margin-top:8px">
+      <div class="pf-kpi"><span>Good Process Rate</span><b class="${ok(m.good_process_rate)&&m.good_process_rate>=75?'good':'warn'}">${ok(m.good_process_rate)?num(m.good_process_rate,0)+'%':na}</b><small>${wr.total_closed||0} trades/plans · net ${susd(wr.total_pnl_usd,0)}</small></div>
+      <div class="pf-kpi"><span>Post-Loss Tilt (&lt;4h)</span><b class="${(te.count||0)>0?'bad':'good'}">${te.count||0} entries</b><small>Tilt ${susd(te.total_pnl_usd,0)} vs Calm ${susd(ce.total_pnl_usd,0)} (${ce.count||0})</small></div>
+      <div class="pf-kpi"><span>Chart Read Adhere vs Override</span><b class="${sgn(cr.adherence_pnl_edge_usd)}">${susd(adh.total_pnl_usd,0)} vs ${susd(ovr.total_pnl_usd,0)}</b><small>Adhered n=${adh.count||0} · Overrode n=${ovr.count||0} · Untagged ${cr.untagged_count||0}</small></div>
+      <div class="pf-kpi"><span>BREAKS Stop Traps</span><b class="${(brk.total_violations||0)>0?'bad':'good'}">${brk.total_violations||0}</b><small>${brk.plan_violations||0} plans · ${brk.replay_violations||0} replay reps</small></div>
+      <div class="pf-kpi"><span>BROKE_RULES Cost</span><b class="${(br.dollar_cost_usd||0)>0?'bad':'good'}">-${usd(br.dollar_cost_usd||0,0)}</b><small>${br.count||0} trades (${num(br.pct_of_trades,0)}%) · net ${susd(br.net_pnl_usd,0)}</small></div>
+    </div>
+    <div class="wr-matrix">
+      ${cell('good-good', 'Deserved Win (Good Process × Win)', 'Repeat this exact setup, timing, and sizing.', dw)}
+      ${cell('good-bad', 'Disciplined Loss (Good Process × Loss)', 'Cost of doing business — keep honoring stops.', dl)}
+      ${cell('bad-good', 'Lucky Win (Bad Process × Win)', 'Dangerous reinforcement — review before sizing up.', lw)}
+      ${cell('bad-bad', 'Self-Inflicted Loss (Bad Process × Loss)', 'Eliminate via pre-trade checklist & cooldown.', sl)}
+    </div>
+    ${tiltEx}
+    ${takes ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:12px" class="muted">${takes}</ul>` : ''}
+  </div>`;
+}
+
+async function loadWeeklyReview(days) {
+  if (days !== undefined) S.weeklyDays = +days;
+  S.weeklyBusy = true;
+  try {
+    S.weeklyReview = await api('weekly-review?days=' + encodeURIComponent(S.weeklyDays));
+  } catch (err) {
+    S.weeklyReview = {error: err.message};
+  } finally {
+    S.weeklyBusy = false;
+    const card = $('weekly-review-card');
+    if (S.tab === 'scorecard' && card) card.outerHTML = weeklyReviewCardHtml();
+  }
+}
+
 function renderScorecard() {
   const j = S.journal;
   if (!j) { $('tab-scorecard').innerHTML = '<p class="muted busy">Loading personal scorecard…</p>'; return; }
@@ -1532,6 +1611,7 @@ function renderScorecard() {
   </div>` : '';
 
   $('tab-scorecard').innerHTML = `<div class="grid">
+    ${weeklyReviewCardHtml()}
     ${tiltCard}
     ${sprintCard}
     ${tvCard}
@@ -1748,7 +1828,7 @@ function show(tab) {
   if (tab === 'finder') { renderFinder(); if (!S.finder) loadFinder(); }
   else if (tab === 'thesis') { renderThesisTab(); if (!S.theses) loadTheses(false); }
   else if (tab === 'evaluate') { renderEvaluate(); requestAnimationFrame(fitFans); }
-  else if (tab === 'scorecard') { renderScorecard(); loadJournal(); }
+  else if (tab === 'scorecard') { renderScorecard(); loadJournal(); loadWeeklyReview(); }
 }
 
 document.addEventListener('click', async e => {
@@ -1756,6 +1836,7 @@ document.addEventListener('click', async e => {
   const ds = t.dataset;
   if (ds.tab) show(ds.tab);
   else if (ds.dref) triggerDataRefresh(ds.dref);
+  else if (ds.wrdays !== undefined) { loadWeeklyReview(+ds.wrdays); }
   else if (ds.af) { S.assetFilter = ds.af; S.finder = null; renderFinder(); loadFinder(); }
   else if (ds.tf) { S.thesisFilter = ds.tf; renderThesisTab(); }
   else if (ds.tprompt) { runThesisPlan(ds.tprompt, '', '', S.thesisAi); }

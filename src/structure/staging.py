@@ -577,9 +577,15 @@ def build_trade_staging_ticket(
         raw_eiv = round(raw_eiv / 100.0, 4)
 
     from src.execution_coach import build_h4_option_timing_banner, build_options_k_audit
+    from src.trader_review import compute_tilt_cooldown
 
     h4_banner = build_h4_option_timing_banner()
     k_audit = build_options_k_audit(fills_db=fills_db, recent_limit=5)
+    tilt_guard = compute_tilt_cooldown(
+        own_picks_db=own_picks_db,
+        paper_trades_db=paper_db,
+        profile_path=profile_path,
+    )
 
     return {
         "ticker": ticker,
@@ -616,6 +622,7 @@ def build_trade_staging_ticket(
         "o1_verdict": o1_v,
         "o1_fill_meter": o1_progress_line(o1_v),
         "heat_status": heat["status"],
+        "tilt_guard": tilt_guard,
         "execution_coach": {
             "h4_timing": h4_banner,
             "options_k": {

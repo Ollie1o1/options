@@ -149,6 +149,13 @@ class DecisionWebApp:
             return _json(self._book_risk(None))
         if path == "/decide/api/unified-portfolio":
             return _json(self._unified_portfolio())
+        if path == "/decide/api/weekly-review":
+            raw_days = str((qs.get("days") or ["7"])[0]).strip()
+            try:
+                days = max(0, min(3650, int(raw_days)))
+            except ValueError:
+                days = 7
+            return _json(self._weekly_review(days=days))
         if path == "/decide/api/o1-fills":
             return _json(self.hub.o1_fill_progress())
         if path == "/decide/api/theses":
@@ -235,6 +242,15 @@ class DecisionWebApp:
         return build_unified_portfolio(
             ohlcv_db=self.hub.ohlcv_db,
             wallet_snapshot=wallet_snap,
+        )
+
+    def _weekly_review(self, *, days: int = 7) -> Dict[str, Any]:
+        """Weekly Automated Quant Review & Behavioral Tilt Guard across both desks."""
+        from src.trader_review import build_weekly_review
+
+        return build_weekly_review(
+            days=days,
+            decision_journal_db=self.hub.journal_db,
         )
 
     def _weather(self) -> Dict[str, Any]:
