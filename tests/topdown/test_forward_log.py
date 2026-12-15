@@ -73,6 +73,30 @@ class RecordTests(unittest.TestCase):
         self.assertFalse(outcome["complete"])
         self.assertFalse(os.path.exists(self.db))
 
+    def test_an_unsettled_archive_names_the_lagging_tickers(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        hub = SimpleNamespace(board=SimpleNamespace(as_of="2026-11-25"), ohlcv={
+            "SPY": (["2026-11-24", "2026-11-25"], None, None), "NVDA": (["2026-11-24"], None, None),
+            "XLK": ([], None, None), "AAPL": (["2026-11-25"], None, None)})
+        with patch("src.topdown.hub.build_hub", return_value=hub):
+            outcome = F.run_snapshot(db_path=self.db, expected_session="2026-11-25")
+        self.assertFalse(outcome["complete"])
+        self.assertEqual((outcome["lagging_count"], outcome["lagging"]), (2, ["NVDA", "XLK"]))
+        self.assertEqual(outcome["board_as_of"], "2026-11-25")
+        self.assertFalse(os.path.exists(self.db))
+
+    def test_a_stale_board_reports_its_date_and_no_tickers_it_did_not_check(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        hub = SimpleNamespace(board=SimpleNamespace(as_of="2026-11-24"), ohlcv={"SPY": (["2026-11-24"], None, None)})
+        with patch("src.topdown.hub.build_hub", return_value=hub):
+            outcome = F.run_snapshot(db_path=self.db, expected_session="2026-11-25")
+        self.assertEqual((outcome["board_as_of"], outcome["lagging_count"], outcome["lagging"]),
+                         ("2026-11-24", 1, ["SPY"]))
+
 
 class ReadTests(unittest.TestCase):
     def setUp(self) -> None:

@@ -33,6 +33,7 @@ COST = 0.001            # 10 bps round trip, subtracted from each excess return
 SEED = 20261125
 N_BOOT = 10_000
 BONFERRONI_LEVEL = 1.0 - 0.05 / len(HORIZONS)   # 99.17%
+LAGGING_SHOWN = 25      # tickers named in an incomplete snapshot's receipt; the count is always the full one
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS lens_rows (
@@ -119,7 +120,11 @@ def run_snapshot(*, db_path: Optional[str] = None, record_date: Optional[str] = 
         if hub.board.as_of != expected_session or any(
             not series[0] or series[0][-1] != expected_session for series in hub.ohlcv.values()
         ):
-            return {"complete": False, "reason": "equity archive has not settled for the expected session"}
+            # Name what is behind so a scheduled receipt says what to wait for; nothing is recorded or filled in.
+            lagging = sorted(ticker for ticker, series in (getattr(hub, "ohlcv", None) or {}).items()
+                             if not series[0] or series[0][-1] != expected_session)
+            return {"complete": False, "reason": "equity archive has not settled for the expected session",
+                    "board_as_of": hub.board.as_of, "lagging_count": len(lagging), "lagging": lagging[:LAGGING_SHOWN]}
         if hub.snapshot is None or hub.snapshot.ohlcv_as_of != expected_session or hub.snapshot.degraded_scanners:
             from src.radar.engine import run_radar
 

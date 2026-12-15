@@ -6,6 +6,12 @@ HARD GUARDRAIL (non-negotiable):
   - Inspects ONLY file existence, row/line counts, latest capture timestamps, >24h capture gaps,
     preregistration document presence, and dry-run Python import/signature verification of each
     study's read script.
+  - Also reads counts-only recorder heartbeats (`src/capture_heartbeats.py`) and the cloud recorder's
+    last-night part statuses (`src/cloud_records.py`), each through an allowlist of keys.
+
+Health per study: `OK` (rows fresh), `OK_QUIET` (no fresh rows, but the recorder's heartbeat says it ran in
+time, read its universe and fired no signal), `GAP_ALERT` / `MISSING` (neither fresh rows nor a heartbeat that
+vouches for the night), `WAITING_DATA` (manual or event-driven study with no rows yet).
 """
 from __future__ import annotations
 
@@ -18,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from src.capture_heartbeats import heartbeat_path, load_heartbeats
 from src.paths import repo_path
 
 LEDGER_PATH = "configs/research_ledger.json"
@@ -389,18 +396,114 @@ def _evaluate_gap_alert(
     return False, "OK", f"Fresh ({age_hours:.0f}h ago)"
 
 
+def _age_hours(then: Optional[dt.datetime], now: dt.datetime) -> Optional[float]:
+    return round(max(0.0, (now - then).total_seconds() / 3600.0), 1) if then is not None else None
+
+
+def _heartbeat_view(raw: Any, now: dt.datetime) -> Optional[Dict[str, Any]]:
+    """A recorder heartbeat reduced to its allowlisted counts and timestamps."""
+    if not isinstance(raw, Mapping):
+        return None
+    ran = _parse_ts_utc(raw.get("last_run_utc"))
+    view: Dict[str, Any] = {
+        "last_run_utc": ran.strftime("%Y-%m-%d %H:%M UTC") if ran else None,
+        "age_hours": _age_hours(ran, now),
+        "signal_date": str(raw["signal_date"])[:10] if isinstance(raw.get("signal_date"), str) else None,
+        "source": str(raw["source"])[:12] if isinstance(raw.get("source"), str) else None,
+        "complete": raw["complete"] if isinstance(raw.get("complete"), bool) else None,
+    }
+    for key in ("scanned", "universe", "logged"):
+        value = raw.get(key)
+        view[key] = int(value) if isinstance(value, int) and not isinstance(value, bool) else None
+    return view
+
+
+def _quiet_night(spec: _StudySpec, beat: Optional[Dict[str, Any]], now: dt.datetime) -> Optional[str]:
+    """The reason a study without fresh rows is still healthy, or None when its heartbeat cannot vouch for it.
+
+    It vouches only when it is fresh for the study's cadence, its scan read (nearly) its whole universe, and it fired
+    no signal: a run that logged rows the archive no longer shows is a gap, not a quiet night.
+    """
+    if beat is None or beat["age_hours"] is None or beat["complete"] is False or (beat["logged"] or 0) != 0:
+        return None
+    stale, _, _ = _evaluate_gap_alert(spec, exists=True, row_count=1, age_hours=beat["age_hours"], now_utc=now)
+    if stale:
+        return None
+    read = (f"scanned {beat['scanned']}/{beat['universe']}" if beat["scanned"] is not None and beat["universe"]
+            else "ran")
+    where = f" ({beat['source']})" if beat["source"] else ""
+    return f"Ran cleanly {beat['age_hours']:.0f}h ago{where}: {read}, 0 new signals (quiet night)"
+
+
+_CLOUD_JOBS = (
+    ("stocks", "Stocks + estimates", "session", ("chains", "followups", "estimates"),
+     ("chain_symbols", "chain_requested", "estimate_symbols"), "daily_market"),
+    ("crypto", "Crypto studies", "day", ("crowding", "maps", "pullbacks"), (), "daily_24_7"),
+)
+
+
+def cloud_recorder_health(store: Optional[str] = None, *, now_utc: Optional[dt.datetime] = None) -> Dict[str, Any]:
+    """What the `options-data` cloud jobs last reported, as of this PC's last sync. Part statuses and counts only."""
+    from src import cloud_records
+
+    now = now_utc or dt.datetime.now(dt.timezone.utc)
+    folder = Path(store) if store else cloud_records.default_store()
+    configured = (folder / ".git").exists()
+    out: Dict[str, Any] = {"configured": configured, "repo": "options-data"}
+    for key, label, night_key, parts, counts, cadence in _CLOUD_JOBS:
+        job: Dict[str, Any] = {"label": label, "night": None, "parts": {}, "counts": {}, "recorded_at_utc": None,
+                               "age_hours": None}
+        status: Optional[Dict[str, Any]] = None
+        if configured:
+            status = cloud_records.store_status(folder) if key == "stocks" else cloud_records.crypto_status(folder)
+        if not configured:
+            job["health"] = "NOT_SET_UP"
+        elif not status:
+            job["health"] = "NO_STATUS"
+        else:
+            night = status.get(night_key)
+            job["night"] = str(night)[:10] if isinstance(night, str) else None
+            job["parts"] = {p: str(status[p])[:24] for p in parts if isinstance(status.get(p), str)}
+            job["counts"] = {c: int(status[c]) for c in counts
+                             if isinstance(status.get(c), int) and not isinstance(status.get(c), bool)}
+            at = _parse_ts_utc(status.get("recorded_at"))
+            job["recorded_at_utc"] = at.strftime("%Y-%m-%d %H:%M UTC") if at else None
+            job["age_hours"] = _age_hours(at, now)
+            spec = _StudySpec(study_id=f"cloud-{key}", short_label=label, archive_rel="", kind="sqlite", cadence=cadence)
+            stale = job["age_hours"] is None or _evaluate_gap_alert(
+                spec, exists=True, row_count=1, age_hours=job["age_hours"], now_utc=now)[0]
+            if stale:
+                job["health"] = "STALE"
+            elif any(job["parts"].get(p) != "complete" for p in parts):
+                job["health"] = "PARTIAL"
+            else:
+                job["health"] = "OK"
+        out[key] = job
+    return out
+
+
 def build_mission_control(
     *,
     ledger_path: str = LEDGER_PATH,
     base_dir: Optional[str] = None,
     now_utc: Optional[dt.datetime] = None,
     verify_scripts: bool = True,
+    heartbeats_path: Optional[str] = None,
+    cloud_store: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build the 14-study Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY)."""
+    """Build the 14-study Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY).
+
+    With `base_dir`, heartbeats and the cloud store are read under it too (`data/capture_heartbeats.json`,
+    `data/cloud_records`), unless given explicitly.
+    """
     now = now_utc or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=dt.timezone.utc)
     today = now.date()
+    if base_dir:
+        heartbeats_path = heartbeats_path or str(Path(base_dir) / "data" / "capture_heartbeats.json")
+        cloud_store = cloud_store or str(Path(base_dir) / "data" / "cloud_records")
+    heartbeats = load_heartbeats(str(heartbeat_path(heartbeats_path)))
 
     l_path = _resolve(ledger_path, base_dir=base_dir)
     if not l_path.is_file():
@@ -412,6 +515,7 @@ def build_mission_control(
     studies_out: List[Dict[str, Any]] = []
     gap_alerts: List[Dict[str, Any]] = []
     healthy_n = 0
+    quiet_n = 0
     missing_n = 0
     waiting_n = 0
     dry_run_ok_n = 0
@@ -448,11 +552,7 @@ def build_mission_control(
             else {"exists": False, "row_count": 0, "last_ts": None, "source_note": "Unmapped archive"}
         )
         last_ts: Optional[dt.datetime] = cap["last_ts"]
-        age_hours: Optional[float] = (
-            round(max(0.0, (now - last_ts).total_seconds() / 3600.0), 1)
-            if last_ts is not None
-            else None
-        )
+        age_hours = _age_hours(last_ts, now)
         gap_alert, health, gap_reason = _evaluate_gap_alert(
             spec,
             exists=bool(cap["exists"]),
@@ -460,8 +560,14 @@ def build_mission_control(
             age_hours=age_hours,
             now_utc=now,
         )
-        if health == "OK":
+        beat = _heartbeat_view(heartbeats.get(sid), now)
+        if health in ("GAP_ALERT", "MISSING"):
+            quiet = _quiet_night(spec, beat, now)
+            if quiet:
+                gap_alert, health, gap_reason = False, "OK_QUIET", quiet
+        if health in ("OK", "OK_QUIET"):
             healthy_n += 1
+            quiet_n += health == "OK_QUIET"
         elif health == "MISSING":
             missing_n += 1
         elif health == "WAITING_DATA":
@@ -495,6 +601,7 @@ def build_mission_control(
             "gap_alert": gap_alert,
             "health": health,
             "gap_reason": gap_reason,
+            "heartbeat": beat,
             "target_note": spec.target_note,
             "read_script": {
                 "module": spec.read_module,
@@ -524,12 +631,13 @@ def build_mission_control(
     return {
         "asof_utc": now.strftime("%Y-%m-%d %H:%M UTC"),
         "guardrail_notice": (
-            "ZERO-LEAK MODE: Counts, last-capture timestamps, >24h capture-gap alerts, and read-script "
+            "ZERO-LEAK MODE: Counts, last-capture timestamps, recorder heartbeats, >24h capture-gap alerts, and read-script "
             "dry-run import checks ONLY. No locked forward study returns are ever computed or displayed."
         ),
         "summary": {
             "total_locked": len(studies_out),
             "healthy_count": healthy_n,
+            "quiet_count": quiet_n,
             "gap_alert_count": len(gap_alerts),
             "missing_count": missing_n,
             "waiting_count": waiting_n,
@@ -541,6 +649,7 @@ def build_mission_control(
         },
         "gap_alerts": gap_alerts,
         "studies": studies_out,
+        "cloud_recorder": cloud_recorder_health(cloud_store, now_utc=now),
     }
 
 
@@ -548,5 +657,6 @@ __all__ = [
     "GAP_THRESHOLD_HOURS",
     "LOCKED_STUDY_SPECS",
     "build_mission_control",
+    "cloud_recorder_health",
     "verify_read_script_dry_run",
 ]

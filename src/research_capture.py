@@ -116,9 +116,40 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         note = f"nightly caches: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), nightly_caches="failed",
                       detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Discover lens forward record (docs/PREREG_DISCOVER_LENS_FORWARD_20261125.md), after the caches so the Radar
+    # snapshot it reads is tonight's. It was only ever made when the app was opened after 18:00 ET.
+    try:
+        result["lens_forward"] = lens = record_lens_forward(day)
+        if lens.get("status") == "incomplete":
+            note = (f"lens forward incomplete ({lens.get('reason', 'unknown')}; "
+                    f"{lens.get('lagging_count', 0)} lagging: {', '.join(lens.get('lagging') or ()) or 'none named'})")
+            result.update(status=_worse(result["status"], "partial"),
+                          detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    except Exception as exc:
+        note = f"lens forward: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), lens_forward="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    # Analyst-estimate snapshot (revisions study, read 2027-01-15). The cloud records it each weekday evening and
+    # `main` imported that night before this run; only a session the cloud missed is fetched here.
+    try:
+        result["estimates_archive"] = estimates = record_estimates_archive(day)
+        if estimates.get("status") == "partial":
+            note = f"estimates archive partial ({estimates.get('failed', 0)} symbols failed)"
+            result.update(status=_worse(result["status"], "partial"),
+                          detail=f"{result['detail']}; {note}" if result.get("detail") else note)
+    except Exception as exc:
+        note = f"estimates archive: {describe(exc)}"
+        result.update(status=_worse(result["status"], "partial"), estimates_archive="failed",
+                      detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     # Nightly crypto crowding, L2 depth, Deribit surface & ETF flow forward logger (locked until 2027-06-01).
     try:
-        result["crypto_crowding"] = record_crypto_crowding(now.astimezone(dt.timezone.utc).date())
+        result["crypto_crowding"] = crypto = record_crypto_crowding(now.astimezone(dt.timezone.utc).date())
+        broken = [part for part in ("levels", "pullbacks")
+                  if isinstance(crypto.get(part), dict) and crypto[part].get("error")]
+        if broken:
+            note = "; ".join(f"crypto {part}: {crypto[part]['error']}" for part in broken)
+            result.update(status=_worse(result["status"], "partial"),
+                          detail=f"{result['detail']}; {note}" if result.get("detail") else note)
     except Exception as exc:
         note = f"crypto crowding: {describe(exc)}"
         result.update(status=_worse(result["status"], "partial"), crypto_crowding="failed",
@@ -318,10 +349,83 @@ def refresh_nightly_caches(day: str, *, ohlcv_db: str = "data/equity_ohlcv.db") 
 
 
 def record_crypto_crowding(today_utc: dt.date) -> dict[str, Any]:
-    """Nightly BTC/ETH/SOL crowding, L2 depth, Deribit surface & ETF flow forward log."""
-    from src.crypto_desk.crowding_forward import record
+    """Nightly crowding log, then the Levels liquidation map and the long-pullback scan.
 
-    return record(today_utc)
+    The same three records `python -m src.crypto_desk.crowding_forward record` and the cloud runner
+    (`src/cloud_crypto.py`) make. The map and the scan are each failure-isolated: a broken one is reported in its own
+    key and never costs the crowding log or the other.
+    """
+    from src.crypto_desk import crowding_forward, pullback_forward
+
+    out: dict[str, Any] = dict(crowding_forward.record(today_utc) or {})
+    try:
+        out["levels"] = crowding_forward.record_levels()
+    except Exception as exc:
+        out["levels"] = {"error": describe(exc)}
+    try:
+        out["pullbacks"] = pullback_forward.record(today_utc)
+    except Exception as exc:
+        out["pullbacks"] = {"error": describe(exc)}
+    return out
+
+
+def record_estimates_archive(day: str, *, db_path: Optional[str] = None, archive: Optional[Any] = None,
+                             symbols: Optional[Any] = None, state_path: Optional[str] = None) -> dict[str, Any]:
+    """Snapshot analyst estimates for `day` unless the archive already holds that session.
+
+    Runs after the cloud import, so a night recorded on GitHub is never fetched twice. The symbols are the cloud
+    job's own (`src/cloud_recorder.estimate_symbols`). Stamped for app startup only when the feed did not die.
+    """
+    from src import estimates_archive, maintenance
+
+    db = db_path or estimates_archive.DEFAULT_DB
+    if Path(db).is_file():
+        try:
+            with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                held = conn.execute("SELECT 1 FROM estimate_snapshots WHERE snap_date=? LIMIT 1", (day,)).fetchone()
+        except sqlite3.Error:
+            held = None
+        if held:
+            return {"status": "already_recorded"}
+    if symbols is None:
+        from src.cloud_recorder import estimate_symbols
+
+        symbols = estimate_symbols
+    counts = (archive or estimates_archive.archive_symbols)(symbols(), db_path=db, today=day) or {}
+    complete = bool(counts.get("complete"))
+    if complete:
+        path = state_path or maintenance.DEFAULT_STATE_PATH
+        state = maintenance.load_state(path)
+        state["last_estimates_archive"] = day
+        maintenance.save_state(path, state)
+    return {"status": "recorded" if complete else "partial", "symbols": int(counts.get("symbols") or 0),
+            "with_estimates": int(counts.get("with_estimates") or 0), "failed": int(counts.get("failed") or 0)}
+
+
+def record_lens_forward(day: str, *, snapshot: Optional[Any] = None, state_path: Optional[str] = None) -> dict[str, Any]:
+    """Record the Discover lens lists for the session (docs/PREREG_DISCOVER_LENS_FORWARD_20261125.md).
+
+    Same call and stamp as app startup (`src/maintenance.py`, step 4a-iv); a session already recorded is skipped.
+    An archive that has not settled records nothing and names the tickers it is waiting for.
+    """
+    from src import maintenance
+
+    path = state_path or maintenance.DEFAULT_STATE_PATH
+    if maintenance.load_state(path).get("last_lens_snapshot") == day:
+        return {"status": "already_recorded"}
+    if snapshot is None:
+        from src.topdown.forward_log import run_snapshot
+
+        snapshot = run_snapshot
+    counts = snapshot(record_date=day, expected_session=day) or {}
+    if not counts.get("complete", True):
+        return {"status": "incomplete", "reason": str(counts.get("reason") or "unknown"),
+                "lagging_count": int(counts.get("lagging_count") or 0), "lagging": list(counts.get("lagging") or [])}
+    state = maintenance.load_state(path)
+    state["last_lens_snapshot"] = day
+    maintenance.save_state(path, state)
+    return {"status": "recorded", "lenses": int(counts.get("lenses") or 0),
+            "rows_seen": int(counts.get("rows_seen") or 0), "rows_new": int(counts.get("rows_new") or 0)}
 
 
 def record_catalyst_theses(today: dt.date) -> dict[str, Any]:

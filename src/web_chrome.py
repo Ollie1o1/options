@@ -1281,6 +1281,20 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   background: color-mix(in srgb, var(--warn-bg) 65%, var(--bg));
 }
 [data-density="compact"] .mc-guard, [data-density="compact"] .mc-alert-item { padding: 5px 8px; font-size: 11.5px; }
+.mc-cloud {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+  font-size: 12px;
+}
+.mc-cloud-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.mc-cloud-job { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mc-cloud-age { margin-left: auto; font-size: 11px; }
+[data-density="compact"] .mc-cloud { padding: 5px 8px; font-size: 11.5px; }
 """
 
 

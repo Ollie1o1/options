@@ -34,7 +34,8 @@ def desk(tmp_path, monkeypatch):
     calls = {"selector": [], "collect": 0}
     for name in ("record_tonight_picks", "record_pop_forward", "record_earnings_move_forward",
                  "record_news_volume_forward", "record_vol_context", "refresh_nightly_caches",
-                 "record_crypto_crowding", "record_catalyst_theses"):
+                 "record_crypto_crowding", "record_catalyst_theses", "record_estimates_archive",
+                 "record_lens_forward"):
         def refuse(*a, _name=name, **k):
             raise AssertionError(f"{_name} must not be back-filled")
         monkeypatch.setattr(research_capture, name, refuse)
