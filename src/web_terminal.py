@@ -1032,6 +1032,42 @@ def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _clean_json({"ok": bool(ok)})
 
 
+_OPTIONS_REPLAY_GYM: Optional[Any] = None
+
+
+def _get_options_replay_gym() -> Any:
+    global _OPTIONS_REPLAY_GYM
+    if _OPTIONS_REPLAY_GYM is None:
+        from src.options_replay_gym import OptionsReplayGym
+
+        _OPTIONS_REPLAY_GYM = OptionsReplayGym()
+    return _OPTIONS_REPLAY_GYM
+
+
+def run_desk_options_replay_new(payload: Dict[str, Any], *, gym: Optional[Any] = None) -> Dict[str, Any]:
+    """Sample a masked archived chain snapshot with real follow-up quotes for blind replay."""
+    g = gym or _get_options_replay_gym()
+    raw_seed = payload.get("seed")
+    seed = int(raw_seed) if raw_seed is not None and raw_seed != "" else None
+    tk = str(payload.get("ticker") or "").strip().upper() or None
+    return _clean_json({"ok": True, "session": g.new_session(seed=seed, ticker=tk)})
+
+
+def run_desk_options_replay_resolve(payload: Dict[str, Any], *, gym: Optional[Any] = None) -> Dict[str, Any]:
+    """Resolve a blind options replay decision (vehicle + limit k) against archived follow-up quotes."""
+    g = gym or _get_options_replay_gym()
+    sid = str(payload.get("session_id") or "")
+    veh = str(payload.get("vehicle") or "pass")
+    k_val = float(payload.get("limit_k", 0.25))
+    return _clean_json(g.resolve(sid, vehicle=veh, limit_k=k_val))
+
+
+def build_desk_options_replay_stats(*, gym: Optional[Any] = None, limit: int = 50) -> Dict[str, Any]:
+    """Return rolling 20/50 Options Replay Gym stats and recent reps."""
+    g = gym or _get_options_replay_gym()
+    return _clean_json(g.stats(limit=limit))
+
+
 def build_desk_options_forensics(
     *,
     provider: Optional[Any] = None,
@@ -1302,6 +1338,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
+            if path == "/desk/api/options/replay/stats":
+                try:
+                    data = build_desk_options_replay_stats()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
             if path == "/desk/reports":
                 self._send(200, build_reports_index_html().encode("utf-8"), "text/html; charset=utf-8")
                 return
@@ -1344,6 +1387,10 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                     data = run_desk_options_analyze(self._read_json())
                 elif path == "/desk/api/options/paper-log":
                     data = run_desk_paper_log_option(self._read_json())
+                elif path == "/desk/api/options/replay/new":
+                    data = run_desk_options_replay_new(self._read_json())
+                elif path == "/desk/api/options/replay/resolve":
+                    data = run_desk_options_replay_resolve(self._read_json())
                 elif path == "/desk/api/stage-ticket":
                     data = run_desk_stage_ticket(self._read_json())
                 elif path == "/desk/api/log-fill":
@@ -1761,6 +1808,7 @@ svg { width:100%; height:auto; display:block; }
             <button class="btn active" id="oh-btn-scan" onclick="showOptSub('scan')">Scanner</button>
             <button class="btn" id="oh-btn-chain" onclick="showOptSub('chain')">Chain Matrix</button>
             <button class="btn" id="oh-btn-intel" onclick="showOptSub('intel')">Flow &amp; Vol Intel</button>
+            <button class="btn" id="oh-btn-replay" onclick="showOptSub('replay')">Replay</button>
           </span>
         </h3>
         <div id="oh-pane-scan">
@@ -1861,6 +1909,18 @@ svg { width:100%; height:auto; display:block; }
               </div>
             </div>
           </div>
+        </div>
+
+        <div id="oh-pane-replay" style="display:none">
+          <div class="form-row" style="justify-content:space-between;margin-bottom:8px">
+            <span>
+              <button class="btn good-btn" onclick="startOptionsReplay()">New Blind Chain</button>
+              <label style="margin-left:8px">Limit k <input id="or-k" type="range" min="0" max="1" step="0.05" value="0.25" oninput="updateOptReplayK()"/> <b id="or-k-v">0.25</b> <span id="or-k-badge" class="pill good">O1 ≤0.35</span></label>
+            </span>
+            <span id="or-meta" class="muted">Masked historical archived chain surface · real follow-up quotes · zero lookahead</span>
+          </div>
+          <div id="or-body"><p class="muted">Click <b>New Blind Chain</b> to sample a masked archived chain snapshot with as-of GEX, IV Smile, Term Structure &amp; Chart Read.</p></div>
+          <div id="or-stats" style="margin-top:12px"></div>
         </div>
       </div>
     </div>
@@ -3799,16 +3859,171 @@ let OH_SCAN_ROWS = [];
 let OH_CHAIN = null;
 let OH_CHAIN_READ = null;
 let OH_LEGS = [];
+let OR_SESSION = null;
+let OR_SELECTED_VEH = 'bull_put';
+let OR_RESOLUTION = null;
+let OR_STATS = null;
 
 function showOptSub(sub) {
   document.getElementById('oh-pane-scan').style.display = sub === 'scan' ? 'block' : 'none';
   document.getElementById('oh-pane-chain').style.display = sub === 'chain' ? 'block' : 'none';
   document.getElementById('oh-pane-intel').style.display = sub === 'intel' ? 'block' : 'none';
+  const rpPane = document.getElementById('oh-pane-replay');
+  if (rpPane) rpPane.style.display = sub === 'replay' ? 'block' : 'none';
   document.getElementById('oh-btn-scan').classList.toggle('active', sub === 'scan');
   document.getElementById('oh-btn-chain').classList.toggle('active', sub === 'chain');
   document.getElementById('oh-btn-intel').classList.toggle('active', sub === 'intel');
+  const rpBtn = document.getElementById('oh-btn-replay');
+  if (rpBtn) rpBtn.classList.toggle('active', sub === 'replay');
   if (sub === 'chain' && !OH_CHAIN) loadWebChain(false);
   if (sub === 'intel' && !OH_INTEL_LOADED) loadOptionsIntel();
+  if (sub === 'replay' && !OR_STATS) loadOptionsReplayStats();
+}
+
+function updateOptReplayK() {
+  const k = parseFloat(document.getElementById('or-k')?.value || '0.25');
+  const vEl = document.getElementById('or-k-v');
+  if (vEl) vEl.textContent = k.toFixed(2);
+  const bEl = document.getElementById('or-k-badge');
+  if (bEl) {
+    bEl.textContent = k <= 0.35 ? 'O1 ≤0.35' : 'OVER 0.35';
+    bEl.className = 'pill ' + (k <= 0.35 ? 'good' : 'bad');
+  }
+}
+
+function renderOptionsReplayStatsHtml(st) {
+  if (!st || !(st.total_reps > 0)) {
+    return '<p class="muted" style="font-size:12px">No options replay reps logged yet. Resolve your first blind chain to track win rate, RoR, and limit k discipline.</p>';
+  }
+  const r20 = st.rolling_20 || {}, r50 = st.rolling_50 || {};
+  const kpis = `<div class="pf-kpis">
+    <div class="pf-kpi"><span>Total Reps</span><b>${st.total_reps}</b><small>${st.trade_reps || 0} trades · ${st.pass_reps || 0} pass</small></div>
+    <div class="pf-kpi"><span>Total P&amp;L</span><b class="${Number(st.total_pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(st.total_pnl_usd)}</b><small>Win rate ${st.win_rate!=null?Math.round(st.win_rate*100)+'%':'—'}</small></div>
+    <div class="pf-kpi"><span>Mean RoR / k</span><b>${st.mean_ror_pct!=null?(st.mean_ror_pct>=0?'+':'')+Number(st.mean_ror_pct).toFixed(1)+'%':'—'}</b><small>Mean k ${st.mean_k!=null?Number(st.mean_k).toFixed(2):'—'} · O1 pass ${st.o1_k_pass_rate!=null?Math.round(st.o1_k_pass_rate*100)+'%':'—'}</small></div>
+    <div class="pf-kpi"><span>Rolling 20 / 50</span><b>${r20.mean_ror_pct!=null?(r20.mean_ror_pct>=0?'+':'')+Number(r20.mean_ror_pct).toFixed(1)+'%':'—'} / ${r50.mean_ror_pct!=null?(r50.mean_ror_pct>=0?'+':'')+Number(r50.mean_ror_pct).toFixed(1)+'%':'—'}</b><small>${r20.n||0}/20 · ${r50.n||0}/50</small></div>
+  </div>`;
+  const rows = (st.recent_reps || []).slice(0, 15).map(r => `<tr>
+    <td>#${r.id}</td><td><b>${esc(r.ticker)}</b> <span class="muted">${esc(r.entry_date)}→${esc(r.followup_date)}</span></td>
+    <td>${esc(r.vehicle)}</td><td class="num">${Number(r.limit_k||0).toFixed(2)}</td>
+    <td class="num ${Number(r.spot_ret_pct||0)>=0?'good':'bad'}">${Number(r.spot_ret_pct||0)>=0?'+':''}${Number(r.spot_ret_pct||0).toFixed(1)}%</td>
+    <td class="num ${Number(r.pnl_usd||0)>=0?'good':'bad'}"><b>${_fmtSignedUsd(r.pnl_usd)}</b></td>
+    <td class="num">${r.ror_pct!=null?(r.ror_pct>=0?'+':'')+Number(r.ror_pct).toFixed(1)+'%':'—'}</td>
+    <td class="muted">${esc(r.best_vehicle || '—')}</td></tr>`).join('');
+  return `<div class="subcard"><h4>Options Replay Gym History</h4>${kpis}
+    <div class="scroll"><table><thead><tr><th>#</th><th>Revealed Window</th><th>Vehicle</th><th class="num">k</th><th class="num">Spot Δ</th><th class="num">P&amp;L $</th><th class="num">RoR%</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+function renderOptionsReplayHtml(sess, selVeh, res) {
+  if (!sess) {
+    return '<p class="muted">Click <b>New Blind Chain</b> to sample a masked archived chain snapshot with as-of GEX, IV Smile, Term Structure &amp; Chart Read.</p>';
+  }
+  const sf = sess.surface || {};
+  const mchips = `<div class="mchips" style="margin-bottom:8px">
+    <span class="mchip"><span>Masked</span><b>${esc(sess.alias)}</b></span>
+    <span class="mchip"><span>Spot</span><b>$${sf.spot ?? '—'}</b></span>
+    <span class="mchip"><span>DTE</span><b>${sf.dte ?? '—'}d</b></span>
+    <span class="mchip"><span>ATM IV</span><b>${sf.atm_iv_pct!=null?sf.atm_iv_pct+'%':'—'}</b></span>
+    <span class="mchip"><span>IV/RV</span><b>${sf.iv_vs_rv!=null?sf.iv_vs_rv+'x':'—'}</b></span>
+    <span class="mchip"><span>25d Skew</span><b>${sf.skew_25d_vp!=null?sf.skew_25d_vp+'vp':'—'}</b></span>
+    <span class="mchip ${sf.gex_regime==='PINNING'?'good':sf.gex_regime==='AMPLIFYING'?'bad':''}"><span>GEX</span><b>${sf.net_gex_m!=null?(sf.net_gex_m>=0?'+':'')+sf.net_gex_m+'M':'—'} (${esc(sf.gex_regime||'?')})</b></span>
+    <span class="mchip good"><span>Call Wall</span><b>$${sf.call_wall ?? '—'}</b></span>
+    <span class="mchip bad"><span>Put Wall</span><b>$${sf.put_wall ?? '—'}</b></span>
+  </div>`;
+  const surfCol = `<div class="c7">
+    ${mchips}
+    ${typeof renderGexSvg === 'function' ? renderGexSvg(sf) : ''}
+    ${typeof renderIvSmileSvg === 'function' ? renderIvSmileSvg(sf) : ''}
+    ${typeof renderChainTermSvg === 'function' ? renderChainTermSvg(sf.term_points) : ''}
+    ${sess.chart_read ? renderChartReadCard(sess.chart_read, { compact: true, title: 'As-Of Chain Surface Read (Masked)', factorsOpen: false }) : ''}
+  </div>`;
+
+  let rightCol = '';
+  if (res && res.reveal) {
+    const rev = res.reveal, ch = res.chosen || {};
+    const cmpRows = (res.comparison || []).map(c => `<tr class="${c.chosen?'active-row':''}">
+      <td><b>${esc(c.label)}</b> ${c.chosen?'<span class="pill info">YOUR PICK</span>':''} ${c.key===res.best_vehicle?'<span class="pill good">BEST</span>':''}</td>
+      <td>${c.tfsa_legal?'<span class="good">TFSA</span>':'<span class="warn">TAX</span>'}</td>
+      <td class="num ${Number(c.pnl_usd||0)>=0?'good':'bad'}"><b>${c.available?_fmtSignedUsd(c.pnl_usd):'n/a'}</b></td>
+      <td class="num muted">${c.available?_fmtSignedUsd(c.pnl_cross_usd):'n/a'}</td>
+      <td class="num">${c.ror_pct!=null?(c.ror_pct>=0?'+':'')+Number(c.ror_pct).toFixed(1)+'%':'—'}</td></tr>`).join('');
+    rightCol = `<div class="c5"><div class="subcard">
+      <h4>Revealed · ${esc(rev.ticker)} (${esc(rev.entry_date)} → ${esc(rev.followup_date)})</h4>
+      <p style="font-size:12px">Spot <b>$${rev.spot_entry} → $${rev.spot_followup}</b> (<span class="${rev.spot_ret_pct>=0?'good':'bad'}">${rev.spot_ret_pct>=0?'+':''}${rev.spot_ret_pct}%</span>) · Exp ${esc(rev.expiration)} (${rev.dte_entry}d → ${rev.dte_followup}d)${rev.atm_iv_entry!=null&&rev.atm_iv_followup!=null?` · ATM IV ${rev.atm_iv_entry}% → ${rev.atm_iv_followup}%`:''}</p>
+      <div class="pf-kpis">
+        <div class="pf-kpi"><span>Chosen P&amp;L (k=${Number(res.limit_k).toFixed(2)})</span><b class="${Number(ch.pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(ch.pnl_usd)}</b><small>Crossed ${_fmtSignedUsd(ch.pnl_cross_usd)} · Slip $${Math.round(ch.slip_usd||0)}</small></div>
+        <div class="pf-kpi"><span>Return on Risk</span><b class="${Number(ch.ror_pct||0)>=0?'good':'bad'}">${ch.ror_pct!=null?(ch.ror_pct>=0?'+':'')+Number(ch.ror_pct).toFixed(1)+'%':'—'}</b><small>${res.within_o1_k?'✓ k ≤ 0.35 O1 pass':'⚠ k > 0.35 wide fill'}</small></div>
+      </div>
+      <div class="scroll"><table><thead><tr><th>Vehicle</th><th>Acct</th><th class="num">P&amp;L (k)</th><th class="num">Crossed</th><th class="num">RoR%</th></tr></thead><tbody>${cmpRows}</tbody></table></div>
+      <div style="margin-top:10px"><button class="btn good-btn" onclick="startOptionsReplay()">Next Blind Chain →</button></div>
+    </div></div>`;
+  } else {
+    const cards = (sess.vehicles || []).map(v => {
+      const sel = v.key === selVeh;
+      const dis = !v.available;
+      return `<div class="subcard" style="margin-bottom:7px;cursor:${dis?'not-allowed':'pointer'};opacity:${dis?0.5:1};border-color:${sel?'var(--amber)':'var(--line)'}" onclick="${dis?'':`selectOptReplayVeh('${esc(v.key)}')`}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <b>${esc(v.label)}</b>
+          <span>${v.tfsa_legal?'<span class="pill good">TFSA</span>':'<span class="pill warn">TAXABLE</span>'} ${sel?'<span class="pill info">SELECTED</span>':''}</span>
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:3px">${esc(v.summary)}</div>
+        ${v.available && v.key !== 'pass' ? `<div class="mono" style="font-size:11px;margin-top:3px">Bid/Ask $${v.bid}/${v.ask} · Mid $${v.mid} · Fric ${(Number(v.friction_pct||0)*100).toFixed(1)}% · Risk $${Math.round(v.max_risk_usd||0).toLocaleString()}</div>` : ''}
+      </div>`;
+    }).join('');
+    rightCol = `<div class="c5"><div class="subcard">
+      <h4>Choose Vehicle (${sess.hold_days || '?'}d archived follow-up)</h4>
+      ${cards}
+      <button class="btn good-btn" style="width:100%;margin-top:6px" onclick="resolveOptionsReplay()">Resolve vs Archived Follow-Up →</button>
+    </div></div>`;
+  }
+  return `<div class="grid">${surfCol}${rightCol}</div>`;
+}
+
+function selectOptReplayVeh(key) {
+  OR_SELECTED_VEH = key;
+  const el = document.getElementById('or-body');
+  if (el) el.innerHTML = renderOptionsReplayHtml(OR_SESSION, OR_SELECTED_VEH, OR_RESOLUTION);
+}
+
+async function loadOptionsReplayStats() {
+  try {
+    const resp = await fetch('/desk/api/options/replay/stats');
+    OR_STATS = await resp.json();
+    const el = document.getElementById('or-stats');
+    if (el) el.innerHTML = renderOptionsReplayStatsHtml(OR_STATS);
+  } catch {}
+}
+
+async function startOptionsReplay() {
+  setToast('Sampling masked historical chain…');
+  try {
+    const resp = await fetch('/desk/api/options/replay/new', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+    const d = await resp.json();
+    if (!d.ok || !d.session) { setToast('Replay error: ' + (d.error || 'failed'), 'bad'); return; }
+    OR_SESSION = d.session;
+    OR_RESOLUTION = null;
+    const avail = (OR_SESSION.vehicles || []).find(v => v.available && v.key !== 'pass');
+    OR_SELECTED_VEH = avail ? avail.key : 'pass';
+    document.getElementById('or-body').innerHTML = renderOptionsReplayHtml(OR_SESSION, OR_SELECTED_VEH, null);
+    setToast(`Loaded blind ${OR_SESSION.alias} (${OR_SESSION.dte_entry} DTE)`);
+  } catch (err) { setToast('Replay error: ' + err, 'bad'); }
+}
+
+async function resolveOptionsReplay() {
+  if (!OR_SESSION) return;
+  const k = parseFloat(document.getElementById('or-k')?.value || '0.25');
+  try {
+    const resp = await fetch('/desk/api/options/replay/resolve', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ session_id: OR_SESSION.session_id, vehicle: OR_SELECTED_VEH, limit_k: k }),
+    });
+    const d = await resp.json();
+    if (!d.ok) { setToast('Resolve error: ' + (d.error || 'failed'), 'bad'); return; }
+    OR_RESOLUTION = d;
+    if (d.stats) OR_STATS = d.stats;
+    document.getElementById('or-body').innerHTML = renderOptionsReplayHtml(OR_SESSION, OR_SELECTED_VEH, OR_RESOLUTION);
+    document.getElementById('or-stats').innerHTML = renderOptionsReplayStatsHtml(OR_STATS);
+    setToast(`Revealed ${d.reveal?.ticker}: ${_fmtSignedUsd(d.chosen?.pnl_usd)}`, Number(d.chosen?.pnl_usd||0)>=0?'good':'warn');
+  } catch (err) { setToast('Resolve error: ' + err, 'bad'); }
 }
 
 async function loadOptionsIntel() {
