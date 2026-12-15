@@ -165,8 +165,12 @@ def carry_pullback_heartbeat(store: cr.PathLike, path: Optional[str] = None) -> 
         return None
     raw = night.get("pullback_scan")
     scan: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    counts = {key: int(scan[key]) for key in ("scanned", "universe", "logged") if isinstance(scan.get(key), int)}
-    signal_date = (dt.date.fromisoformat(str(day)) - dt.timedelta(days=1)).isoformat()
+    counts = {key: int(scan[key]) for key in ("scanned", "universe", "logged")
+              if isinstance(scan.get(key), int) and not isinstance(scan.get(key), bool)}
+    try:
+        signal_date = (dt.date.fromisoformat(str(day)) - dt.timedelta(days=1)).isoformat()
+    except ValueError:
+        return None
     return write_heartbeat(pf.STUDY_ID, {"last_run_utc": str(at), "signal_date": signal_date, **counts,
                                          "complete": part == "complete", "source": "cloud"}, path=path, only_if_newer=True)
 
@@ -220,7 +224,7 @@ def record(store: cr.PathLike, *, clock: Callable[[], dt.datetime] = lambda: dt.
             done["pullbacks"] = bool(scan.get("universe")) and scan["scanned"] >= MIN_SCANNED * scan["universe"]
             if scan:
                 night["pullback_scan"] = {key: int(scan[key]) for key in ("scanned", "universe", "logged")
-                                          if isinstance(scan.get(key), int)}
+                                          if isinstance(scan.get(key), int) and not isinstance(scan.get(key), bool)}
         night.update({part: "complete" if done[part] else "partial" for part in todo})
         save_crypto_day(files, day, folder)
     night["recorded_at"] = clock().astimezone(dt.timezone.utc).isoformat(timespec="seconds")

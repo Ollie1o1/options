@@ -424,7 +424,7 @@ def _quiet_night(spec: _StudySpec, beat: Optional[Dict[str, Any]], now: dt.datet
     It vouches only when it is fresh for the study's cadence, its scan read (nearly) its whole universe, and it fired
     no signal: a run that logged rows the archive no longer shows is a gap, not a quiet night.
     """
-    if beat is None or beat["age_hours"] is None or beat["complete"] is False or (beat["logged"] or 0) != 0:
+    if beat is None or beat["age_hours"] is None or beat["complete"] is not True or (beat["logged"] or 0) != 0:
         return None
     stale, _, _ = _evaluate_gap_alert(spec, exists=True, row_count=1, age_hours=beat["age_hours"], now_utc=now)
     if stale:

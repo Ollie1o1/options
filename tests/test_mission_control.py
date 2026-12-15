@@ -235,6 +235,7 @@ def test_a_quiet_night_with_a_fresh_heartbeat_is_ok_quiet_not_a_gap(tmp_path: Pa
 @pytest.mark.parametrize("record", [
     {"last_run_utc": "2026-12-15T01:00:00+00:00", "logged": 0, "complete": True},       # 41h old: the job stalled
     {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 0, "complete": False},      # most coins unread
+    {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 0},                         # complete not confirmed
     {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 2, "complete": True},       # signals logged, rows gone
 ])
 def test_a_heartbeat_that_does_not_vouch_for_the_night_keeps_the_alert(tmp_path: Path, record: dict) -> None:
