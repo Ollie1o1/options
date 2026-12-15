@@ -1078,6 +1078,79 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 [data-density="compact"] .pf-kpi { padding: 5px 8px; }
 [data-density="compact"] .pf-kpi b { font-size: 12.5px; }
 [data-density="compact"] .pf-chart-box { padding: 8px 10px; }
+
+/* ── Unified Cross-Desk Portfolio Greeks & Crisis Stress Test (Phase 3) ── */
+.up-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.up-badge.tone-cool { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, var(--line)); background: var(--good-bg); }
+.up-badge.tone-normal { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); background: var(--blue-bg); }
+.up-badge.tone-elevated { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background: var(--warn-bg); }
+.up-badge.tone-hot { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 65%, var(--line)); background: var(--bad-bg); }
+.up-corr-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 14px;
+  padding: 8px 11px;
+  margin: 8px 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  background: var(--bg);
+  font-size: 12px;
+}
+.up-sleeve-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.up-sleeve {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+.up-sleeve b { display: block; color: var(--strong); font-size: 12px; margin-bottom: 3px; }
+.up-shock-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.up-shock-tbl th, .up-shock-tbl td {
+  padding: 6px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.up-shock-tbl th { text-align: right; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.up-shock-tbl th:first-child, .up-shock-tbl td:first-child { text-align: left; }
+.up-shock-tbl td { text-align: right; font-family: var(--font-mono); }
+.up-shock-tbl td:first-child { font-family: var(--font-sans); font-weight: 600; color: var(--strong); }
+.up-liq-warn {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bad);
+  background: var(--bad-bg);
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line));
+}
+[data-density="compact"] .up-corr-strip { padding: 6px 9px; margin: 6px 0 8px; font-size: 11.5px; }
+[data-density="compact"] .up-sleeve { padding: 6px 8px; }
+[data-density="compact"] .up-shock-tbl th, [data-density="compact"] .up-shock-tbl td { padding: 4px 6px; font-size: 11.5px; }
 """
 
 
@@ -1657,6 +1730,132 @@ function renderChartReadCard(read, opts) {
     ${facHtml}
     ${read.disclaimer ? `<div class="cr-foot"><span>${_pcEsc(read.disclaimer)}</span>${o.badgeRight ? `<span>${_pcEsc(o.badgeRight)}</span>` : ''}</div>` : ''}
   </div>`;
+}
+
+function _upUsd(x, signed) {
+  if (typeof x !== 'number' || !isFinite(x)) return 'n/a';
+  const abs = '$' + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  if (signed) return (x > 0 ? '+' : x < 0 ? '-' : '') + abs;
+  return (x < 0 ? '-' : '') + abs;
+}
+
+function _upCls(x) {
+  if (typeof x !== 'number' || !isFinite(x) || x === 0) return 'muted';
+  return x > 0 ? 'good' : 'bad';
+}
+
+function paintUnifiedHeatBadge(el, u) {
+  if (!el || !u || !u.heat) return;
+  const h = u.heat;
+  const st = String(h.status || 'COOL').toLowerCase();
+  const tone = st === 'hot' ? 'tone-hot' : st === 'elevated' ? 'tone-elevated' : st === 'normal' ? 'tone-normal' : 'tone-cool';
+  el.className = 'up-badge ' + tone;
+  const cPct = typeof h.combined_heat_pct === 'number' && isFinite(h.combined_heat_pct) ? h.combined_heat_pct.toFixed(1) : '0.0';
+  const capPct = typeof h.cap_pct === 'number' && isFinite(h.cap_pct) ? Math.round(h.cap_pct) : 10;
+  el.textContent = 'X-HEAT ' + cPct + '%/' + capPct + '% · ' + String(h.status || 'COOL');
+  const g = u.greeks || {};
+  const corr = u.correlation || {};
+  const c30 = typeof corr.corr_30d === 'number' && isFinite(corr.corr_30d) ? corr.corr_30d.toFixed(2) : 'n/a';
+  el.title = 'Combined Cross-Desk Risk Heat: ' + _upUsd(h.combined_risk_usd, false)
+    + ' (naive sum ' + _upUsd(h.naive_sum_risk_usd, false) + ', 30d BTC-SPY corr ' + c30 + ')'
+    + ' | SPY-Beta Delta ' + _upUsd(g.spy_beta_delta_usd, true)
+    + ' | Crisis -7%/-15%: ' + _upUsd(h.worst_crisis_pnl_usd, true);
+}
+
+function renderUnifiedPortfolioHtml(u, opts) {
+  const o = opts || {};
+  if (!u || !u.greeks || !u.heat) {
+    return '<p class="muted" style="margin:0">Loading unified cross-desk Greeks &amp; crisis stress matrix…</p>';
+  }
+  const g = u.greeks || {};
+  const h = u.heat || {};
+  const cap = u.capital || {};
+  const corr = u.correlation || {};
+  const sl = u.sleeves || {};
+  const scs = Array.isArray(u.scenarios) ? u.scenarios : [];
+  const st = String(h.status || 'COOL').toLowerCase();
+  const tone = st === 'hot' ? 'tone-hot' : st === 'elevated' ? 'tone-elevated' : st === 'normal' ? 'tone-normal' : 'tone-cool';
+
+  const c30 = typeof corr.corr_30d === 'number' && isFinite(corr.corr_30d) ? corr.corr_30d.toFixed(2) : 'n/a';
+  const c90 = typeof corr.corr_90d === 'number' && isFinite(corr.corr_90d) ? corr.corr_90d.toFixed(2) : 'n/a';
+  const bSpy = typeof corr.beta_btc_to_spy_90d === 'number' && isFinite(corr.beta_btc_to_spy_90d) ? corr.beta_btc_to_spy_90d.toFixed(2) + 'x' : 'n/a';
+  const regLabel = String(corr.regime || 'UNAVAILABLE').replace(/_/g, ' ');
+
+  const kpis = `<div class="pf-kpis">
+    <div class="pf-kpi"><span>SPY-Beta Net Δ$</span><b class="${_upCls(g.spy_beta_delta_usd)}">${_upUsd(g.spy_beta_delta_usd, true)}</b><small>Raw Δ$ ${_upUsd(g.net_delta_usd, true)} · ${typeof g.spy_beta_exposure_pct === 'number' ? g.spy_beta_exposure_pct.toFixed(0) : '0'}% cap</small></div>
+    <div class="pf-kpi"><span>Net Θ$ / Day</span><b class="${_upCls(g.theta_day_usd)}">${_upUsd(g.theta_day_usd, true)}</b><small>Opts ${_upUsd(g.options_theta_day_usd, true)} · Carry ${_upUsd(g.crypto_carry_day_usd, true)}</small></div>
+    <div class="pf-kpi"><span>Net Vega$ / 1% IV</span><b class="${_upCls(g.vega_1pct_usd)}">${_upUsd(g.vega_1pct_usd, true)}</b><small>Options surface sensitivity</small></div>
+    <div class="pf-kpi"><span>Net Gamma$ / 1%</span><b class="${_upCls(g.gamma_1pct_usd)}">${_upUsd(g.gamma_1pct_usd, true)}</b><small>Δ$ shift per +1% spot move</small></div>
+    <div class="pf-kpi"><span>Combined Heat</span><b class="${st === 'hot' ? 'bad' : st === 'elevated' ? 'warn' : 'good'}">${typeof h.combined_heat_pct === 'number' ? h.combined_heat_pct.toFixed(1) : '0.0'}% / ${typeof h.cap_pct === 'number' ? h.cap_pct.toFixed(0) : '10'}%</b><small>${_upUsd(h.combined_risk_usd, false)} corr-adj vs ${_upUsd(h.naive_sum_risk_usd, false)} naive</small></div>
+    <div class="pf-kpi"><span>Total Capital Base</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
+  </div>`;
+
+  const corrStrip = `<div class="up-corr-strip">
+    <span class="up-badge ${tone}">${_pcEsc(h.badge_text || 'X-HEAT')}</span>
+    <span><b>BTC–SPY Corr:</b> <span class="mono">30d ${c30}</span> · <span class="mono">90d ${c90}</span> · <span class="mono">β ${bSpy}</span> <span class="muted">(${_pcEsc(regLabel)}${corr.overlap_days ? ', ' + corr.overlap_days + 'd' : ''})</span></span>
+    <span class="muted" style="margin-left:auto">Eq risk ${_upUsd(h.equity_tactical_risk_usd, false)} · Cr risk ${_upUsd(h.crypto_tactical_risk_usd, false)}${h.diversification_savings_usd > 1 ? ' · Div offset ' + _upUsd(h.diversification_savings_usd, false) : ''}</span>
+  </div>`;
+
+  const sleeveDefs = [
+    ['tfsa_core', 'TFSA Core'],
+    ['equity_picks', 'Equity Picks'],
+    ['options', 'Options Book'],
+    ['crypto', 'Crypto + HL'],
+  ];
+  const sleeveHtml = `<div class="up-sleeve-grid">${sleeveDefs.map(([k, lbl]) => {
+    const s = sl[k] || {};
+    return `<div class="up-sleeve">
+      <b>${_pcEsc(lbl)} <span class="muted mono" style="font-weight:400">(${s.count || 0})</span></b>
+      <div class="mono">SPY-Δ$ <span class="${_upCls(s.spy_beta_delta_usd)}">${_upUsd(s.spy_beta_delta_usd, true)}</span></div>
+      <div class="muted mono" style="font-size:11px">Gross ${_upUsd(s.gross_notional_usd, false)} · Risk ${_upUsd(s.open_risk_usd, false)}</div>
+    </div>`;
+  }).join('')}</div>`;
+
+  const shockRows = scs.map(sc => {
+    const liqTag = sc.liq_breach_count > 0
+      ? `<span class="up-liq-warn" title="${_pcEsc((sc.liq_breaches || []).join(', '))}">${sc.liq_breach_count} LIQ BREACH</span>`
+      : '';
+    const pctStr = typeof sc.total_pnl_pct === 'number' && isFinite(sc.total_pnl_pct)
+      ? (sc.total_pnl_pct >= 0 ? '+' : '') + sc.total_pnl_pct.toFixed(2) + '%'
+      : 'n/a';
+    return `<tr>
+      <td>${_pcEsc(sc.label || '')}${liqTag}</td>
+      <td class="${_upCls(sc.tfsa_core_pnl_usd)}">${_upUsd(sc.tfsa_core_pnl_usd, true)}</td>
+      <td class="${_upCls(sc.equity_picks_pnl_usd)}">${_upUsd(sc.equity_picks_pnl_usd, true)}</td>
+      <td class="${_upCls(sc.options_pnl_usd)}">${_upUsd(sc.options_pnl_usd, true)}</td>
+      <td class="${_upCls(sc.crypto_pnl_usd)}">${_upUsd(sc.crypto_pnl_usd, true)}</td>
+      <td class="${_upCls(sc.total_pnl_usd)}" style="font-weight:700">${_upUsd(sc.total_pnl_usd, true)} <span class="muted" style="font-weight:400">(${pctStr})</span></td>
+    </tr>`;
+  }).join('');
+
+  const shockTable = `<div style="overflow-x:auto"><table class="up-shock-tbl">
+    <thead><tr><th>Joint Crisis Scenario</th><th>TFSA Core</th><th>Eq Picks</th><th>Options (BS)</th><th>Crypto</th><th>Total Shock P&amp;L</th></tr></thead>
+    <tbody>${shockRows}</tbody>
+  </table></div>`;
+
+  const posList = Array.isArray(u.positions) ? u.positions : [];
+  const posDetails = posList.length ? `<details style="margin-top:8px;font-size:12px">
+    <summary class="muted" style="cursor:pointer">Position-level breakdown (${posList.length} open across all desks)</summary>
+    <div style="overflow-x:auto;margin-top:6px"><table class="up-shock-tbl">
+      <thead><tr><th>Position</th><th>Sleeve</th><th>Raw Δ$</th><th>β SPY</th><th>SPY-Δ$</th><th>Θ/d</th><th>Vega</th><th>Risk $</th></tr></thead>
+      <tbody>${posList.map(p => `<tr>
+        <td>${_pcEsc(p.label || p.symbol || '')}</td>
+        <td class="muted">${_pcEsc(String(p.sleeve || '').replace(/_/g, ' '))}</td>
+        <td class="${_upCls(p.delta_usd)}">${_upUsd(p.delta_usd, true)}</td>
+        <td class="muted">${typeof p.beta_to_spy === 'number' ? p.beta_to_spy.toFixed(2) : 'n/a'}</td>
+        <td class="${_upCls(p.spy_beta_delta_usd)}">${_upUsd(p.spy_beta_delta_usd, true)}</td>
+        <td class="${_upCls(p.theta_day_usd)}">${_upUsd(p.theta_day_usd, true)}</td>
+        <td class="${_upCls(p.vega_1pct_usd)}">${_upUsd(p.vega_1pct_usd, true)}</td>
+        <td>${_upUsd(p.open_risk_usd, false)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+  </details>` : '<p class="muted" style="font-size:11.5px;margin:8px 0 0">No open positions detected across TFSA Core, Equity Picks, Options Book, or Crypto Paper/HL Wallet yet.</p>';
+
+  const warnHtml = (u.warnings || []).length
+    ? `<p class="muted" style="font-size:11px;margin:6px 0 0">${_pcEsc((u.warnings || []).join(' · '))}</p>`
+    : '';
+
+  return kpis + corrStrip + sleeveHtml + shockTable + posDetails + warnHtml;
 }
 // ---- end shared quant UI kit ----
 """.strip()
