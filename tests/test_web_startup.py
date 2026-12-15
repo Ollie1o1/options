@@ -115,3 +115,26 @@ def test_api_routes_include_root_favicon_and_crypto_query_string() -> None:
     assert '@app.get("/favicon.ico")' in text
     crypto_block = text.split("async def crypto_desk_route", 1)[1].split("async def decision_hub_route", 1)[0]
     assert "request.url.query" in crypto_block
+
+
+def test_web_cmd_supports_crypto_and_decide_route_flags(monkeypatch: Any) -> None:
+    import webbrowser
+    from click.testing import CliRunner
+
+    import src.cli.main as cli_main
+
+    opened: list[str] = []
+    monkeypatch.setattr(cli_main, "_resolve_web_port", lambda host, port: (8000, True))
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+
+    runner = CliRunner()
+    for args, expected in [
+        (["web"], "http://127.0.0.1:8000/desk"),
+        (["web", "--crypto"], "http://127.0.0.1:8000/crypto"),
+        (["web", "--decide"], "http://127.0.0.1:8000/decide"),
+    ]:
+        opened.clear()
+        res = runner.invoke(cli_main.cli, args, obj={})
+        assert res.exit_code == 0, res.output
+        assert opened == [expected]
+

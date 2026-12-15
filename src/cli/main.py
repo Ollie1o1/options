@@ -130,13 +130,16 @@ def _wait_for_health(host: str, port: int, *, timeout_sec: float = 30.0, poll_se
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind host for the local web cockpit.")
 @click.option("--port", type=int, default=8000, show_default=True, help="Bind port for the local web cockpit.")
 @click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
-def web_cmd(host: str, port: int, no_open: bool) -> None:
-    """Launch the zero-reload Bloomberg × Amber CRT local Web Cockpit (`/desk`)."""
+@click.option("--crypto", "open_crypto", is_flag=True, help="Open the Crypto Desk (`/crypto`) instead of `/desk`.")
+@click.option("--decide", "open_decide", is_flag=True, help="Open the Decision Hub (`/decide`) instead of `/desk`.")
+def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide: bool) -> None:
+    """Launch the zero-reload Bloomberg × Amber CRT local Web Cockpit (`/desk`, `/crypto`, `/decide`)."""
     import threading
 
     chosen_port, already_running = _resolve_web_port(host, port)
     open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    url = f"http://{open_host}:{chosen_port}/desk"
+    route = "/crypto" if open_crypto else ("/decide" if open_decide else "/desk")
+    url = f"http://{open_host}:{chosen_port}{route}"
     if already_running:
         click.echo(f"Options Desk is already running at {url} — opening browser.")
         if not no_open:
