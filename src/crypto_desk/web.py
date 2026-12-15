@@ -276,6 +276,20 @@ class CryptoWebApp:
                          f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(calm)}.")
         return {"lines": lines}
 
+    def _with_tilt_guard(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Attach optional soft cooldown guard to staged crypto tickets (never raises)."""
+        out = dict(payload)
+        try:
+            from src.trader_review import compute_tilt_cooldown
+
+            out["tilt_guard"] = compute_tilt_cooldown(
+                crypto_paper_db=self.desk.paper_db,
+                crypto_profile_path=self.desk.profile_path,
+            )
+        except Exception:  # noqa: BLE001
+            out["tilt_guard"] = {"triggered": False, "severity": "none", "reasons": []}
+        return out
+
     def _post(self, path: str, d: Dict[str, Any]) -> Reply:
         if path == "/crypto/api/refresh":
             return _json({"started": self.start_refresh(force=True)})
@@ -284,7 +298,7 @@ class CryptoWebApp:
                 str(d.get("playbook_id") or ""), str(d.get("coin") or ""), side=d.get("side") or None,
                 risk_pct=_opt_float(d, "risk_pct"), leverage=_opt_float(d, "leverage"), order_mode=d.get("order_mode") or None,
             )
-            return _json(ticket_payload(ticket))
+            return _json(self._with_tilt_guard(ticket_payload(ticket)))
         if path == "/crypto/api/stage-manual":
             stop = _opt_float(d, "stop_px")
             if stop is None:
@@ -294,12 +308,12 @@ class CryptoWebApp:
                 hold_hours=_opt_float(d, "hold_hours") or 72.0, risk_pct=_opt_float(d, "risk_pct"),
                 leverage=_opt_float(d, "leverage"), order_mode=d.get("order_mode") or None,
             )
-            return _json(ticket_payload(manual))
+            return _json(self._with_tilt_guard(ticket_payload(manual)))
         if path == "/crypto/api/stage-call":
-            return _json(ticket_payload(self.desk.stage_call(
+            return _json(self._with_tilt_guard(ticket_payload(self.desk.stage_call(
                 str(d.get("coin") or ""), risk_pct=_opt_float(d, "risk_pct"), leverage=_opt_float(d, "leverage"),
                 order_mode=d.get("order_mode") or None,
-            )))
+            ))))
         if path == "/crypto/api/simulate":
             hold_h = _opt_float(d, "hold_hours")
             v_drift = _opt_float(d, "view_drift_pct")

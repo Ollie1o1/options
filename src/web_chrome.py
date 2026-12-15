@@ -1196,6 +1196,56 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   color: var(--muted);
 }
 [data-density="compact"] .ec-banner { padding: 6px 9px; margin: 0 0 7px; font-size: 11.5px; }
+
+/* ── Weekly Quant Review 2x2 Matrix & Soft Tilt Cooldown Banner (Phase 5) ── */
+.wr-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+@media (max-width: 680px) { .wr-matrix { grid-template-columns: 1fr; } }
+.wr-cell {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 12px;
+}
+.wr-cell.good-good { border-left-color: var(--good); background: color-mix(in srgb, var(--good-bg) 55%, var(--bg)); }
+.wr-cell.good-bad { border-left-color: var(--blue); background: color-mix(in srgb, var(--blue-bg) 45%, var(--bg)); }
+.wr-cell.bad-good { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn-bg) 60%, var(--bg)); }
+.wr-cell.bad-bad { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad-bg) 70%, var(--bg)); }
+.wr-cell-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 3px; }
+.wr-cell-head b { color: var(--strong); font-size: 12px; }
+.tilt-banner {
+  padding: 9px 12px;
+  margin: 0 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--line));
+  border-left: 4px solid var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 80%, var(--bg));
+  font-size: 12px;
+  line-height: 1.4;
+}
+.tilt-banner.high {
+  border-color: color-mix(in srgb, var(--bad) 65%, var(--line));
+  border-left-color: var(--bad);
+  background: color-mix(in srgb, var(--bad-bg) 85%, var(--bg));
+}
+.tilt-ack {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--strong);
+  cursor: pointer;
+}
+[data-density="compact"] .wr-cell { padding: 6px 8px; font-size: 11.5px; }
+[data-density="compact"] .tilt-banner { padding: 6px 9px; margin: 0 0 7px; font-size: 11.5px; }
 """
 
 
