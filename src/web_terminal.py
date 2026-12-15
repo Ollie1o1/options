@@ -8,6 +8,7 @@ Payoff + SVI Sandbox, Wealthsimple CSV drag-and-drop, CRA TFSA safety & 10s Post
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import os
@@ -814,6 +815,18 @@ def run_desk_update_profile(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _clean_json({"ok": True, "profile": prof.to_dict()})
 
 
+def run_desk_core_holdings(payload: Dict[str, Any], *, profile_path: Optional[str] = None) -> Dict[str, Any]:
+    """Replace the profile's Core holdings with the table typed on the desk (validated first; nothing saved on error)."""
+    from src.profile import DEFAULT_PROFILE_PATH, load_profile, save_profile, validate_core_holdings
+
+    holdings = validate_core_holdings(payload.get("holdings") if isinstance(payload, dict) else None)
+    path = profile_path or DEFAULT_PROFILE_PATH
+    prof = load_profile(path)
+    prof.core_holdings = holdings
+    save_profile(prof, path=path)
+    return _clean_json({"ok": True, "core_holdings": dict(prof.core_holdings), "count": len(prof.core_holdings)})
+
+
 def run_desk_apply_rebalance(*, provider: Optional[Any] = None, profile_path: Optional[str] = None) -> Dict[str, Any]:
     """Compute current VM_OUTLOOK_TOP3 target shares (using local OHLCV spots) and persist into profile."""
     from src.equity_playbooks.rebalance import compute_tfsa_rebalance
@@ -1080,6 +1093,49 @@ def build_desk_execution_coach() -> Dict[str, Any]:
     from src.execution_coach import build_execution_coach
 
     return _clean_json(build_execution_coach())
+
+
+def build_desk_pending_markouts(*, fills_db: Optional[str] = None, now: Optional[dt.datetime] = None) -> Dict[str, Any]:
+    """Filled orders waiting for a post-fill markout, with the O1 sprint counts. No k or markout values."""
+    from src.execution_coach import build_o1_sprint
+    from src.fill_experiment import DEFAULT_FILLS_DB, list_pending_markouts
+    from src.paths import repo_path
+
+    path = fills_db or repo_path(DEFAULT_FILLS_DB)
+    pending = list_pending_markouts(path, now=now)
+    return _clean_json({"pending": pending, "count": len(pending),
+                        "o1_sprint": build_o1_sprint(fills_db=path, now=now)})
+
+
+def run_desk_fill_markout(payload: Dict[str, Any], *, fills_db: Optional[str] = None, now: Optional[dt.datetime] = None,
+                          fetch_chain: Optional[Any] = None) -> Dict[str, Any]:
+    """Save one fill's post-fill combo mid: the one typed in, or with `live` a live two-sided mid of its legs.
+
+    A live mid that cannot be had honestly (no legs, a leg unquoted or one-sided) is refused with the reason, and
+    nothing is saved: the desk then asks for the mid by hand. The reply never echoes the mid.
+    """
+    from src.execution_coach import build_o1_sprint, live_markout_mid
+    from src.fill_experiment import DEFAULT_FILLS_DB, list_real_fills, update_fill_markout
+    from src.paths import repo_path
+
+    path = fills_db or repo_path(DEFAULT_FILLS_DB)
+    fill_id = int(payload["fill_id"])
+    raw_mid: Any = payload.get("mark_after_mid")
+    raw_minutes: Any = payload.get("mark_after_minutes")
+    minutes = float(raw_minutes) if raw_minutes not in (None, "") else None
+    source = "manual"
+    if raw_mid in (None, ""):
+        if not payload.get("live"):
+            raise ValueError("mark_after_mid is required (or ask for the live mid)")
+        row = next((r for r in list_real_fills(path, limit=100_000) if int(r["fill_id"]) == fill_id), None)
+        if row is None:
+            raise ValueError(f"Fill attempt #{fill_id} not found.")
+        live = live_markout_mid(row, fetch_chain=fetch_chain)
+        if not live["available"]:
+            raise ValueError(f"Live mid unavailable: {live['reason']}")
+        raw_mid, source = live["mid"], "live"
+    saved = update_fill_markout(fill_id, float(raw_mid), minutes, db_path=path, now=now)
+    return _clean_json({**saved, "source": source, "o1_sprint": build_o1_sprint(fills_db=path, now=now)})
 
 
 def build_desk_mission_control(*, verify_scripts: bool = True) -> Dict[str, Any]:
@@ -1380,6 +1436,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
+            if path == "/desk/api/pending-markouts":
+                try:
+                    data = build_desk_pending_markouts()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
             if path == "/desk/api/mission-control":
                 try:
                     ver = qs.get("verify", ["1"])[0] not in ("0", "false")
@@ -1438,6 +1501,10 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                     data = run_desk_stage_ticket(self._read_json())
                 elif path == "/desk/api/log-fill":
                     data = run_desk_log_fill(self._read_json())
+                elif path == "/desk/api/fill-markout":
+                    data = run_desk_fill_markout(self._read_json())
+                elif path == "/desk/api/core-holdings":
+                    data = run_desk_core_holdings(self._read_json())
                 elif path == "/desk/api/close-option":
                     data = run_desk_close_option(self._read_json())
                 else:
@@ -1776,6 +1843,7 @@ svg { width:100%; height:auto; display:block; }
           <input type="file" id="ws-file" accept=".csv" style="display:none" onchange="handleWsFile(this.files[0])"/>
         </div>
         <div id="b-rebal" style="margin-top:12px"></div>
+        <div id="b-core-holdings" style="margin-top:12px"></div>
       </div>
       <div class="card c12">
         <h3><span>Open Paper Options Book (paper_trades.db)</span><span class="sub-note">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
@@ -1786,6 +1854,7 @@ svg { width:100%; height:auto; display:block; }
           <span>Execution Edge Coach (H4 OPRA Timing · Realized Limit k vs 0.35 O1 Hurdle)</span>
           <span id="b-ec-meta" class="sub-note">data/fills.db</span>
         </h3>
+        <div id="b-o1-sprint"></div>
         <div id="b-exec-coach"><span class="muted">Loading execution edge audit…</span></div>
       </div>
       <div class="card c12" id="b-opt-forensics-card">
@@ -2132,6 +2201,7 @@ svg { width:100%; height:auto; display:block; }
         </select>
       </div>
     </div>
+    <div id="tm-o1-sprint"></div>
     <pre id="tm-ladder" class="mono-pre" style="padding:8px;background:var(--panel);border-radius:3px;font-size:11px;margin-bottom:8px"></pre>
     <div class="subcard" style="margin-bottom:8px">
       <div class="form-row" style="justify-content:space-between;margin-bottom:6px">
@@ -2176,6 +2246,18 @@ svg { width:100%; height:auto; display:block; }
         <button class="btn good-btn" onclick="submitRealFill()">Save Real Fill</button>
       </span>
     </div>
+  </div>
+</div>
+
+<!-- O1 sprint: fills waiting for a post-fill markout -->
+<div id="markout-modal" class="modal-bg">
+  <div class="modal-box wide">
+    <h3 style="margin-top:0;color:var(--primary);display:flex;justify-content:space-between;align-items:center">
+      <span>Post-Fill Markouts (combo mid 15+ minutes after each fill)</span>
+      <button class="btn" onclick="hideMarkoutModal()">✕ Close</button>
+    </h3>
+    <p class="muted" style="font-size:12px;margin:0 0 8px">A live mid is used only when every saved leg has a two-sided quote; otherwise type the mid you see. Nothing is filled in. Values stay hidden until the O1 read at 20 fills.</p>
+    <div id="markout-list"></div>
   </div>
 </div>
 
@@ -3526,6 +3608,8 @@ async function loadAll(refresh = false) {
   document.getElementById('pf-cash').value = pf.cash_etf ?? 'SGOV';
   document.getElementById('pf-room').value = pf.tfsa_room_cad ?? '';
   document.getElementById('pf-ytd').value = pf.tfsa_contributed_ytd_cad ?? '';
+  const coreEl = document.getElementById('b-core-holdings');
+  if (coreEl) coreEl.innerHTML = coreHoldingsEditorHtml(pf.core_holdings || {});
   if (!SB_INIT_DONE) {
     if (pf.risk_budget_usd) document.getElementById('sb-risk').value = String(pf.risk_budget_usd);
     if (pf.account_type) document.getElementById('sb-acct').value = String(pf.account_type).toLowerCase();
@@ -3743,6 +3827,158 @@ function renderDeskExecutionCoach(ec) {
     </div>
     <p class="muted" style="font-size:12px;margin:4px 0">${esc(okA.coaching_note || '')}</p>
     ${winTbl}`;
+  renderO1SprintTargets(ec.o1_sprint);
+}
+
+function o1SprintBarHtml(sp) {
+  if (!sp) return '';
+  const n = Number(sp.filled || 0), tgt = Number(sp.target || 20) || 20;
+  const left = sp.remaining != null ? Number(sp.remaining) : Math.max(0, tgt - n);
+  const pct = Math.max(0, Math.min(100, Math.round(100 * n / tgt)));
+  const pend = Number(sp.pending_markouts || 0);
+  return `<div class="o1-sprint">
+    <div class="o1-sprint-head"><b>O1 20-Fill Sprint</b><span class="mono">${n} / ${tgt} fills</span>
+      <span class="muted">${left} to go · ${Number(sp.attempts || 0)} attempts</span>
+      <span class="o1-sprint-actions">
+        <button type="button" class="btn" onclick="openMarkoutModal()"><span class="pill ${pend ? 'warn' : 'good'}">${pend} pending markout${pend === 1 ? '' : 's'}</span></button>
+        <button type="button" class="btn" onclick="openQuickFillLog()">Quick-Log Fill</button>
+      </span></div>
+    <div class="o1-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${tgt}" aria-valuenow="${n}"><span style="width:${pct}%"></span></div>
+    <div class="muted" style="font-size:11px">${esc(sp.note || '')}</div>
+  </div>`;
+}
+
+function renderO1SprintTargets(sp) {
+  if (!sp) return;
+  for (const id of ['b-o1-sprint', 'tm-o1-sprint']) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = o1SprintBarHtml(sp);
+  }
+}
+
+function renderMarkoutList(data) {
+  const box = document.getElementById('markout-list');
+  if (!box) return;
+  const rows = data && Array.isArray(data.pending) ? data.pending : [];
+  if (!rows.length) {
+    box.innerHTML = '<p class="muted">No filled orders are waiting for a markout.</p>';
+    return;
+  }
+  box.innerHTML = rows.map(p => {
+    const id = Number(p.fill_id);
+    const mins = Number(p.age_minutes);
+    const age = isFinite(mins) ? (mins >= 120 ? (mins / 60).toFixed(1) + 'h' : Math.round(mins) + 'm') : '—';
+    const live = p.has_legs
+      ? `<button type="button" class="btn" onclick="saveMarkout(${id}, true)">Fetch live mid</button>`
+      : `<span class="muted" title="Log fills with legs (opt desk log-fill --legs) to fetch a live mid">no legs: type the mid</span>`;
+    return `<div class="markout-row"><b class="mono">#${id}</b><span>${esc(p.ticker || '')}</span><span>${esc(p.structure || '')}</span>` +
+      `<span class="pill info">${esc(p.side || '')}</span><span class="muted mono">${esc(age)} ago</span>` +
+      `<input id="mo-mid-${id}" class="inp" style="width:84px" placeholder="combo mid" inputmode="decimal" aria-label="Combo mid for fill ${id}"/>` +
+      `${live}<button type="button" class="btn good-btn" onclick="saveMarkout(${id}, false)">Save markout</button></div>`;
+  }).join('');
+}
+
+async function openMarkoutModal() {
+  const modal = document.getElementById('markout-modal');
+  if (modal) modal.classList.add('open');
+  const box = document.getElementById('markout-list');
+  if (box) box.innerHTML = '<p class="muted">Loading fills waiting for a markout…</p>';
+  try {
+    const d = await apiFetch('/desk/api/pending-markouts');
+    renderMarkoutList(d);
+    renderO1SprintTargets(d.o1_sprint);
+  } catch (err) {
+    if (box) box.innerHTML = `<p class="muted">Pending markouts unavailable (${esc(err?.message || err)}).</p>`;
+  }
+}
+
+function hideMarkoutModal() {
+  const modal = document.getElementById('markout-modal');
+  if (modal) modal.classList.remove('open');
+}
+
+async function saveMarkout(id, live) {
+  const body = { fill_id: id };
+  if (live) {
+    body.live = true;
+  } else {
+    const inp = document.getElementById('mo-mid-' + id);
+    const v = parseFloat(inp ? String(inp.value || '').trim() : '');
+    if (!isFinite(v) || v < 0) { setToast('Type the combo mid first, or fetch a live one', 'warn'); return; }
+    body.mark_after_mid = v;
+  }
+  try {
+    const d = await apiFetch('/desk/api/fill-markout', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    setToast(`Markout saved for #${id} (${d.source}, ${Math.round(Number(d.mark_after_minutes || 0))}m after the fill)`, 'good');
+    renderO1SprintTargets(d.o1_sprint);
+    renderMarkoutList(await apiFetch('/desk/api/pending-markouts'));
+  } catch (err) {
+    setToast('Markout not saved: ' + (err?.message || err), 'bad');
+  }
+}
+
+function openQuickFillLog() {
+  hideMarkoutModal();
+  const title = document.getElementById('tm-title');
+  if (title) title.textContent = 'Quick-Log Real Fill Attempt';
+  for (const id of ['lf-tk', 'lf-bid', 'lf-ask', 'lf-lim', 'lf-fill', 'lf-wait', 'lf-notes']) {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  }
+  const st = document.getElementById('lf-struct');
+  if (st) st.value = 'O1 ';
+  const modal = document.getElementById('ticket-modal');
+  if (modal) modal.classList.add('open');
+  const tk = document.getElementById('lf-tk');
+  if (tk) tk.focus();
+}
+
+function coreRowHtml(tk, sh) {
+  return `<tr class="core-row"><td><input class="inp core-tk" value="${esc(tk)}" maxlength="10" placeholder="VTI" aria-label="Ticker"/></td>` +
+    `<td class="num"><input class="inp core-sh" value="${esc(String(sh))}" inputmode="decimal" placeholder="0" aria-label="Shares"/></td>` +
+    `<td><button type="button" class="btn" onclick="this.closest('tr').remove()" aria-label="Remove row">✕</button></td></tr>`;
+}
+
+function coreHoldingsEditorHtml(h) {
+  const rows = Object.entries(h || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  return `<div class="core-hold">
+    <div class="core-hold-head"><b>Core Holdings</b><span class="muted">60-second sync · powers the SPY-beta Δ$ in Unified Portfolio</span></div>
+    ${rows.length ? '' : '<p class="muted" style="margin:4px 0">No Core holdings saved yet. Add each ETF and its share count.</p>'}
+    <table class="core-tbl"><thead><tr><th>Ticker</th><th class="num">Shares</th><th></th></tr></thead>
+      <tbody id="core-rows">${rows.map(([tk, sh]) => coreRowHtml(tk, sh)).join('')}</tbody></table>
+    <div class="form-row" style="margin-top:6px">
+      <button type="button" class="btn" onclick="addCoreRow()">+ Add row</button>
+      <button type="button" class="btn go" onclick="saveCoreHoldings()">Save Core Holdings</button>
+    </div>
+  </div>`;
+}
+
+function addCoreRow() {
+  const body = document.getElementById('core-rows');
+  if (body) body.insertAdjacentHTML('beforeend', coreRowHtml('', ''));
+}
+
+async function saveCoreHoldings() {
+  const holdings = [];
+  document.querySelectorAll('#core-rows tr.core-row').forEach(tr => {
+    const tk = String((tr.querySelector('.core-tk') || {}).value || '').trim();
+    const sh = String((tr.querySelector('.core-sh') || {}).value || '').trim();
+    if (tk) holdings.push({ ticker: tk, shares: sh === '' ? 0 : sh });
+  });
+  try {
+    const d = await apiFetch('/desk/api/core-holdings', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ holdings }),
+    });
+    if (STATE.profile) STATE.profile.core_holdings = d.core_holdings;
+    const el = document.getElementById('b-core-holdings');
+    if (el) el.innerHTML = coreHoldingsEditorHtml(d.core_holdings || {});
+    setToast(`Saved ${d.count} Core holding(s)`, 'good');
+    if (typeof loadUnifiedPortfolio === 'function') loadUnifiedPortfolio();
+  } catch (err) {
+    setToast('Core holdings not saved: ' + (err?.message || err), 'bad');
+  }
 }
 
 async function loadExecutionCoach() {
@@ -3974,6 +4210,8 @@ async function openStageTicket(payload, focusFill = false) {
     LAST_STAGED_TICKET = `${tk.broker_ticket}\\n${lad.step1_label || ''}\\n${lad.step2_label || ''}\\n${lad.abort_label || ''}`;
     document.getElementById('tm-ladder').textContent = LAST_STAGED_TICKET;
     renderModalO1Readout(tk.o1_verdict, tk.o1_fill_meter);
+    const tmSprint = document.getElementById('tm-o1-sprint');
+    if (tmSprint) tmSprint.innerHTML = o1SprintBarHtml(tk.execution_coach && tk.execution_coach.o1_sprint);
     const stEl = document.getElementById('tm-o1-status');
     if (stEl) stEl.textContent = '';
 

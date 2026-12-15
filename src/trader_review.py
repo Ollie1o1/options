@@ -9,6 +9,8 @@ Read-only analytics (`?mode=ro` on all SQLite DBs; NEVER reads locked forward-st
   5. `BROKE_RULES` Dollar Cost across picks, options, crypto paper, and decision journal
   6. Soft Cooldown Guard (`>= 2` consecutive losses OR `> 50%` daily loss limit utilization)
      surfaced as an optional confirmation banner on `/desk` and `/crypto` staging modals.
+  7. Mastery Flywheel: weekly and cumulative counts toward the personal calibration milestones (20 filled O1
+     orders, 50 blind replay reps, the share of desk plans/picks carrying a thesis). Counts only.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.crypto_desk.profile import DEFAULT_CRYPTO_PROFILE_PATH, load_crypto_profile
+from src.fill_experiment import DEFAULT_FILLS_DB, O1_MIN_FILLS, is_o1_structure
 from src.own_picks import OWN_PICKS_DB
 from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile
@@ -376,9 +379,12 @@ def _count_replay_breaks_traps(crypto_replay_db: str, *, since_ms: Optional[int]
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "crypto_replay_reps" not in tables:
             return 0
+        cols = {str(r[1]) for r in con.execute("PRAGMA table_info(crypto_replay_reps)")}
+        # Reps are stamped in `ts_ms` (src/crypto_desk/replay_gym.py); `created_ms` is kept for older files.
+        ts_col = "ts_ms" if "ts_ms" in cols else "created_ms"
         if since_ms is not None:
             row = con.execute(
-                "SELECT COUNT(*) FROM crypto_replay_reps WHERE breaks_stop_trap = 1 AND created_ms >= ?",
+                f"SELECT COUNT(*) FROM crypto_replay_reps WHERE breaks_stop_trap = 1 AND {ts_col} >= ?",
                 (int(since_ms),),
             ).fetchone()
         else:
@@ -390,6 +396,86 @@ def _count_replay_breaks_traps(crypto_replay_db: str, *, since_ms: Optional[int]
         return 0
     finally:
         con.close()
+
+
+REPLAY_REPS_TARGET: int = 50
+OPTIONS_REPLAY_DB: str = "data/options_replay.db"
+
+
+def _rows(db_path: str, table: str, columns: Sequence[str]) -> List[Dict[str, Any]]:
+    """The named columns of a table, read-only; missing files, tables or columns read as nothing / None."""
+    con = _ro_connect(_resolve(db_path))
+    if con is None:
+        return []
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            return []
+        have = {str(r[1]) for r in con.execute(f"PRAGMA table_info({table})")}
+        picked = [c for c in columns if c in have]
+        if not picked:
+            return []
+        return [{c: r[c] for c in picked} for r in con.execute(f"SELECT {', '.join(picked)} FROM {table}")]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def _pct(part: int, whole: int) -> Optional[float]:
+    return round(100.0 * part / whole, 1) if whole else None
+
+
+def build_mastery_flywheel(
+    *,
+    fills_db: str = DEFAULT_FILLS_DB,
+    crypto_replay_db: str = "data/crypto_replay.db",
+    options_replay_db: str = OPTIONS_REPLAY_DB,
+    own_picks_db: str = OWN_PICKS_DB,
+    crypto_paper_db: str = "data/crypto_paper.db",
+    days: int = 7,
+    now_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Weekly and cumulative counts toward the personal calibration milestones. Counts only, no outcomes.
+
+    - O1 real fills: filled O1 attempts in `real_fills` (the O1 read needs 20).
+    - Blind replay reps: `/crypto` Tab 9 reps plus `/desk` Options Hub replay reps (milestone 50).
+    - Thesis tags: own picks and crypto plans that carry a thesis note or a setup tag.
+    """
+    now = int(now_ms if now_ms is not None else dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+    since = now - max(1, int(days)) * 86_400_000
+
+    def in_week(ms: Optional[int]) -> bool:
+        return ms is not None and since <= ms <= now
+
+    o1 = [r for r in _rows(fills_db, "real_fills", ("ts_utc", "structure", "filled"))
+          if r.get("filled") and is_o1_structure(r.get("structure"))]
+    o1_week = sum(in_week(_parse_ts_ms(r.get("ts_utc"))) for r in o1)
+
+    crypto_reps = [_parse_ts_ms(r.get("ts_ms")) for r in _rows(crypto_replay_db, "crypto_replay_reps", ("ts_ms",))]
+    options_reps = [_parse_ts_ms(r.get("ts_ms")) for r in _rows(options_replay_db, "options_replay_reps", ("ts_ms",))]
+    reps_total = len(crypto_reps) + len(options_reps)
+    reps_week = sum(in_week(ms) for ms in crypto_reps + options_reps)
+
+    def tagged(row: Mapping[str, Any]) -> bool:
+        return bool(str(row.get("thesis_note") or "").strip() or str(row.get("setup_tag") or "").strip())
+
+    plans = [(_parse_ts_ms(r.get("date")), tagged(r))
+             for r in _rows(own_picks_db, "picks", ("date", "thesis_note", "setup_tag"))]
+    plans += [(_parse_ts_ms(r.get("logged_ms")), tagged(r))
+              for r in _rows(crypto_paper_db, "plan_journal", ("logged_ms", "thesis_note", "setup_tag"))]
+    week_plans = [t for ms, t in plans if in_week(ms)]
+    tagged_total = sum(t for _, t in plans)
+    return {
+        "window_days": int(days),
+        "o1_fills": {"week": o1_week, "total": len(o1), "target": O1_MIN_FILLS,
+                     "pct": round(min(100.0, 100.0 * len(o1) / O1_MIN_FILLS), 1)},
+        "replay_reps": {"week": reps_week, "total": reps_total, "target": REPLAY_REPS_TARGET,
+                        "pct": round(min(100.0, 100.0 * reps_total / REPLAY_REPS_TARGET), 1),
+                        "crypto_total": len(crypto_reps), "options_total": len(options_reps)},
+        "thesis_tags": {"week_tagged": sum(week_plans), "week_total": len(week_plans),
+                        "week_pct": _pct(sum(week_plans), len(week_plans)),
+                        "tagged": tagged_total, "total": len(plans), "pct": _pct(tagged_total, len(plans))},
+    }
 
 
 def _is_win(rec: Mapping[str, Any]) -> bool:
@@ -525,6 +611,8 @@ def build_weekly_review(
     profile_path: str = DEFAULT_PROFILE_PATH,
     crypto_profile_path: str = DEFAULT_CRYPTO_PROFILE_PATH,
     now_ms: Optional[int] = None,
+    fills_db: str = DEFAULT_FILLS_DB,
+    options_replay_db: str = OPTIONS_REPLAY_DB,
 ) -> Dict[str, Any]:
     """Build the Automated Weekly Quant Review & Behavioral Tilt Guard report across both desks."""
     now = int(now_ms if now_ms is not None else dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
@@ -693,6 +781,10 @@ def build_weekly_review(
         "broke_rules": broke_rules_audit,
         "tilt_guard": tilt_guard,
         "takeaways": takeaways,
+        "mastery_flywheel": build_mastery_flywheel(
+            fills_db=fills_db, crypto_replay_db=crypto_replay_db, options_replay_db=options_replay_db,
+            own_picks_db=own_picks_db, crypto_paper_db=crypto_paper_db, days=days if days > 0 else 7, now_ms=now,
+        ),
     }
 
 
@@ -700,6 +792,7 @@ __all__ = [
     "COOLDOWN_CONSEC_LOSSES",
     "COOLDOWN_DAILY_LOSS_UTIL_PCT",
     "TILT_WINDOW_MS",
+    "build_mastery_flywheel",
     "build_weekly_review",
     "classify_chart_read_adherence",
     "compute_tilt_cooldown",

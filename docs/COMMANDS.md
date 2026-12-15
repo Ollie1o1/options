@@ -71,6 +71,8 @@ CRA prohibits margin and multi-leg credit/debit spreads inside a TFSA. The desk 
 | `opt log AAPL --price 210 --shares 5 --playbook equity_pullback` | Fast 1-line logger for a manual stock/ETF buy |
 | `opt log AAPL --price 210 --shares 5 --stop 198 --target 228` | Log a buy with explicit stop and target levels |
 | `opt close 1 --price 224.50 --note "Hit >SMA5"` | Close an open stock/ETF pick by Pick ID (`1`) or Ticker (`AAPL`) and record realized P&L |
+| `opt desk log-fill --ticker SPY --structure "O1 Bull Put 550/520" --side SELL --bid 1.00 --ask 1.20 --limit 1.10 [--aborted] [--legs SPY261218P00550000:1,SPY261218P00520000:-1]` | Log a real limit-order attempt into `data/fills.db` with the H4 ET timing bucket and the 3M Chart Read stance attached; prints the O1 sprint counts (no k before 20 fills). `--legs` lets `/desk` fetch a live two-sided markout mid later |
+| `opt review --weekly [--days 7] [--discord]` | Sunday Quant Digest: Process x Outcome, tilt guard, rule-break cost, Chart Read adherence, Mastery Flywheel, plus Mission Control capture gaps and days to the next unlock. Read-only; no locked study result |
 
 ---
 
@@ -206,6 +208,14 @@ Run `opt web` (or `opt web --port 8080 --no-open`) to open `http://127.0.0.1:800
 - **`:` or `/`**: Focus top command bar (`NVDA`, `SKEW`, `MACRO`, `REB`, ...)
 - **`t`**: Cycle `Amber CRT` → `Quant Desk` → `Paper`
 - **`r`**: Refresh local data
+- **Tab 4 Book**: the **O1 20-Fill Sprint** bar (filled O1 orders out of 20, fills waiting for a post-fill markout,
+  Quick-Log Fill) sits above the Execution Coach and in the staging ticket. The markout modal saves each fill's combo mid
+  15+ minutes later, typed in or fetched live when every saved leg has a two-sided quote. The **Core Holdings** table
+  next to the Wealthsimple importer edits `data/tfsa_profile.json::core_holdings` directly.
+- **Tab 5 Mission Lab**: Mission Control's **Cloud Recorder Health** strip shows the last `options-data` stock/estimates
+  and crypto nights; a study with no fresh rows but a fresh zero-signal heartbeat reads `OK_QUIET`.
+- **`/decide` Tab 4**: the Weekly Review's **Mastery Flywheel** counts O1 fills (20), blind replay reps (50) and the
+  share of plans/picks with a thesis.
 
 ---
 

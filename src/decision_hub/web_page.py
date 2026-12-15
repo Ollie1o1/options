@@ -1457,6 +1457,21 @@ function breakdownTable(title, rows) {
   </tbody></table></div></div>`;
 }
 
+function flywheelHtml(fw) {
+  if (!fw) return '';
+  const o1 = fw.o1_fills || {}, rp = fw.replay_reps || {}, tg = fw.thesis_tags || {};
+  const bar = p => `<div class="fly-bar"><span style="width:${Math.max(0, Math.min(100, Number(p) || 0))}%"></span></div>`;
+  const pc = v => (v == null || !isFinite(Number(v))) ? '—' : Math.round(Number(v)) + '%';
+  return `<div class="fly-strip">
+    <div class="fly-head"><b>Mastery Flywheel</b><span class="muted">personal calibration milestones · counts only</span></div>
+    <div class="fly-grid">
+      <div class="fly-cell"><span>O1 real fills</span><b class="mono">${o1.total || 0} / ${o1.target || 20}</b>${bar(o1.pct)}<small>+${o1.week || 0} this week</small></div>
+      <div class="fly-cell"><span>Blind replay reps</span><b class="mono">${rp.total || 0} / ${rp.target || 50}</b>${bar(rp.pct)}<small>+${rp.week || 0} this week · ${rp.crypto_total || 0} crypto · ${rp.options_total || 0} options</small></div>
+      <div class="fly-cell"><span>Thesis-tagged plans</span><b class="mono">${pc(tg.pct)}</b>${bar(tg.pct)}<small>${tg.tagged || 0} of ${tg.total || 0} · ${tg.week_pct == null ? 'none logged this week' : pc(tg.week_pct) + ' this week'}</small></div>
+    </div>
+  </div>`;
+}
+
 function weeklyReviewCardHtml() {
   const wr = S.weeklyReview;
   const days = S.weeklyDays;
@@ -1508,6 +1523,7 @@ function weeklyReviewCardHtml() {
       <div class="pf-kpi"><span>BREAKS Stop Traps</span><b class="${(brk.total_violations||0)>0?'bad':'good'}">${brk.total_violations||0}</b><small>${brk.plan_violations||0} plans · ${brk.replay_violations||0} replay reps</small></div>
       <div class="pf-kpi"><span>BROKE_RULES Cost</span><b class="${(br.dollar_cost_usd||0)>0?'bad':'good'}">-${usd(br.dollar_cost_usd||0,0)}</b><small>${br.count||0} trades (${num(br.pct_of_trades,0)}%) · net ${susd(br.net_pnl_usd,0)}</small></div>
     </div>
+    ${flywheelHtml(wr.mastery_flywheel)}
     <div class="wr-matrix">
       ${cell('good-good', 'Deserved Win (Good Process × Win)', 'Repeat this exact setup, timing, and sizing.', dw)}
       ${cell('good-bad', 'Disciplined Loss (Good Process × Loss)', 'Cost of doing business — keep honoring stops.', dl)}

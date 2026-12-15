@@ -7,17 +7,29 @@ Read-only analytics across:
      from `data/fills.db::real_fills` vs the `0.35` O1 hurdle (`PREREG_O1_FILL_K_20261125.md`).
   3. Crypto maker ALO fill-rate vs missed-fill / taker drag audit from `data/crypto_paper.db`
      (`book='desk'` ONLY — NEVER reads locked `shadow` or `coin_calls` books) plus `plan_journal`.
+  4. The O1 20-fill sprint: filled O1 orders, attempts and fills still waiting for a post-fill markout. Counts
+     only — the O1 study shows no k or markout before its 20th fill.
 """
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
+import os
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
-from src.fill_experiment import DEFAULT_FILLS_DB, compute_concession_pct, compute_markout
+from src.fill_experiment import (
+    DEFAULT_FILLS_DB,
+    O1_MIN_FILLS,
+    PENDING_MARKOUT_MIN_AGE_MINUTES,
+    compute_concession_pct,
+    compute_markout,
+    is_o1_structure,
+    list_pending_markouts,
+)
 from src.paths import repo_path
 from src.radar.live_options import options_execution_window_guidance
 
@@ -526,6 +538,122 @@ def build_crypto_maker_audit(
     }
 
 
+def _fills_path(fills_db: str) -> str:
+    return fills_db if Path(fills_db).is_absolute() else repo_path(fills_db)
+
+
+def build_o1_sprint(
+    *,
+    fills_db: str = DEFAULT_FILLS_DB,
+    now: Optional[dt.datetime] = None,
+    min_age_minutes: float = PENDING_MARKOUT_MIN_AGE_MINUTES,
+) -> Dict[str, Any]:
+    """Progress toward the 20 filled O1 orders the O1 read needs, and the fills waiting for a markout. Counts only."""
+    path = _fills_path(fills_db)
+    attempts = filled = 0
+    con = _ro_connect(path)
+    if con is not None:
+        try:
+            for structure, was_filled in con.execute("SELECT structure, filled FROM real_fills"):
+                if is_o1_structure(structure):
+                    attempts += 1
+                    filled += int(bool(was_filled))
+        except sqlite3.Error:
+            pass
+        finally:
+            con.close()
+    pending = list_pending_markouts(path, min_age_minutes=min_age_minutes, now=now) if os.path.exists(path) else []
+    return {
+        "target": O1_MIN_FILLS,
+        "filled": filled,
+        "attempts": attempts,
+        "remaining": max(0, O1_MIN_FILLS - filled),
+        "pct": round(min(100.0, 100.0 * filled / O1_MIN_FILLS), 1),
+        "pending_markouts": len(pending),
+        "pending": pending[:10],
+        "min_age_minutes": float(min_age_minutes),
+        "counts_only": filled < O1_MIN_FILLS,
+        "note": (f"Counts only until {O1_MIN_FILLS} filled O1 orders (docs/PREREG_O1_FILL_K_20261125.md). "
+                 f"Mark each fill's combo mid {int(min_age_minutes)}+ minutes after it filled."),
+    }
+
+
+ChainFetcher = Callable[[str], Sequence[Mapping[str, Any]]]
+
+
+def _two_sided_mid(quote: Mapping[str, Any]) -> Optional[float]:
+    try:
+        bid, ask = float(quote.get("bid")), float(quote.get("ask"))   # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(bid) and math.isfinite(ask)) or bid < 0 or ask <= 0 or ask < bid:
+        return None
+    return 0.5 * (bid + ask)
+
+
+def live_markout_mid(fill: Mapping[str, Any], *, fetch_chain: Optional[ChainFetcher] = None) -> Dict[str, Any]:
+    """The combo mid of a fill's saved legs from a live chain, or why there is none.
+
+    Each leg is `{"contract": OCC symbol, "ratio": +n|-n}`: positive for legs the combo order trades in its own
+    direction, negative for the others, so the result is in the order's own price terms (a credit spread sold reads
+    as the credit). Every leg needs a two-sided quote; a missing or one-sided leg makes the mid unavailable — it is
+    never filled in from another quote or an earlier one.
+    """
+    try:
+        legs = fill.get("legs") if isinstance(fill.get("legs"), list) else json.loads(fill.get("legs_json") or "[]")
+    except ValueError:
+        legs = []
+    if not legs:
+        return {"available": False, "mid": None, "reason": "no legs saved with this fill: enter the mid manually"}
+    if fetch_chain is None:
+        from src.chain_archive import fetch_yfinance_chain
+
+        fetch_chain = fetch_yfinance_chain
+    try:
+        quotes = {str(q.get("contract") or ""): q for q in fetch_chain(str(fill.get("ticker") or "").upper())}
+    except Exception as exc:
+        return {"available": False, "mid": None, "reason": f"live chain unavailable ({type(exc).__name__}): enter the mid manually"}
+    total = 0.0
+    for leg in legs:
+        contract = str(leg.get("contract") or "")
+        quote = quotes.get(contract)
+        if quote is None:
+            return {"available": False, "mid": None, "reason": f"{contract} not quoted in the live chain: enter the mid manually"}
+        mid = _two_sided_mid(quote)
+        if mid is None:
+            return {"available": False, "mid": None, "reason": f"{contract} quote is one-sided: enter the mid manually"}
+        total += float(leg.get("ratio") or 0) * mid
+    return {"available": True, "mid": round(total, 4), "reason": "live two-sided quotes on every leg"}
+
+
+def auto_chart_read_stance(ticker: str, *, ohlcv_db: str = "data/equity_ohlcv.db") -> Tuple[str, str]:
+    """The 3M Chart Read stance for a ticker from local daily bars, or blanks when there is none."""
+    try:
+        from src.options_chart_read import build_equity_chart_read
+        from src.web_terminal import desk_price_history
+
+        ph = desk_price_history(str(ticker).upper(), repo_path(ohlcv_db), days=252)
+        if not ph or not ph.get("dates") or not ph.get("close"):
+            return "", ""
+        read = build_equity_chart_read(str(ticker).upper(), ph, {}, window_key="3M", window_days=63)
+        return str(read.get("stance") or "")[:80], str(read.get("interval_label") or "3M")[:16]
+    except Exception:
+        return "", ""
+
+
+def timing_bucket_for(ts_utc: Optional[str] = None) -> str:
+    """The H4 ET execution bucket of a fill time (now when not given)."""
+    if ts_utc:
+        try:
+            at = dt.datetime.fromisoformat(str(ts_utc).strip().replace("Z", "+00:00"))
+        except ValueError:
+            at = dt.datetime.now(dt.timezone.utc)
+        at = (at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)).astimezone(_ET)
+    else:
+        at = dt.datetime.now(_ET)
+    return _et_bucket_for_mins(at.weekday(), at.hour * 60 + at.minute)
+
+
 def build_execution_coach(
     *,
     fills_db: str = DEFAULT_FILLS_DB,
@@ -537,11 +665,16 @@ def build_execution_coach(
         "h4_timing": build_h4_option_timing_banner(now_et=now_et),
         "options_k": build_options_k_audit(fills_db=fills_db),
         "crypto_maker": build_crypto_maker_audit(crypto_paper_db=crypto_paper_db),
+        "o1_sprint": build_o1_sprint(fills_db=fills_db),
     }
 
 
 __all__ = [
     "O1_HURDLE_K",
+    "auto_chart_read_stance",
+    "build_o1_sprint",
+    "live_markout_mid",
+    "timing_bucket_for",
     "build_crypto_maker_audit",
     "build_execution_coach",
     "build_h4_option_timing_banner",
