@@ -223,6 +223,8 @@ class CryptoWebApp:
             return _json(clean(self.desk.plans()))
         if path == "/crypto/api/replay/stats":
             return _json(clean(self.desk.replay_stats()))
+        if path == "/crypto/api/execution-coach":
+            return _json(clean(self.desk.execution_coach()))
         if path.startswith("/crypto/api/plan-card/"):
             qs = urllib.parse.parse_qs(query)
 

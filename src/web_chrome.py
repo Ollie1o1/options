@@ -1151,6 +1151,51 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 [data-density="compact"] .up-corr-strip { padding: 6px 9px; margin: 6px 0 8px; font-size: 11.5px; }
 [data-density="compact"] .up-sleeve { padding: 6px 8px; }
 [data-density="compact"] .up-shock-tbl th, [data-density="compact"] .up-shock-tbl td { padding: 4px 6px; font-size: 11.5px; }
+
+/* ── Execution Edge Coach & H4 Timing Banner (Phase 4) ── */
+.ec-banner {
+  padding: 9px 12px;
+  margin: 0 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ec-banner.sev-danger {
+  border-left-color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: color-mix(in srgb, var(--bad-bg) 85%, var(--bg));
+}
+.ec-banner.sev-warn {
+  border-left-color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
+  background: color-mix(in srgb, var(--warn-bg) 75%, var(--bg));
+}
+.ec-banner.sev-optimal {
+  border-left-color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 45%, var(--line));
+  background: color-mix(in srgb, var(--good-bg) 75%, var(--bg));
+}
+.ec-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-weight: 700;
+  color: var(--strong);
+  margin-bottom: 3px;
+}
+.ec-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+[data-density="compact"] .ec-banner { padding: 6px 9px; margin: 0 0 7px; font-size: 11.5px; }
 """
 
 
