@@ -2,7 +2,7 @@
 
 Consumed by all four self-contained HTML pages served under `opt web`:
   - `/decide` (`src/decision_hub/web_page.py`)
-  - `/desk`   (`src/web_terminal.py`)
+  - `/desk`   (`src/web_desk/ui/`, re-exported by `src/web_terminal.py`)
   - `/crypto` (`src/crypto_desk/web_page.py`)
   - `/guide`  (`src/decision_hub/guide_page.py`)
 

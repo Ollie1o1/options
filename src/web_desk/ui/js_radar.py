@@ -1,0 +1,821 @@
+"""Overview live ETF scan and price refresh, the Payoff + SVI sandbox, the Evidence Card, RRG, Ghost Race, the Radar table, and Broad Market Discovery (lenses + screener).
+
+Fragments of the one compiled `TERMINAL_HTML` (`src/web_desk/ui/__init__.py`); order lives there.
+"""
+from __future__ import annotations
+
+JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
+  setToast('Scanning live 60-120d ETF spreads…');
+  showTab('today');
+  try {
+    const resp = await fetch('/desk/api/live-options?side=' + encodeURIComponent(side));
+    const d = await resp.json();
+    const opps = d.opportunities || [];
+    const skipped = d.skipped || {};
+    const warns = d.warnings || [];
+    window._LIVE_ETF_OPPS = opps;
+    document.getElementById('t-live-meta').textContent =
+      `${opps.length} live ${side.replace('_',' ')} spread(s) passed <=25% cost · r = ${d.rate_source || 'cache'}` +
+      (warns.length ? ' · warnings: ' + warns.slice(0,2).join('; ') : '');
+    document.querySelector('#t-live-etfs tbody').innerHTML = opps.map((o, idx) => {
+      const ex = o.extra || {};
+      return `<tr class="clickable" onclick="document.getElementById('sb-tk').value='${esc(o.ticker)}';showTab('sandbox');runSandbox()">
+        <td><b>${esc(o.ticker)}</b></td>
+        <td>${esc(ex.expiration || '')} (${ex.dte || ''}d)</td>
+        <td>${ex.short_strike ?? '—'} / ${ex.long_strike ?? '—'}</td>
+        <td class="num">${ex.short_delta != null ? Number(ex.short_delta).toFixed(2) : '—'}</td>
+        <td class="num good">$${Number(ex.credit_mid || 0).toFixed(2)}</td>
+        <td class="num"><b>$${Number(ex.walk_away_limit || 0).toFixed(2)}</b></td>
+        <td class="num">${esc(o.friction_label || '')}</td>
+        <td class="num">$${Number(ex.max_risk_usd || 0).toLocaleString()}</td>
+        <td class="warn">${esc((o.risk_flags || []).join(', '))}</td>
+        <td><button class="btn good-btn" onclick="event.stopPropagation();stageLiveEtf(${idx})">Stage</button></td></tr>`;
+    }).join('') || '<tr><td colspan="10" class="muted">0 live ETF spreads cleared <=25% spread cost right now.</td></tr>';
+    const skipPairs = Object.entries(skipped).map(([k,v]) => `<b>${esc(k)}</b>: ${esc(v)}`);
+    document.getElementById('t-live-skipped').innerHTML = skipPairs.length ? 'Not shown: ' + skipPairs.join(' · ') : '';
+    setToast(`Live ETFs: ${opps.length} found`);
+  } catch (err) {
+    setToast('Live ETF error: ' + err);
+  }
+}
+
+async function updatePricesLive(expand = false) {
+  if (BUSY_OPS.prices) { setToast('Price update already running…'); return; }
+  BUSY_OPS.prices = true;
+  setToast(expand ? 'Expanding OHLCV universe to 800+ liquid stocks & ETFs (may take ~1-2 min)…' : 'Updating daily OHLCV prices & FRED…');
+  try {
+    const d = await apiFetch('/desk/api/update-prices', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({expand: !!expand})
+    });
+    const r = d.result || {};
+    setToast(`Prices ${expand ? 'expanded' : 'updated'} (${r.updated || 0} new / ${r.symbols || 0} syms)`);
+    DISCOVER_DATA = null;
+    await loadAll(true);
+    if (document.getElementById('tab-discover')?.classList.contains('active')) await loadDiscover(true);
+  } catch (err) {
+    setToast('Price update failed: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.prices = false;
+  }
+}
+
+async function refreshAlphaLive() {
+  if (BUSY_OPS.alpha) { setToast('Alpha refresh already running…'); return; }
+  BUSY_OPS.alpha = true;
+  setToast('Refreshing Macro VIX, EDGAR, Earnings, OCC, FINRA & 60+ Hotlist Option Chains…');
+  try {
+    const d = await apiFetch('/desk/api/alpha/refresh', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({chain_limit: 60, include_hotlist: true})
+    });
+    setToast(`Alpha refreshed: chains ${d.chains?.archived ?? 0}/${d.chains?.requested ?? 60}, earn ${d.earnings?.saved ?? 0}, EDGAR ${d.edgar?.saved ?? 0}, FINRA ${d.finra?.regsho_saved ?? 0}`);
+    DISCOVER_DATA = null;
+    await loadAll(true);
+  } catch (err) {
+    setToast('Alpha refresh failed: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.alpha = false;
+  }
+}
+
+function toggleLiveTape() {
+  const btn = document.getElementById('btn-live-tape');
+  if (LIVE_TAPE_TIMER) {
+    clearInterval(LIVE_TAPE_TIMER);
+    LIVE_TAPE_TIMER = null;
+    btn.textContent = 'LIVE TAPE: OFF';
+    btn.classList.remove('active');
+    setToast('Live tape stopped');
+    return;
+  }
+  btn.textContent = 'LIVE TAPE: ON';
+  btn.classList.add('active');
+  pollLiveQuotes();
+  LIVE_TAPE_TIMER = setInterval(pollLiveQuotes, 60000);
+}
+
+async function pollLiveQuotes() {
+  const picks = (STATE?.book?.equity_picks || []).filter(p => p.status === 'OPEN').map(p => p.ticker);
+  const syms = Array.from(new Set(['SPY', 'QQQ', ...picks]));
+  try {
+    const resp = await fetch('/desk/api/quotes?tickers=' + encodeURIComponent(syms.join(',')));
+    const d = await resp.json();
+    const q = d.quotes || {};
+    if (q.SPY) {
+      const chg = q.SPY.chg_1d_pct != null ? ` (${q.SPY.chg_1d_pct>=0?'+':''}${q.SPY.chg_1d_pct.toFixed(1)}%)` : '';
+      document.getElementById('tb-spy').textContent = `SPY $${q.SPY.price.toFixed(2)}${chg}`;
+    }
+    setToast('Live quotes polled @ ' + new Date().toLocaleTimeString());
+  } catch {}
+}
+
+async function runSandbox() {
+  const tk = document.getElementById('sb-tk').value.trim().toUpperCase() || 'SPY';
+  const dir = document.getElementById('sb-dir').value;
+  const tgt = document.getElementById('sb-tgt').value;
+  const days = document.getElementById('sb-days').value;
+  const risk = document.getElementById('sb-risk').value || '500';
+  const acct = document.getElementById('sb-acct').value;
+  const owns = document.getElementById('sb-owns').checked ? '1' : '0';
+  setToast(`Running sandbox for ${tk}…`);
+  try {
+    const url = `/desk/api/express?ticker=${encodeURIComponent(tk)}&dir=${dir}&target=${tgt}&days=${days}&risk=${risk}&account=${acct}&owns=${owns}`;
+    const resp = await fetch(url);
+    const d = await resp.json();
+    document.getElementById('sb-meta').textContent = `${d.ticker} $${Number(d.spot||0).toFixed(2)} · IV ${d.iv_pct}% · RND: ${d.rnd_source}`;
+    document.getElementById('sb-verdict').textContent = d.verdict || '';
+    document.getElementById('sb-svg').innerHTML = renderSandboxSVG(d);
+    const rows = d.vehicles || [];
+    document.querySelector('#sb-table tbody').innerHTML = rows.map((v, i) => `<tr class="clickable" onclick="showTicket(${i})">
+      <td>${v.recommended ? '★ ' : ''}<b>${esc(v.vehicle)}</b><div class="muted" style="font-size:11px">${esc(v.description)}</div></td>
+      <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'OK':'TAX'}</td>
+      <td class="num">$${Number(v.capital_at_risk_usd||0).toLocaleString()}</td>
+      <td class="num">${Number(v.friction_pct_of_reward||0).toFixed(1)}%</td>
+      <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">$${Number(v.ev_view_net_usd||0).toFixed(0)}</td>
+      <td class="num">${(Number(v.pop_view||0)*100).toFixed(0)}%</td></tr>`).join('');
+    window._SB_DATA = d;
+    window._SB_ROWS = rows;
+    const recIdx = Math.max(0, rows.findIndex(v => v.recommended));
+    showTicket(recIdx);
+    setToast(`Sandbox ready: ${d.ticker}`);
+  } catch (err) {
+    setToast('Sandbox error: ' + err);
+  }
+}
+
+function showTicket(idx) {
+  const v = (window._SB_ROWS || [])[idx];
+  if (!v) return;
+  if (window._SB_DATA) {
+    document.getElementById('sb-svg').innerHTML = renderSandboxSVG(window._SB_DATA, idx);
+    const sbReadEl = document.getElementById('sb-chart-read');
+    const sbRead = (window._SB_DATA.chart_reads || [])[idx] || null;
+    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'Sandbox Payoff & Density Read', factorsOpen: false }) : '';
+  }
+  const lines = [
+    `ORDER TICKET // ${v.vehicle} (${v.tfsa_legal ? 'TFSA LEGAL' : 'TAXABLE ONLY'})`,
+    `Plan: ${v.description}`,
+    `Max Risk: $${Number(v.capital_at_risk_usd||0).toLocaleString()} · Friction: ${Number(v.friction_pct_of_reward||0).toFixed(1)}%`,
+    ...(v.walk_away_steps && v.walk_away_steps.length ? v.walk_away_steps : [v.walk_away_label || '']),
+    `Delta $: $${Number(v.delta_dollars||0).toFixed(0)} · Theta/day: $${Number(v.theta_per_day_usd||0).toFixed(2)}`,
+    ...(v.caution ? ['CAUTION: ' + v.caution] : []),
+  ];
+  LAST_TICKET_TEXT = lines.join('\\n');
+  document.getElementById('sb-ticket').textContent = LAST_TICKET_TEXT;
+}
+
+function copyTicket() {
+  if (!LAST_TICKET_TEXT) return;
+  navigator.clipboard?.writeText(LAST_TICKET_TEXT).then(() => setToast('Order ticket copied!', 'good')).catch(() => setToast('Copy blocked by browser', 'warn'));
+}
+
+function renderSandboxSVG(d, vehIdx = 0) {
+  const c = d.curve || {};
+  const px = c.prices || [], pdf = c.pdf_norm || [];
+  const vpAll = c.vehicle_payoffs || [];
+  const pnl = (vpAll[vehIdx] && vpAll[vehIdx].length === px.length) ? vpAll[vehIdx] : (c.share_pnl || []);
+  const vehName = ((d.vehicles || [])[vehIdx] || {}).vehicle || 'Shares';
+  if (px.length < 2) return '<div class="muted">No curve data.</div>';
+  const W = 560, H = 236, pL = 52, pR = 16, pT = 22, pB = 30;
+  const loX = px[0], hiX = px[px.length - 1];
+  const minP = Math.min(-10, ...pnl), maxP = Math.max(10, ...pnl);
+  const sx = x => pL + ((x - loX) / Math.max(hiX - loX, 1e-6)) * (W - pL - pR);
+  const syPdf = p => H - pB - p * (H - pT - pB) * 0.85;
+  const syPnl = v => H - pB - ((v - minP) / Math.max(maxP - minP, 1e-6)) * (H - pT - pB);
+  const y0N = syPnl(0);
+  const y0 = y0N.toFixed(1);
+  const areaPts = `${sx(loX).toFixed(1)},${H-pB} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPdf(pdf[i]).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${H-pB}`;
+  const posPts = `${sx(loX).toFixed(1)},${y0} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(Math.max(0, pnl[i])).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${y0}`;
+  const negPts = `${sx(loX).toFixed(1)},${y0} ` + px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(Math.min(0, pnl[i])).toFixed(1)}`).join(' ') + ` ${sx(hiX).toFixed(1)},${y0}`;
+  const pnlPts = px.map((x,i) => `${sx(x).toFixed(1)},${syPnl(pnl[i]).toFixed(1)}`).join(' ');
+  const xSpotN = sx(d.spot);
+  const xTgtN = sx(c.target_price || d.spot);
+  const xSpot = xSpotN.toFixed(1), xTgt = xTgtN.toFixed(1);
+  const spotAnchor = xSpotN < pL + 48 ? 'start' : xSpotN > W - pR - 48 ? 'end' : 'middle';
+  const tgtAnchor = xTgtN < pL + 56 ? 'start' : xTgtN > W - pR - 56 ? 'end' : 'middle';
+  window._SB_SVG_STATE = { px, pdf, pnl, spot: Number(d.spot || 0), vehName, W, H, pL, pR, pT, pB, loX, hiX, minP, maxP };
+  return `<div class="svg-legend">
+      <span style="color:var(--info)"><i style="background:var(--info)"></i>Market Density (${esc(d.rnd_source)})</span>
+      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L ($${Math.round(minP)} to $${Math.round(maxP)})</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+    </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="sbHover(event,this)" onmouseleave="sbLeave(this)">
+    <polygon points="${areaPts}" fill="var(--info)" opacity="0.18"/>
+    <polygon points="${posPts}" fill="var(--good)" opacity="0.13"/>
+    <polygon points="${negPts}" fill="var(--bad)" opacity="0.13"/>
+    <line x1="${pL}" y1="${pT}" x2="${W-pR}" y2="${pT}" stroke="var(--line)" stroke-opacity=".35" stroke-dasharray="2,3"/>
+    <line x1="${pL}" y1="${y0}" x2="${W-pR}" y2="${y0}" stroke="var(--line-strong)" stroke-dasharray="4,3"/>
+    <line x1="${pL}" y1="${H-pB}" x2="${W-pR}" y2="${H-pB}" stroke="var(--line)" stroke-opacity=".5"/>
+    <line x1="${xSpot}" y1="${pT}" x2="${xSpot}" y2="${H-pB}" stroke="var(--muted)" stroke-dasharray="3,3"/>
+    <line x1="${xTgt}" y1="${pT}" x2="${xTgt}" y2="${H-pB}" stroke="var(--good)" stroke-width="1.6"/>
+    <polyline points="${pnlPts}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
+    <text x="${pL-6}" y="${pT+4}" text-anchor="end" fill="var(--good)" font-size="9.5">+$${Math.round(maxP)}</text>
+    <text x="${pL-6}" y="${(y0N+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">$0</text>
+    <text x="${pL-6}" y="${H-pB+3}" text-anchor="end" fill="var(--bad)" font-size="9.5">-$${Math.abs(Math.round(minP))}</text>
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">$${Number(loX).toFixed(0)}</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9.5">$${Number(hiX).toFixed(0)}</text>
+    <text x="${xSpot}" y="${pT-6}" text-anchor="${spotAnchor}" fill="var(--muted)" font-size="10">Spot $${d.spot}</text>
+    <text x="${xTgt}" y="${H-8}" text-anchor="${tgtAnchor}" fill="var(--good)" font-size="10">Target $${c.target_price}</text>
+    <line class="sb-hx" x1="0" y1="${pT}" x2="0" y2="${H-pB}" stroke="var(--amber)" stroke-width="1" stroke-dasharray="2,2" style="display:none"/>
+    <circle class="sb-hd" cx="0" cy="0" r="4" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.5" style="display:none"/>
+  </svg>`;
+}
+function sbHover(e, svg) {
+  const st = window._SB_SVG_STATE;
+  if (!st || !st.px.length) return;
+  const r = svg.getBoundingClientRect();
+  const mx = ((e.clientX - r.left) / Math.max(1, r.width)) * st.W;
+  const frac = Math.max(0, Math.min(1, (mx - st.pL) / Math.max(1, st.W - st.pL - st.pR)));
+  const idx = Math.max(0, Math.min(st.px.length - 1, Math.round(frac * (st.px.length - 1))));
+  const price = st.px[idx], v = st.pnl[idx], den = st.pdf[idx] || 0;
+  const x = st.pL + ((price - st.loX) / Math.max(st.hiX - st.loX, 1e-6)) * (st.W - st.pL - st.pR);
+  const y = st.H - st.pB - ((v - st.minP) / Math.max(st.maxP - st.minP, 1e-6)) * (st.H - st.pT - st.pB);
+  const hx = svg.querySelector('.sb-hx'), hd = svg.querySelector('.sb-hd');
+  if (hx) { hx.setAttribute('x1', x.toFixed(1)); hx.setAttribute('x2', x.toFixed(1)); hx.style.display = ''; }
+  if (hd) { hd.setAttribute('cx', x.toFixed(1)); hd.setAttribute('cy', y.toFixed(1)); hd.style.display = ''; }
+  const move = st.spot > 0 ? ((price / st.spot - 1) * 100) : 0;
+  const pCol = v >= 0 ? 'var(--good)' : 'var(--bad)';
+  hudTip(e, `<div class="ht-h"><span>$${Number(price).toFixed(2)}</span><span class="${move>=0?'good':'bad'}">${move>=0?'+':''}${move.toFixed(1)}%</span></div>` +
+    `<div class="ht-r"><span>${esc(st.vehName)} P&amp;L</span><b style="color:${pCol}">${v>=0?'+':''}$${Math.round(v).toLocaleString()}</b></div>` +
+    `<div class="ht-r"><span>Rel. Density</span><b>${(den*100).toFixed(0)}%</b></div>`);
+}
+function sbLeave(svg) {
+  const hx = svg.querySelector('.sb-hx'), hd = svg.querySelector('.sb-hd');
+  if (hx) hx.style.display = 'none';
+  if (hd) hd.style.display = 'none';
+  hudTip(null);
+}
+
+"""
+
+JS_CARD_RRG_RADAR = """let _CARD_DATA = null;
+let _CARD_TF = '1Y';
+const _CARD_TF_DAYS = { '1M': 21, '3M': 63, '6M': 126, '1Y': 252, 'MAX': null };
+function setCardTimeframe(tf) {
+  const d = _CARD_DATA;
+  if (!d) return;
+  const key = (tf in _CARD_TF_DAYS) ? tf : '1Y';
+  _CARD_TF = key;
+  const tk = String(d.ticker || '').toUpperCase();
+  const bar = document.getElementById('c-tf-bar');
+  if (bar) {
+    bar.querySelectorAll('button[data-card-tf]').forEach(b => {
+      const on = b.getAttribute('data-card-tf') === key;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  const ph = d.price_history;
+  const allDates = (ph && Array.isArray(ph.dates)) ? ph.dates : [];
+  const allCloses = (ph && Array.isArray(ph.close)) ? ph.close : [];
+  const allS50 = (ph && Array.isArray(ph.sma50)) ? ph.sma50 : [];
+  const allS200 = (ph && Array.isArray(ph.sma200)) ? ph.sma200 : [];
+  const lim = _CARD_TF_DAYS[key];
+  const st = (lim != null && allDates.length > lim) ? (allDates.length - lim) : 0;
+  const dates = allDates.slice(st), closes = allCloses.slice(st), s50 = allS50.slice(st), s200 = allS200.slice(st);
+  const overlays = [];
+  if (s50.some(v => v != null && isFinite(v))) {
+    overlays.push({ name: 'SMA 50', color: 'var(--blue)', data: dates.map((t, i) => ({ time: t, value: s50[i] })) });
+  }
+  if (s200.some(v => v != null && isFinite(v))) {
+    overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
+  }
+  pcMount('c-px', 'card:' + tk, {
+    kind: 'line',
+    name: 'Adj Close',
+    height: 290,
+    fmt: v => '$' + Number(v).toFixed(2),
+    label: tk + ' ' + key + ' adjusted daily close with 50- and 200-day averages',
+    empty: 'No price history in local OHLCV cache for ' + tk + '.',
+    data: dates.map((t, i) => ({ time: t, value: closes[i] })),
+    overlays,
+  });
+  if (typeof pcZoom === 'function') pcZoom('card:' + tk, 'fit');
+  const readEl = document.getElementById('c-chart-read');
+  const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
+  if (readEl) {
+    const acts = `<button type="button" class="btn good-btn" onclick="stageActiveCardStock()">Stage Shares</button>` +
+      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
+      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">Inspect Option Chain</button>`;
+    readEl.innerHTML = read ? renderChartReadCard(read, {
+      title: 'Personalized Chart Read',
+      activeIv: key,
+      tfAttr: 'data-card-tf',
+      actionsHtml: acts,
+      factorsOpen: true,
+    }) : '';
+    readEl.querySelectorAll('[data-card-tf]').forEach(btn => {
+      btn.onclick = () => setCardTimeframe(btn.getAttribute('data-card-tf'));
+    });
+  }
+  syncPickChartReadBadge();
+}
+function stageActiveCardStock() {
+  const d = _CARD_DATA;
+  if (!d) return;
+  const spot = Number(d.dossier?.spot || (d.price_history?.close || []).slice(-1)[0] || 0);
+  const read = (d.chart_reads || {})[_CARD_TF] || (d.chart_reads || {})['1Y'] || null;
+  openStageTicket({
+    asset_type: 'stock',
+    ticker: d.ticker,
+    strategy: 'TFSA Shares',
+    spot,
+    price: spot,
+    stop_price: spot > 0 ? Number((spot * 0.93).toFixed(2)) : null,
+    tfsa_legal: true,
+    chart_read_stance: read ? (read.stance || '') : '',
+    chart_read_interval: read ? (read.interval_label || _CARD_TF) : _CARD_TF,
+    chart_read_tone: read ? (read.stance_tone || 'info') : 'info',
+  });
+}
+async function openCard(ticker) {
+  const seq = ++_cardSeq;
+  showTab('card');
+  document.getElementById('c-title').innerHTML = `EVIDENCE CARD // ${esc(ticker)}`;
+  document.getElementById('c-body').innerHTML = 'Loading evidence card…';
+  try {
+    const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
+    const d = await resp.json();
+    if (seq !== _cardSeq) return;
+    _CARD_DATA = d;
+    const tk = String(d.ticker || ticker).toUpperCase();
+    const dos = d.dossier || {};
+    const prem = d.premortem || {};
+    const risks = (prem.kill_switches || []).map(x => `<li class="warn">${esc(x)}</li>`).join('');
+    const flags = (dos.risk_flags || []).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
+    const swatch = col => `<i style="display:inline-block;width:10px;height:2px;background:${col};vertical-align:middle;margin:0 4px 2px 6px"></i>`;
+    const tfBtns = ['1M', '3M', '6M', '1Y', 'MAX'].map(k =>
+      `<button type="button" class="btn${k === '1Y' ? ' active' : ''}" data-card-tf="${k}" aria-pressed="${k === '1Y' ? 'true' : 'false'}" onclick="setCardTimeframe('${k}')">${k}</button>`
+    ).join('');
+    document.getElementById('c-body').innerHTML = `
+      <div class="grid">
+        <div class="card c12">
+          <h3>
+            <span>Adjusted Daily Close <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></span>
+            <span id="c-tf-bar" class="btn-pair" role="group" aria-label="Chart timeframe">${tfBtns}</span>
+          </h3>
+          <div id="c-px"></div>
+          <div id="c-chart-read"></div>
+          <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist. Drag to pan · scroll to zoom.</p>
+        </div>
+        <div class="card c6">
+          <h3>Verdict &amp; Structure <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Sandbox</button></h3>
+          <p><span class="pill ${d.verdict_style === 'green' ? 'good' : d.verdict_style === 'red' ? 'bad' : 'warn'}">${esc(d.verdict)}</span>
+          <b>${esc(ticker)}</b> $${Number(dos.spot || 0).toFixed(2)} ${flags}</p>
+          <ul>${(d.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}${(d.warnings || []).map(w => `<li class="warn">⚠ ${esc(w)}</li>`).join('')}</ul>
+          <p class="muted">Trend vs 200d: ${dos.dist_sma200_pct ?? '—'}% · 12-1m: ${dos.mom_12_1_pct ?? '—'}% · RSI(2): ${dos.rsi_2 ?? '—'} · ATM IV: ${dos.atm_iv ?? '—'}%</p>
+        </div>
+        <div class="card c6">
+          <h3>Pre-Mortem Devil's Advocate</h3>
+          <p class="muted">${esc(prem.summary || 'Deterministic pre-trade risk check.')}</p>
+          <ul>${risks || '<li class="good">No immediate deterministic red flags.</li>'}</ul>
+        </div>
+      </div>`;
+    setCardTimeframe('1Y');
+  } catch (err) {
+    if (seq !== _cardSeq) return;
+    document.getElementById('c-body').innerHTML = `<span class="bad">Failed to load card: ${esc(err)}</span>`;
+  }
+}
+
+function renderRRG(rows) {
+  const pts = (rows || []).filter(r => r.rs_63d_pct != null && r.rs_21d_pct != null).map(r => {
+    const x = Number(r.rs_63d_pct);
+    const y = Number(r.rs_21d_pct) - Number(r.rs_63d_pct) / 3.0;
+    const rawTrail = Array.isArray(r.rrg_trail) ? r.rrg_trail.filter(p => Array.isArray(p) && p.length >= 2 && isFinite(Number(p[0])) && isFinite(Number(p[1]))) : [];
+    const trail = rawTrail.length >= 2 ? rawTrail.map(p => [Number(p[0]), Number(p[1])]) : [[x, y]];
+    return {
+      etf: r.etf, name: r.name || '', posture: r.posture || '',
+      weight: Number(r.weight || 0), rs21: Number(r.rs_21d_pct), rs63: x,
+      pct200: r.pct_above_200d, x, y, trail,
+      core: Number(r.weight || 0) > 0, avoid: r.posture === 'AVOID',
+    };
+  });
+  if (!pts.length) return '<div class="muted">No sector RS data.</div>';
+  window._RRG_PTS = pts;
+  const W = 560, H = 330, pL = 40, pR = 20, pT = 22, pB = 28;
+  const allX = pts.flatMap(p => [p.x, ...p.trail.map(t => t[0])]);
+  const allY = pts.flatMap(p => [p.y, ...p.trail.map(t => t[1])]);
+  const maxX = Math.max(5, ...allX.map(Math.abs)) * 1.15;
+  const maxY = Math.max(3, ...allY.map(Math.abs)) * 1.15;
+  const sx = x => pL + ((x + maxX) / (2 * maxX)) * (W - pL - pR);
+  const sy = y => pT + ((maxY - y) / (2 * maxY)) * (H - pT - pB);
+  const mx = sx(0), my = sy(0);
+  const tails = pts.map(p => {
+    if (p.trail.length < 2) return '';
+    const col = p.core ? 'var(--good)' : (p.avoid ? 'var(--bad)' : 'var(--primary)');
+    let segs = '';
+    for (let i = 1; i < p.trail.length; i++) {
+      const frac = i / (p.trail.length - 1);
+      const sw = (0.9 + frac * (p.core ? 2.1 : 1.4)).toFixed(2);
+      const op = (0.18 + frac * 0.64).toFixed(2);
+      const [x0, y0] = p.trail[i - 1], [x1, y1] = p.trail[i];
+      segs += `<line x1="${sx(x0).toFixed(1)}" y1="${sy(y0).toFixed(1)}" x2="${sx(x1).toFixed(1)}" y2="${sy(y1).toFixed(1)}" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+      if (i < p.trail.length - 1) {
+        segs += `<circle cx="${sx(x1).toFixed(1)}" cy="${sy(y1).toFixed(1)}" r="1.7" fill="${col}" fill-opacity="${op}"/>`;
+      }
+    }
+    return segs;
+  }).join('');
+  const placed = pts.map((p, idx) => {
+    const cxN = sx(p.x), cyN = sy(p.y);
+    const flip = cxN > W - pR - 56;
+    return { p, idx, cxN, cyN, flip, lx: flip ? cxN - 9 : cxN + 9, ly: cyN + 3.5 };
+  });
+  for (let pass = 0; pass < 5; pass++) {
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i], b = placed[j];
+        if (Math.abs(a.lx - b.lx) < 38 && Math.abs(a.ly - b.ly) < 12) {
+          const push = (12 - Math.abs(a.ly - b.ly)) / 2 + 0.6;
+          if (a.ly <= b.ly) { a.ly -= push; b.ly += push; }
+          else { a.ly += push; b.ly -= push; }
+          a.ly = Math.max(pT + 14, Math.min(H - pB - 6, a.ly));
+          b.ly = Math.max(pT + 14, Math.min(H - pB - 6, b.ly));
+        }
+      }
+    }
+  }
+  const dots = placed.map(o => {
+    const p = o.p, idx = o.idx;
+    const cx = o.cxN.toFixed(1), cy = o.cyN.toFixed(1);
+    const col = p.core ? 'var(--good)' : (p.avoid ? 'var(--bad)' : 'var(--primary)');
+    const r = p.core ? 6.2 : 4.2;
+    const halo = p.core ? `<circle cx="${cx}" cy="${cy}" r="10.5" fill="${col}" fill-opacity="0.18"/>` : '';
+    const leader = Math.abs(o.ly - (o.cyN + 3.5)) > 6
+      ? `<line x1="${cx}" y1="${cy}" x2="${o.lx.toFixed(1)}" y2="${(o.ly - 3).toFixed(1)}" stroke="${col}" stroke-opacity="0.4" stroke-width="0.8"/>` : '';
+    return `<g style="cursor:pointer" onclick="openCard('${esc(p.etf)}')" onmousemove="rrgTip(event,${idx})" onmouseleave="hudTip(null)">
+      ${halo}${leader}
+      <circle cx="${cx}" cy="${cy}" r="12" fill="transparent"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}" stroke="var(--bg)" stroke-width="1.5"/>
+      <text x="${o.lx.toFixed(1)}" y="${o.ly.toFixed(1)}" text-anchor="${o.flip ? 'end' : 'start'}" fill="${col}" font-size="10" font-weight="${p.core?800:500}">${p.core?'★':''}${esc(p.etf)}</text>
+    </g>`;
+  }).join('');
+  return `<div class="svg-legend"><span class="muted">5-week comet tails point toward current rotation</span><span class="muted" style="margin-left:auto">Hover dot for details · Click for card</span></div><svg viewBox="0 0 ${W} ${H}">
+    <rect x="${mx}" y="${pT}" width="${W-pR-mx}" height="${my-pT}" fill="var(--good)" opacity="0.06"/>
+    <rect x="${pL}" y="${pT}" width="${mx-pL}" height="${my-pT}" fill="var(--warn)" opacity="0.04"/>
+    <rect x="${pL}" y="${my}" width="${mx-pL}" height="${H-pB-my}" fill="var(--bad)" opacity="0.06"/>
+    <line x1="${pL}" y1="${my}" x2="${W-pR}" y2="${my}" stroke="var(--border)" stroke-dasharray="4,3"/>
+    <line x1="${mx}" y1="${pT}" x2="${mx}" y2="${H-pB}" stroke="var(--border)" stroke-dasharray="4,3"/>
+    <rect x="${pL}" y="${pT}" width="${W-pL-pR}" height="${H-pT-pB}" fill="none" stroke="var(--line)" stroke-opacity=".55"/>
+    <text x="${W-pR-6}" y="${pT+14}" text-anchor="end" fill="var(--good)" font-size="10" font-weight="700">LEADING ↗</text>
+    <text x="${pL+6}" y="${pT+14}" fill="var(--warn)" font-size="10" font-weight="700">↖ IMPROVING</text>
+    <text x="${pL+6}" y="${H-pB-6}" fill="var(--bad)" font-size="10" font-weight="700">↙ LAGGING</text>
+    <text x="${W-pR-6}" y="${H-pB-6}" text-anchor="end" fill="var(--muted)" font-size="10" font-weight="700">WEAKENING ↘</text>
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9">-${maxX.toFixed(0)}%</text>
+    <text x="${mx}" y="${H-8}" text-anchor="middle" fill="var(--muted)" font-size="9">RS 3m (0%)</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9">+${maxX.toFixed(0)}%</text>
+    <text x="${pL-5}" y="${pT+8}" text-anchor="end" fill="var(--muted)" font-size="9">+${maxY.toFixed(0)}</text>
+    <text x="${pL-5}" y="${H-pB}" text-anchor="end" fill="var(--muted)" font-size="9">-${maxY.toFixed(0)}</text>
+    ${tails}
+    ${dots}
+  </svg>`;
+}
+function rrgTip(e, idx) {
+  const p = (window._RRG_PTS || [])[idx];
+  if (!p) return;
+  const q = p.x >= 0 ? (p.y >= 0 ? 'LEADING' : 'WEAKENING') : (p.y >= 0 ? 'IMPROVING' : 'LAGGING');
+  const qCol = q === 'LEADING' ? 'var(--good)' : (q === 'LAGGING' ? 'var(--bad)' : 'var(--warn)');
+  hudTip(e, `<div class="ht-h"><span>${esc(p.etf)} · ${esc(p.name)}</span><span style="color:${qCol}">${q}</span></div>` +
+    `<div class="ht-r"><span>Posture / Core</span><b>${esc(p.posture)} · ${(p.weight*100).toFixed(0)}%</b></div>` +
+    `<div class="ht-r"><span>RS 1m / 3m</span><b>${p.rs21>=0?'+':''}${p.rs21.toFixed(1)}% / ${p.rs63>=0?'+':''}${p.rs63.toFixed(1)}%</b></div>` +
+    `<div class="ht-r"><span>Acceleration</span><b>${p.y>=0?'+':''}${p.y.toFixed(1)}</b></div>` +
+    `<div class="ht-r"><span>Breadth &gt;200d</span><b>${p.pct200!=null?Number(p.pct200).toFixed(0)+'%':'—'}</b></div>`);
+}
+
+function renderGhostSVG(race) {
+  const spy = race?.spy || [], vm = race?.vm_outlook_sgov || [], real = race?.real_book || [], dates = race?.dates || [];
+  if (spy.length < 2) return '<div class="muted">No OHLCV history available for Ghost Race.</div>';
+  const W = 940, H = 236, pL = 50, pR = 16, pT = 16, pB = 28;
+  const all = [...spy, ...vm, ...real];
+  const lo = Math.min(...all) - 1, hi = Math.max(...all) + 1;
+  const sx = i => pL + (i / Math.max(spy.length - 1, 1)) * (W - pL - pR);
+  const sy = v => pT + ((hi - v) / Math.max(hi - lo, 1e-6)) * (H - pT - pB);
+  const poly = arr => arr.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
+  const vmArea = `${sx(0).toFixed(1)},${(H-pB).toFixed(1)} ${poly(vm)} ${sx(vm.length-1).toFixed(1)},${(H-pB).toFixed(1)}`;
+  const y100 = sy(100);
+  const yTicks = [hi, 100, lo].filter((v, i, a) => i === 0 || Math.abs(v - a[i-1]) > (hi - lo) * 0.14);
+  const d0 = String(dates[0] || '').slice(0, 10);
+  const dMid = String(dates[Math.floor(dates.length / 2)] || '').slice(0, 10);
+  const d1 = String(dates[dates.length - 1] || '').slice(0, 10);
+  window._GHOST_RACE = { spy, vm, real, dates, W, H, pL, pR, pT, pB, lo, hi };
+  return `<div class="svg-legend">
+      <span style="color:var(--primary);font-weight:700"><i style="background:var(--primary)"></i>VM_OUTLOOK+SGOV ${race.vm_ret_pct >= 0 ? '+' : ''}${race.vm_ret_pct}% (+${race.vm_cash_only_boost_pct}% T-bill)</span>
+      <span style="color:var(--muted)"><i style="background:var(--muted)"></i>SPY ${race.spy_ret_pct >= 0 ? '+' : ''}${race.spy_ret_pct}%</span>
+      <span style="color:var(--good)"><i style="background:var(--good)"></i>Real Book ${race.real_ret_pct == null ? '— (log picks to race)' : (race.real_ret_pct >= 0 ? '+' : '') + race.real_ret_pct + '%'}</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+    </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="ghostHover(event,this)" onmouseleave="ghostLeave(this)">
+    <defs><linearGradient id="ghVmGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/></linearGradient></defs>
+    ${yTicks.map(v => {
+      const yy = sy(v).toFixed(1);
+      const pct = v - 100;
+      const lbl = (pct >= 0 ? '+' : '') + pct.toFixed(0) + '%';
+      return `<line x1="${pL}" y1="${yy}" x2="${W-pR}" y2="${yy}" stroke="var(--line)" stroke-opacity="${Math.abs(v-100)<0.1?'.8':'.35'}" stroke-dasharray="4,4"/><text x="${pL-6}" y="${(sy(v)+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">${lbl}</text>`;
+    }).join('')}
+    <line x1="${pL}" y1="${y100.toFixed(1)}" x2="${W-pR}" y2="${y100.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4,4"/>
+    <polygon points="${vmArea}" fill="url(#ghVmGrad)"/>
+    <polyline points="${poly(spy)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4,3"/>
+    <polyline points="${poly(vm)}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
+    ${real.length >= 2 ? `<polyline points="${poly(real)}" fill="none" stroke="var(--good)" stroke-width="2.2" stroke-linejoin="round"/>` : ''}
+    <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">${esc(d0)}</text>
+    <text x="${((pL+W-pR)/2).toFixed(1)}" y="${H-8}" text-anchor="middle" fill="var(--muted)" font-size="9.5">${esc(dMid)}</text>
+    <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9.5">${esc(d1)}</text>
+    <line class="gh-x" x1="0" y1="${pT}" x2="0" y2="${H-pB}" stroke="var(--amber)" stroke-width="1" stroke-dasharray="2,2" style="display:none"/>
+    <circle class="gh-dv" cx="0" cy="0" r="3.8" fill="var(--primary)" stroke="var(--bg)" stroke-width="1.4" style="display:none"/>
+    <circle class="gh-ds" cx="0" cy="0" r="3.2" fill="var(--muted)" stroke="var(--bg)" stroke-width="1.2" style="display:none"/>
+  </svg>`;
+}
+function ghostHover(e, svg) {
+  const g = window._GHOST_RACE;
+  if (!g || g.spy.length < 2) return;
+  const r = svg.getBoundingClientRect();
+  const mx = ((e.clientX - r.left) / Math.max(1, r.width)) * g.W;
+  const frac = Math.max(0, Math.min(1, (mx - g.pL) / Math.max(1, g.W - g.pL - g.pR)));
+  const i = Math.max(0, Math.min(g.spy.length - 1, Math.round(frac * (g.spy.length - 1))));
+  const sx = g.pL + (i / Math.max(g.spy.length - 1, 1)) * (g.W - g.pL - g.pR);
+  const sy = v => g.pT + ((g.hi - v) / Math.max(g.hi - g.lo, 1e-6)) * (g.H - g.pT - g.pB);
+  const vVm = g.vm[i], vSpy = g.spy[i], vReal = g.real[i];
+  const lx = svg.querySelector('.gh-x'), dv = svg.querySelector('.gh-dv'), ds = svg.querySelector('.gh-ds');
+  if (lx) { lx.setAttribute('x1', sx.toFixed(1)); lx.setAttribute('x2', sx.toFixed(1)); lx.style.display = ''; }
+  if (dv && vVm != null) { dv.setAttribute('cx', sx.toFixed(1)); dv.setAttribute('cy', sy(vVm).toFixed(1)); dv.style.display = ''; }
+  if (ds && vSpy != null) { ds.setAttribute('cx', sx.toFixed(1)); ds.setAttribute('cy', sy(vSpy).toFixed(1)); ds.style.display = ''; }
+  const fmtR = v => v == null ? '—' : ((v - 100 >= 0 ? '+' : '') + (v - 100).toFixed(1) + '%');
+  const alpha = (vVm != null && vSpy != null) ? (vVm - vSpy) : null;
+  hudTip(e, `<div class="ht-h"><span>${esc(String(g.dates[i] || 'Day ' + (i+1)).slice(0, 10))}</span><span class="muted">Base = 100</span></div>` +
+    `<div class="ht-r"><span>VM+SGOV</span><b style="color:var(--primary)">${fmtR(vVm)}</b></div>` +
+    `<div class="ht-r"><span>SPY</span><b>${fmtR(vSpy)}</b></div>` +
+    (alpha != null ? `<div class="ht-r"><span>Alpha vs SPY</span><b style="color:${alpha>=0?'var(--good)':'var(--bad)'}">${alpha>=0?'+':''}${alpha.toFixed(1)}%</b></div>` : '') +
+    (vReal != null ? `<div class="ht-r"><span>Real Book</span><b style="color:var(--good)">${fmtR(vReal)}</b></div>` : ''));
+}
+function ghostLeave(svg) {
+  svg.querySelectorAll('.gh-x,.gh-dv,.gh-ds').forEach(el => { el.style.display = 'none'; });
+  hudTip(null);
+}
+
+function toggleRadarDiversify() {
+  RADAR_DIVERSIFY = !RADAR_DIVERSIFY;
+  const btn = document.getElementById('btn-radar-div');
+  if (btn) {
+    btn.textContent = 'Diversify: ' + (RADAR_DIVERSIFY ? 'ON' : 'OFF');
+    btn.classList.toggle('active', RADAR_DIVERSIFY);
+  }
+  renderRadarTable();
+}
+
+function renderRadarTable() {
+  let opps = (STATE?.snapshot?.opportunities || []).slice();
+  if (RADAR_DIVERSIFY) {
+    const seenTk = new Set();
+    const seenPb = {};
+    opps = opps.filter(o => {
+      const tk = String(o.ticker || '');
+      const pb = String(o.playbook_id || o.playbook_label || '');
+      if (seenTk.has(tk)) return false;
+      seenPb[pb] = (seenPb[pb] || 0) + 1;
+      if (seenPb[pb] > 3) return false;
+      seenTk.add(tk);
+      return true;
+    });
+  }
+  window._RADAR_VIEW = opps;
+  const maxConf = Math.max(3, ...opps.map(o => Number(o.confluence_count || 0)));
+  document.querySelector('#t-radar tbody').innerHTML = opps.map((o, idx) => {
+    const cf = Number(o.confluence_count || 0);
+    const cfPct = Math.min(100, Math.round((cf / maxConf) * 100));
+    return `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
+    <td><span class="pill ${o.evidence_tier==='VALIDATED'?'good':o.evidence_tier==='LEAD'?'info':'warn'}">${esc(o.evidence_tier)}</span></td>
+    <td><b>${esc(o.ticker)}</b></td><td>${esc(o.playbook_label)}</td>
+    <td class="${o.direction==='LONG'?'good':o.direction==='SHORT'?'bad':'muted'}">${esc(o.direction)}</td>
+    <td class="num cbar" style="--p:${cfPct}%;--cbar-c:var(--amber)">${cf}</td><td class="num">${esc(o.friction_label)}</td>
+    <td class="warn">${esc((o.risk_flags||[]).join(', ')||'—')}</td><td>${esc(o.setup_summary)}</td>
+    <td><button class="btn good-btn" onclick="event.stopPropagation();stageRadarOpp(${idx})">Stage</button></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">No radar setups right now.</td></tr>';
+}
+
+function stageRadarOpp(idx) {
+  const o = (window._RADAR_VIEW || [])[idx];
+  if (!o) return;
+  const ex = o.extra || {};
+  const isOpt = Boolean(ex.short_strike || String(o.playbook_id || '').includes('spread') || String(o.playbook_label || '').toLowerCase().includes('spread'));
+  if (isOpt) {
+    openStageTicket({
+      asset_type: 'option',
+      ticker: o.ticker,
+      strategy: o.playbook_label || 'Bull Put',
+      spot: Number(ex.spot || 0),
+      is_credit: true,
+      tfsa_legal: false,
+      mid_price: Number(ex.credit_mid || 0),
+      bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
+      ask: Number(ex.credit_mid || 0) + 0.05,
+      max_risk_usd: Number(ex.max_risk_usd || 0),
+      expiration: ex.expiration || '',
+      strike: ex.short_strike ?? null,
+      long_strike: ex.long_strike ?? null,
+      opt_type: String(o.playbook_label || '').toLowerCase().includes('call') ? 'call' : 'put',
+      strikes_label: ex.short_strike != null ? `${ex.short_strike}/${ex.long_strike}` : '',
+      iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
+    });
+  } else {
+    const px = Number(ex.spot || ex.price || ex.last || 0);
+    const stopPx = ex.stop_price != null ? Number(ex.stop_price) : (px > 0 ? Number((px * 0.93).toFixed(2)) : null);
+    openStageTicket({
+      asset_type: 'stock',
+      ticker: o.ticker,
+      strategy: o.playbook_label || 'Shares',
+      spot: px,
+      price: px,
+      stop_price: stopPx,
+      tfsa_legal: true,
+    });
+  }
+}
+
+function stageLiveEtf(idx) {
+  const o = (window._LIVE_ETF_OPPS || [])[idx];
+  if (!o) return;
+  const ex = o.extra || {};
+  openStageTicket({
+    asset_type: 'option',
+    ticker: o.ticker,
+    strategy: o.playbook_label || 'O1 Bull Put',
+    spot: Number(ex.spot || 0),
+    is_credit: true,
+    tfsa_legal: false,
+    mid_price: Number(ex.credit_mid || 0),
+    bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
+    ask: Number(ex.credit_mid || 0) + 0.05,
+    max_risk_usd: Number(ex.max_risk_usd || 0),
+    expiration: ex.expiration || '',
+    strike: ex.short_strike ?? null,
+    long_strike: ex.long_strike ?? null,
+    opt_type: String(o.playbook_label || '').toLowerCase().includes('call') ? 'call' : 'put',
+    strikes_label: `${ex.short_strike ?? ''}/${ex.long_strike ?? ''}`,
+    iv: ex.short_iv ?? ex.iv ?? ex.atm_iv ?? null,
+  });
+}
+
+function stageBestActionDte(idx) {
+  const r = (STATE?.best_action?.dte_rows || [])[idx];
+  if (!r || !r.ticker) return;
+  const mid = Number(r.credit_mid || 0);
+  const lim = Number(r.limit_k035 || Math.max(0.05, mid - 0.05));
+  openStageTicket({
+    asset_type: 'option',
+    ticker: r.ticker,
+    strategy: r.bucket_key === '60_120D' ? 'O1 Bull Put' : 'Bull Put',
+    is_credit: true,
+    tfsa_legal: false,
+    mid_price: mid,
+    bid: lim,
+    ask: mid + Math.max(0.02, mid - lim),
+    max_risk_usd: Number(r.max_risk_usd || 0),
+    expiration: r.expiration || '',
+    strikes_label: r.strikes || '',
+  });
+}
+
+"""
+
+JS_DISCOVER = """// ── [9] BROAD MARKET DISCOVERY (11 Evidence Lenses + 800+ Stock/ETF Screener) ──
+let DISCOVER_DATA = null;
+let BROAD_PRESET = 'all';
+let ACTIVE_LENS = 'ALL';
+
+function showDiscSub(sub) {
+  document.getElementById('disc-pane-screen').style.display = sub === 'screen' ? 'block' : 'none';
+  document.getElementById('disc-pane-lenses').style.display = sub === 'lenses' ? 'block' : 'none';
+  document.getElementById('disc-btn-screen').classList.toggle('active', sub === 'screen');
+  document.getElementById('disc-btn-lenses').classList.toggle('active', sub === 'lenses');
+}
+
+async function loadDiscover(force = false) {
+  if (DISCOVER_DATA && !force) { renderBroadScreener(); renderDiscoverLenses(); return; }
+  if (BUSY_OPS.discover) { setToast('Discovery scan already running…'); return; }
+  BUSY_OPS.discover = true;
+  setToast('Scanning all tracked equities & 11 discovery lenses…');
+  try {
+    DISCOVER_DATA = await apiFetch('/desk/api/discover');
+    const u = DISCOVER_DATA.universe_stats || {};
+    const hotPreview = (u.hotlist_tickers || []).slice(0, 12).join(', ');
+    document.getElementById('d-uni-banner').innerHTML =
+      `<b>OHLCV Coverage:</b> ${u.ohlcv_count || 0} / ${u.expanded_target_count || 800} tickers` +
+      ` · <b>Archived Options:</b> ${u.archived_chains_count || 0} (Broad list: ${u.broad_options_count || 190})` +
+      ` · <b>OCC Universe:</b> ${(u.occ_symbols_count || 0).toLocaleString()} syms` +
+      ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click UPD ALPHA')}</span>`;
+    renderBroadScreener();
+    renderDiscoverLenses();
+    setToast(`Discovery ready: ${DISCOVER_DATA.screener_count || 0} liquid tickers screened`);
+  } catch (err) {
+    setToast('Discovery error: ' + (err?.message || err));
+  } finally {
+    BUSY_OPS.discover = false;
+  }
+}
+
+function setBroadPreset(preset) {
+  BROAD_PRESET = preset;
+  ['all','favor_leaders','pullbacks','hot_flow','near_high','oversold','options','etfs'].forEach(p => {
+    const el = document.getElementById('dsp-' + p);
+    if (el) el.classList.toggle('active', p === preset);
+  });
+  renderBroadScreener();
+}
+
+function renderBroadScreener() {
+  const rows = DISCOVER_DATA?.screener_rows || [];
+  const q = (document.getElementById('ds-q')?.value || '').trim().toLowerCase();
+  const sec = (document.getElementById('ds-sec')?.value || '').trim().toUpperCase();
+  const filtered = rows.filter(r => {
+    const tags = r.tags || [];
+    if (sec && r.sector_etf !== sec) return false;
+    if (BROAD_PRESET === 'favor_leaders' && !(tags.includes('FAVOR_SEC') && (r.mom_12_1_pct || 0) > 10 && !(r.flags || []).includes('BELOW_200D'))) return false;
+    if (BROAD_PRESET === 'pullbacks' && !(tags.includes('PULLBACK') || tags.includes('NEAR_PULLBACK'))) return false;
+    if (BROAD_PRESET === 'hot_flow' && !tags.includes('HOT_FLOW')) return false;
+    if (BROAD_PRESET === 'near_high' && !tags.includes('NEAR_52W_HIGH')) return false;
+    if (BROAD_PRESET === 'oversold' && !(r.rsi_2 != null && r.rsi_2 <= 15)) return false;
+    if (BROAD_PRESET === 'options' && !r.in_chain_archive) return false;
+    if (BROAD_PRESET === 'etfs' && r.asset_class !== 'etf') return false;
+    if (q) {
+      const hay = `${r.ticker} ${r.sector_etf} ${r.sector_posture} ${tags.join(' ')} ${(r.flags||[]).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  window._BROAD_VIEW = filtered;
+  const cnt = document.getElementById('ds-count');
+  if (cnt) cnt.textContent = `${filtered.length} / ${rows.length} shown`;
+  document.querySelector('#ds-tbl tbody').innerHTML = filtered.slice(0, 150).map((r, i) => {
+    const tagPills = (r.tags || []).slice(0, 4).map(t => `<span class="pill ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}">${esc(t)}</span>`).join(' ');
+    const flagPills = (r.flags || []).slice(0, 2).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
+    return `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
+      <td><b>${esc(r.ticker)}</b></td>
+      <td class="${r.sector_posture==='FAVOR'?'good':r.sector_posture==='AVOID'?'bad':'muted'}">${esc(r.sector_etf)}</td>
+      <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
+      <td class="num ${(r.chg_1d_pct||0)>=0?'good':'bad'}">${r.chg_1d_pct>=0?'+':''}${Number(r.chg_1d_pct||0).toFixed(1)}%</td>
+      <td class="num ${(r.chg_5d_pct||0)>=0?'good':'bad'}">${r.chg_5d_pct>=0?'+':''}${Number(r.chg_5d_pct||0).toFixed(1)}%</td>
+      <td class="num cbar ${(r.mom_12_1_pct||0)>=0?'good':'bad'}" style="--p:${Math.min(100,Math.round(Math.abs(Number(r.mom_12_1_pct||0))*1.4))}%;--cbar-c:${(r.mom_12_1_pct||0)>=0?'var(--good)':'var(--bad)'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
+      <td class="num ${(r.dist_sma200_pct||0)>=0?'good':'bad'}">${r.dist_sma200_pct!=null?(r.dist_sma200_pct>=0?'+':'')+r.dist_sma200_pct+'%':'—'}</td>
+      <td class="num">${r.dist_52w_high_pct!=null?r.dist_52w_high_pct+'%':'—'}</td>
+      <td class="num ${(r.rsi_2!=null && r.rsi_2<=15)?'good':''}">${r.rsi_2!=null?r.rsi_2:'—'}</td>
+      <td class="num">${r.rv20_pct!=null?r.rv20_pct+'%':'—'}</td>
+      <td class="num">${r.dv20_m!=null?Math.round(r.dv20_m).toLocaleString():'—'}</td>
+      <td>${tagPills} ${flagPills}</td>
+      <td>
+        <button class="btn good-btn" onclick="event.stopPropagation();stageBroadStock(${i})">Stage</button>
+        <button class="btn" onclick="event.stopPropagation();openWebChainFromScan('${esc(r.ticker)}','');showTab('options')">Opt</button>
+      </td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="muted">No tickers matched current filter.</td></tr>';
+}
+
+function stageBroadStock(idx) {
+  const r = (window._BROAD_VIEW || [])[idx];
+  if (!r) return;
+  const px = Number(r.spot || 0);
+  openStageTicket({
+    asset_type: 'stock',
+    ticker: r.ticker,
+    strategy: (r.tags || []).includes('PULLBACK') ? 'Uptrend Pullback (Shares)' : 'TFSA Shares',
+    spot: px,
+    price: px,
+    stop_price: px > 0 ? Number((px * 0.93).toFixed(2)) : null,
+    tfsa_legal: true,
+  });
+}
+
+function selectDiscLens(id) {
+  ACTIVE_LENS = id;
+  renderDiscoverLenses();
+}
+
+function renderDiscoverLenses() {
+  const lenses = DISCOVER_DATA?.lenses || [];
+  const pillBox = document.getElementById('dl-pills');
+  if (pillBox) {
+    pillBox.innerHTML = `<button class="btn ${ACTIVE_LENS==='ALL'?'active':''}" onclick="selectDiscLens('ALL')">All (${lenses.length})</button>` +
+      lenses.map(lr => {
+        const l = lr.lens || {};
+        const n = (lr.rows || []).length;
+        return `<button class="btn ${ACTIVE_LENS===l.id?'active':''}" onclick="selectDiscLens('${esc(l.id)}')">${esc(l.title.split('(')[0].trim())} (${n})</button>`;
+      }).join('');
+  }
+  const shown = ACTIVE_LENS === 'ALL' ? lenses : lenses.filter(lr => (lr.lens || {}).id === ACTIVE_LENS);
+  document.getElementById('dl-body').innerHTML = shown.map(lr => {
+    const l = lr.lens || {};
+    const rows = lr.rows || [];
+    const cls = ['PROVEN','PROMISING'].includes(l.label) ? 'good' : (l.label === 'AVOID' ? 'bad' : 'warn');
+    const bodyHtml = rows.length
+      ? `<div class="scroll"><table><thead><tr><th>Ticker</th><th>Sec</th><th>Why</th><th>Flags</th><th>Action</th></tr></thead><tbody>` +
+        rows.slice(0, 15).map(r => `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
+          <td><b>${esc(r.ticker)}</b></td><td class="muted">${esc(r.sector_etf || '—')}</td>
+          <td>${esc(r.why || '')}</td>
+          <td class="warn">${esc((r.flags || []).join(', ') || '—')}</td>
+          <td><button class="btn" onclick="event.stopPropagation();document.getElementById('sb-tk').value='${esc(r.ticker)}';showTab('sandbox');runSandbox()">WB</button></td></tr>`).join('') + '</tbody></table></div>'
+      : `<div class="muted">${esc(lr.note || '0 matches on current snapshot.')}</div>`;
+    return `<div class="card c6">
+      <h3><span>${esc(l.title)}</span> <span class="pill ${cls}">${esc(l.label)}</span></h3>
+      <div class="muted" style="font-size:11px;margin-bottom:6px">${esc(l.evidence || '')}</div>
+      ${bodyHtml}
+    </div>`;
+  }).join('');
+}
+
+"""
