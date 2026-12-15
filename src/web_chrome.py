@@ -1246,6 +1246,41 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 }
 [data-density="compact"] .wr-cell { padding: 6px 8px; font-size: 11.5px; }
 [data-density="compact"] .tilt-banner { padding: 6px 9px; margin: 0 0 7px; font-size: 11.5px; }
+
+/* ── Locked-Study Mission Control (Phase 6) ── */
+.mc-guard {
+  padding: 8px 11px;
+  margin: 0 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+  border-left: 3px solid var(--blue);
+  background: color-mix(in srgb, var(--blue-bg) 55%, var(--bg));
+  font-size: 12px;
+  color: var(--ink);
+}
+.mc-alerts {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.mc-alert-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line));
+  border-left: 3px solid var(--bad);
+  background: color-mix(in srgb, var(--bad-bg) 70%, var(--bg));
+  font-size: 12px;
+}
+.mc-alert-item.warn {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--line));
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 65%, var(--bg));
+}
+[data-density="compact"] .mc-guard, [data-density="compact"] .mc-alert-item { padding: 5px 8px; font-size: 11.5px; }
 """
 
 

@@ -1082,6 +1082,13 @@ def build_desk_execution_coach() -> Dict[str, Any]:
     return _clean_json(build_execution_coach())
 
 
+def build_desk_mission_control(*, verify_scripts: bool = True) -> Dict[str, Any]:
+    """Locked-Study Mission Control: 14 locked studies countdown, >24h gap alerts & dry-run read checks ONLY."""
+    from src.mission_control import build_mission_control
+
+    return _clean_json(build_mission_control(verify_scripts=verify_scripts))
+
+
 def build_desk_options_forensics(
     *,
     provider: Optional[Any] = None,
@@ -1369,6 +1376,14 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             if path == "/desk/api/execution-coach":
                 try:
                     data = build_desk_execution_coach()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/api/mission-control":
+                try:
+                    ver = qs.get("verify", ["1"])[0] not in ("0", "false")
+                    data = build_desk_mission_control(verify_scripts=ver)
                     self._send(200, json.dumps(data).encode("utf-8"), "application/json")
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
@@ -1783,6 +1798,16 @@ svg { width:100%; height:auto; display:block; }
   <!-- [5] MISSION LAB -->
   <div id="tab-lab" class="tab">
     <div class="grid">
+      <div class="card c12" id="l-mission-control-card">
+        <h3>
+          <span>Locked-Study Mission Control · 2027 Unlock Readiness (Counts &amp; Capture Health ONLY)</span>
+          <span style="display:flex;align-items:center;gap:8px">
+            <span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
+            <button class="btn" onclick="loadMissionControl(true)">Re-verify Dry-Run</button>
+          </span>
+        </h3>
+        <div id="l-mission-control"><span class="muted">Loading locked-study countdown &amp; capture-gap alerts…</span></div>
+      </div>
       <div class="card c12">
         <h3>Data Pipeline Heartbeat LEDs</h3>
         <div id="l-leds" class="led-row"></div>
@@ -3544,6 +3569,72 @@ async function loadAll(refresh = false) {
     <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
   loadUnifiedPortfolio();
   loadExecutionCoach();
+  loadMissionControl(false);
+}
+
+function renderMissionControl(mc) {
+  const box = document.getElementById('l-mission-control');
+  if (!box) return;
+  if (!mc || !mc.summary || !Array.isArray(mc.studies)) {
+    box.innerHTML = '<p class="muted">Locked-study mission control unavailable.</p>';
+    return;
+  }
+  const sm = mc.summary;
+  const meta = document.getElementById('l-mc-meta');
+  if (meta) {
+    meta.textContent = `${sm.total_locked || 0} locked · ${sm.dry_run_verified_count || 0}/${sm.total_locked || 0} read scripts verified · ${mc.asof_utc || ''}`;
+  }
+  const nxtDays = sm.next_unlock_days != null ? `${sm.next_unlock_days}d` : '—';
+  const kpis = `<div class="pf-kpis">
+    <div class="pf-kpi"><span>Locked Studies</span><b>${sm.total_locked || 0}</b><small>${sm.healthy_count || 0} capture healthy · ${sm.waiting_count || 0} waiting</small></div>
+    <div class="pf-kpi"><span>Next Unlock</span><b class="warn">${esc(sm.next_unlock_date || '—')} (${esc(nxtDays)})</b><small>${esc(sm.next_unlock_label || '')}</small></div>
+    <div class="pf-kpi"><span>&gt;24h Gap Alerts</span><b class="${(sm.gap_alert_count || 0) > 0 ? 'bad' : 'good'}">${sm.gap_alert_count || 0}</b><small>${sm.missing_count || 0} missing archive(s)</small></div>
+    <div class="pf-kpi"><span>Read Scripts Dry-Run</span><b class="${sm.dry_run_verified_count === sm.total_locked ? 'good' : 'warn'}">${sm.dry_run_verified_count || 0} / ${sm.total_locked || 0}</b><small>Import &amp; signature verified (zero outcomes read)</small></div>
+  </div>`;
+
+  const guard = `<div class="mc-guard"><b>LOCKED-STUDY GUARDRAIL:</b> ${esc(mc.guardrail_notice || '')}</div>`;
+  const alerts = Array.isArray(mc.gap_alerts) ? mc.gap_alerts : [];
+  const alertHtml = alerts.length
+    ? `<div class="mc-alerts">${alerts.map(a => `<div class="mc-alert-item ${a.health === 'MISSING' ? '' : 'warn'}">
+        <span class="pill ${a.health === 'MISSING' ? 'bad' : 'warn'}">${esc(a.health || 'GAP_ALERT')}</span>
+        <b>${esc(a.label || a.id)}</b>
+        <span class="muted mono">${esc(a.read_date || 'sample')} ${a.days_remaining != null ? '(' + a.days_remaining + 'd)' : ''}</span>
+        <span>${esc(a.reason || '')}</span>
+        <code class="muted" style="margin-left:auto;font-size:11px">${esc(a.archive_path || '')}</code>
+      </div>`).join('')}</div>`
+    : '<p class="good" style="font-size:12px;margin:0 0 8px">All daily locked-study capture feeds are within their 24h freshness window.</p>';
+
+  const rows = mc.studies.map(s => {
+    const hCls = s.health === 'OK' ? 'good' : (s.health === 'MISSING' ? 'bad' : (s.health === 'GAP_ALERT' ? 'warn' : 'info'));
+    const rs = s.read_script || {};
+    const dryPill = rs.dry_run_ok
+      ? `<span class="pill good" title="${esc(rs.module + '.' + rs.signature)}">DRY-RUN OK</span>`
+      : `<span class="pill bad" title="${esc(rs.error || 'Verify failed')}">DRY-RUN ERR</span>`;
+    const ageTxt = s.age_hours != null ? (s.age_hours >= 48 ? (s.age_hours / 24).toFixed(1) + 'd ago' : Math.round(s.age_hours) + 'h ago') : '—';
+    const dRem = s.days_remaining != null ? `<span class="muted mono">(${s.days_remaining}d)</span>` : '';
+    return `<tr>
+      <td class="mono" style="white-space:nowrap"><b>${esc(s.read_date || '20 fills')}</b> ${dRem}</td>
+      <td><b>${esc(s.label || s.id)}</b><div class="muted" style="font-size:11px">${esc(s.target_note || '')}</div></td>
+      <td class="num mono">${Number(s.row_count || 0).toLocaleString()}<div class="muted" style="font-size:10.5px">${esc(s.archive_path || '')}</div></td>
+      <td style="white-space:nowrap">${esc(s.last_capture_utc || '—')}<div class="muted" style="font-size:10.5px">${esc(ageTxt)}</div></td>
+      <td><span class="pill ${hCls}">${esc(s.health || '')}</span><div class="muted" style="font-size:10.5px">${esc(s.gap_reason || '')}</div></td>
+      <td>${dryPill}<div class="muted mono" style="font-size:10.5px">${esc(rs.command || '')}</div></td>
+    </tr>`;
+  }).join('');
+
+  box.innerHTML = guard + kpis + alertHtml +
+    `<div class="scroll"><table><thead><tr><th>Unlock Date</th><th>Locked Study</th><th class="num">Captured Rows</th><th>Last Capture</th><th>Capture Health</th><th>Read Script Dry-Run</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+async function loadMissionControl(force) {
+  try {
+    const mc = await apiFetch('/desk/api/mission-control?verify=1');
+    renderMissionControl(mc);
+    if (force) setToast('Re-verified all locked study capture counts & read scripts (zero outcomes read)', 'good');
+  } catch (err) {
+    const box = document.getElementById('l-mission-control');
+    if (box) box.innerHTML = `<p class="muted">Mission control unavailable (${esc(err?.message || err)}).</p>`;
+  }
 }
 
 function renderTicketCooldownBanner(tk) {
