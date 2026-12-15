@@ -221,6 +221,8 @@ class CryptoWebApp:
                                                        (qs.get("interval", [""])[0] or "").strip())))
         if path == "/crypto/api/plans":
             return _json(clean(self.desk.plans()))
+        if path == "/crypto/api/replay/stats":
+            return _json(clean(self.desk.replay_stats()))
         if path.startswith("/crypto/api/plan-card/"):
             qs = urllib.parse.parse_qs(query)
 
@@ -328,6 +330,30 @@ class CryptoWebApp:
                 chart_read_stance=str(d["chart_read_stance"]) if d.get("chart_read_stance") is not None else None,
                 chart_read_interval=str(d["chart_read_interval"]) if d.get("chart_read_interval") is not None else None,
             ))
+        if path == "/crypto/api/replay/new":
+            iv = str(d.get("interval") or "1h").strip().lower()
+            coin_v = str(d.get("coin") or "").strip().upper() or None
+            seed_f = _opt_float(d, "seed")
+            return _json(clean(self.desk.replay_new(
+                interval=iv, coin=coin_v, seed=int(seed_f) if seed_f is not None else None,
+            )))
+        if path == "/crypto/api/replay/commit":
+            hb = _opt_float(d, "hold_bars")
+            return _json(clean(self.desk.replay_commit(
+                str(d.get("session_id") or ""),
+                action=str(d.get("action") or ""),
+                entry=_opt_float(d, "entry"),
+                stop=_opt_float(d, "stop"),
+                target=_opt_float(d, "target"),
+                hold_bars=int(hb) if hb is not None else None,
+                order_mode=str(d.get("order_mode") or "maker_alo"),
+            )))
+        if path == "/crypto/api/replay/step":
+            st = _opt_float(d, "steps")
+            return _json(clean(self.desk.replay_step(
+                str(d.get("session_id") or ""),
+                steps=1 if st is None else int(st),
+            )))
         if path == "/crypto/api/levels-map":
             return _json({"started": self.desk.start_liq_sweep(force=True)})
         if path == "/crypto/api/odds":

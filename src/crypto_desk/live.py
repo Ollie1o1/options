@@ -365,6 +365,57 @@ class CryptoDesk:
         self._liq_saved_checked = False
         self._liq_state: Dict[str, Any] = {"status": "idle", "progress": [0, 0], "error": ""}
         self._last_levels_screen: Dict[str, Dict[str, Any]] = {}
+        self._replay_gym: Optional[Any] = None
+
+    def _get_replay_gym(self) -> Any:
+        if self._replay_gym is None:
+            from pathlib import Path as _Path
+            from src.crypto_desk.replay_gym import CryptoReplayGym, DEFAULT_REPLAY_DB
+
+            if self.paper_db == DEFAULT_PAPER_DB_PATH:
+                rdb = DEFAULT_REPLAY_DB
+            else:
+                rdb = str(_Path(self.paper_db).with_name("crypto_replay.db"))
+            self._replay_gym = CryptoReplayGym(db_path=rdb)
+        return self._replay_gym
+
+    def replay_new(
+        self,
+        *,
+        interval: str = "1h",
+        coin: Optional[str] = None,
+        seed: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        return dict(self._get_replay_gym().new_session(
+            interval=interval, coin=coin, profile=self.profile(), seed=seed,
+        ))
+
+    def replay_commit(
+        self,
+        session_id: str,
+        *,
+        action: str,
+        entry: Optional[float] = None,
+        stop: Optional[float] = None,
+        target: Optional[float] = None,
+        hold_bars: Optional[int] = None,
+        order_mode: str = "maker_alo",
+    ) -> Dict[str, Any]:
+        return dict(self._get_replay_gym().commit(
+            session_id,
+            action=action,
+            entry=entry,
+            stop=stop,
+            target=target,
+            hold_bars=hold_bars,
+            order_mode=order_mode,
+        ))
+
+    def replay_step(self, session_id: str, *, steps: int = 1) -> Dict[str, Any]:
+        return dict(self._get_replay_gym().step(session_id, steps=steps))
+
+    def replay_stats(self, *, limit: int = 50) -> Dict[str, Any]:
+        return dict(self._get_replay_gym().stats(limit=limit))
 
     @property
     def last(self) -> Optional[DeskSnapshot]:
