@@ -278,3 +278,24 @@ def test_desk_without_a_subcommand_still_opens_the_terminal(monkeypatch) -> None
     got = CliRunner().invoke(cli, ["desk", "--tab", "book", "--offline"], obj={})
     assert got.exit_code == 0, got.output
     assert opened == [{"initial_tab": "book", "offline": True}]
+
+
+def test_quick_log_never_carries_the_last_staged_tickets_stance(tmp_path: Path) -> None:
+    """A quick-logged fill is a different order: the last staged ticket's Chart Read and thesis must not ride along."""
+    from src.web_terminal import TERMINAL_HTML
+
+    out = _node(tmp_path, TERMINAL_HTML, {}, r"""
+vm.runInContext(src, ctx);
+const thesis = ctx.document.getElementById('tm-thesis'); thesis.value = 'old ticket thesis';
+const setup = ctx.document.getElementById('tm-setup'); setup.value = 'BREAKOUT';
+vm.runInContext("LAST_STAGED_OBJ = { ticket: { thesis_lock: { chart_read_stance: 'UPTREND PULLBACK', chart_read_interval: '3M' } } };", ctx);
+const before = JSON.parse(vm.runInContext('JSON.stringify(currentStagedThesisMeta())', ctx));
+if (before.chart_read_stance !== 'UPTREND PULLBACK') throw new Error('fixture did not stage a stance');
+ctx.openQuickFillLog();
+const after = JSON.parse(vm.runInContext('JSON.stringify(currentStagedThesisMeta())', ctx));
+if (after.chart_read_stance || after.chart_read_interval || after.thesis_note || after.setup_tag) {
+  throw new Error('quick-log kept the staged ticket meta: ' + JSON.stringify(after));
+}
+console.log('quick_log_clean_ok');
+""", "quicklog")
+    assert "quick_log_clean_ok" in out

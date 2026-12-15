@@ -3921,9 +3921,19 @@ async function saveMarkout(id, live) {
 
 function openQuickFillLog() {
   hideMarkoutModal();
+  // A quick-logged fill is its own order: drop the last staged ticket so its Chart Read and thesis are not attached.
+  LAST_STAGED_OBJ = null;
   const title = document.getElementById('tm-title');
   if (title) title.textContent = 'Quick-Log Real Fill Attempt';
-  for (const id of ['lf-tk', 'lf-bid', 'lf-ask', 'lf-lim', 'lf-fill', 'lf-wait', 'lf-notes']) {
+  for (const id of ['tm-gates', 'tm-sizing', 'tm-ladder', 'tm-o1-status']) {
+    const el = document.getElementById(id);
+    if (el) { el.innerHTML = ''; el.textContent = ''; }
+  }
+  for (const id of ['tm-book-impact', 'tm-h4-banner', 'tm-cooldown-banner']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+  for (const id of ['lf-tk', 'lf-bid', 'lf-ask', 'lf-lim', 'lf-fill', 'lf-wait', 'lf-notes', 'tm-thesis', 'tm-setup']) {
     const el = document.getElementById(id);
     if (el) el.value = '';
   }
