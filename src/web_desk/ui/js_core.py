@@ -1,0 +1,571 @@
+"""State, fetch helpers, toasts, tabs, modals, the command palette, `loadAll` and the boot call.
+
+Fragments of the one compiled `TERMINAL_HTML` (`src/web_desk/ui/__init__.py`); order lives there.
+"""
+from __future__ import annotations
+
+JS_CORE = """/*THEME_JS*/
+/*UI_KIT_JS*/
+let STATE = null;
+let LIVE_TAPE_TIMER = null;
+let CLOSING_PICK_ID = null;
+let CLOSING_OPT_ID = null;
+let LAST_TICKET_TEXT = '';
+let LAST_STAGED_TICKET = '';
+let LAST_STAGED_OBJ = null;
+let LAST_SCAN_READ = null;
+let RADAR_DIVERSIFY = false;
+let SB_INIT_DONE = false;
+let OH_INTEL_LOADED = false;
+const BUSY_OPS = {};
+
+async function apiFetch(url, opts = {}) {
+  const resp = await fetch(url, opts);
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = { error: `HTTP ${resp.status} ${resp.statusText || 'Invalid response'}` };
+  }
+  if (!resp.ok) {
+    throw new Error(data?.detail || data?.error || `HTTP ${resp.status}`);
+  }
+  if (data && typeof data === 'object' && data.error && data.ok === false) {
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+function setToast(msg, popTone) {
+  const el = document.getElementById('status-toast');
+  if (el) { el.textContent = msg; el.title = msg; }
+  if (popTone && typeof showHudToast === 'function') showHudToast(msg, popTone);
+}
+
+function showTab(id) {
+  document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('#tabs button').forEach(el => {
+    const on = el.dataset.tab === id;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const pane = document.getElementById('tab-' + id);
+  if (pane) pane.classList.add('active');
+}
+
+function _anyModalOpen() {
+  return !!document.querySelector('.modal-bg.open');
+}
+function _closeOpenModals() {
+  document.querySelectorAll('.modal-bg.open').forEach(el => el.classList.remove('open'));
+}
+document.addEventListener('click', e => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-bg')) _closeOpenModals();
+});
+
+const DESK_CMDS = [
+  ['TODAY', '1 Today & TFSA cockpit'],
+  ['SECTORS', '2 Sectors & 5-Week Comet RRG'],
+  ['ALPHA', '3 Alpha Labs (Skew, GEX, Macro, EDGAR)'],
+  ['BOOK', '4 Ghost Benchmark Race & TFSA Book'],
+  ['LAB', '5 Mission Lab & Pipeline Health'],
+  ['SANDBOX', '7 Interactive Payoff + SVI Sandbox'],
+  ['OPTIONS', '8 Multi-Strategy Options Hub'],
+  ['DISCOVER', '9 Broad Discovery (800+ Screener)'],
+  ['RITUAL', '0 60-Second Morning Ritual'],
+  ['SPY', 'Evidence Card: SPY'],
+  ['QQQ', 'Evidence Card: QQQ'],
+  ['NVDA', 'Evidence Card: NVDA'],
+  ['CHAIN SPY', 'T-Shaped Options Chain + Dealer GEX & IV Smile'],
+  ['SPY WB', 'Payoff + SVI Sandbox for SPY'],
+  ['SCAN bull_put', 'Scan 60-120d Bull Put spreads'],
+  ['SCAN covered_call', 'Scan TFSA Covered Calls'],
+  ['DECIDE', 'Go to [★] Decide Hub (/decide)'],
+  ['CRYPTO', 'Go to [B] Crypto Desk (/crypto)'],
+  ['GUIDE', 'Go to [?] Platform Guide (/guide#stocks)'],
+  ['THEME', 'Cycle Dark / Slate / Paper theme'],
+  ['DENSITY', 'Toggle Comfortable / Compact density'],
+];
+function openDeskCmd() {
+  const dlg = document.getElementById('cmd-dlg');
+  const inp = document.getElementById('cmd-dlg-in');
+  if (!dlg || !inp) return;
+  inp.value = '';
+  renderDeskCmd('');
+  if (!dlg.open) dlg.showModal();
+  inp.focus();
+}
+function renderDeskCmd(q) {
+  const list = document.getElementById('cmd-dlg-list');
+  if (!list) return;
+  const s = String(q || '').trim().toLowerCase();
+  const hits = DESK_CMDS.filter(([k, d]) => !s || k.toLowerCase().includes(s) || d.toLowerCase().includes(s)).slice(0, 12);
+  let html = hits.map(([k, d]) =>
+    `<button class="cmd-item" type="button" onclick="pickDeskCmd('${esc(k)}')"><b>${esc(k)}</b><span class="muted">${esc(d)}</span></button>`
+  ).join('');
+  if (s && !hits.some(([k]) => k.toLowerCase() === s)) {
+    html = `<button class="cmd-item" type="button" onclick="pickDeskCmd('${esc(q.trim())}')"><b>Run “${esc(q.trim().toUpperCase())}”</b><span class="muted">Ticker card or desk command</span></button>` + html;
+  }
+  list.innerHTML = html;
+}
+function pickDeskCmd(raw) {
+  const dlg = document.getElementById('cmd-dlg');
+  if (dlg && dlg.open) dlg.close();
+  runCmdText(raw);
+}
+(function wireDeskCmd() {
+  const dlg = document.getElementById('cmd-dlg');
+  const inp = document.getElementById('cmd-dlg-in');
+  if (!dlg || !inp) return;
+  inp.addEventListener('input', () => renderDeskCmd(inp.value));
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); pickDeskCmd(inp.value); }
+  });
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+})();
+
+document.addEventListener('keydown', e => {
+  const cmdDlg = document.getElementById('cmd-dlg');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openDeskCmd();
+    return;
+  }
+  if (cmdDlg && cmdDlg.open) return;
+  if (e.key === 'Escape' && _anyModalOpen()) { _closeOpenModals(); return; }
+  if (document.activeElement && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) {
+    if (e.key === 'Enter' && document.activeElement.id === 'cmd-in') runCmd();
+    if (e.key === 'Escape') document.activeElement.blur();
+    return;
+  }
+  if (_anyModalOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
+  const map = {'0':'ritual','1':'today','2':'sectors','3':'alpha','4':'book','5':'lab','6':'card','7':'sandbox','8':'options','9':'discover'};
+  if (map[e.key]) { showTab(map[e.key]); if (e.key === '7') runSandbox(); if (e.key === '8') loadOptionsScan(false); if (e.key === '9') loadDiscover(false); }
+  else if (e.key === '/') { e.preventDefault(); openDeskCmd(); }
+  else if (e.key === ':') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
+  else if (e.key === 't' || e.key === 'T') cycleTheme();
+  else if (e.key === 'r') loadAll(true);
+  else if (e.key === 'd') location.href = '/decide';
+  else if (e.key === 'b' || e.key === 'B') location.href = '/crypto';
+  else if (e.key === 'g') location.href = '/guide#stocks';
+});
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+async function runCmd() {
+  await runCmdText(document.getElementById('cmd-in').value);
+}
+
+async function runCmdText(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return;
+  const parts = raw.split(/\\s+/);
+  const cmd = parts[0].toUpperCase();
+  const arg = (parts[1] || '').toUpperCase();
+  if (cmd === 'DECIDE') { location.href = '/decide'; return; }
+  if (cmd === 'CRYPTO') { location.href = '/crypto'; return; }
+  if (cmd === 'GUIDE') { location.href = '/guide#stocks'; return; }
+  if (cmd === 'THEME') { cycleTheme(); return; }
+  if (cmd === 'DENSITY') { toggleDensity(); return; }
+  if (['RITUAL','MORNING'].includes(cmd)) { showTab('ritual'); return; }
+  if (['TODAY','SECTORS','ALPHA','BOOK','LAB'].includes(cmd)) { showTab(cmd.toLowerCase()); return; }
+  if (cmd === 'SANDBOX') { showTab('sandbox'); await runSandbox(); return; }
+  if (['DISCOVER','DISCOVERY','SCREEN','SCREENER','LENSES'].includes(cmd)) { showTab('discover'); await loadDiscover(false); return; }
+  if (['OPTIONS','OPT','SCAN'].includes(cmd)) {
+    showTab('options'); showOptSub('scan');
+    if (arg) document.getElementById('oh-strat').value = arg.toLowerCase();
+    await loadOptionsScan(false); return;
+  }
+  if (cmd === 'CHAIN') {
+    if (arg) document.getElementById('oh-ch-tk').value = arg;
+    showTab('options'); showOptSub('chain'); await loadWebChain(false); return;
+  }
+  if (arg === 'CHAIN') {
+    document.getElementById('oh-ch-tk').value = cmd;
+    showTab('options'); showOptSub('chain'); await loadWebChain(false); return;
+  }
+  if (['SKEW','GEX','EDGAR','MACRO','OCC'].includes(cmd)) { showTab('alpha'); return; }
+  if (['REB','REBAL'].includes(cmd)) { showTab('book'); return; }
+  if (arg === 'WB' || arg === 'SANDBOX') {
+    document.getElementById('sb-tk').value = cmd;
+    showTab('sandbox');
+    await runSandbox();
+    return;
+  }
+  await openCard(cmd);
+}
+
+"""
+
+JS_LOAD_ALL = """async function loadAll(refresh = false) {
+  const url = '/desk/api/overview' + (refresh ? '?refresh=1' : '');
+  try {
+    STATE = await apiFetch(url);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    setToast('Connection error — click REFRESH (' + msg + ')');
+    const tp = document.getElementById('t-plan');
+    if (tp) tp.innerHTML = `<p class="bad">Desk backend unreachable (${esc(msg)}). Make sure <code>Launch_Options_Desk.bat</code> or <code>.venv\\Scripts\\opt.exe web</code> is running, then <button class="btn" onclick="loadAll(false)">Retry</button>.</p>`;
+    return;
+  }
+  const s = STATE.snapshot || {};
+  // The header comes from the last saved radar scan; say which session its numbers are from, and flag it when the
+  // price database already holds a newer session than the scan used.
+  const latestBar = STATE.health?.pipes?.ohlcv?.as_of || '';
+  const asOfTag = (d) => d ? ` · ${String(d).slice(5)}` : '';
+  const spyEl = document.getElementById('tb-spy');
+  spyEl.textContent = s.spy_last != null
+    ? `SPY $${Number(s.spy_last).toFixed(2)} (${s.spy_chg_1d_pct>=0?'+':''}${Number(s.spy_chg_1d_pct||0).toFixed(1)}%)${asOfTag(s.ohlcv_as_of)}`
+    : 'SPY —';
+  const spyStale = !!(s.ohlcv_as_of && latestBar && s.ohlcv_as_of < latestBar);
+  spyEl.classList.toggle('warn', spyStale);
+  spyEl.title = spyStale ? `From the last saved scan (${s.ohlcv_as_of}); prices through ${latestBar} are on disk. Click REFRESH to rescan.` : `Close of ${s.ohlcv_as_of || 'unknown session'}`;
+  const vixEl = document.getElementById('tb-vix');
+  vixEl.textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${s.vix_term||''}${asOfTag(s.vix_as_of)}`;
+  const vixStale = !!(s.vix_as_of && latestBar && s.vix_as_of < latestBar);
+  vixEl.classList.toggle('warn', vixStale);
+  vixEl.title = vixStale ? `VIX reading from ${s.vix_as_of}; newer prices are on disk.` : `VIX as of ${s.vix_as_of || 'unknown'}`;
+  const reg = document.getElementById('tb-regime');
+  reg.textContent = s.regime_posture || '—';
+  reg.className = 'pill ' + (s.regime_posture === 'RISK_ON' ? 'good' : s.regime_posture === 'RISK_OFF' ? 'bad' : 'warn');
+
+  // H4 Execution Clock & Portfolio Heat topbar pills
+  const ew = STATE.execution_window || {};
+  const tbExec = document.getElementById('tb-exec');
+  if (tbExec) {
+    tbExec.textContent = ew.flag ? `CLK ${ew.flag}` : `CLK ${ew.window || 'OK'}`;
+    tbExec.className = 'pill ' + (ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info'));
+    tbExec.title = ew.note || '';
+  }
+  const ht = STATE.portfolio_heat || {};
+  const tbHeat = document.getElementById('tb-heat');
+  if (tbHeat && ht.heat_cap_usd != null) {
+    tbHeat.textContent = `HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
+    tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
+  }
+  const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};
+  const sgSt = String(sg.state || 'WAITING').toUpperCase();
+  const sgCls = sgSt === 'OK' ? 'good' : (sgSt === 'PAUSE' ? 'bad' : (sgSt === 'REVIEW' ? 'warn' : 'info'));
+  const sgTip = `VM_OUTLOOK_TOP3 guard: ${sgSt} (${sg.sessions || 0} sessions${sg.as_of ? ' as of ' + sg.as_of : ''}) · ${sg.rules || 'docs/CORE_SLEEVE_STOP_RULES.md'}`;
+  for (const gid of ['tb-guard', 't-guard']) {
+    const gel = document.getElementById(gid);
+    if (gel) {
+      gel.textContent = `SLEEVE: ${sgSt}`;
+      gel.className = 'pill ' + sgCls;
+      gel.title = sgTip;
+    }
+  }
+  const xr = STATE.cross_asset_regime || {};
+  const tbXr = document.getElementById('tb-xregime');
+  if (tbXr && xr.posture) {
+    const xp = String(xr.posture);
+    const xCls = xp === 'RISK_ON_QUIET' ? 'good' : (xp === 'EVENT_SHOCK_BACKWARDATION' || xp === 'MACRO_HEADWIND_DEFENSIVE' ? 'bad' : 'warn');
+    tbXr.textContent = 'POSTURE: ' + xp.replace(/_/g, ' ');
+    tbXr.className = 'pill ' + xCls;
+    tbXr.title = `${xr.headline || ''} · Options: ${(xr.options_playbook && xr.options_playbook.bias) || ''} · Click to open /decide Thesis Radar`;
+  }
+  const us = STATE.universe_stats || {};
+  const tbUni = document.getElementById('tb-uni');
+  if (tbUni && us.ohlcv_count != null) {
+    tbUni.textContent = `UNI ${us.ohlcv_count}/${us.expanded_target_count || 800} · OPT ${us.archived_chains_count || 0}`;
+    tbUni.title = `Equities in OHLCV: ${us.ohlcv_count} (expandable to ${us.expanded_target_count}) · Archived Options: ${us.archived_chains_count} · Broad Options: ${us.broad_options_count} · Flow Hotlist: ${us.hotlist_count}`;
+  }
+
+  document.getElementById('tb-macro').textContent = 'Next: ' + (s.next_macro_event || '—');
+  document.getElementById('t-asof').textContent = (s.generated_at || '').slice(0, 16);
+
+  // [0] Morning Ritual
+  const mr = STATE.morning_ritual || {};
+  document.getElementById('r-grade').textContent = mr.status_grade || 'READY';
+  document.getElementById('r-steps').innerHTML = (mr.steps || []).map(st =>
+    `<div class="ritual-step"><b>${st.step}. ${esc(st.title)}</b> <span class="pill info">${esc(st.status)}</span><div>${esc(st.headline)}</div><div class="muted">${esc(st.detail)}</div></div>`
+  ).join('');
+
+  // [1] Market & Vol Telemetry Strip (SPY 30d tape, CBOE VIX Term Structure, Liquidity & Heat)
+  const mp = STATE.alpha?.macro_plumbing || {};
+  const vc = mp.vix_curve || {};
+  const vixSvg = typeof vixCurveSvg === 'function' ? vixCurveSvg(vc, mp.vix_term_label || s.vix_term) : '';
+  const spyChg = Number(s.spy_chg_1d_pct || 0);
+  const spyCol = spyChg >= 0 ? 'var(--good)' : 'var(--bad)';
+  const spySpark = typeof sparkSvg === 'function' ? sparkSvg(STATE.spy_spark || [], {w: 138, h: 36}) : '';
+  const vixTermLbl = mp.vix_term_label || s.vix_term || '—';
+  const vixTermCls = String(vixTermLbl).toUpperCase().includes('BACKWARD') ? 'bad' : (String(vixTermLbl).toUpperCase().includes('CONTANGO') ? 'good' : 'warn');
+  const hPctMini = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
+  const liqB = mp.fed_net_liquidity_b != null ? `$${(Number(mp.fed_net_liquidity_b)/1000).toFixed(2)}T` : null;
+  const liq4w = mp.fed_liq_chg_4w_b != null ? `${Number(mp.fed_liq_chg_4w_b)>=0?'+':''}${Number(mp.fed_liq_chg_4w_b).toFixed(0)}B` : null;
+  const pulseEl = document.getElementById('t-pulse');
+  if (pulseEl) {
+    pulseEl.innerHTML = `
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>SPY Tape · 30d</span><span class="pill ${s.regime_posture==='RISK_ON'?'good':s.regime_posture==='RISK_OFF'?'bad':'warn'}">${esc(s.regime_posture || '—')}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.spy_last != null ? '$' + Number(s.spy_last).toFixed(2) : '—'}</div>
+            <div class="pulse-sub"><span style="color:${spyCol};font-weight:700">${spyChg>=0?'+':''}${spyChg.toFixed(2)}% 1d</span><span>As of ${esc(s.ohlcv_as_of || '—')}</span></div>
+          </div>
+          <div>${spySpark}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>CBOE VIX Term Curve</span><span class="pill ${vixTermCls}">${esc(vixTermLbl)}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
+            <div class="pulse-sub"><span>${vc.vix3m ? '3M ' + Number(vc.vix3m).toFixed(1) : 'Spot VIX'}</span><span>${esc(s.vix_as_of || '')}</span></div>
+          </div>
+          <div style="flex:1;max-width:210px">${vixSvg || '<span class="muted" style="font-size:11px">Run Upd Alpha for 9D/3M/6M curve</span>'}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>Liquidity &amp; Book Heat</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${liqB ? esc(liqB) : ('$' + Number(ht.remaining_heat_usd||0).toFixed(0))}</div>
+            <div class="pulse-sub">${liqB ? `<span>Fed Net Liq</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">4w ${esc(liq4w)}</span>` : ''}` : `<span>Heat room left</span><span>${esc(STATE.profile?.cash_etf||'SGOV')} ${esc(STATE.cash_yield_label||'')}</span>`}</div>
+          </div>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${hPctMini}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
+      </div>`;
+  }
+
+  // [1] Best Action Today & Calibrated 0DTE->240D Strip
+  const ba = STATE.best_action || {};
+  document.getElementById('t-o1-meter').textContent = ba.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
+  document.getElementById('t-best-actions').innerHTML = (ba.actions || []).map(a => {
+    const cls = ['PROVEN','PROMISING'].includes(a.evidence_label) ? 'good' : (a.evidence_label === 'WAIT' ? 'info' : 'warn');
+    const tk0 = (a.tickers || [])[0] || '';
+    const stageBtn = tk0 ? `<button class="btn" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
+    const chips = typeof metricChipsHtml === 'function' ? metricChipsHtml(`${a.prob_text || ''} ${a.why || ''}`) : '';
+    return `<div class="subcard">
+      <div class="subcard-head"><span><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
+      <div style="font-weight:700;color:var(--ink-strong)">${esc(a.headline)}</div>
+      ${chips}
+      <div style="font-size:12px;margin-top:4px" class="good">${esc(a.prob_text)}</div>
+      ${a.sizing_text ? `<div style="font-size:12px;margin-top:4px"><b>Sizing:</b> ${esc(a.sizing_text)}</div>` : ''}
+      <div class="muted" style="font-size:11.5px;margin-top:4px">${esc(a.why)}</div>
+    </div>`;
+  }).join('') || '<div class="muted">Best-action summary unavailable until OHLCV cache loads.</div>';
+
+  document.querySelector('#t-dte-strip tbody').innerHTML = (ba.dte_rows || []).map((r, idx) => {
+    const bCls = r.evidence_label === 'PROMISING' ? 'good' : (r.evidence_label === 'CLOSED' ? 'bad' : 'warn');
+    const pwin = r.p_win != null ? `${(r.p_win*100).toFixed(0)}% (n=${r.n_backtest||0})` : '—';
+    const pfTail = r.pf != null ? `PF ${Number(r.pf).toFixed(2)}${r.avg_loss!=null ? ' · Tail '+(Number(r.avg_loss)*100).toFixed(0)+'%' : ''}` : '—';
+    const exTxt = r.ticker ? `<b>${esc(r.ticker)}</b> ${esc(r.strikes||'')} (${r.dte??'—'}d)` : '<span class="muted">No live quote</span>';
+    const midTxt = r.credit_mid != null ? `$${Number(r.credit_mid).toFixed(2)}${r.limit_k035!=null ? ' / <b>$'+Number(r.limit_k035).toFixed(2)+'</b>' : ''}` : '—';
+    const fricVal = r.friction_pct != null ? Number(r.friction_pct) * 100 : null;
+    const fricTxt = fricVal != null ? `${fricVal.toFixed(1)}%` : '—';
+    const fricPct = fricVal != null ? Math.min(100, Math.round(fricVal * 2.5)) : 0;
+    const fricCol = fricVal == null ? 'var(--line)' : (fricVal <= 12 ? 'var(--good)' : fricVal <= 22 ? 'var(--warn)' : 'var(--bad)');
+    return `<tr>
+      <td><b>${esc(r.bucket_label)}</b></td>
+      <td><span class="pill ${bCls}">${esc(r.evidence_label)}</span></td>
+      <td>${exTxt}</td>
+      <td class="num">${midTxt}</td>
+      <td class="num ${fricVal!=null?'cbar':''}" style="--p:${fricPct}%;--cbar-c:${fricCol}">${fricTxt}</td>
+      <td class="num">${esc(pwin)}</td>
+      <td class="num">${esc(pfTail)}</td>
+      <td>${r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No DTE calibration buckets loaded.</td></tr>';
+
+  // [1] Today plan, Core & Radar
+  document.getElementById('t-plan').innerHTML = (STATE.action_plan || []).map(x => `<p style="margin:6px 0">${esc(x)}</p>`).join('');
+  document.getElementById('t-sgov').textContent = `${STATE.profile?.cash_etf || 'SGOV'} @ ${STATE.cash_yield_label || ''}`;
+  document.getElementById('t-core').innerHTML = (s.core_allocation || []).map(c => {
+    const pct = (Number(c.target_weight||0)*100).toFixed(1);
+    const tk = c.ticker === 'CASH' ? (STATE.profile?.cash_etf || 'SGOV') + ' (Cash)' : c.ticker;
+    return `<div class="core-row"><div class="core-top"><b>${esc(tk)}</b><span class="mono">${pct}%</span></div><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
+  }).join('');
+  renderRadarTable();
+
+  // [2] Sectors + RRG
+  const rows = STATE.sector_board || [];
+  document.getElementById('s-rrg').innerHTML = renderRRG(rows);
+  const rrgReadEl = document.getElementById('s-rrg-read');
+  if (rrgReadEl) rrgReadEl.innerHTML = STATE.rrg_read ? renderChartReadCard(STATE.rrg_read, { title: 'Sector Rotation Read', factorsOpen: false }) : '';
+  const maxRs63 = Math.max(8, ...rows.map(r => Math.abs(Number(r.rs_63d_pct || 0))));
+  document.querySelector('#s-board tbody').innerHTML = rows.map(r => {
+    const rs63 = r.rs_63d_pct != null ? Number(r.rs_63d_pct) : null;
+    const barP = rs63 != null ? Math.min(100, Math.round((Math.abs(rs63) / maxRs63) * 100)) : 0;
+    const barC = rs63 != null && rs63 >= 0 ? 'var(--good)' : 'var(--bad)';
+    const sp = typeof sparkSvg === 'function' ? sparkSvg(r.spark_21d || [], {w: 58, h: 18}) : '';
+    return `<tr class="clickable" onclick="openCard('${esc(r.etf)}')">
+    <td>${r.rank}</td><td><b>${esc(r.etf)}</b></td><td class="spark-box">${sp || '—'}</td><td>${esc(r.name)}</td>
+    <td class="${r.posture==='FAVOR'?'good':r.posture==='AVOID'?'bad':'muted'}">${esc(r.posture)}</td>
+    <td class="num">${(Number(r.weight||0)*100).toFixed(0)}%</td>
+    <td class="num ${r.rs_21d_pct>=0?'good':'bad'}">${r.rs_21d_pct!=null?Number(r.rs_21d_pct).toFixed(1)+'%':'—'}</td>
+    <td class="num ${rs63!=null?(rs63>=0?'good cbar':'bad cbar'):''}" style="--p:${barP}%;--cbar-c:${barC}">${rs63!=null?rs63.toFixed(1)+'%':'—'}</td>
+    <td class="num">${r.pct_above_200d!=null?Number(r.pct_above_200d).toFixed(0)+'%':'—'}</td></tr>`;
+  }).join('');
+
+  // [3] Alpha Labs
+  const alpha = STATE.alpha || {};
+  document.querySelector('#a-skew tbody').innerHTML = (alpha.skew_signals || []).slice(0, 12).map(x => `<tr class="clickable" onclick="openCard('${esc(x.ticker)}')">
+    <td><b>${esc(x.ticker)}</b></td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
+    <td class="num ${x.cw_iv_spread_vp>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?x.cw_iv_spread_vp.toFixed(2)+'vp':'—'}</td>
+    <td class="num">${x.put_smirk_vp!=null?x.put_smirk_vp.toFixed(2)+'vp':'—'}</td>
+    <td class="num ${x.net_gex_m>=0?'good':'bad'}">${x.net_gex_m!=null?x.net_gex_m.toFixed(1):'—'}</td>
+    <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click UPD ALPHA above to archive live option chains.</td></tr>';
+  const macroVisual = vixSvg ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${vixSvg}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
+  document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click UPD ALPHA to populate macro plumbing.')}</pre>`;
+  document.querySelector('#a-occ tbody').innerHTML = (alpha.occ_uoa || []).slice(0, 12).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol)}')">
+    <td><b>${esc(u.symbol)}</b></td><td class="num">${Number(u.total_vol||0).toLocaleString()}</td>
+    <td class="num">${Number(u.total_oi||0).toLocaleString()}</td>
+    <td class="num">${u.vol_to_oi!=null?u.vol_to_oi.toFixed(2)+'x':'—'}</td>
+    <td class="num">${u.oi_delta_pct!=null?(u.oi_delta_pct>=0?'+':'')+u.oi_delta_pct.toFixed(1)+'%':'—'}</td>
+    <td>${esc(u.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click UPD ALPHA or run `opt alpha archive-occ`.</td></tr>';
+  document.querySelector('#a-cal tbody').innerHTML = (alpha.calendar_spreads || []).slice(0, 10).map(c => `<tr class="clickable" onclick="openCard('${esc(c.ticker)}')">
+    <td><b>${esc(c.ticker)}</b></td><td>${c.front_dte}d / ${c.back_dte}d</td>
+    <td class="num">$${c.strike} ${esc(c.opt_type[0].toUpperCase())}</td>
+    <td class="num good">+${Number(c.iv_diff_vp).toFixed(1)}vp</td>
+    <td class="num">$${Number(c.net_debit_mid).toFixed(2)}</td>
+    <td class="num">${(Number(c.friction_pct)*100).toFixed(1)}%</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No front-rich ETF calendars right now.</td></tr>';
+  document.querySelector('#a-finra tbody').innerHTML = (alpha.finra_flow || []).slice(0, 15).map(f => `<tr class="clickable" onclick="openCard('${esc(f.symbol)}')">
+    <td><b>${esc(f.symbol)}</b></td><td>${esc(f.trade_date||'')}</td>
+    <td class="num">${(Number(f.short_ratio||0)*100).toFixed(1)}%</td>
+    <td class="num">${f.avg_20d_ratio!=null?(Number(f.avg_20d_ratio)*100).toFixed(1)+'%':'—'}</td>
+    <td class="num ${(f.ratio_z||0)>=1.5?'warn':(f.ratio_z||0)<=-1.5?'good':''}">${f.ratio_z!=null?Number(f.ratio_z).toFixed(2):'—'}</td>
+    <td class="num">${f.ats_avg_block!=null?Math.round(f.ats_avg_block).toLocaleString():'—'}</td>
+    <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':f.signal_label==='HIGH_SHORT_VOL'?'warn':'info'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No FINRA Reg SHO cache yet — click UPD ALPHA or run `opt alpha finra-flow --refresh`.</td></tr>';
+  document.querySelector('#a-edgar tbody').innerHTML = (alpha.edgar_events || []).slice(0, 20).map(e => `<tr class="clickable" onclick="openCard('${esc(e.ticker)}')">
+    <td><span class="pill warn">${esc(e.event_type)}</span></td><td><b>${esc(e.ticker)}</b></td>
+    <td>${esc(e.filed_date)}</td><td>${esc(e.summary)}</td><td class="muted">${esc(e.source)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Click UPD ALPHA to fetch SEC EDGAR filings.</td></tr>';
+
+  // [4] Portfolio Heat, 3-Bucket Attribution, Open Paper Options, Ghost Race & Book
+  const hPctBar = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
+  const fxTxt = ht.usdcad ? ` · USDCAD ${ht.usdcad} (TFSA ≈ $${Number(ht.tfsa_est_cad||0).toLocaleString()} CAD)` : '';
+  const noStopWarn = (ht.no_stop_tickers || []).length ? ` · <span class="bad">NO STOP: ${esc(ht.no_stop_tickers.join(', '))}</span>` : '';
+  document.getElementById('b-heat-strip').innerHTML =
+    `<div style="font-size:12px"><b>Open Heat:</b> $${Number(ht.total_heat_usd||0).toFixed(0)} / $${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}% of $${Number(ht.account_total_usd||0).toLocaleString()} · Equities $${Number(ht.equity_risk_usd||0).toFixed(0)} + Options $${Number(ht.option_risk_usd||0).toFixed(0)} · Remaining $${Number(ht.remaining_heat_usd||0).toFixed(0)})${fxTxt}${noStopWarn}</div>` +
+    `<div class="bar-wrap" style="height:9px"><div class="bar-fill" style="width:${hPctBar}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>`;
+
+  const attr = STATE.attribution || {};
+  const bEdge = attr.strategy_edge || {}, bSlip = attr.execution_slippage || {}, bDisc = attr.discipline_leaks || {};
+  document.getElementById('b-attr-strip').innerHTML = `
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">1. STRATEGY EDGE (Stocks + Closed Opts)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bEdge.pnl_usd||0)>=0?'good':'bad'}">$${Number(bEdge.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bEdge.trades||0} trades${bEdge.win_rate_pct!=null?' · '+bEdge.win_rate_pct+'% win':''})</span></div>
+      <div class="muted" style="font-size:11px">Closed Paper Opts: ${attr.closed_options_count||0} ($${Number(attr.closed_options_pnl_usd||0).toFixed(0)})</div>
+    </div>
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">2. EXECUTION SLIPPAGE (k &amp; BAD_FILL)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bSlip.pnl_usd||0)>=0?'good':'bad'}">$${Number(bSlip.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bSlip.fill_attempts||0} fills logged)</span></div>
+      <div class="muted" style="font-size:11px">${esc(bSlip.o1_progress_line || 'Log real limit fills to calibrate k <= 0.35')}</div>
+    </div>
+    <div class="subcard">
+      <div class="muted" style="font-size:11px">3. DISCIPLINE LEAKS (BROKE_RULES)</div>
+      <div style="font-size:15px;font-weight:700" class="${(bDisc.pnl_usd||0)>=0?'good':'bad'}">$${Number(bDisc.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bDisc.trades||0} trades)</span></div>
+      <div class="muted" style="font-size:11px">Target: $0 unforced rule-break drag</div>
+    </div>`;
+
+  function _thesisMetaHtml(obj) {
+    const bits = [];
+    if (obj.setup_tag) bits.push(`<span class="pf-tag setup">${esc(obj.setup_tag)}</span>`);
+    if (obj.chart_read_stance) {
+      const iv = obj.chart_read_interval ? esc(obj.chart_read_interval) + ' · ' : '';
+      bits.push(`<span class="pf-tag stance">${iv}${esc(obj.chart_read_stance)}</span>`);
+    }
+    if (obj.thesis_note) bits.push(`<span class="pf-note">${esc(obj.thesis_note)}</span>`);
+    return bits.length ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${bits.join('')}</div>` : '';
+  }
+
+  document.querySelector('#b-open-opts tbody').innerHTML = (ht.open_options || []).map(o => `<tr>
+    <td>#${o.entry_id}</td><td><b>${esc(o.ticker)}</b></td><td>${esc(o.strategy_name)}${_thesisMetaHtml(o)}</td>
+    <td>${esc((o.expiration||'').slice(0,10))} (${o.dte!=null?o.dte+'d':'—'})</td>
+    <td>${o.strike ?? '—'}${o.long_strike!=null ? ' / '+o.long_strike : ''}</td>
+    <td class="num">$${Number(o.net_credit || o.entry_price || 0).toFixed(2)}</td>
+    <td class="num">${o.quantity ?? 1}</td>
+    <td class="num">$${Number(o.risk_usd || 0).toLocaleString()}</td>
+    <td class="${o.exit_alert?'bad':'muted'}">${esc(o.exit_alert || 'HOLD')}</td>
+    <td><button class="btn" onclick="openCloseOptModal(${o.entry_id},'${esc(o.ticker)}','${esc(o.strategy_name)}',${Number(o.net_credit || o.entry_price || 0)})">Close</button></td></tr>`).join('') || '<tr><td colspan="10" class="muted">No open paper option positions in paper_trades.db.</td></tr>';
+
+  const ofEl = document.getElementById('b-opt-forensics');
+  if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(STATE.options_forensics);
+  const ofMeta = document.getElementById('b-of-meta');
+  if (ofMeta && STATE.options_forensics) {
+    const of = STATE.options_forensics;
+    const rng = Array.isArray(of.chain_archive_range) ? ` · archive ${of.chain_archive_range[0]}..${of.chain_archive_range[1]}` : '';
+    ofMeta.textContent = `${of.reconstructed_count || 0}/${of.total_closed || 0} closed with archived paths${rng}`;
+  }
+
+  const race = STATE.ghost_race || {};
+  document.getElementById('b-race-meta').textContent = `${(race.dates||[])[0]||''} .. ${(race.dates||[]).slice(-1)[0]||''}`;
+  document.getElementById('b-race-svg').innerHTML = renderGhostSVG(race);
+  const raceReadEl = document.getElementById('b-race-read');
+  if (raceReadEl) raceReadEl.innerHTML = STATE.ghost_race_read ? renderChartReadCard(STATE.ghost_race_read, { title: 'Portfolio Curve & Heat Read', factorsOpen: false }) : '';
+  document.querySelector('#b-picks tbody').innerHTML = (STATE.book?.equity_picks || []).map(p => `<tr>
+    <td>#${p.pick_id}</td><td>${esc((p.date||'').slice(0,10))}</td><td><b>${esc(p.ticker)}</b></td>
+    <td>${esc(p.playbook_id)}${_thesisMetaHtml(p)}</td><td class="num">$${Number(p.entry_price||0).toFixed(2)}</td>
+    <td class="num">${p.current_price!=null?'$'+Number(p.current_price).toFixed(2):'—'}</td>
+    <td class="num ${(p.unrealized_pct||0)>=0?'good':'bad'}">${p.unrealized_pct!=null?Number(p.unrealized_pct).toFixed(1)+'%':'—'}</td>
+    <td>${p.status === 'OPEN'
+      ? `<button class="btn" onclick="openCloseModal(${p.pick_id},'${esc(p.ticker)}',${p.current_price ?? p.entry_price})">Close</button> <span class="warn">${esc(p.exit_signal||'')}</span>`
+      : `<span class="muted">CLOSED ${p.close_tag ? '['+esc(p.close_tag)+']' : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No stock/ETF picks logged yet.</td></tr>';
+
+  const sf = STATE.tfsa_safety || {};
+  const craCls = sf.cra_status === 'SAFE_INVESTOR' ? 'good' : (sf.cra_status === 'WATCH_CADENCE' ? 'warn' : 'bad');
+  document.getElementById('b-safety').innerHTML =
+    `<p><span class="pill ${craCls}">${esc(sf.cra_status || 'SAFE_INVESTOR')}</span> ` +
+    `<b>${sf.trades_ytd ?? 0}</b> YTD trades · 15% US Div Drag: <b>$${Number(sf.total_tax_drag_usd_yr||0).toFixed(2)}/yr</b> (${Number(sf.weighted_tax_drag_bps||0).toFixed(0)} bps)` +
+    (sf.room_remaining_cad != null ? ` · TFSA Room Left: <b>$${Number(sf.room_remaining_cad).toLocaleString()} CAD</b>` : '') +
+    `</p>` + (sf.cra_notes || []).map(n => `<div class="muted" style="font-size:11px;margin-bottom:3px">• ${esc(n)}</div>`).join('');
+
+  const pf = STATE.profile || {};
+  document.getElementById('pf-tfsa').value = pf.tfsa_usd ?? '';
+  document.getElementById('pf-risk').value = pf.risk_budget_usd ?? '';
+  document.getElementById('pf-cash').value = pf.cash_etf ?? 'SGOV';
+  document.getElementById('pf-room').value = pf.tfsa_room_cad ?? '';
+  document.getElementById('pf-ytd').value = pf.tfsa_contributed_ytd_cad ?? '';
+  const coreEl = document.getElementById('b-core-holdings');
+  if (coreEl) coreEl.innerHTML = coreHoldingsEditorHtml(pf.core_holdings || {});
+  if (!SB_INIT_DONE) {
+    if (pf.risk_budget_usd) document.getElementById('sb-risk').value = String(pf.risk_budget_usd);
+    if (pf.account_type) document.getElementById('sb-acct').value = String(pf.account_type).toLowerCase();
+    SB_INIT_DONE = true;
+  }
+
+  const reb = STATE.rebalance || {};
+  const rebSg = reb.sleeve_guard || STATE.sleeve_guard || {};
+  const rebSgSt = String(rebSg.state || 'WAITING').toUpperCase();
+  const rebSgCls = rebSgSt === 'OK' ? 'good' : (rebSgSt === 'PAUSE' ? 'bad' : (rebSgSt === 'REVIEW' ? 'warn' : 'info'));
+  const rebSgNote = rebSgSt === 'PAUSE' ? ' · PAUSE: drawdown limit exceeded' : (rebSgSt === 'REVIEW' ? ' · REVIEW: no new capital until reviewed' : '');
+  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><span class="pill ${rebSgCls}" style="margin-right:6px">SLEEVE: ${esc(rebSgSt)}</span><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}${esc(rebSgNote)}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
+    `<div class="scroll"><table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
+    (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table></div>';
+
+  // [5] Lab LEDs, Capture Health, Mistakes & Playbooks
+  const pipes = STATE.health?.pipes || {};
+  document.getElementById('l-leds').innerHTML = Object.entries(pipes).map(([k, v]) =>
+    `<div class="led"><span class="dot ${esc(v.status)}"></span><b>${esc(k.toUpperCase())}</b> <span class="muted">${esc(v.detail)}</span></div>`).join('');
+
+  const ch = STATE.capture_health || {};
+  const chSess = ch.sessions || [];
+  const verN = (ch.verified_sessions || []).length;
+  const chHtml = `<p style="margin:4px 0"><b>Verified Sessions: ${verN} / ${chSess.length}</b> · ${esc(bSlip.o1_progress_line || '')}</p>` +
+    (chSess.length ? `<div class="scroll"><table><thead><tr><th>Session</th><th>State</th><th>Chain Job</th><th>Research Job</th><th>Issues</th></tr></thead><tbody>` +
+    chSess.map(sr => {
+      const iss = Object.entries(sr.issues || {}).map(([k, v]) => `${k}: ${(v||[]).join('; ')}`).join(' · ');
+      return `<tr><td><b>${esc(sr.session)}</b></td><td><span class="pill ${sr.state==='verified'?'good':sr.state==='pending'?'info':'warn'}">${esc(sr.state)}</span></td><td>${esc(sr.chain_job)}</td><td>${esc(sr.research_job)}</td><td class="muted">${esc(iss || 'Clean')}</td></tr>`;
+    }).join('') + '</tbody></table></div>' : '<span class="muted">No session receipts yet — install Windows scheduled task via scripts/install_archive_task.ps1.</span>');
+  document.getElementById('l-capture').innerHTML = chHtml;
+
+  const mrows = STATE.book?.mistake_costs?.by_tag || [];
+  document.querySelector('#l-mistakes tbody').innerHTML = mrows.map(m => `<tr>
+    <td><b>${esc(m.tag)}</b></td><td class="num">${m.count}</td>
+    <td class="num">${Number(m.win_rate_pct||0).toFixed(0)}%</td>
+    <td class="num ${m.avg_ret_pct>=0?'good':'bad'}">${m.avg_ret_pct>=0?'+':''}${Number(m.avg_ret_pct||0).toFixed(1)}%</td>
+    <td class="num ${m.pnl_usd>=0?'good':'bad'}">$${Number(m.pnl_usd||0).toFixed(0)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Close picks with Post-Mortem tags to measure mistake costs.</td></tr>';
+  document.getElementById('l-clocks').innerHTML = (STATE.health?.readouts || []).map(r => `<p style="margin:6px 0">⏱ ${esc(r)}</p>`).join('');
+  document.querySelector('#l-playbooks tbody').innerHTML = (STATE.playbooks || []).map(p => `<tr>
+    <td><span class="pill ${p.evidence_tier==='VALIDATED'?'good':p.evidence_tier==='LEAD'?'info':'warn'}">${esc(p.evidence_tier)}</span></td>
+    <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
+  loadUnifiedPortfolio();
+  loadExecutionCoach();
+  loadMissionControl(false);
+}
+
+"""
+
+JS_BOOT = """loadAll(false);
+"""

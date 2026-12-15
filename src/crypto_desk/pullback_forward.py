@@ -52,6 +52,8 @@ MIN_FILL_WEEKS = 12
 T_BAR = 2.0
 
 LOG = "data/crypto_pullback_forward_log.jsonl"
+STUDY_ID = "crypto-pullback-forward"      # configs/research_ledger.json; the key of this study's heartbeat
+MIN_SCANNED = 0.9                         # share of the universe a scan must read to vouch for a quiet night
 REGISTRATION = "docs/PREREG_CRYPTO_PULLBACK_FORWARD_20261209.md"
 
 EXCLUDED_COINS = frozenset({
@@ -224,8 +226,14 @@ def record(
     log_path: Optional[str] = None,
     universe_loader: Optional[UniverseLoader] = None,
     bars_loader: Optional[BarsLoader] = None,
+    heartbeat: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Scan active liquid Hyperliquid perps for completed UTC day `today - 1` and log new H2 long signals."""
+    """Scan active liquid Hyperliquid perps for completed UTC day `today - 1` and log new H2 long signals.
+
+    Every finished scan also leaves a counts-only heartbeat (`src/capture_heartbeats.py`), signals or not, so a quiet
+    night is told apart from a stalled job. It goes to `heartbeat` when given, else to the default file when this is
+    the PC's own log (`log_path` left out). A caller logging elsewhere (the cloud runner, tests) gets none by default.
+    """
     today = today or dt.datetime.now(dt.timezone.utc).date()
     signal_day = _epoch_day(today) - 1
     signal_date = _day_date(signal_day)
@@ -288,14 +296,24 @@ def record(
             for row in new_rows:
                 fh.write(json.dumps(row, sort_keys=True) + "\n")
 
-    return {
+    readable = sum(not _is_excluded_coin(coin) for coin, _ in universe)
+    out: Dict[str, Any] = {
         "signal_date": signal_date.isoformat(),
         "scanned": scanned,
-        "universe": sum(not _is_excluded_coin(coin) for coin, _ in universe),
+        "universe": readable,
         "logged": len(new_rows),
         "total": len(prior_rows) + len(new_rows),
         "coins_with_signals": [str(r["coin"]) for r in new_rows],
     }
+    if heartbeat is not None or log_path is None:
+        from src.capture_heartbeats import now_utc, write_heartbeat
+
+        write_heartbeat(STUDY_ID, {
+            "last_run_utc": now_utc(), "signal_date": out["signal_date"], "scanned": scanned,
+            "universe": readable, "logged": len(new_rows), "source": "pc",
+            "complete": bool(readable) and scanned >= MIN_SCANNED * readable,
+        }, path=heartbeat)
+    return out
 
 
 def counts(log_path: Optional[str] = None) -> Dict[str, Any]:

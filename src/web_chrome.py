@@ -1,9 +1,9 @@
 """Shared design system, theme palette, sizing scale, and interactive UI toolkit for the web cockpit.
 
 Consumed by all four self-contained HTML pages served under `opt web`:
-  - `/decide` (`src/decision_hub/web_page.py`)
-  - `/desk`   (`src/web_terminal.py`)
-  - `/crypto` (`src/crypto_desk/web_page.py`)
+  - `/decide` (`src/decision_hub/ui/`, re-exported by `src/decision_hub/web_page.py`)
+  - `/desk`   (`src/web_desk/ui/`, re-exported by `src/web_terminal.py`)
+  - `/crypto` (`src/crypto_desk/ui/`, re-exported by `src/crypto_desk/web_page.py`)
   - `/guide`  (`src/decision_hub/guide_page.py`)
 
 Single source of truth for:
@@ -1281,6 +1281,55 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   background: color-mix(in srgb, var(--warn-bg) 65%, var(--bg));
 }
 [data-density="compact"] .mc-guard, [data-density="compact"] .mc-alert-item { padding: 5px 8px; font-size: 11.5px; }
+.mc-cloud {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+  font-size: 12px;
+}
+.mc-cloud-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.mc-cloud-job { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mc-cloud-age { margin-left: auto; font-size: 11px; }
+[data-density="compact"] .mc-cloud { padding: 5px 8px; font-size: 11.5px; }
+
+/* ── O1 20-fill sprint, post-fill markouts & Core holdings editor (/desk Tab 4) ── */
+.o1-sprint {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+  font-size: 12px;
+}
+.o1-sprint-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.o1-sprint-actions { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.o1-bar, .fly-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--line) 70%, var(--bg)); overflow: hidden; }
+.o1-bar > span, .fly-bar > span { display: block; height: 100%; background: var(--blue); }
+.markout-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.core-hold-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.core-tbl .inp { width: 100%; min-width: 64px; }
+/* ── Mastery Flywheel (/decide Weekly Review) ── */
+.fly-strip { margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); font-size: 12px; }
+.fly-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; }
+.fly-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.fly-cell { display: grid; gap: 3px; }
+.fly-cell > span { color: var(--muted); font-size: 11px; }
+[data-density="compact"] .o1-sprint, [data-density="compact"] .fly-strip { padding: 5px 8px; font-size: 11.5px; }
 """
 
 

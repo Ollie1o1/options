@@ -21,6 +21,8 @@ def _no_real_pick_record(monkeypatch):
     monkeypatch.setattr(research_capture, "record_vol_context", lambda snap_date: {"symbols_archived": 0})
     monkeypatch.setattr(research_capture, "refresh_nightly_caches", lambda day: {"macro_plumbing": "ok"})
     monkeypatch.setattr(research_capture, "record_crypto_crowding", lambda today: {"logged": 0})
+    monkeypatch.setattr(research_capture, "record_estimates_archive", lambda day: {"status": "already_recorded"})
+    monkeypatch.setattr(research_capture, "record_lens_forward", lambda day: {"status": "already_recorded"})
     monkeypatch.setattr(research_capture, "uncaptured_sessions", lambda day, **kw: [])
 
 

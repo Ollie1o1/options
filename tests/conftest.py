@@ -33,6 +33,10 @@ os.environ.setdefault(
 os.environ.setdefault(
     "OPTIONS_CLOUD_RECORDS",
     os.path.join(tempfile.gettempdir(), "options_test_no_cloud_records"))
+# Counts-only capture heartbeats (src/capture_heartbeats.py) that recorders write when told nothing else.
+os.environ.setdefault(
+    "OPTIONS_CAPTURE_HEARTBEATS",
+    os.path.join(tempfile.gettempdir(), "options_test_capture_heartbeats.json"))
 # The stock-side Odds fetch SEC earnings dates and VIX; tests never call out (src/odds/service.py).
 os.environ.setdefault("OPTIONS_ODDS_OFFLINE", "1")
 

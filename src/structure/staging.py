@@ -624,6 +624,7 @@ def build_trade_staging_ticket(
         "heat_status": heat["status"],
         "tilt_guard": tilt_guard,
         "execution_coach": {
+            "o1_sprint": _o1_sprint(fills_db),
             "h4_timing": h4_banner,
             "options_k": {
                 "hurdle_k": k_audit["hurdle_k"],
@@ -708,6 +709,16 @@ def build_pnl_attribution(
     }
 
 
+def _o1_sprint(fills_db: str) -> Optional[Dict[str, Any]]:
+    """The O1 sprint counts for the staging modal; None when the fills file cannot be read."""
+    try:
+        from src.execution_coach import build_o1_sprint
+
+        return build_o1_sprint(fills_db=fills_db)
+    except Exception:
+        return None
+
+
 def record_desk_real_fill(payload: Dict[str, Any], *, fills_db: str = DEFAULT_FILLS_DB) -> Dict[str, Any]:
     """Record a real brokerage limit-order attempt with separate `limit_posted`, `fill_price`, and `wait_seconds`."""
     broker = str(payload.get("broker") or "ibkr").lower().strip()
@@ -731,6 +742,11 @@ def record_desk_real_fill(payload: Dict[str, Any], *, fills_db: str = DEFAULT_FI
     setup_tag = str(payload.get("setup_tag") or "").strip().upper()[:48]
     chart_read_stance = str(payload.get("chart_read_stance") or "").strip()[:80]
     chart_read_interval = str(payload.get("chart_read_interval") or "").strip()[:16]
+    raw_ts = payload.get("ts_utc")
+    ts_utc = str(raw_ts).strip() if raw_ts not in (None, "") else None
+    from src.execution_coach import timing_bucket_for
+
+    timing_bucket = str(payload.get("timing_bucket") or "").strip() or timing_bucket_for(ts_utc)
 
     fid = log_real_fill(
         broker=broker,
@@ -748,6 +764,8 @@ def record_desk_real_fill(payload: Dict[str, Any], *, fills_db: str = DEFAULT_FI
         setup_tag=setup_tag,
         chart_read_stance=chart_read_stance,
         chart_read_interval=chart_read_interval,
+        timing_bucket=timing_bucket,
+        ts_utc=ts_utc,
         db_path=repo_path(fills_db),
     )
     eff_px = fill_price if fill_price is not None else limit_posted

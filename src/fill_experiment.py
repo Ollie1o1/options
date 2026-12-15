@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS real_fills (
     thesis_note TEXT DEFAULT '',
     setup_tag TEXT DEFAULT '',
     chart_read_stance TEXT DEFAULT '',
-    chart_read_interval TEXT DEFAULT ''
+    chart_read_interval TEXT DEFAULT '',
+    timing_bucket TEXT DEFAULT ''
 );
 """
 
@@ -48,6 +49,7 @@ _MIGRATION_COLS = (
     ("setup_tag", "TEXT DEFAULT ''"),
     ("chart_read_stance", "TEXT DEFAULT ''"),
     ("chart_read_interval", "TEXT DEFAULT ''"),
+    ("timing_bucket", "TEXT DEFAULT ''"),
 )
 
 
@@ -113,6 +115,7 @@ def log_real_fill(
     setup_tag: str = "",
     chart_read_stance: str = "",
     chart_read_interval: str = "",
+    timing_bucket: str = "",
     ts_utc: Optional[str] = None,
     mark_after_mid: Optional[float] = None,
     mark_after_minutes: Optional[float] = None,
@@ -137,6 +140,7 @@ def log_real_fill(
     tag_s = str(setup_tag or "").strip().upper()[:48]
     stance_s = str(chart_read_stance or "").strip()[:80]
     iv_s = str(chart_read_interval or "").strip()[:16]
+    bucket_s = str(timing_bucket or "").strip()[:40]
     con = sqlite3.connect(db_path)
     try:
         cur = con.execute(
@@ -146,8 +150,8 @@ def log_real_fill(
                 bid, ask, mid, limit_posted, concession_pct,
                 filled, fill_price, wait_seconds, notes,
                 mark_after_mid, mark_after_minutes,
-                thesis_note, setup_tag, chart_read_stance, chart_read_interval
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                thesis_note, setup_tag, chart_read_stance, chart_read_interval, timing_bucket
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts,
@@ -171,6 +175,7 @@ def log_real_fill(
                 tag_s,
                 stance_s,
                 iv_s,
+                bucket_s,
             ),
         )
         con.commit()
@@ -212,6 +217,104 @@ def log_fill_markout(
         return dict(updated)
     finally:
         con.close()
+
+
+PENDING_MARKOUT_MIN_AGE_MINUTES = 15.0
+
+
+def _parse_fill_ts(raw: Any) -> Optional[dt.datetime]:
+    try:
+        parsed = dt.datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+
+
+def _now_utc(now: Optional[dt.datetime]) -> dt.datetime:
+    moment = now or dt.datetime.now(dt.timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+
+
+def list_pending_markouts(
+    db_path: str = DEFAULT_FILLS_DB,
+    *,
+    min_age_minutes: float = PENDING_MARKOUT_MIN_AGE_MINUTES,
+    now: Optional[dt.datetime] = None,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    """Filled attempts with no post-fill mid yet, at least `min_age_minutes` old, oldest first.
+
+    What to look up and when: never a markout or k value (the O1 study is counts-only before 20 fills).
+    """
+    if not os.path.exists(db_path):
+        return []
+    init_fills_db(db_path)
+    moment = _now_utc(now)
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in con.execute(
+            "SELECT fill_id, ts_utc, broker, ticker, structure, side, legs_json FROM real_fills "
+            "WHERE filled = 1 AND mark_after_mid IS NULL ORDER BY ts_utc, fill_id").fetchall()]
+    finally:
+        con.close()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        at = _parse_fill_ts(r["ts_utc"])
+        if at is None:
+            continue
+        age = (moment - at).total_seconds() / 60.0
+        if age < float(min_age_minutes):
+            continue
+        try:
+            legs = json.loads(r.get("legs_json") or "[]")
+        except ValueError:
+            legs = []
+        out.append({"fill_id": int(r["fill_id"]), "ts_utc": r["ts_utc"], "broker": r["broker"], "ticker": r["ticker"],
+                    "structure": r["structure"], "side": r["side"], "age_minutes": round(age, 1),
+                    "has_legs": bool(legs)})
+        if len(out) >= int(limit):
+            break
+    return out
+
+
+def update_fill_markout(
+    fill_id: int,
+    mark_after_mid: float,
+    mark_after_minutes: Optional[float] = None,
+    *,
+    db_path: str = DEFAULT_FILLS_DB,
+    now: Optional[dt.datetime] = None,
+    overwrite: bool = False,
+) -> Dict[str, Any]:
+    """Save the combo mid seen after a fill. Minutes default to the time since the fill was logged.
+
+    A saved markout is never replaced unless `overwrite`: the first reading is the measurement. Returns what was
+    saved apart from the mid itself, so no screen shows a markout value before the O1 read.
+    """
+    mark_f = float(mark_after_mid)
+    if not math.isfinite(mark_f) or mark_f < 0.0:
+        raise ValueError("mark_after_mid must be a finite, non-negative combo mid")
+    if not os.path.exists(db_path):
+        raise ValueError(f"Fill attempt #{fill_id} not found (database does not exist).")
+    init_fills_db(db_path)
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute("SELECT ts_utc, mark_after_mid FROM real_fills WHERE fill_id = ?", (int(fill_id),)).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        raise ValueError(f"Fill attempt #{fill_id} not found.")
+    if row["mark_after_mid"] is not None and not overwrite:
+        raise ValueError(f"Fill attempt #{fill_id} already has a markout; pass overwrite to replace it.")
+    if mark_after_minutes is None:
+        at = _parse_fill_ts(row["ts_utc"])
+        if at is None:
+            raise ValueError(f"Fill attempt #{fill_id} has no readable time; give the minutes since the fill.")
+        mark_after_minutes = max(0.0, round((_now_utc(now) - at).total_seconds() / 60.0, 1))
+    saved = log_fill_markout(int(fill_id), mark_after_mid=mark_f, mark_after_minutes=mark_after_minutes, db_path=db_path)
+    return {"ok": True, "fill_id": int(fill_id), "mark_after_minutes": saved["mark_after_minutes"]}
 
 
 def list_real_fills(db_path: str = DEFAULT_FILLS_DB, limit: int = 50) -> List[Dict[str, Any]]:

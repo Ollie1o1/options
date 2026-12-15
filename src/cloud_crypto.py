@@ -31,7 +31,7 @@ from src.paths import repo_path
 CRYPTO = "crypto"
 # Crowding is measured for an origin of 00:00 UTC. Later in the day it would hold hours the origin did not know.
 LAST_HOUR_UTC = 4
-MIN_SCANNED = 0.9       # share of the pullback universe that must be read for the scan to count as done
+MIN_SCANNED = pf.MIN_SCANNED     # share of the pullback universe that must be read for the scan to count as done
 PARTS = ("crowding", "maps", "pullbacks")
 _LOG_KEYS = {"crowding": ("coin", "origin"), "pullbacks": ("coin", "side", "extreme_day")}
 
@@ -140,10 +140,39 @@ def merge_crypto_day(conn: sqlite3.Connection, files: CryptoFiles) -> dict[str, 
     return {"snapshots": snapshots, "maps": stored, "log_rows": logged}
 
 
-def import_crypto(store: cr.PathLike, files: Optional[CryptoFiles] = None) -> dict[str, Any]:
+def import_crypto(store: cr.PathLike, files: Optional[CryptoFiles] = None, *,
+                  heartbeats: Optional[str] = None) -> dict[str, Any]:
+    """Merge the saved nights, then carry the last night's pullback scan over as this PC's heartbeat.
+
+    A night without signals adds no log row, so the heartbeat is what shows the scan ran. It goes to `heartbeats`
+    when given, else to the default file when importing into this PC's own files (`files` left out).
+    """
     target = files or CryptoFiles.on_this_pc()
-    return cr.import_nights(store, CRYPTO, target.crowding_db, ca.ensure_db,
-                            lambda conn, _day: merge_crypto_day(conn, target), ("snapshots", "maps", "log_rows"))
+    out = cr.import_nights(store, CRYPTO, target.crowding_db, ca.ensure_db,
+                           lambda conn, _day: merge_crypto_day(conn, target), ("snapshots", "maps", "log_rows"))
+    if heartbeats is not None or files is None:
+        carry_pullback_heartbeat(store, heartbeats)
+    return out
+
+
+def carry_pullback_heartbeat(store: cr.PathLike, path: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """The cloud runner's last pullback scan as a heartbeat. Counts only; a later run on this PC is never replaced."""
+    from src.capture_heartbeats import write_heartbeat
+
+    night = cr.crypto_status(store) or {}
+    part, at, day = night.get("pullbacks"), night.get("recorded_at"), night.get("day")
+    if part not in ("complete", "partial") or not at or not day:
+        return None
+    raw = night.get("pullback_scan")
+    scan: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    counts = {key: int(scan[key]) for key in ("scanned", "universe", "logged")
+              if isinstance(scan.get(key), int) and not isinstance(scan.get(key), bool)}
+    try:
+        signal_date = (dt.date.fromisoformat(str(day)) - dt.timedelta(days=1)).isoformat()
+    except ValueError:
+        return None
+    return write_heartbeat(pf.STUDY_ID, {"last_run_utc": str(at), "signal_date": signal_date, **counts,
+                                         "complete": part == "complete", "source": "cloud"}, path=path, only_if_newer=True)
 
 
 # ---- the night job ----------------------------------------------------------------------------------------------
@@ -193,6 +222,9 @@ def record(store: cr.PathLike, *, clock: Callable[[], dt.datetime] = lambda: dt.
         done = _done(files, day)
         if "pullbacks" in todo:
             done["pullbacks"] = bool(scan.get("universe")) and scan["scanned"] >= MIN_SCANNED * scan["universe"]
+            if scan:
+                night["pullback_scan"] = {key: int(scan[key]) for key in ("scanned", "universe", "logged")
+                                          if isinstance(scan.get(key), int) and not isinstance(scan.get(key), bool)}
         night.update({part: "complete" if done[part] else "partial" for part in todo})
         save_crypto_day(files, day, folder)
     night["recorded_at"] = clock().astimezone(dt.timezone.utc).isoformat(timespec="seconds")

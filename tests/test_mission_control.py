@@ -191,3 +191,163 @@ console.log('mc_ui_ok');
     res = subprocess.run([node, str(rf), str(js), str(pfile)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr[-2000:]
     assert "mc_ui_ok" in res.stdout
+
+
+# ---- Phase 1 hardening (roadmap 2026-12-14): heartbeats and the cloud recorder strip ------------------------------
+
+WED = dt.datetime(2026, 12, 16, 18, 0, tzinfo=dt.timezone.utc)
+
+
+def _beat(base: Path, study: str, **record: object) -> None:
+    path = base / "data" / "capture_heartbeats.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    saved[study] = record
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+
+def _cloud(base: Path, *, stocks: object = None, crypto: object = None) -> None:
+    store = base / "data" / "cloud_records"
+    (store / ".git").mkdir(parents=True, exist_ok=True)
+    (store / "state").mkdir(parents=True, exist_ok=True)
+    if stocks is not None:
+        (store / "state" / "last_night.json").write_text(json.dumps(stocks), encoding="utf-8")
+    if crypto is not None:
+        (store / "state" / "last_crypto_night.json").write_text(json.dumps(crypto), encoding="utf-8")
+
+
+def _study(mc: dict, sid: str) -> dict:
+    return {s["id"]: s for s in mc["studies"]}[sid]
+
+
+def test_a_quiet_night_with_a_fresh_heartbeat_is_ok_quiet_not_a_gap(tmp_path: Path) -> None:
+    _beat(tmp_path, "crypto-pullback-forward", last_run_utc="2026-12-16T03:31:00+00:00", signal_date="2026-12-15",
+          scanned=118, universe=120, logged=0, complete=True, source="pc")
+    mc = build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False)
+    pull = _study(mc, "crypto-pullback-forward")
+    assert (pull["health"], pull["gap_alert"]) == ("OK_QUIET", False)
+    assert "118/120" in pull["gap_reason"] and "0 new" in pull["gap_reason"]
+    assert pull["heartbeat"]["source"] == "pc" and pull["heartbeat"]["age_hours"] == 14.5
+    assert "crypto-pullback-forward" not in {a["id"] for a in mc["gap_alerts"]}
+    assert mc["summary"]["quiet_count"] == 1
+
+
+@pytest.mark.parametrize("record", [
+    {"last_run_utc": "2026-12-15T01:00:00+00:00", "logged": 0, "complete": True},       # 41h old: the job stalled
+    {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 0, "complete": False},      # most coins unread
+    {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 0},                         # complete not confirmed
+    {"last_run_utc": "2026-12-16T03:31:00+00:00", "logged": 2, "complete": True},       # signals logged, rows gone
+])
+def test_a_heartbeat_that_does_not_vouch_for_the_night_keeps_the_alert(tmp_path: Path, record: dict) -> None:
+    _beat(tmp_path, "crypto-pullback-forward", **record)
+    pull = _study(build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False),
+                  "crypto-pullback-forward")
+    assert pull["health"] == "MISSING" and pull["gap_alert"] is True
+
+
+def test_stale_rows_with_a_fresh_quiet_heartbeat_are_ok_quiet(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir(parents=True)
+    (data / "crypto_pullback_forward_log.jsonl").write_text(
+        json.dumps({"ts_utc": "2026-12-12T03:00:00Z", "coin": "DOGE"}) + "\n", encoding="utf-8")
+    _beat(tmp_path, "crypto-pullback-forward", last_run_utc="2026-12-16T03:31:00+00:00", logged=0, complete=True,
+          scanned=118, universe=120)
+    pull = _study(build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False),
+                  "crypto-pullback-forward")
+    assert (pull["health"], pull["row_count"]) == ("OK_QUIET", 1)
+
+
+def test_the_cloud_recorder_strip_reports_both_jobs(tmp_path: Path) -> None:
+    _cloud(tmp_path, stocks={"session": "2026-12-15", "chains": "complete", "followups": "complete",
+                             "estimates": "complete", "chain_symbols": 64, "chain_requested": 64,
+                             "estimate_symbols": 301, "recorded_at": "2026-12-15T23:40:00+00:00"},
+           crypto={"day": "2026-12-16", "crowding": "complete", "maps": "partial", "pullbacks": "complete",
+                   "recorded_at": "2026-12-16T00:25:00+00:00"})
+    cloud = build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False)["cloud_recorder"]
+    assert cloud["configured"] is True
+    stocks, crypto = cloud["stocks"], cloud["crypto"]
+    assert (stocks["health"], stocks["night"], stocks["parts"]) == (
+        "OK", "2026-12-15", {"chains": "complete", "followups": "complete", "estimates": "complete"})
+    assert stocks["counts"] == {"chain_symbols": 64, "chain_requested": 64, "estimate_symbols": 301}
+    assert stocks["age_hours"] == 18.3
+    assert (crypto["health"], crypto["night"], crypto["parts"]["maps"]) == ("PARTIAL", "2026-12-16", "partial")
+
+
+def test_an_old_cloud_night_is_stale_and_a_missing_store_is_not_set_up(tmp_path: Path) -> None:
+    _cloud(tmp_path, stocks={"session": "2026-12-11", "chains": "complete", "followups": "complete",
+                             "estimates": "complete", "recorded_at": "2026-12-11T23:40:00+00:00"})
+    cloud = build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False)["cloud_recorder"]
+    assert cloud["stocks"]["health"] == "STALE" and cloud["crypto"]["health"] == "NO_STATUS"
+    bare = build_mission_control(base_dir=str(tmp_path / "elsewhere"), now_utc=WED, verify_scripts=False)
+    assert bare["cloud_recorder"]["configured"] is False
+    assert bare["cloud_recorder"]["stocks"]["health"] == "NOT_SET_UP"
+
+
+def test_heartbeats_and_cloud_status_never_leak_anything_but_counts(tmp_path: Path) -> None:
+    _beat(tmp_path, "crypto-pullback-forward", last_run_utc="2026-12-16T03:31:00+00:00", logged=0, complete=True,
+          r_multiple=31.4159, note="CANARY_HEARTBEAT_RETURN")
+    _cloud(tmp_path, stocks={"session": "2026-12-15", "chains": "complete", "recorded_at": "2026-12-15T23:40:00+00:00",
+                             "pnl_usd": 27182.8, "secret": "CANARY_CLOUD_PNL"},
+           crypto={"day": "2026-12-16", "pullbacks": "complete", "recorded_at": "2026-12-16T00:25:00+00:00",
+                   "win_rate": 0.8675309})
+    serialized = json.dumps(build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False))
+    for forbidden in ("CANARY_HEARTBEAT_RETURN", "31.4159", "CANARY_CLOUD_PNL", "27182", "8675309", "r_multiple",
+                      "pnl_usd", "win_rate"):
+        assert forbidden not in serialized, forbidden
+
+
+def test_mission_control_node_ui_shows_quiet_nights_and_the_cloud_strip(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    _beat(tmp_path, "crypto-pullback-forward", last_run_utc="2026-12-16T03:31:00+00:00", signal_date="2026-12-15",
+          scanned=118, universe=120, logged=0, complete=True, source="cloud")
+    _cloud(tmp_path, stocks={"session": "2026-12-15", "chains": "complete", "followups": "complete",
+                             "estimates": "partial", "chain_symbols": 64, "chain_requested": 64, "estimate_symbols": 12,
+                             "recorded_at": "2026-12-15T23:40:00+00:00"},
+           crypto={"day": "2026-12-16", "crowding": "complete", "maps": "complete", "pullbacks": "complete",
+                   "recorded_at": "2026-12-16T00:25:00+00:00"})
+    mc = build_mission_control(base_dir=str(tmp_path), now_utc=WED, verify_scripts=False)
+    pfile = tmp_path / "mc.json"
+    pfile.write_text(json.dumps(mc), encoding="utf-8")
+    js = tmp_path / "desk.js"
+    js.write_text(TERMINAL_HTML.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")
+    runner = r"""
+const fs = require('fs'); const vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const mc = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const noop = () => {};
+const fakeEl = () => ({ innerHTML: '', textContent: '', value: '', className: '', title: '', style: {},
+  dataset: {}, classList: { toggle: noop, add: noop, remove: noop }, setAttribute: noop, getAttribute: () => null,
+  addEventListener: noop, querySelector: () => fakeEl(), querySelectorAll: () => [], scrollIntoView: noop,
+  focus: noop, blur: noop, showModal: noop, close: noop, open: false });
+const byId = {};
+const ctx = { console, Math, Date, Number, String, Array, Object, Boolean, RegExp, JSON, Error, isFinite, isNaN,
+  parseFloat, parseInt, encodeURIComponent, decodeURIComponent, setTimeout: () => 0, clearTimeout: noop,
+  setInterval: () => 0, clearInterval: noop, requestAnimationFrame: noop, innerWidth: 1440, innerHeight: 900,
+  localStorage: { getItem: () => null, setItem: noop }, location: { hash: '', search: '', href: '' }, URLSearchParams,
+  document: { documentElement: { setAttribute: noop, getAttribute: () => 'dark' }, body: { appendChild: noop },
+    activeElement: { tagName: 'BODY', blur: noop }, getElementById: id => (byId[id] || (byId[id] = fakeEl())),
+    createElement: () => fakeEl(), querySelector: () => fakeEl(), querySelectorAll: () => [], addEventListener: noop },
+  addEventListener: noop, fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }) };
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+ctx.renderMissionControl(mc);
+const html = byId['l-mission-control'].innerHTML;
+for (const tok of ['Cloud Recorder Health', 'options-data', 'Stocks + estimates', 'Crypto studies', '2026-12-15',
+                   'estimates partial', 'PARTIAL', 'OK_QUIET', '118/120', '1 quiet']) {
+  if (!html.includes(tok)) throw new Error('Mission Control UI missing ' + tok);
+}
+if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in Mission Control UI');
+ctx.renderMissionControl(Object.assign({}, mc, { cloud_recorder: { configured: false, stocks: { health: 'NOT_SET_UP' }, crypto: { health: 'NOT_SET_UP' } } }));
+const bare = byId['l-mission-control'].innerHTML;
+if (!bare.includes('opt lab cloud-sync')) throw new Error('not-set-up strip lacks the set-up hint');
+if (/NaN|undefined/.test(bare)) throw new Error('NaN/undefined in bare strip');
+console.log('mc_cloud_ui_ok');
+"""
+    rf = tmp_path / "run_mc_cloud.js"
+    rf.write_text(runner, encoding="utf-8")
+    res = subprocess.run([node, str(rf), str(js), str(pfile)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr[-2000:]
+    assert "mc_cloud_ui_ok" in res.stdout

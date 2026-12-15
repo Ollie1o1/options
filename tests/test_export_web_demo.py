@@ -130,7 +130,13 @@ def test_demo_mastery_builders_sanitized_and_zero_locked_leaks() -> None:
     assert "X-HEAT" in up["heat"]["badge_text"]
 
     ec = _build_demo_execution_coach()
-    assert ec["h4_timing"]["window"] in ("OPEN_WIDE", "OPTIMAL", "STANDARD", "AFTER_HOURS")
+    assert ec["h4_timing"]["window"] in (
+        "OPEN_WIDE",
+        "OPTIMAL_OPRA_WINDOW",
+        "FED_1400_WINDOW",
+        "NORMAL_RTH",
+        "AFTER_HOURS",
+    )
     assert ec["options_k"]["hurdle_k"] == 0.35
 
     of = _build_demo_options_forensics(spots, "2026-12-14")

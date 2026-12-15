@@ -159,6 +159,52 @@ def rebalance_due_status(
     return False, f"On target (drift {max_drift_pct:.1f}%)"
 
 
+CORE_HOLDINGS_MAX = 40
+_TICKER_RE = __import__("re").compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+
+
+def validate_core_holdings(raw: Any) -> Dict[str, float]:
+    """Clean a Core holdings table typed on the desk: `{ticker: shares}` or `[{"ticker", "shares"}, ...]`.
+
+    Tickers are upper-cased (`XEQT.TO` and `BRK-B` style allowed); shares must be finite and not negative, and a zero
+    row is dropped. Cash lines belong to `cash_etf`, not here. Raises ValueError naming the first bad row.
+    """
+    if isinstance(raw, dict):
+        pairs = list(raw.items())
+    elif isinstance(raw, (list, tuple)):
+        pairs = []
+        for row in raw:
+            if not isinstance(row, dict):
+                raise ValueError("each Core holdings row needs a ticker and shares")
+            pairs.append((row.get("ticker"), row.get("shares")))
+    else:
+        raise ValueError("Core holdings must be a table of ticker and shares")
+    cleaned: Dict[str, float] = {}
+    seen: Set[str] = set()
+    for raw_ticker, raw_shares in pairs:
+        ticker = str(raw_ticker or "").strip().upper()
+        if not _TICKER_RE.match(ticker):
+            raise ValueError(f"{str(raw_ticker)[:20]!r} is not a ticker symbol")
+        if ticker in ("CASH", "CASH/SGOV"):
+            raise ValueError("cash is the profile's cash ETF, not a Core holding")
+        if ticker in seen:
+            raise ValueError(f"{ticker} is listed twice")
+        seen.add(ticker)
+        try:
+            shares = float(raw_shares)
+        except (TypeError, ValueError):
+            raise ValueError(f"{ticker}: shares must be a number") from None
+        if not math.isfinite(shares):
+            raise ValueError(f"{ticker}: shares must be a number")
+        if shares < 0:
+            raise ValueError(f"{ticker}: shares cannot be negative")
+        if shares > 0:
+            cleaned[ticker] = round(shares, 4)
+    if len(seen) > CORE_HOLDINGS_MAX:
+        raise ValueError(f"at most {CORE_HOLDINGS_MAX} Core holdings")
+    return cleaned
+
+
 def apply_rebalance_to_profile(
     profile: UserProfile,
     target_shares_by_ticker: Dict[str, float],

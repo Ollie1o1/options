@@ -67,7 +67,14 @@ runs (Windows starts a missed run when the computer is next on), and with `opt l
 - An analyst action keeps the earliest time either side saw it.
 - The session gets the cloud's receipt, marked `recorded in the cloud`. The research job then captures the selector study
   for any archived session of the last 60 days it has not captured, with the earnings dates seen that night.
-- `opt lab capture-health` shows the last night the cloud recorded.
+- `opt lab capture-health` shows the last night the cloud recorded. So does the **Cloud Recorder Health** strip in
+  `/desk` Mission Lab (Mission Control), with each part's status and the counts the job reported.
+- The evening research job fills what the cloud missed, after the import: the session's analyst estimates (only when the
+  archive holds none for it), the Discover lens record, and the crypto crowding log, liquidation map and pullback scan.
+  A missed evening is never back-filled with them: estimates and lens lists are only what was known that night.
+- The pullback scan rarely logs a row, so each scan leaves a counts-only heartbeat in `data/capture_heartbeats.json`
+  (when it ran, coins read, signals logged). The import carries the cloud night's scan over the same way. Mission Control
+  calls a study with no fresh rows but a fresh, complete heartbeat with no signals `OK_QUIET` rather than a gap.
 
 ## Not recorded in the cloud
 

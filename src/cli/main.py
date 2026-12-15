@@ -10,6 +10,7 @@ from .alpha import alpha_group
 from .book import book_cmd, close_cmd, log_cmd
 from .check import check_cmd
 from .crypto import crypto_group
+from .desk_fill import log_fill_cmd
 from .discover import card_cmd, discover_cmd
 from .express import express_cmd
 from .guide import guide_cmd, refresh_cmd
@@ -20,6 +21,7 @@ from .notify import notify_cmd
 from .profile import profile_cmd
 from .radar import radar_cmd
 from .rebalance import rebalance_cmd
+from .review import review_cmd
 from .thesis import thesis_cmd
 from .today import today_cmd
 
@@ -49,12 +51,15 @@ def cli(ctx: click.Context, as_json: bool, no_color: bool) -> None:
         ctx.invoke(today_cmd, refresh=False, as_json=as_json)
 
 
-@cli.command("desk")
+@cli.group("desk", invoke_without_command=True)
 @click.option("--tab", type=click.Choice(["today", "radar", "workbench", "book", "lab", "discover", "options"]), default="today")
 @click.option("--offline", is_flag=True, help="Start in cache-only offline mode.")
 @click.option("--crypto", is_flag=True, help="Open the separate Option B crypto terminal instead.")
-def desk_cmd(tab: str, offline: bool, crypto: bool) -> None:
-    """Launch the interactive 7-tab Textual Daily Trading Cockpit."""
+@click.pass_context
+def desk_cmd(ctx: click.Context, tab: str, offline: bool, crypto: bool) -> None:
+    """Launch the interactive 7-tab Textual Daily Trading Cockpit (`opt desk log-fill` logs a real fill)."""
+    if ctx.invoked_subcommand is not None:
+        return
     if crypto:
         try:
             from src.crypto_desk.tui import run_crypto_tui
@@ -339,6 +344,8 @@ cli.add_command(notify_cmd)
 cli.add_command(crypto_group)
 cli.add_command(odds_group)
 cli.add_command(thesis_cmd)
+cli.add_command(review_cmd)
+desk_cmd.add_command(log_fill_cmd)
 
 
 if __name__ == "__main__":
