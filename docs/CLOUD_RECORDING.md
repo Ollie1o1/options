@@ -13,10 +13,25 @@ evening, so GitHub records them, and the PC copies in what it lacks the next tim
 
 The jobs need no password or key in this repository. They read this public code and write to their own repository.
 
+## Exact-time starts
+
+GitHub's own schedule cannot be trusted with a two-hour window. On the first night (2026-12-14) it skipped or delayed
+every start by 15 to 19 hours, so nothing was recorded in the cloud, with no GitHub incident reported; the Discord
+workflow's own schedule ran 9 to 21 hours late over the same week. Like the Discord jobs, the recorders are therefore started
+by cron-job.org, which calls GitHub's `workflow_dispatch` at exact times:
+
+```
+python scripts/setup_cloud_cron.py --recorders --print-only   # what to create, by hand or:
+python scripts/setup_cloud_cron.py --recorders                # needs CRONJOB_API_KEY and GH_DISPATCH_PAT
+```
+
+The PAT needs **Actions: Read and write** on `options-data` (adding the repository to the Discord jobs' PAT is enough).
+The workflows keep their own schedule as a fallback: a recorded night or day is skipped in seconds.
+
 ## The stock and options job
 
-- It starts several times between 18:00 and 20:00 ET, because GitHub can start a scheduled run late or skip it. A start
-  before 18:00 ET does nothing, and a finished night is skipped in seconds.
+- cron-job.org starts it at 18:10, 18:40, 19:10 and 19:40 ET on weekdays; GitHub's own schedule adds later starts. A
+  start before 18:00 ET does nothing, and a finished night is skipped in seconds.
 - **Option chains** (18:00-20:00 ET) use the PC's own archive code, settings and source (Yahoo), then the follow-up quotes.
 - **Analyst estimates** are recorded by any start after 18:00 ET, even one too late for the chains. The list is the
   watchlists plus every archived symbol. The revisions study needs at least 40 symbols with estimates per snapshot, and
@@ -37,7 +52,7 @@ The selector and PoP studies choose expirations from `chain_snapshots`, so the c
 ## The crypto job
 
 It runs every UTC day, weekends included, soon after 00:00 UTC (19:00 ET in winter, 20:00 in summer), with the PC's own
-recorders. It feeds three forward studies that are locked until 2027-06-01:
+recorders. cron-job.org starts it at 00:12, 00:42, 01:12 and 01:42 UTC, set in UTC so summer time never moves it. It feeds three forward studies that are locked until 2027-06-01:
 
 | Part | Study | Done when |
 |---|---|---|

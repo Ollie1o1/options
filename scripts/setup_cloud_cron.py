@@ -16,6 +16,12 @@ Usage:
        set CRONJOB_API_KEY=<key from cron-job.org Console -> Settings>
        set GH_DISPATCH_PAT=<fine-grained GitHub PAT with Actions: Read & write on Ollie1o1/options>
        python scripts/setup_cloud_cron.py
+
+  3) The nightly recorders in the private `options-data` repository (docs/CLOUD_RECORDING.md) the same way:
+       python scripts/setup_cloud_cron.py --recorders --print-only
+       python scripts/setup_cloud_cron.py --recorders      (the PAT needs Actions: Read & write on options-data)
+     GitHub skipped or delayed their own schedules by 15-19 hours on the first night (2026-12-14). Those stay as
+     a fallback: a night or day that is already recorded is skipped in seconds, so a second start costs nothing.
 """
 from __future__ import annotations
 
@@ -33,6 +39,9 @@ DEFAULT_WORKFLOW = "discord_dispatch.yml"
 DEFAULT_REF = "main"
 DEFAULT_TIMEZONE = "America/New_York"
 CRONJOB_API_BASE = "https://api.cron-job.org"
+RECORDER_REPO = "Ollie1o1/options-data"
+EVERY_DAY = [-1]
+WEEKDAYS = [1, 2, 3, 4, 5]
 
 
 def build_dispatch_specs(
@@ -96,6 +105,52 @@ def build_dispatch_specs(
     ]
 
 
+def build_recorder_specs(*, repo: str = RECORDER_REPO, ref: str = DEFAULT_REF) -> List[Dict[str, Any]]:
+    """Exact-time starts for the two nightly recorders, each with three backups inside its window.
+
+    The stock job records chains from 18:00 to 20:00 ET on weekdays. The crypto job records each UTC day from 00:00 UTC,
+    and nothing from 04:00 UTC on (its origin is 00:00 UTC), so its starts are pinned to UTC, not New York time.
+    """
+    def url(workflow: str) -> str:
+        return f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches"
+
+    return [
+        {
+            "title": "Options Data · Record the night (18:10-19:40 ET)",
+            "hours": [18, 19],
+            "minutes": [10, 40],
+            "timezone": "America/New_York",
+            "wdays": WEEKDAYS,
+            "url": url("record.yml"),
+            "body": {"ref": ref},
+        },
+        {
+            "title": "Options Data · Record the crypto day (00:12-01:42 UTC)",
+            "hours": [0, 1],
+            "minutes": [12, 42],
+            "timezone": "UTC",
+            "wdays": EVERY_DAY,
+            "url": url("record_crypto.yml"),
+            "body": {"ref": ref},
+        },
+    ]
+
+
+def _hours(spec: Dict[str, Any]) -> List[int]:
+    return [int(h) for h in spec["hours"]] if "hours" in spec else [int(spec["hour"])]
+
+
+def _minutes(spec: Dict[str, Any]) -> List[int]:
+    return [int(m) for m in spec["minutes"]] if "minutes" in spec else [int(spec["minute"])]
+
+
+def _when(spec: Dict[str, Any]) -> str:
+    days = "Every day" if list(spec["wdays"]) == EVERY_DAY else ("Mon-Fri" if list(spec["wdays"]) == WEEKDAYS
+                                                                 else f"wdays {spec['wdays']}")
+    times = ", ".join(f"{h:02d}:{m:02d}" for h in _hours(spec) for m in _minutes(spec))
+    return f"{days} at {times} ({spec['timezone']})"
+
+
 def build_cronjob_org_payload(spec: Dict[str, Any], github_pat: str) -> Dict[str, Any]:
     """Build a cron-job.org REST API `PUT /jobs` or `PATCH /jobs/{id}` payload."""
     return {
@@ -109,8 +164,8 @@ def build_cronjob_org_payload(spec: Dict[str, Any], github_pat: str) -> Dict[str
             "schedule": {
                 "timezone": spec["timezone"],
                 "expiresAt": 0,
-                "hours": [int(spec["hour"])],
-                "minutes": [int(spec["minute"])],
+                "hours": _hours(spec),
+                "minutes": _minutes(spec),
                 "mdays": [-1],
                 "months": [-1],
                 "wdays": list(spec["wdays"]),
@@ -160,15 +215,16 @@ def _api_request(
         raise RuntimeError(f"cron-job.org {method} {path} failed ({exc.code}): {body}") from exc
 
 
-def print_manual_guide(specs: List[Dict[str, Any]]) -> None:
+def print_manual_guide(specs: List[Dict[str, Any]], *, repo: str = DEFAULT_REPO, recorders: bool = False) -> None:
     print("=== cron-job.org Exact-Time Cloud Dispatch Setup ===")
     print("1. Create a fine-grained GitHub PAT at:")
     print("   https://github.com/settings/personal-access-tokens/new")
-    print("   - Repository access: Only select repositories -> Ollie1o1/options")
+    print(f"   - Repository access: Only select repositories -> {repo}")
     print("   - Permissions -> Repository permissions -> Actions: Read and write")
+    print("   (Or edit the PAT the Discord jobs use and add this repository to it.)")
     print("")
-    print("2. In https://console.cron-job.org/jobs create these 3 jobs (Method: POST):")
-    print("   Headers for all 3 jobs:")
+    print(f"2. In https://console.cron-job.org/jobs create these {len(specs)} jobs (Method: POST):")
+    print("   Headers for every job:")
     print("     Accept: application/vnd.github+json")
     print("     Authorization: Bearer <YOUR_GITHUB_PAT>")
     print("     Content-Type: application/json")
@@ -177,9 +233,12 @@ def print_manual_guide(specs: List[Dict[str, Any]]) -> None:
     for idx, s in enumerate(specs, start=1):
         print(f"   Job {idx}: {s['title']}")
         print(f"     URL      : {s['url']}")
-        print(f"     Schedule : Mon-Fri at {s['hour']:02d}:{s['minute']:02d} ({s['timezone']})")
+        print(f"     Schedule : {_when(s)}")
         print(f"     Body     : {json.dumps(s['body'])}")
         print("")
+    if recorders:
+        print("3. Keep the workflows' own `on: schedule` as a fallback: a recorded night is skipped in seconds.")
+        return
     print("3. Once created, silence GitHub's fallback `on: schedule` to prevent duplicate pings:")
     print("   gh variable set EXTERNAL_CRON_ACTIVE --body true")
 
@@ -192,7 +251,7 @@ def sync_cronjob_org(
     dry_run: bool = False,
     set_gh_var: bool = True,
 ) -> List[str]:
-    """Create or update all 3 cron-job.org jobs idempotently by title."""
+    """Create or update the cron-job.org jobs idempotently by title."""
     if dry_run:
         actions: List[str] = []
         for s in specs:
@@ -250,16 +309,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--print-only", action="store_true", help="Print manual web-UI setup instructions and exit")
     parser.add_argument("--dry-run", action="store_true", help="Preview redacted API payloads without calling API")
     parser.add_argument("--no-gh-var", action="store_true", help="Do not set EXTERNAL_CRON_ACTIVE repo variable")
+    parser.add_argument("--recorders", action="store_true",
+                        help=f"Set up the nightly recorders in {RECORDER_REPO} instead of the Discord jobs")
     args = parser.parse_args(argv)
 
-    specs = build_dispatch_specs(
-        repo=args.repo,
-        workflow=args.workflow,
-        ref=args.ref,
-        timezone=args.timezone,
-    )
+    if args.recorders:
+        repo = RECORDER_REPO
+        specs = build_recorder_specs(ref=args.ref)
+    else:
+        repo = args.repo
+        specs = build_dispatch_specs(
+            repo=args.repo,
+            workflow=args.workflow,
+            ref=args.ref,
+            timezone=args.timezone,
+        )
     if args.print_only:
-        print_manual_guide(specs)
+        print_manual_guide(specs, repo=repo, recorders=args.recorders)
         return 0
 
     if not args.dry_run:
@@ -275,7 +341,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         api_key=args.cronjob_api_key.strip(),
         github_pat=args.github_pat.strip(),
         dry_run=args.dry_run,
-        set_gh_var=not args.no_gh_var,
+        # EXTERNAL_CRON_ACTIVE silences the Discord fallback; the recorders keep theirs.
+        set_gh_var=not (args.no_gh_var or args.recorders),
     )
     return 0
 
