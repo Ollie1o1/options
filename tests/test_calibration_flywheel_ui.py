@@ -130,9 +130,12 @@ for (const tok of ['Mastery Flywheel', 'O1 real fills', '3 / 20', '+2 this week'
                    '+3 this week', '3 crypto', '2 options', 'Thesis-tagged plans', '60%', '67% this week']) {
   if (!html.includes(tok)) throw new Error('flywheel missing ' + tok);
 }
+data.mastery_flywheel.window_days = 30;
+const thirty = ctx.weeklyReviewCardHtml();
+if (!thirty.includes('+2 in 30d') || !thirty.includes('+3 in 30d')) throw new Error('30d flywheel mislabelled');
 data.mastery_flywheel.thesis_tags = { week_tagged: 0, week_total: 0, week_pct: null, tagged: 0, total: 0, pct: null };
 const empty = ctx.weeklyReviewCardHtml();
-if (/NaN|undefined/.test(html + empty)) throw new Error('NaN/undefined in flywheel');
+if (/NaN|undefined/.test(html + thirty + empty)) throw new Error('NaN/undefined in flywheel');
 console.log('flywheel_ui_ok');
 """, "flywheel")
     assert "flywheel_ui_ok" in out
@@ -288,6 +291,10 @@ def test_quick_log_never_carries_the_last_staged_tickets_stance(tmp_path: Path) 
 vm.runInContext(src, ctx);
 const thesis = ctx.document.getElementById('tm-thesis'); thesis.value = 'old ticket thesis';
 const setup = ctx.document.getElementById('tm-setup'); setup.value = 'BREAKOUT';
+const crBadge = ctx.document.getElementById('tm-cr-badge'); crBadge.innerHTML = '<span>3M · UPTREND PULLBACK</span>';
+const paperBtn = ctx.document.getElementById('tm-log-paper-btn'); paperBtn.style.display = '';
+const filledCb = ctx.document.getElementById('lf-filled'); filledCb.checked = false;
+const kBadge = ctx.document.getElementById('lf-k-badge'); kBadge.textContent = 'k = 0.20 (PASS <=0.35)';
 vm.runInContext("LAST_STAGED_OBJ = { ticket: { thesis_lock: { chart_read_stance: 'UPTREND PULLBACK', chart_read_interval: '3M' } } };", ctx);
 const before = JSON.parse(vm.runInContext('JSON.stringify(currentStagedThesisMeta())', ctx));
 if (before.chart_read_stance !== 'UPTREND PULLBACK') throw new Error('fixture did not stage a stance');
@@ -296,6 +303,10 @@ const after = JSON.parse(vm.runInContext('JSON.stringify(currentStagedThesisMeta
 if (after.chart_read_stance || after.chart_read_interval || after.thesis_note || after.setup_tag) {
   throw new Error('quick-log kept the staged ticket meta: ' + JSON.stringify(after));
 }
+if (crBadge.innerHTML.includes('UPTREND PULLBACK')) throw new Error('quick-log kept old Chart Read badge');
+if (paperBtn.style.display !== 'none') throw new Error('quick-log left paper log button visible');
+if (filledCb.checked !== true) throw new Error('quick-log did not reset filled checkbox');
+if (kBadge.textContent !== 'k = —') throw new Error('quick-log kept old k badge: ' + kBadge.textContent);
 console.log('quick_log_clean_ok');
 """, "quicklog")
     assert "quick_log_clean_ok" in out

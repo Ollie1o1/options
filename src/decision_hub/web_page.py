@@ -1462,12 +1462,14 @@ function flywheelHtml(fw) {
   const o1 = fw.o1_fills || {}, rp = fw.replay_reps || {}, tg = fw.thesis_tags || {};
   const bar = p => `<div class="fly-bar"><span style="width:${Math.max(0, Math.min(100, Number(p) || 0))}%"></span></div>`;
   const pc = v => (v == null || !isFinite(Number(v))) ? '—' : Math.round(Number(v)) + '%';
+  const winDays = Number(fw.window_days || 7);
+  const win = winDays && winDays !== 7 ? `in ${winDays}d` : 'this week';
   return `<div class="fly-strip">
     <div class="fly-head"><b>Mastery Flywheel</b><span class="muted">personal calibration milestones · counts only</span></div>
     <div class="fly-grid">
-      <div class="fly-cell"><span>O1 real fills</span><b class="mono">${o1.total || 0} / ${o1.target || 20}</b>${bar(o1.pct)}<small>+${o1.week || 0} this week</small></div>
-      <div class="fly-cell"><span>Blind replay reps</span><b class="mono">${rp.total || 0} / ${rp.target || 50}</b>${bar(rp.pct)}<small>+${rp.week || 0} this week · ${rp.crypto_total || 0} crypto · ${rp.options_total || 0} options</small></div>
-      <div class="fly-cell"><span>Thesis-tagged plans</span><b class="mono">${pc(tg.pct)}</b>${bar(tg.pct)}<small>${tg.tagged || 0} of ${tg.total || 0} · ${tg.week_pct == null ? 'none logged this week' : pc(tg.week_pct) + ' this week'}</small></div>
+      <div class="fly-cell"><span>O1 real fills</span><b class="mono">${o1.total || 0} / ${o1.target || 20}</b>${bar(o1.pct)}<small>+${o1.week || 0} ${win}</small></div>
+      <div class="fly-cell"><span>Blind replay reps</span><b class="mono">${rp.total || 0} / ${rp.target || 50}</b>${bar(rp.pct)}<small>+${rp.week || 0} ${win} · ${rp.crypto_total || 0} crypto · ${rp.options_total || 0} options</small></div>
+      <div class="fly-cell"><span>Thesis-tagged plans</span><b class="mono">${pc(tg.pct)}</b>${bar(tg.pct)}<small>${tg.tagged || 0} of ${tg.total || 0} · ${tg.week_pct == null ? 'none logged ' + win : pc(tg.week_pct) + ' ' + win}</small></div>
     </div>
   </div>`;
 }

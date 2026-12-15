@@ -1123,6 +1123,7 @@ def run_desk_fill_markout(payload: Dict[str, Any], *, fills_db: Optional[str] = 
     raw_mid: Any = payload.get("mark_after_mid")
     raw_minutes: Any = payload.get("mark_after_minutes")
     minutes = float(raw_minutes) if raw_minutes not in (None, "") else None
+    overwrite = bool(payload.get("overwrite"))
     source = "manual"
     if raw_mid in (None, ""):
         if not payload.get("live"):
@@ -1130,11 +1131,13 @@ def run_desk_fill_markout(payload: Dict[str, Any], *, fills_db: Optional[str] = 
         row = next((r for r in list_real_fills(path, limit=100_000) if int(r["fill_id"]) == fill_id), None)
         if row is None:
             raise ValueError(f"Fill attempt #{fill_id} not found.")
+        if row.get("mark_after_mid") is not None and not overwrite:
+            raise ValueError(f"Fill attempt #{fill_id} already has a markout; pass overwrite to replace it.")
         live = live_markout_mid(row, fetch_chain=fetch_chain)
         if not live["available"]:
             raise ValueError(f"Live mid unavailable: {live['reason']}")
         raw_mid, source = live["mid"], "live"
-    saved = update_fill_markout(fill_id, float(raw_mid), minutes, db_path=path, now=now)
+    saved = update_fill_markout(fill_id, float(raw_mid), minutes, db_path=path, now=now, overwrite=overwrite)
     return _clean_json({**saved, "source": source, "o1_sprint": build_o1_sprint(fills_db=path, now=now)})
 
 
@@ -3929,16 +3932,21 @@ function openQuickFillLog() {
     const el = document.getElementById(id);
     if (el) { el.innerHTML = ''; el.textContent = ''; }
   }
-  for (const id of ['tm-book-impact', 'tm-h4-banner', 'tm-cooldown-banner']) {
+  for (const id of ['tm-book-impact', 'tm-h4-banner', 'tm-cooldown-banner', 'tm-log-paper-btn']) {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   }
+  const crBadge = document.getElementById('tm-cr-badge');
+  if (crBadge) crBadge.innerHTML = '<span class="muted">No cached Chart Read</span>';
   for (const id of ['lf-tk', 'lf-bid', 'lf-ask', 'lf-lim', 'lf-fill', 'lf-wait', 'lf-notes', 'tm-thesis', 'tm-setup']) {
     const el = document.getElementById(id);
     if (el) el.value = '';
   }
+  const filledCb = document.getElementById('lf-filled');
+  if (filledCb) filledCb.checked = true;
   const st = document.getElementById('lf-struct');
   if (st) st.value = 'O1 ';
+  if (typeof updateLiveFillK === 'function') updateLiveFillK();
   const modal = document.getElementById('ticket-modal');
   if (modal) modal.classList.add('open');
   const tk = document.getElementById('lf-tk');

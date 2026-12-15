@@ -139,6 +139,8 @@ def test_a_live_combo_mid_needs_every_leg_quoted_on_both_sides() -> None:
     ([{"contract": "SPY261218P00550000", "bid": 2.00, "ask": 2.20},
       {"contract": "SPY261218P00520000", "bid": None, "ask": 0.90}], "one-sided"),
     ([{"contract": "SPY261218P00550000", "bid": 2.00, "ask": 2.20},
+      {"contract": "SPY261218P00520000", "bid": 0.0, "ask": 0.90}], "one-sided"),
+    ([{"contract": "SPY261218P00550000", "bid": 2.00, "ask": 2.20},
       {"contract": "SPY261218P00520000", "bid": 0.0, "ask": 0.0}], "one-sided"),
 ])
 def test_a_missing_or_one_sided_leg_is_unavailable_never_filled(chain: list, reason: str) -> None:
@@ -189,6 +191,10 @@ def test_the_desk_uses_a_live_mid_only_when_one_exists(tmp_path: Path) -> None:
     saved = wt.run_desk_fill_markout({"fill_id": fid, "live": True}, fills_db=db, now=NOW, fetch_chain=lambda s: chain)
     assert saved["source"] == "live"
     assert fx.list_real_fills(db)[0]["mark_after_mid"] == pytest.approx(1.25)
+    # Already marked: refuses before touching the live chain unless overwrite=True.
+    with pytest.raises(ValueError, match="already has a markout"):
+        wt.run_desk_fill_markout({"fill_id": fid, "live": True}, fills_db=db, now=NOW,
+                                 fetch_chain=lambda s: (_ for _ in ()).throw(AssertionError("fetched chain for marked fill")))
 
 
 def test_the_desk_refuses_a_markout_without_a_mid(tmp_path: Path) -> None:

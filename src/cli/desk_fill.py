@@ -67,16 +67,17 @@ def log_fill_cmd(ticker: str, structure: str, side: str, bid: float, ask: float,
     else:
         stance, interval = execution_coach.auto_chart_read_stance(ticker)
     path = db_path or repo_path(DEFAULT_FILLS_DB)
+    bucket = execution_coach.timing_bucket_for(ts_utc)
     fid = log_real_fill(
         broker=broker.lower(), ticker=ticker, structure=structure, side=side.upper(), bid=bid, ask=ask,
         limit_posted=limit_posted, filled=filled,
         fill_price=(fill_price if fill_price is not None else limit_posted) if filled else None,
         wait_seconds=wait_seconds, notes=notes, thesis_note=thesis, setup_tag=setup, legs=parsed_legs,
         chart_read_stance=stance, chart_read_interval=interval,
-        timing_bucket=execution_coach.timing_bucket_for(ts_utc), ts_utc=ts_utc, db_path=path,
+        timing_bucket=bucket, ts_utc=ts_utc, db_path=path,
     )
     sprint = execution_coach.build_o1_sprint(fills_db=path)
     click.echo(f"Logged fill attempt #{fid} ({'FILLED' if filled else 'ABORTED'}) · "
-               f"{execution_coach.timing_bucket_for(ts_utc)}" + (f" · Chart Read {stance}" if stance else ""))
+               f"{bucket}" + (f" · Chart Read {stance}" if stance else ""))
     click.echo(f"O1 sprint {sprint['filled']}/{sprint['target']} filled · {sprint['pending_markouts']} pending markout(s)"
                + (" · add the mid 15+ minutes after the fill on /desk Tab 4" if filled else ""))

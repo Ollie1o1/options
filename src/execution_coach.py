@@ -586,7 +586,7 @@ def _two_sided_mid(quote: Mapping[str, Any]) -> Optional[float]:
         bid, ask = float(quote.get("bid")), float(quote.get("ask"))   # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    if not (math.isfinite(bid) and math.isfinite(ask)) or bid < 0 or ask <= 0 or ask < bid:
+    if not (math.isfinite(bid) and math.isfinite(ask)) or bid <= 0 or ask <= 0 or ask < bid:
         return None
     return 0.5 * (bid + ask)
 

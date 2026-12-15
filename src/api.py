@@ -602,6 +602,38 @@ async def desk_api_log_fill(body: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/desk/api/pending-markouts")
+async def desk_api_pending_markouts():
+    import asyncio
+    from .web_terminal import build_desk_pending_markouts
+
+    try:
+        return JSONResponse(await asyncio.to_thread(build_desk_pending_markouts))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/desk/api/fill-markout")
+async def desk_api_fill_markout(body: Dict[str, Any] = Body(...)):
+    import asyncio
+    from .web_terminal import run_desk_fill_markout
+
+    try:
+        return JSONResponse(await asyncio.to_thread(run_desk_fill_markout, body))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/desk/api/core-holdings")
+async def desk_api_core_holdings(body: Dict[str, Any] = Body(...)):
+    from .web_terminal import run_desk_core_holdings
+
+    try:
+        return JSONResponse(run_desk_core_holdings(body))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/desk/api/close-option")
 async def desk_api_close_option(body: Dict[str, Any] = Body(...)):
     from .web_terminal import run_desk_close_option
