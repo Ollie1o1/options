@@ -1068,6 +1068,13 @@ def build_desk_options_replay_stats(*, gym: Optional[Any] = None, limit: int = 5
     return _clean_json(g.stats(limit=limit))
 
 
+def build_desk_unified_portfolio() -> Dict[str, Any]:
+    """Unified cross-desk portfolio Greeks, BTC-SPY correlation heat & 4-scenario joint crisis stress test."""
+    from src.portfolio_unified import build_unified_portfolio
+
+    return _clean_json(build_unified_portfolio())
+
+
 def build_desk_options_forensics(
     *,
     provider: Optional[Any] = None,
@@ -1345,6 +1352,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
+            if path == "/desk/api/unified-portfolio":
+                try:
+                    data = build_desk_unified_portfolio()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
             if path == "/desk/reports":
                 self._send(200, build_reports_index_html().encode("utf-8"), "text/html; charset=utf-8")
                 return
@@ -1503,6 +1517,7 @@ svg { width:100%; height:auto; display:block; }
         <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
         <a href="/guide#stocks" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
       </span>
+      <span id="h-xheat" class="up-badge tone-cool" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (TFSA + Picks + Options + Crypto)">X-HEAT —</span>
       <span class="right">
         <span id="status-toast" class="toast" role="status">Ready</span>
         <button class="btn" id="b-cmd" onclick="openDeskCmd()" title="Command palette (Ctrl+K or /)">⌘K Jump</button>
@@ -1534,6 +1549,7 @@ svg { width:100%; height:auto; display:block; }
       <span id="tb-regime" class="pill">—</span>
       <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
       <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
+      <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (BTC-SPY correlation adjusted)">X-HEAT —</span>
       <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
       <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
       <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
@@ -1667,6 +1683,13 @@ svg { width:100%; height:auto; display:block; }
         </h3>
         <div id="b-heat-strip" style="margin-bottom:10px"></div>
         <div id="b-attr-strip" class="kpi-grid"></div>
+      </div>
+      <div class="card c12" id="b-unified-card">
+        <h3>
+          <span>Unified Cross-Desk Portfolio Greeks &amp; Joint Crisis Stress Test</span>
+          <span id="b-unified-meta" class="sub-note">TFSA Core + Equity Picks + Options (BS) + Crypto Paper / HL Wallet</span>
+        </h3>
+        <div id="b-unified"><span class="muted">Loading cross-desk Greeks &amp; joint crisis stress test…</span></div>
       </div>
       <div class="card c12">
         <h3><span>Ghost Benchmark Race (Normalized Base = 100)</span><span id="b-race-meta" class="sub-note"></span></h3>
@@ -3496,6 +3519,44 @@ async function loadAll(refresh = false) {
   document.querySelector('#l-playbooks tbody').innerHTML = (STATE.playbooks || []).map(p => `<tr>
     <td><span class="pill ${p.evidence_tier==='VALIDATED'?'good':p.evidence_tier==='LEAD'?'info':'warn'}">${esc(p.evidence_tier)}</span></td>
     <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
+  loadUnifiedPortfolio();
+}
+
+let UNIFIED_PORTFOLIO = null;
+function scrollToUnifiedPortfolio() {
+  setTimeout(() => {
+    const el = document.getElementById('b-unified-card');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 40);
+}
+function renderDeskUnifiedPortfolio(u) {
+  UNIFIED_PORTFOLIO = u;
+  const hBadge = document.getElementById('h-xheat');
+  if (hBadge && typeof paintUnifiedHeatBadge === 'function') paintUnifiedHeatBadge(hBadge, u);
+  const tbBadge = document.getElementById('tb-xheat');
+  if (tbBadge && u && u.heat) {
+    const st = String(u.heat.status || 'COOL').toUpperCase();
+    tbBadge.textContent = u.heat.badge_text || 'X-HEAT —';
+    tbBadge.className = 'pill ' + (st === 'HOT' ? 'bad' : st === 'ELEVATED' ? 'warn' : st === 'NORMAL' ? 'info' : 'good');
+    tbBadge.title = hBadge ? hBadge.title : '';
+  }
+  const meta = document.getElementById('b-unified-meta');
+  if (meta && u && u.asof) {
+    meta.textContent = `${u.total_positions || 0} open across desks · as of ${u.asof}`;
+  }
+  const box = document.getElementById('b-unified');
+  if (box && typeof renderUnifiedPortfolioHtml === 'function') {
+    box.innerHTML = renderUnifiedPortfolioHtml(u);
+  }
+}
+async function loadUnifiedPortfolio() {
+  try {
+    const u = await apiFetch('/desk/api/unified-portfolio');
+    renderDeskUnifiedPortfolio(u);
+  } catch (err) {
+    const box = document.getElementById('b-unified');
+    if (box) box.innerHTML = `<p class="muted">Unified cross-desk portfolio unavailable (${esc(err?.message || err)}).</p>`;
+  }
 }
 
 // ── Options Path Forensics Renderer (Tab 4 Book) ──

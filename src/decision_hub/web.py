@@ -147,6 +147,8 @@ class DecisionWebApp:
             return _json(self._calendar())
         if path == "/decide/api/book-risk":
             return _json(self._book_risk(None))
+        if path == "/decide/api/unified-portfolio":
+            return _json(self._unified_portfolio())
         if path == "/decide/api/o1-fills":
             return _json(self.hub.o1_fill_progress())
         if path == "/decide/api/theses":
@@ -217,6 +219,23 @@ class DecisionWebApp:
             return res
         except EquityOddsError as exc:
             return {"available": False, "reason": str(exc), "holdings": parsed}
+
+    def _unified_portfolio(self) -> Dict[str, Any]:
+        """Unified cross-desk portfolio Greeks, BTC-SPY correlation heat & 4-scenario joint crisis stress test."""
+        from src.portfolio_unified import build_unified_portfolio
+
+        wallet_snap = None
+        try:
+            desk = self.hub._get_crypto_desk()
+            snap = getattr(desk, "snapshot", None) if desk is not None else None
+            if snap is not None and getattr(snap, "wallet", None) is not None:
+                wallet_snap = snap.wallet
+        except Exception:  # noqa: BLE001
+            wallet_snap = None
+        return build_unified_portfolio(
+            ohlcv_db=self.hub.ohlcv_db,
+            wallet_snapshot=wallet_snap,
+        )
 
     def _weather(self) -> Dict[str, Any]:
         """How wild stocks and Bitcoin are now, one line each (src/odds/service.py, src/crypto_desk/odds.py)."""

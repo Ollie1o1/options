@@ -148,6 +148,7 @@ DECIDE_HTML = r"""<!doctype html>
         <a href="/guide#decide" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
       </span>
       <span id="h-win" class="muted" style="font-size:12px"></span>
+      <span id="h-xheat" class="up-badge tone-cool" title="Combined Cross-Desk Risk Heat (click to jump to Unified Portfolio)">X-HEAT —</span>
       <span class="right">
         <button class="btn" id="b-cmd" title="Quick jump command palette (Ctrl+K or /)">⌘K Jump</button>
         <button class="btn" id="b-refresh">Refresh</button>
@@ -207,7 +208,9 @@ const S = {
   thesisAi: false,
   bookRisk: null,
   bookInput: '',
-  bookBusy: false
+  bookBusy: false,
+  unifiedPortfolio: null,
+  unifiedBusy: false
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -387,6 +390,39 @@ async function loadBookRisk(customHoldings) {
   } finally {
     S.bookBusy = false;
     if (S.tab === 'finder') { const c = $('book-risk-card'); if (c) c.outerHTML = bookRiskCardHtml(); }
+  }
+}
+
+/* ── Unified Cross-Desk Portfolio Greeks & Joint Crisis Stress Test ───── */
+function unifiedPortfolioCardHtml() {
+  const u = S.unifiedPortfolio;
+  const meta = u && u.asof
+    ? `${u.total_positions || 0} open · as of ${esc(u.asof)}`
+    : (S.unifiedBusy ? 'Aggregating across desks…' : 'Pending');
+  const body = u && u.error
+    ? `<p class="err" style="margin:0">${esc(u.error)}</p>`
+    : (typeof renderUnifiedPortfolioHtml === 'function' ? renderUnifiedPortfolioHtml(u) : '<p class="muted">Loading…</p>');
+  return `<div class="c12 box" id="unified-portfolio-card">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 style="margin:0">Unified Cross-Desk Portfolio Greeks &amp; Joint Crisis Stress Test</h2>
+      <span class="badge b-blue">TFSA + PICKS + OPTIONS + CRYPTO</span>
+      <span class="muted mono" style="margin-left:auto;font-size:12px">${meta}</span>
+    </div>
+    ${body}
+  </div>`;
+}
+
+async function loadUnifiedPortfolio() {
+  S.unifiedBusy = true;
+  try {
+    S.unifiedPortfolio = await api('unified-portfolio');
+    if (typeof paintUnifiedHeatBadge === 'function') paintUnifiedHeatBadge($('h-xheat'), S.unifiedPortfolio);
+  } catch (err) {
+    S.unifiedPortfolio = {error: err.message};
+  } finally {
+    S.unifiedBusy = false;
+    const card = $('unified-portfolio-card');
+    if (S.tab === 'finder' && card) card.outerHTML = unifiedPortfolioCardHtml();
   }
 }
 
@@ -708,6 +744,7 @@ function renderFinder() {
     ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
     ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
+    ${unifiedPortfolioCardHtml()}
     ${bookRiskCardHtml()}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>
   </div>`;
@@ -1817,12 +1854,16 @@ document.addEventListener('click', async e => {
   else if (ds.jclose) openCloseModal(+ds.jclose, false);
   else if ('x' in ds) $('dlg').close();
   else if (t.id === 'b-cmd') openCmdPalette();
+  else if (t.id === 'h-xheat') {
+    show('finder');
+    setTimeout(() => { const el = $('unified-portfolio-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
+  }
   else if (ds.bpreset !== undefined) {
     S.bookInput = ds.bpreset;
     loadBookRisk(parseHoldingsInput(ds.bpreset));
   }
   else if (ds.cmdrun) { $('cmd-dlg').close(); executeCommand(ds.cmdrun); }
-  else if (t.id === 'b-refresh') { loadFreshness(); loadCalendar(); if (S.tab==='finder') { loadFinder(); loadTheses(true); loadBookRisk(parseHoldingsInput(S.bookInput)); } else if (S.tab==='thesis') { loadTheses(true); } else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
+  else if (t.id === 'b-refresh') { loadFreshness(); loadCalendar(); loadUnifiedPortfolio(); if (S.tab==='finder') { loadFinder(); loadTheses(true); loadBookRisk(parseHoldingsInput(S.bookInput)); } else if (S.tab==='thesis') { loadTheses(true); } else if (S.tab==='evaluate' && S.evalReq.symbol) runEvaluate(); else loadJournal(); }
 });
 
 document.addEventListener('input', e => {
@@ -1912,6 +1953,7 @@ const CMD_DEFAULTS = [
   {q:'BTC 7d', desc:'Evaluate Bitcoin 7-day odds & L2 hazards'},
   {q:'ETH 7d', desc:'Evaluate Ethereum 7-day odds & leverage'},
   {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
+  {q:'stress', desc:'Jump to Unified Cross-Desk Portfolio Greeks & Joint Crisis Stress Test'},
   {q:'thesis', desc:'Jump to Macro Regime Router & Catalyst Thesis Planner'},
   {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
   {q:'crypto', desc:'Switch to [B] Crypto & Leverage Desk'},
@@ -1966,6 +2008,11 @@ function executeCommand(raw) {
     show('thesis');
     return;
   }
+  if (low === 'stress' || low === 'unified') {
+    show('finder');
+    setTimeout(() => { const el = $('unified-portfolio-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
+    return;
+  }
   if (low === 'book') {
     show('finder');
     setTimeout(() => { const el = $('book-risk-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
@@ -2003,6 +2050,7 @@ if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target ===
 loadFreshness();
 loadCalendar();
 loadTheses(false);
+loadUnifiedPortfolio();
 loadBookRisk(null);
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').innerHTML = w.lines.map(esc).join('<br/>'); } catch {} })();
 let first = 'finder';
