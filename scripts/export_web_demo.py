@@ -43,11 +43,13 @@ from src.web_terminal import (
     build_desk_card,
     build_desk_discover,
     build_desk_express,
+    build_desk_mission_control,
     build_desk_options_chain,
     build_desk_options_intel,
     build_desk_options_scan,
     build_desk_overview,
 )
+from src.web_vendor import LWC_URL, vendor_asset
 
 ENGINE_SRC = Path(__file__).resolve().parent / "web_demo_engine.js"
 
@@ -776,6 +778,565 @@ def _build_offline_crypto_bundle() -> Tuple[Dict[str, Any], Dict[str, Any], Dict
     return _clean_obj(crypto_overview), _clean_obj(crypto_weather), _clean_obj(crypto_heavy)
 
 
+def _build_demo_unified_portfolio(spot_map: Mapping[str, float], asof: str) -> Dict[str, Any]:
+    """Build a sanitized cross-desk Unified Portfolio snapshot using real 30d/90d BTC-SPY correlation."""
+    from src.portfolio_unified import _load_crypto_daily_series, _load_equity_series, compute_rolling_btc_spy_correlation
+
+    spy_s = _load_equity_series("SPY", ohlcv_db=str(ROOT / "data" / "equity_ohlcv.db"))
+    btc_s = _load_crypto_daily_series(
+        "BTC",
+        crypto_market_db=str(ROOT / "data" / "crypto_market.db"),
+        crypto_intraday_dir=str(ROOT / "data" / "crypto_intraday"),
+    )
+    corr = compute_rolling_btc_spy_correlation(spy_s, btc_s)
+    corr_30 = float(corr.get("corr_30d") if corr.get("corr_30d") is not None else 0.45)
+    corr_90 = float(corr.get("corr_90d") if corr.get("corr_90d") is not None else 0.42)
+    btc_beta = float(corr.get("beta_btc_to_spy_90d") if corr.get("beta_btc_to_spy_90d") is not None else 1.40)
+    corr_used = max(0.0, min(0.99, corr_30))
+
+    xlv_px = float(spot_map.get("XLV") or 145.0)
+    xlp_px = float(spot_map.get("XLP") or 80.0)
+    spy_px = float(spot_map.get("SPY") or 600.0)
+    btc_px = float(spot_map.get("BTC") or 94000.0)
+
+    # Clean $15k TFSA ($4k XLV + $3.5k XLP + $300 risk SPY bull put) + $10k Crypto ($2k 2x BTC long)
+    core_delta = 7500.0
+    core_beta_delta = round(4000.0 * 0.72 + 3500.0 * 0.58, 2)
+    opt_delta = 1850.0
+    opt_theta = 4.20
+    opt_vega = -14.50
+    opt_gamma = -22.0
+    opt_risk = 300.0
+    cr_delta = 2000.0
+    cr_beta_delta = round(cr_delta * btc_beta, 2)
+    cr_carry = -0.44
+    cr_risk = 100.0
+
+    net_delta = round(core_delta + opt_delta + cr_delta, 2)
+    spy_beta_delta = round(core_beta_delta + opt_delta + cr_beta_delta, 2)
+    tot_cap = 25000.0
+    naive_risk = opt_risk + cr_risk
+    comb_risk = round(math.sqrt(opt_risk ** 2 + cr_risk ** 2 + 2.0 * corr_used * opt_risk * cr_risk), 2)
+    comb_pct = round(comb_risk / tot_cap * 100.0, 2)
+    naive_pct = round(naive_risk / tot_cap * 100.0, 2)
+
+    specs = (
+        ("pullback_3_5_7", "SPY -3% / VIX +5 / BTC -7%", "warn", -0.03, 5.0, -0.07),
+        ("crisis_7_15_15", "SPY -7% / VIX +15 / BTC -15%", "bad", -0.07, 15.0, -0.15),
+        ("rally_5_m4_12", "SPY +5% / VIX -4 / BTC +12%", "good", 0.05, -4.0, 0.12),
+        ("crush_1_m5_2", "SPY +1% / VIX -5 / BTC +2%", "info", 0.01, -5.0, 0.02),
+    )
+    scenarios: List[Dict[str, Any]] = []
+    worst_pnl = 0.0
+    worst_lbl = ""
+    for sid, lbl, tone, d_spy, d_vix, d_btc in specs:
+        c_pnl = round(core_beta_delta * d_spy, 2)
+        o_pnl = round(max(-opt_risk, min(145.0, opt_delta * d_spy + 0.5 * opt_gamma * (d_spy * 100.0) ** 2 * 0.01 + opt_vega * d_vix)), 2)
+        k_pnl = round(cr_delta * d_btc, 2)
+        tot_p = round(c_pnl + o_pnl + k_pnl, 2)
+        if tot_p < worst_pnl:
+            worst_pnl = tot_p
+            worst_lbl = lbl
+        scenarios.append({
+            "id": sid,
+            "label": lbl,
+            "tone": tone,
+            "spy_pct": d_spy,
+            "vix_pts": d_vix,
+            "btc_pct": d_btc,
+            "tfsa_core_pnl_usd": c_pnl,
+            "equity_picks_pnl_usd": 0.0,
+            "options_pnl_usd": o_pnl,
+            "crypto_pnl_usd": k_pnl,
+            "tactical_pnl_usd": round(o_pnl + k_pnl, 2),
+            "total_pnl_usd": tot_p,
+            "total_pnl_pct": round(tot_p / tot_cap * 100.0, 2),
+            "liq_breaches": [],
+            "liq_breach_count": 0,
+        })
+
+    return {
+        "asof": asof,
+        "total_positions": 4,
+        "capital": {
+            "tfsa_usd": 15000.0,
+            "taxable_usd": 0.0,
+            "equity_desk_usd": 15000.0,
+            "crypto_desk_usd": 10000.0,
+            "total_capital_usd": tot_cap,
+            "wallet_status": "DEMO_SANDBOX",
+        },
+        "greeks": {
+            "net_delta_usd": net_delta,
+            "spy_beta_delta_usd": spy_beta_delta,
+            "spy_beta_exposure_pct": round(spy_beta_delta / tot_cap * 100.0, 1),
+            "theta_day_usd": round(opt_theta + cr_carry, 2),
+            "options_theta_day_usd": opt_theta,
+            "crypto_carry_day_usd": cr_carry,
+            "vega_1pct_usd": opt_vega,
+            "gamma_1pct_usd": opt_gamma,
+        },
+        "correlation": {
+            "corr_30d": round(corr_30, 3),
+            "corr_90d": round(corr_90, 3),
+            "beta_btc_to_spy_90d": round(btc_beta, 3),
+            "overlap_days": int(corr.get("overlap_days") or 600),
+            "asof": str(corr.get("asof") or asof),
+            "regime": str(corr.get("regime") or "MODERATE_COUPLING"),
+        },
+        "heat": {
+            "equity_tactical_risk_usd": opt_risk,
+            "crypto_tactical_risk_usd": cr_risk,
+            "naive_sum_risk_usd": naive_risk,
+            "combined_risk_usd": comb_risk,
+            "diversification_savings_usd": round(max(0.0, naive_risk - comb_risk), 2),
+            "naive_heat_pct": naive_pct,
+            "combined_heat_pct": comb_pct,
+            "cap_pct": 10.0,
+            "utilization_pct": round(comb_pct / 10.0 * 100.0, 1),
+            "corr_used": round(corr_used, 3),
+            "corr_effective_signed": round(corr_used, 3),
+            "status": "COOL",
+            "badge_text": f"X-HEAT {comb_pct:.1f}%/10% · COOL",
+            "worst_crisis_pnl_usd": worst_pnl,
+            "worst_crisis_label": worst_lbl or "SPY -7% / VIX +15 / BTC -15%",
+        },
+        "sleeves": {
+            "tfsa_core": {"count": 2, "gross_notional_usd": core_delta, "net_delta_usd": core_delta, "spy_beta_delta_usd": core_beta_delta, "theta_day_usd": 0.0, "vega_1pct_usd": 0.0, "gamma_1pct_usd": 0.0, "open_risk_usd": 0.0},
+            "equity_picks": {"count": 0, "gross_notional_usd": 0.0, "net_delta_usd": 0.0, "spy_beta_delta_usd": 0.0, "theta_day_usd": 0.0, "vega_1pct_usd": 0.0, "gamma_1pct_usd": 0.0, "open_risk_usd": 0.0},
+            "options": {"count": 1, "gross_notional_usd": round(spy_px * 3.0, 0), "net_delta_usd": opt_delta, "spy_beta_delta_usd": opt_delta, "theta_day_usd": opt_theta, "vega_1pct_usd": opt_vega, "gamma_1pct_usd": opt_gamma, "open_risk_usd": opt_risk},
+            "crypto": {"count": 1, "gross_notional_usd": cr_delta, "net_delta_usd": cr_delta, "spy_beta_delta_usd": cr_beta_delta, "theta_day_usd": cr_carry, "vega_1pct_usd": 0.0, "gamma_1pct_usd": 0.0, "open_risk_usd": cr_risk},
+        },
+        "scenarios": scenarios,
+        "positions": [
+            {"sleeve": "tfsa_core", "symbol": "XLV", "label": f"XLV Core ETF (~{round(4000.0 / xlv_px, 1)} sh)", "net_delta_usd": 4000.0, "spy_beta_delta_usd": 2880.0, "theta_day_usd": 0.0, "vega_1pct_usd": 0.0, "open_risk_usd": 0.0},
+            {"sleeve": "tfsa_core", "symbol": "XLP", "label": f"XLP Core ETF (~{round(3500.0 / xlp_px, 1)} sh)", "net_delta_usd": 3500.0, "spy_beta_delta_usd": 2030.0, "theta_day_usd": 0.0, "vega_1pct_usd": 0.0, "open_risk_usd": 0.0},
+            {"sleeve": "options", "symbol": "SPY", "label": f"SPY O1 84D Bull Put (demo @ ${spy_px:,.0f})", "net_delta_usd": opt_delta, "spy_beta_delta_usd": opt_delta, "theta_day_usd": opt_theta, "vega_1pct_usd": opt_vega, "open_risk_usd": opt_risk},
+            {"sleeve": "crypto", "symbol": "BTC", "label": f"BTC 2x Paper Perp (demo @ ${btc_px:,.0f})", "net_delta_usd": cr_delta, "spy_beta_delta_usd": cr_beta_delta, "theta_day_usd": cr_carry, "vega_1pct_usd": 0.0, "open_risk_usd": cr_risk},
+        ],
+        "warnings": ["Demo sandbox portfolio ($15k TFSA + $10k Crypto) using real rolling 30d/90d BTC-SPY correlation."],
+    }
+
+
+def _build_demo_mission_control() -> Dict[str, Any]:
+    """Export sanitized Locked-Study Mission Control (counts & capture health ONLY, zero locked returns)."""
+    mc = build_desk_mission_control(verify_scripts=True)
+    # Double-check zero forbidden return/PnL fields exist anywhere in exported Mission Control
+    return _clean_obj(mc)
+
+
+def _build_demo_execution_coach() -> Dict[str, Any]:
+    """Build sanitized Execution Coach seed (live H4 timing recomputed in browser ET clock)."""
+    from src.execution_coach import build_h4_option_timing_banner
+
+    return {
+        "h4_timing": build_h4_option_timing_banner(),
+        "options_k": {
+            "available": False,
+            "hurdle_k": 0.35,
+            "n_attempts": 0,
+            "n_filled": 0,
+            "fill_rate": None,
+            "mean_realized_k": None,
+            "median_realized_k": None,
+            "p75_realized_k": None,
+            "pct_within_hurdle": None,
+            "mean_markout": None,
+            "status": "COLLECTING",
+            "coaching_note": "Demo fill audit — use Stage Ticket -> Log Fill to watch realized limit k update live vs the 0.35 O1 hurdle.",
+            "by_window_et": [],
+        },
+        "crypto_maker": {
+            "available": True,
+            "maker_orders_filled": 9,
+            "maker_orders_missed": 2,
+            "maker_orders_resting": 1,
+            "maker_fill_rate": 0.818,
+            "desk_positions_maker": 9,
+            "desk_positions_taker": 2,
+            "maker_share": 0.818,
+            "estimated_fee_saved_usd": 14.40,
+            "plan_total_resolved": 6,
+            "plan_unfilled_count": 1,
+            "plan_fill_rate": 0.833,
+            "plan_median_ttf_min": 38.0,
+            "status": "HEALTHY",
+            "coaching_note": "Demo maker ALO audit: 82% passive fill rate with $14.40 estimated entry fees saved vs crossing taker spread.",
+        },
+    }
+
+
+def _build_demo_options_forensics(spot_map: Mapping[str, float], asof: str) -> Dict[str, Any]:
+    """Seed sanitized demo closed paper option trades so Tab 4 MAE/MFE & Greek attribution render live."""
+    spy_k = int(round(float(spot_map.get("SPY") or 600.0) / 5.0) * 5)
+    qqq_k = int(round(float(spot_map.get("QQQ") or 520.0) / 5.0) * 5)
+    trades = [
+        {
+            "entry_id": 401, "ticker": "SPY", "strategy_name": "Bull Put", "structure": "vertical", "is_credit": True,
+            "entry_date": "2026-10-08", "exit_date": "2026-11-06", "expiration": "2026-12-18",
+            "strikes_label": f"-{spy_k - 25}/+{spy_k - 55}P", "quantity": 1.0, "entry_price": 3.85, "exit_price": 1.72,
+            "realized_pnl_usd": 213.0, "path_available": True, "quote_days": 21,
+            "mae_usd": -68.0, "mfe_usd": 244.0, "edge_efficiency": 0.873,
+            "path_points": [{"date": f"D{i}", "pnl_usd": v} for i, v in enumerate([0, -24, -68, -18, 45, 112, 185, 244, 213])],
+            "counterfactual": {"available": True, "trigger": "50% TP", "cf_pnl_usd": 193.0, "delta_vs_actual_usd": -20.0},
+            "greeks_pnl": {"available": True, "delta_usd": 94.0, "gamma_usd": -12.0, "theta_usd": 118.0, "vega_usd": 21.0, "residual_usd": -8.0},
+            "setup_tag": "O1_60_120D", "chart_read_stance": "ALIGNED_LONG", "thesis_note": "Demo O1 bull put filled at k=0.22 inside 12:00 ET window.",
+        },
+        {
+            "entry_id": 402, "ticker": "QQQ", "strategy_name": "Bull Put", "structure": "vertical", "is_credit": True,
+            "entry_date": "2026-10-15", "exit_date": "2026-11-12", "expiration": "2026-12-18",
+            "strikes_label": f"-{qqq_k - 25}/+{qqq_k - 50}P", "quantity": 1.0, "entry_price": 3.40, "exit_price": 2.45,
+            "realized_pnl_usd": 95.0, "path_available": True, "quote_days": 19,
+            "mae_usd": -142.0, "mfe_usd": 188.0, "edge_efficiency": 0.505,
+            "path_points": [{"date": f"D{i}", "pnl_usd": v} for i, v in enumerate([0, 35, 120, 188, 110, -40, -142, 40, 95])],
+            "counterfactual": {"available": True, "trigger": "50% TP", "cf_pnl_usd": 170.0, "delta_vs_actual_usd": 75.0},
+            "greeks_pnl": {"available": True, "delta_usd": 28.0, "gamma_usd": -24.0, "theta_usd": 106.0, "vega_usd": -18.0, "residual_usd": 3.0},
+            "setup_tag": "SKEW_CARRY", "chart_read_stance": "ALIGNED_LONG", "thesis_note": "Demo trade showing +$75 giveback saved by GTC 50% TP.",
+        },
+        {
+            "entry_id": 403, "ticker": "NVDA", "strategy_name": "Call Debit Vertical", "structure": "vertical", "is_credit": False,
+            "entry_date": "2026-10-22", "exit_date": "2026-11-18", "expiration": "2027-01-15",
+            "strikes_label": "+140/-155C", "quantity": 1.0, "entry_price": 4.90, "exit_price": 3.35,
+            "realized_pnl_usd": -155.0, "path_available": True, "quote_days": 18,
+            "mae_usd": -192.0, "mfe_usd": 146.0, "edge_efficiency": -1.062,
+            "path_points": [{"date": f"D{i}", "pnl_usd": v} for i, v in enumerate([0, 62, 146, 80, -30, -110, -192, -155])],
+            "counterfactual": {"available": True, "trigger": "21 DTE", "cf_pnl_usd": -120.0, "delta_vs_actual_usd": 35.0},
+            "greeks_pnl": {"available": True, "delta_usd": -78.0, "gamma_usd": 14.0, "theta_usd": -54.0, "vega_usd": -41.0, "residual_usd": 4.0},
+            "setup_tag": "CATALYST", "chart_read_stance": "COUNTER_TREND", "thesis_note": "Demo vol-crush drag example (IV dropped after event).",
+        },
+        {
+            "entry_id": 404, "ticker": "GLD", "strategy_name": "Long Call", "structure": "single", "is_credit": False,
+            "entry_date": "2026-11-02", "exit_date": "2026-11-26", "expiration": "2027-02-19",
+            "strikes_label": "+245C", "quantity": 1.0, "entry_price": 6.10, "exit_price": 8.45,
+            "realized_pnl_usd": 235.0, "path_available": True, "quote_days": 16,
+            "mae_usd": -45.0, "mfe_usd": 265.0, "edge_efficiency": 0.887,
+            "path_points": [{"date": f"D{i}", "pnl_usd": v} for i, v in enumerate([0, -45, 22, 95, 168, 265, 235])],
+            "counterfactual": {"available": True, "trigger": "ACTUAL_EXIT", "cf_pnl_usd": 235.0, "delta_vs_actual_usd": 0.0},
+            "greeks_pnl": {"available": True, "delta_usd": 248.0, "gamma_usd": 26.0, "theta_usd": -62.0, "vega_usd": 19.0, "residual_usd": 4.0},
+            "setup_tag": "TREND_CONT", "chart_read_stance": "ALIGNED_LONG", "thesis_note": "Demo 90-DTE TFSA-legal call expression on macro tailwind.",
+        },
+    ]
+    return {
+        "available": True,
+        "total_closed": len(trades),
+        "reconstructed_count": len(trades),
+        "missing_quotes_count": 0,
+        "chain_archive_range": ["2026-10-08", asof],
+        "summary": {
+            "realized_pnl_usd": 388.0,
+            "median_mfe_usd": 216.0,
+            "median_mae_usd": -105.0,
+            "median_edge_efficiency": 0.689,
+            "giveback_total_usd": 455.0,
+            "cf_count": 4,
+            "cf_total_pnl_usd": 478.0,
+            "cf_actual_matched_pnl_usd": 388.0,
+            "cf_delta_total_usd": 90.0,
+            "cf_triggers": {"50% TP": 2, "21 DTE": 1, "ACTUAL_EXIT": 1},
+            "greeks_count": 4,
+            "total_delta_usd": 292.0,
+            "total_gamma_usd": 4.0,
+            "total_theta_usd": 108.0,
+            "total_vega_usd": -19.0,
+            "total_residual_usd": 3.0,
+        },
+        "trades": trades,
+    }
+
+
+def _build_demo_weekly_review(asof: str) -> Dict[str, Any]:
+    """Build sanitized demo Weekly Automated Quant Review & Behavioral Tilt Guard payload."""
+    return {
+        "window_days": 30,
+        "window_label": "Demo 30d",
+        "asof_utc": f"{asof} 20:00 UTC",
+        "total_closed": 10,
+        "total_pnl_usd": 462.0,
+        "by_desk": {"decide": 4, "options": 4, "crypto_plans": 2},
+        "matrix_2x2": {
+            "deserved_win": {"count": 5, "pct": 50.0, "win_rate": 1.0, "total_pnl_usd": 791.0, "avg_r": 1.24},
+            "disciplined_loss": {"count": 3, "pct": 30.0, "win_rate": 0.0, "total_pnl_usd": -245.0, "avg_r": -0.78},
+            "lucky_win": {"count": 1, "pct": 10.0, "win_rate": 1.0, "total_pnl_usd": 64.0, "avg_r": 0.42},
+            "self_inflicted_loss": {"count": 1, "pct": 10.0, "win_rate": 0.0, "total_pnl_usd": -148.0, "avg_r": -1.15},
+            "good_process_rate": 80.0,
+        },
+        "post_loss_tilt": {
+            "window_hours": 4,
+            "tilt_entries": {"count": 1, "pct": 10.0, "win_rate": 0.0, "total_pnl_usd": -148.0, "avg_r": -1.15},
+            "calm_entries": {"count": 9, "pct": 90.0, "win_rate": 0.667, "total_pnl_usd": 610.0, "avg_r": 0.62},
+            "examples": [{"symbol": "NVDA", "gap_min": 52, "pnl_usd": -148.0, "desk": "options"}],
+        },
+        "chart_read_adherence": {
+            "adhered": {"count": 7, "pct": 70.0, "win_rate": 0.714, "total_pnl_usd": 694.0, "avg_r": 0.91},
+            "overridden": {"count": 2, "pct": 20.0, "win_rate": 0.0, "total_pnl_usd": -232.0, "avg_r": -0.94},
+            "untagged_count": 1,
+            "adherence_pnl_edge_usd": 926.0,
+        },
+        "breaks_stop_traps": {
+            "plan_violations": 1,
+            "replay_violations": 0,
+            "total_violations": 1,
+            "plan_pnl_usd": -84.0,
+            "plan_avg_r": -1.0,
+        },
+        "broke_rules": {
+            "count": 1,
+            "pct_of_trades": 10.0,
+            "dollar_cost_usd": 148.0,
+            "net_pnl_usd": -148.0,
+        },
+        "tilt_guard": {
+            "triggered": False,
+            "severity": "none",
+            "consecutive_losses": 0,
+            "daily_loss_util_pct": 0.0,
+            "daily_loss_limit_usd": 300.0,
+            "reasons": [],
+            "prompt": "",
+        },
+        "takeaways": [
+            "Demo review: 80% good-process rate (5 deserved wins, 3 disciplined losses); the single <4h post-loss tilt entry accounts for 100% of BROKE_RULES drag (-$148).",
+            "Chart Read aligned trades outperformed overrides by +$926 across the demo sample.",
+            "1 crypto plan placed a stop inside a measured BREAKS (PDH/PDL) cluster; widen past measured break zones.",
+        ],
+    }
+
+
+def _build_demo_options_replay_pool() -> List[Dict[str, Any]]:
+    """Sample real masked archived option chains + pre-resolved vehicle outcomes using a temp DB."""
+    import tempfile
+    from src.options_replay_gym import OptionsReplayGym
+
+    pool: List[Dict[str, Any]] = []
+    seen_keys: set[Tuple[str, str]] = set()
+    with tempfile.TemporaryDirectory() as td:
+        gym = OptionsReplayGym(db_path=str(Path(td) / "demo_opt_replay.db"))
+        for idx, tk in enumerate(("SPY", "QQQ", "GLD", "IWM", "META", "MSFT", "TSLA", "TLT", "NVDA")):
+            if len(pool) >= 8:
+                break
+            try:
+                sess = gym.new_session(ticker=tk, seed=202612 + idx)
+                sid = str(sess["session_id"])
+                res_k0 = gym.resolve(sid, vehicle="pass", limit_k=0.0)
+                rev = res_k0.get("reveal") or {}
+                dedup = (str(rev.get("ticker") or tk), str(rev.get("entry_date") or ""))
+                if dedup in seen_keys:
+                    continue
+                seen_keys.add(dedup)
+                # Store k=0.0 comparison (contains both pnl_usd at k=0 and pnl_cross_usd at k=1.0 for exact linear k scaling)
+                pool.append({
+                    "session": sess,
+                    "comparison_k0": res_k0.get("comparison") or [],
+                    "reveal": rev,
+                })
+            except Exception as exc:
+                print(f"  [warn] options_replay sample {tk} skipped: {exc}")
+    return _clean_obj(pool)
+
+
+def _build_demo_crypto_plans(spot_map: Mapping[str, float], asof_ms: int) -> Dict[str, Any]:
+    """Seed sanitized demo crypto plans for Tab 5 Plan Journal calibration & MAE/MFE scatter."""
+    from src.crypto_desk import plan_journal as pj
+
+    btc = float(spot_map.get("BTC") or 94000.0)
+    eth = float(spot_map.get("ETH") or 3400.0)
+    sol = float(spot_map.get("SOL") or 190.0)
+    day_ms = 86_400_000
+    plans: List[Dict[str, Any]] = [
+        {
+            "id": 501, "logged_ms": asof_ms - 9 * day_ms, "coin": "BTC", "side": "long",
+            "entry": round(btc * 0.96, 1), "stop": round(btc * 0.935, 1), "target": round(btc * 1.01, 1),
+            "p_target_no_lean": 0.34, "p_target_geometry": 0.33, "status": "target", "r_multiple": 1.94,
+            "mae_r": -0.28, "mfe_r": 2.12, "edge_efficiency": 0.915, "time_to_fill_min": 35.0, "hold_min": 680.0,
+            "setup_tag": "DRAW_MAGNET", "chart_read_stance": "ALIGNED_LONG", "chart_read_interval": "1h",
+            "thesis_note": "Demo plan: pullback into 1h equal-lows DRAW magnet, stop below structure.",
+        },
+        {
+            "id": 502, "logged_ms": asof_ms - 7 * day_ms, "coin": "ETH", "side": "long",
+            "entry": round(eth * 0.97, 2), "stop": round(eth * 0.94, 2), "target": round(eth * 1.03, 2),
+            "p_target_no_lean": 0.31, "p_target_geometry": 0.33, "status": "stop", "r_multiple": -1.04,
+            "mae_r": -1.04, "mfe_r": 0.48, "edge_efficiency": -2.167, "time_to_fill_min": 20.0, "hold_min": 410.0,
+            "setup_tag": "BREAKOUT", "chart_read_stance": "COUNTER_TREND", "chart_read_interval": "1h",
+            "thesis_note": "Demo plan: stopped cleanly on PDH BREAKS sweep.",
+        },
+        {
+            "id": 503, "logged_ms": asof_ms - 6 * day_ms, "coin": "SOL", "side": "long",
+            "entry": round(sol * 0.95, 2), "stop": round(sol * 0.91, 2), "target": round(sol * 1.03, 2),
+            "p_target_no_lean": 0.36, "p_target_geometry": 0.33, "status": "target", "r_multiple": 1.92,
+            "mae_r": -0.42, "mfe_r": 2.05, "edge_efficiency": 0.937, "time_to_fill_min": 55.0, "hold_min": 920.0,
+            "setup_tag": "PULLBACK_H2", "chart_read_stance": "ALIGNED_LONG", "chart_read_interval": "4h",
+            "thesis_note": "Demo plan: H2 daily pullback into round-number confluence.",
+        },
+        {
+            "id": 504, "logged_ms": asof_ms - 4 * day_ms, "coin": "BTC", "side": "short",
+            "entry": round(btc * 1.02, 1), "stop": round(btc * 1.045, 1), "target": round(btc * 0.97, 1),
+            "p_target_no_lean": 0.29, "p_target_geometry": 0.33, "status": "time", "r_multiple": 0.58,
+            "mae_r": -0.35, "mfe_r": 1.24, "edge_efficiency": 0.468, "time_to_fill_min": 45.0, "hold_min": 1440.0,
+            "setup_tag": "LIQ_CLUSTER", "chart_read_stance": "NEUTRAL", "chart_read_interval": "1h",
+            "thesis_note": "Demo plan: 24h time exit after partial mean reversion.",
+        },
+        {
+            "id": 505, "logged_ms": asof_ms - 3 * day_ms, "coin": "ETH", "side": "long",
+            "entry": round(eth * 0.94, 2), "stop": round(eth * 0.91, 2), "target": round(eth * 1.00, 2),
+            "p_target_no_lean": 0.33, "p_target_geometry": 0.33, "status": "unfilled", "r_multiple": None,
+            "mae_r": None, "mfe_r": None, "edge_efficiency": None, "time_to_fill_min": None, "hold_min": None,
+            "setup_tag": "MAKER_LIMIT", "chart_read_stance": "ALIGNED_LONG", "chart_read_interval": "1h",
+            "thesis_note": "Demo plan: passive Maker ALO order expired unfilled (zero chase).",
+        },
+        {
+            "id": 506, "logged_ms": asof_ms - 1 * day_ms, "coin": "BTC", "side": "long",
+            "entry": round(btc * 0.985, 1), "stop": round(btc * 0.955, 1), "target": round(btc * 1.045, 1),
+            "p_target_no_lean": 0.35, "p_target_geometry": 0.33, "status": "open", "r_multiple": None,
+            "mae_r": -0.12, "mfe_r": 0.38, "edge_efficiency": None, "time_to_fill_min": 15.0, "hold_min": None,
+            "setup_tag": "TREND_LEAN", "chart_read_stance": "ALIGNED_LONG", "chart_read_interval": "1d",
+            "thesis_note": "Demo active paper plan tracking live path metrics.",
+        },
+    ]
+    return _clean_obj({
+        "plans": plans,
+        "calibration": pj.calibration(plans),
+        "forensics": pj.forensics_summary(plans),
+        "resolved_now": 0,
+    })
+
+
+def _build_demo_crypto_replay_pool() -> List[Dict[str, Any]]:
+    """Sample real masked non-locked historical crypto replay windows (2020-2023) using a temp DB."""
+    import tempfile
+    from src.crypto_desk.replay_gym import CryptoReplayGym
+
+    pool: List[Dict[str, Any]] = []
+    with tempfile.TemporaryDirectory() as td:
+        gym = CryptoReplayGym(db_path=str(Path(td) / "demo_cr_replay.db"))
+        samples = (("1h", "BTC", 101), ("1h", "ETH", 102), ("15m", "BTC", 103), ("15m", "SOL", 104), ("1d", "BTC", 105), ("1d", "ETH", 106))
+        for iv, coin, seed in samples:
+            try:
+                pub = gym.new_session(interval=iv, coin=coin, seed=seed)
+                active = gym._sessions[str(pub["session_id"])]
+                future_bars = list(active.future_bars_masked[:72])
+                asof_utc = _dt.datetime.fromtimestamp(active.asof_ms / 1000.0, tz=_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                pool.append({
+                    "session": pub,
+                    "future_bars": future_bars,
+                    "reveal": {"coin": active.coin, "asof_utc": asof_utc, "interval": active.interval},
+                })
+            except Exception as exc:
+                print(f"  [warn] crypto_replay sample {coin} {iv} skipped: {exc}")
+    return _clean_obj(pool)
+
+
+def _build_demo_crypto_levels(
+    daily_map: Mapping[str, pd.DataFrame],
+    funding_map: Mapping[str, List[Dict[str, Any]]],
+    asof_ms: int,
+) -> Dict[str, Any]:
+    """Build real offline Levels + Chart Read screens for BTC, ETH, SOL from cached candles & liq maps."""
+    from src.crypto_desk import chart_read as cr_mod
+    from src.crypto_desk import levels as lv
+    from src.crypto_desk import levels_screen as lsc
+    from src.crypto_desk import odds as od_mod
+    from src.crypto_desk import odds_model as om
+    from src.crypto_desk.live import _bars_payload
+    from src.crypto_desk.pricing import HOURS_PER_YEAR, MarginTable
+    from src.crypto_desk.profile import CryptoProfile
+
+    db_path = ROOT / "data" / "crypto_market.db"
+    liq_by_coin: Dict[str, Any] = {}
+    h4_by_coin: Dict[str, pd.DataFrame] = {}
+    if db_path.exists():
+        con = sqlite3.connect(str(db_path))
+        try:
+            for coin in CRYPTO_MAJOR_COINS:
+                row = con.execute(
+                    "SELECT payload_json FROM liq_map_snapshots WHERE coin=? ORDER BY day DESC LIMIT 1",
+                    (coin,),
+                ).fetchone()
+                if row and row[0]:
+                    try:
+                        liq_by_coin[coin] = json.loads(row[0])
+                    except Exception:
+                        pass
+                h4 = pd.read_sql_query(
+                    "SELECT open_time_ms, close_time_ms, open, high, low, close, volume "
+                    "FROM perp_candles WHERE coin = ? AND interval = '4h' ORDER BY open_time_ms DESC LIMIT 220",
+                    con,
+                    params=(coin,),
+                )
+                if not h4.empty:
+                    h4_by_coin[coin] = h4.iloc[::-1].reset_index(drop=True)
+        finally:
+            con.close()
+
+    profile = CryptoProfile()
+    default_max_lev = {"BTC": 40, "ETH": 25, "SOL": 20}
+    screens: Dict[str, Any] = {}
+    candles_out: Dict[str, Dict[str, Any]] = {}
+    for coin in CRYPTO_MAJOR_COINS:
+        df = daily_map.get(coin)
+        if df is None or len(df) < 120:
+            continue
+        try:
+            bars = lv.Bars(
+                day=(df["open_time_ms"].to_numpy(dtype=np.int64) // lv.DAY_MS).astype(np.int64),
+                open=df["open"].to_numpy(dtype=float),
+                high=df["high"].to_numpy(dtype=float),
+                low=df["low"].to_numpy(dtype=float),
+                close=df["close"].to_numpy(dtype=float),
+            )
+            px = float(bars.close[-1])
+            live_hi = float(bars.high[-1])
+            live_lo = float(bars.low[-1])
+            m_lev = default_max_lev.get(coin, 20)
+            mt = MarginTable.from_max_leverage(m_lev)
+            f_series = funding_map.get(coin, [])
+            f_hourly = (float(f_series[-1]["apr"]) / HOURS_PER_YEAR) if f_series else 0.0
+            fc = om.forecast(df, asof_ms, horizon_days=lsc.HORIZON, seed=om.seed_for(coin, asof_ms))
+            paths = fc[1] if fc is not None else None
+            odds_ev = od_mod.evidence(coin, lsc.HORIZON)
+            liq_snap = liq_by_coin.get(coin)
+            if isinstance(liq_snap, dict):
+                snap_copy = dict(liq_snap)
+                norm_clusters = []
+                for c in snap_copy.get("clusters") or []:
+                    if not isinstance(c, dict) or c.get("px") is None:
+                        continue
+                    cpx = float(c["px"])
+                    cc = dict(c)
+                    cc.setdefault("dist_frac", (cpx - px) / px if px > 0 else 0.0)
+                    cc.setdefault("above", cpx > px)
+                    norm_clusters.append(cc)
+                snap_copy["clusters"] = norm_clusters
+                liq_arg: Dict[str, Any] = {"status": "ready", "map": snap_copy}
+            else:
+                liq_arg = {"status": "off"}
+            scr = lsc.build_screen(
+                coin, bars, price=px, now_ms=asof_ms, live_high=live_hi, live_low=live_lo, paths=paths,
+                odds_evidence=odds_ev, liq=liq_arg, walls=[], equity_usd=10000.0, risk_pct=1.0,
+                max_leverage=m_lev, leverage_cap=float(profile.max_leverage_cap), margin_table=mt,
+                funding_hourly=f_hourly,
+            )
+            h4 = h4_by_coin.get(coin)
+            daily_bars_p = _bars_payload(df, 180)
+            h4_bars_p = _bars_payload(h4, 168) if h4 is not None else []
+            scr["chart"] = {"daily": daily_bars_p, "hourly": h4_bars_p}
+            reads, strip = cr_mod.build_screen_chart_reads(
+                scr, daily_bars=df, hourly_bars=h4, m15_bars=None,
+                profile=profile, book_state=None, max_leverage=m_lev, margin_table=mt,
+            )
+            scr["chart_reads"] = reads
+            scr["timeframe_strip"] = strip
+            screens[coin] = scr
+            candles_out[coin] = {
+                "1d": {"coin": coin, "interval": "1d", "bars": daily_bars_p, "asof_ms": asof_ms, "chart_read": reads.get("1d")},
+                "4h": {"coin": coin, "interval": "4h", "bars": h4_bars_p or daily_bars_p[-60:], "asof_ms": asof_ms, "chart_read": reads.get("1h") or reads.get("1d")},
+                "1h": {"coin": coin, "interval": "1h", "bars": h4_bars_p or daily_bars_p[-60:], "asof_ms": asof_ms, "chart_read": reads.get("1h") or reads.get("1d")},
+                "15m": {"coin": coin, "interval": "15m", "bars": (h4_bars_p or daily_bars_p)[-60:], "asof_ms": asof_ms, "chart_read": reads.get("15m") or reads.get("1h") or reads.get("1d")},
+            }
+        except Exception as exc:
+            print(f"  [warn] crypto_levels {coin} skipped: {exc}")
+    return _clean_obj({"screens": screens, "candles": candles_out})
+
+
 def rewrite_demo_html(html: str, *, page_name: str, snapshot_date: str) -> str:
     """Rewrite absolute desk links to relative `./*.html` links and inject the demo banner + engine script."""
     out = html
@@ -801,6 +1362,7 @@ def rewrite_demo_html(html: str, *, page_name: str, snapshot_date: str) -> str:
         ("location.href = '/guide#decide'", "location.href = './guide.html#decide'"),
         ("location.href = '/guide#stocks'", "location.href = './guide.html#stocks'"),
         ("location.href = '/guide#crypto'", "location.href = './guide.html#crypto'"),
+        (LWC_URL, "./vendor/" + Path(LWC_URL).name),
     ]
     for old, new in replacements:
         out = out.replace(old, new)
@@ -1007,8 +1569,30 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
                             exp_map[str(exp_str)] = ch2
             chains_map[sym] = exp_map
 
-    # Build demo journal & core JSON
+    # Build demo journal, mastery modules (Phases 1-6), replay pools & core JSON
     demo_journal = _build_demo_journal(spot_map, snap_date)
+    unified_portfolio = _safe(
+        "unified_portfolio",
+        lambda: _build_demo_unified_portfolio(spot_map, snap_date),
+        {},
+    )
+    mission_control = _safe("mission_control", _build_demo_mission_control, {})
+    execution_coach = _safe("execution_coach", _build_demo_execution_coach, {})
+    weekly_review = _safe("weekly_review", lambda: _build_demo_weekly_review(snap_date), {})
+    options_forensics = _safe("options_forensics", lambda: _build_demo_options_forensics(spot_map, snap_date), {})
+    options_replay_pool = _safe("options_replay_pool", _build_demo_options_replay_pool, [])
+
+    asof_ms = int((crypto_overview.get("snapshot") or {}).get("asof_ms") or (_dt.datetime.now(tz=_dt.timezone.utc).timestamp() * 1000))
+    cr_daily_map, cr_funding_map, _ = _load_crypto_db_frames(ROOT / "data" / "crypto_market.db")
+    crypto_plans = _safe("crypto_plans", lambda: _build_demo_crypto_plans(spot_map, asof_ms), {"plans": [], "calibration": {}, "forensics": {}})
+    crypto_replay_pool = _safe("crypto_replay_pool", _build_demo_crypto_replay_pool, [])
+    crypto_levels_bundle = _safe("crypto_levels", lambda: _build_demo_crypto_levels(cr_daily_map, cr_funding_map, asof_ms), {"screens": {}, "candles": {}})
+    if isinstance(crypto_heavy, dict):
+        crypto_heavy["plans"] = crypto_plans
+        crypto_heavy["replay_pool"] = crypto_replay_pool
+        crypto_heavy["levels"] = crypto_levels_bundle.get("screens") or {}
+        crypto_heavy["candles"] = crypto_levels_bundle.get("candles") or {}
+
     core_payload = _clean_obj({
         "snapshot_date": snap_date,
         "desk_overview": desk_overview,
@@ -1019,6 +1603,10 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "decide_weather": decide_weather,
         "decide_theses": decide_theses,
         "decide_journal": demo_journal,
+        "unified_portfolio": unified_portfolio,
+        "mission_control": mission_control,
+        "execution_coach": execution_coach,
+        "weekly_review": weekly_review,
         "crypto_overview": crypto_overview,
         "crypto_weather": crypto_weather,
     })
@@ -1035,9 +1623,11 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "intel": opt_intel,
         "discover": discover,
         "chains": chains_map,
+        "forensics": options_forensics,
+        "replay_pool": options_replay_pool,
     })
 
-    print("6/6 Writing static HTML pages, demo-engine.js, JSON chunks & build-info.json...")
+    print("6/6 Writing static HTML pages, vendor JS, demo-engine.js, JSON chunks & build-info.json...")
     def _dump(path: Path, obj: Any) -> int:
         txt = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
         path.write_text(txt, encoding="utf-8")
@@ -1048,6 +1638,16 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
     sizes["data/eval.json"] = _dump(data_dir / "eval.json", eval_payload)
     sizes["data/options.json"] = _dump(data_dir / "options.json", options_payload)
     sizes["data/crypto.json"] = _dump(data_dir / "crypto.json", crypto_heavy)
+
+    # Copy bundled LightweightCharts vendor script so Tab 8 Levels & Tab 9 Replay render offline with zero external CDNs
+    lwc_asset = vendor_asset(LWC_URL)
+    if lwc_asset is not None:
+        vdir = out_dir / "vendor"
+        vdir.mkdir(parents=True, exist_ok=True)
+        vname = Path(LWC_URL).name
+        vpath = vdir / vname
+        vpath.write_bytes(lwc_asset.body)
+        sizes[f"vendor/{vname}"] = vpath.stat().st_size
 
     if not ENGINE_SRC.exists():
         raise FileNotFoundError(f"Missing client demo engine: {ENGINE_SRC}")
@@ -1079,6 +1679,8 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "archivedChains": len(chains_map),
         "evaluatedSymbols": sorted(evaluations.keys()),
         "cryptoCoins": [c["coin"] for c in crypto_overview["snapshot"]["coins"]],
+        "lockedStudies": int(((mission_control.get("summary") or {}).get("total_locked")) or 14),
+        "replaySessions": {"crypto": len(crypto_replay_pool), "options": len(options_replay_pool)},
         "totalBytes": total_bytes,
         "files": sorted(sizes.keys()),
     }

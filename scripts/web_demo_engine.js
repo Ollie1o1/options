@@ -1063,10 +1063,368 @@
     const k = Number((body.side === 'SELL' ? (mid - eff) / half : (eff - mid) / half).toFixed(4));
     const rows = getSess('demo-o1-fills', []);
     const fid = 100 + rows.length + 1;
-    rows.push({ fill_id: fid, ticker: body.ticker || 'SPY', structure: body.structure || 'O1 Bull Put', filled, k });
+    rows.push({ fill_id: fid, ticker: body.ticker || 'SPY', structure: body.structure || 'O1 Bull Put', filled, k, bucket: liveH4Banner().et_bucket });
     setSess('demo-o1-fills', rows);
     const v = computeDemoO1Verdict();
     return { ok: true, fill_id: fid, realized_k: k, within_o1_budget: k <= 0.35, o1_verdict: v, o1_progress_line: v.progress_line };
+  }
+
+  // ── Live H4 OPRA Timing & Execution Coach ────────────────────────────────
+  function liveH4Banner() {
+    let wd = 3, mins = 12 * 60, etTime = '12:00 ET';
+    try {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+      }).formatToParts(now);
+      const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+      const h = Number(map.hour === '24' ? 0 : map.hour);
+      const m = Number(map.minute || 0);
+      mins = h * 60 + m;
+      wd = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[map.weekday] ?? 2;
+      etTime = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} ET`;
+    } catch {}
+    if (wd >= 5 || mins < 9 * 60 + 30 || mins >= 16 * 60) {
+      return {
+        window: 'AFTER_HOURS', flag: 'EXEC_AFTER_HOURS_INDICATIVE', severity: 'info', should_warn: true,
+        et_time: etTime, et_bucket: 'After-Hours',
+        headline: `Market Closed (${etTime}) — Indicative Quotes Only`,
+        detail: 'Queue limit orders for 11:30–13:30 ET (12:00 optimal) or 15:15–15:50 ET (15:45 optimal) per H4 OPRA study.',
+        spread_hint: 'Indicative only; live OPRA spreads open wide at 09:30 ET.',
+        next_optimal_window: 'Next session 11:30–13:30 ET (12:00 optimal)',
+      };
+    }
+    if (mins < 10 * 60 + 15) {
+      return {
+        window: 'OPEN_WIDE', flag: 'EXEC_OPEN_SPREAD_WIDE', severity: 'danger', should_warn: true,
+        et_time: etTime, et_bucket: '09:30-10:15 ET (Wide Open)',
+        headline: `H4 Open-Spread Warning (${etTime}) — Avoid Market/Tight Option Fills`,
+        detail: 'Validated H4 OPRA study: 09:45 ET option spreads are materially wider than midday/close. Wait for 11:30–13:30 ET or 15:15–15:50 ET.',
+        spread_hint: 'Wide open spreads (worst OPRA liquidity bucket)',
+        next_optimal_window: '11:30–13:30 ET (12:00 optimal)',
+      };
+    }
+    if ((mins >= 11 * 60 + 30 && mins <= 13 * 60 + 30) || (mins >= 15 * 60 + 15 && mins <= 15 * 60 + 50)) {
+      return {
+        window: 'OPTIMAL', flag: 'EXEC_OPTIMAL_WINDOW', severity: 'optimal', should_warn: false,
+        et_time: etTime, et_bucket: mins < 14 * 60 ? '11:30-13:30 ET (12:00 Optimal)' : '15:15-16:00 ET (15:45 Optimal)',
+        headline: `Optimal H4 Execution Window (${etTime})`,
+        detail: 'Peak OPRA liquidity window per validated H4 study. Work passive limit inside k <= 0.35.',
+        spread_hint: 'Tightest intraday OPRA spreads',
+        next_optimal_window: 'Active now',
+      };
+    }
+    return {
+      window: 'STANDARD', flag: 'EXEC_STANDARD_WINDOW', severity: 'warn', should_warn: false,
+      et_time: etTime, et_bucket: mins < 11 * 60 + 30 ? '10:15-11:30 ET (Settling)' : '13:30-15:15 ET (Mid-PM)',
+      headline: `Standard Intraday Window (${etTime})`,
+      detail: 'Spreads have settled from the open; optimal liquidity clusters at 12:00 ET and 15:45 ET.',
+      spread_hint: 'Normal intraday spreads',
+      next_optimal_window: mins < 11 * 60 + 30 ? '11:30–13:30 ET (12:00 optimal)' : '15:15–15:50 ET (15:45 optimal)',
+    };
+  }
+
+  function buildDemoExecutionCoach(core) {
+    const base = JSON.parse(JSON.stringify((core && core.execution_coach) || {}));
+    const h4 = liveH4Banner();
+    const fills = getSess('demo-o1-fills', []);
+    const o1 = computeDemoO1Verdict();
+    const filled = fills.filter(r => r.filled && isFinite(Number(r.k)));
+    const ks = filled.map(r => Number(r.k)).sort((a, b) => a - b);
+    const within = ks.filter(k => k <= 0.35).length;
+    const byWin = {};
+    for (const r of fills) {
+      const b = r.bucket || h4.et_bucket;
+      (byWin[b] = byWin[b] || { window: b, attempts: 0, filled: 0, ks: [] }).attempts += 1;
+      if (r.filled) { byWin[b].filled += 1; if (isFinite(Number(r.k))) byWin[b].ks.push(Number(r.k)); }
+    }
+    const winRows = Object.values(byWin).map(w => {
+      const s = w.ks.slice().sort((a, b) => a - b);
+      const med = s.length ? (s.length % 2 ? s[Math.floor(s.length / 2)] : 0.5 * (s[s.length / 2 - 1] + s[s.length / 2])) : null;
+      return { window: w.window, attempts: w.attempts, filled: w.filled, fill_rate: w.attempts ? w.filled / w.attempts : null, median_k: med };
+    });
+    const st = ks.length === 0 ? 'COLLECTING' : (o1.median_k <= 0.30 ? 'BEAT_HURDLE' : (o1.median_k <= 0.35 ? 'AT_HURDLE' : 'OVER_HURDLE'));
+    base.h4_timing = h4;
+    base.options_k = {
+      available: ks.length > 0, hurdle_k: 0.35, n_attempts: o1.attempts, n_filled: o1.filled,
+      fill_rate: o1.fill_rate, mean_realized_k: o1.mean_k, median_realized_k: o1.median_k,
+      p75_realized_k: ks.length ? ks[Math.min(ks.length - 1, Math.floor(0.75 * (ks.length - 1)))] : null,
+      pct_within_hurdle: ks.length ? within / ks.length : null,
+      mean_markout: null, status: st,
+      coaching_note: ks.length
+        ? `Demo fills (${o1.filled}/${o1.attempts}): median k=${Number(o1.median_k).toFixed(2)} vs 0.35 O1 hurdle.`
+        : 'Demo fill audit — use Stage Ticket -> Log Fill to watch realized limit k update live vs the 0.35 O1 hurdle.',
+      by_window_et: winRows,
+    };
+    return base;
+  }
+
+  // ── Client-Side Options Chain Surface Replay Gym ─────────────────────────
+  const _optReplayActive = {};
+  function computeOptReplayStats() {
+    const reps = getSess('demo-opt-replay-reps', []);
+    const trades = reps.filter(r => r.vehicle !== 'pass');
+    const wins = trades.filter(r => Number(r.pnl_usd || 0) > 0).length;
+    const totPnl = reps.reduce((a, r) => a + Number(r.pnl_usd || 0), 0);
+    const meanRor = trades.length ? trades.reduce((a, r) => a + Number(r.ror_pct || 0), 0) / trades.length : null;
+    const meanK = trades.length ? trades.reduce((a, r) => a + Number(r.limit_k || 0), 0) / trades.length : null;
+    const o1Pass = trades.length ? trades.filter(r => Number(r.limit_k || 0) <= 0.35).length / trades.length : null;
+    const roll = (w) => {
+      const sl = trades.slice(-w);
+      const wn = sl.filter(r => Number(r.pnl_usd || 0) > 0).length;
+      return {
+        window: w, n: sl.length, ready: sl.length >= w,
+        win_rate: sl.length ? wn / sl.length : null,
+        mean_ror_pct: sl.length ? Number((sl.reduce((a, r) => a + Number(r.ror_pct || 0), 0) / sl.length).toFixed(2)) : null,
+        mean_k: sl.length ? Number((sl.reduce((a, r) => a + Number(r.limit_k || 0), 0) / sl.length).toFixed(3)) : null,
+      };
+    };
+    return {
+      total_reps: reps.length, trade_reps: trades.length, pass_reps: reps.length - trades.length,
+      total_pnl_usd: Number(totPnl.toFixed(2)),
+      win_rate: trades.length ? Number((wins / trades.length).toFixed(3)) : null,
+      mean_ror_pct: meanRor != null ? Number(meanRor.toFixed(2)) : null,
+      mean_k: meanK != null ? Number(meanK.toFixed(3)) : null,
+      o1_k_pass_rate: o1Pass != null ? Number(o1Pass.toFixed(3)) : null,
+      rolling_20: roll(20), rolling_50: roll(50),
+      recent_reps: reps.slice().reverse().slice(0, 20),
+    };
+  }
+
+  function startDemoOptReplay(opData) {
+    const pool = (opData && opData.replay_pool) || [];
+    if (!pool.length) return { error: 'No archived options replay sessions in demo snapshot.' };
+    const idx = Number(getSess('demo-opt-replay-idx', 0)) % pool.length;
+    setSess('demo-opt-replay-idx', idx + 1);
+    const entry = pool[idx];
+    const sid = 'demo-or-' + Date.now() + '-' + idx;
+    const sess = JSON.parse(JSON.stringify(entry.session));
+    sess.session_id = sid;
+    _optReplayActive[sid] = { entry, sess };
+    return sess;
+  }
+
+  function resolveDemoOptReplay(body) {
+    const sid = String(body.session_id || '');
+    const rec = _optReplayActive[sid];
+    if (!rec) return { ok: false, error: 'Replay session expired — click New Blind Chain Rep.' };
+    const vehKey = String(body.vehicle || 'pass');
+    const limK = Math.max(0, Math.min(1, Number(body.limit_k != null ? body.limit_k : 0.25)));
+    const comp = (rec.entry.comparison_k0 || []).map(row => {
+      const p0 = Number(row.pnl_usd || 0);
+      const p1 = Number(row.pnl_cross_usd != null ? row.pnl_cross_usd : p0);
+      const adjPnl = row.key === 'pass' ? 0 : Number((p0 + limK * (p1 - p0)).toFixed(2));
+      const slip = row.key === 'pass' ? 0 : Number((Math.abs(p0 - p1) * limK).toFixed(2));
+      const origRor = Number(row.ror_pct || 0);
+      const adjRor = (p0 !== 0 && origRor !== 0) ? Number((origRor * (adjPnl / p0)).toFixed(2)) : origRor;
+      return Object.assign({}, row, { pnl_usd: adjPnl, slip_usd: slip, ror_pct: adjRor, chosen: row.key === vehKey });
+    });
+    const chosen = comp.find(c => c.key === vehKey) || comp[0] || { key: vehKey, label: vehKey, pnl_usd: 0, ror_pct: 0, slip_usd: 0, chosen: true };
+    const rev = rec.entry.reveal || {};
+    const reps = getSess('demo-opt-replay-reps', []);
+    reps.push({
+      id: reps.length + 1, ticker: rev.ticker || 'SPY', entry_date: rev.entry_date || '', exit_date: rev.exit_date || '',
+      vehicle: chosen.key, label: chosen.label, limit_k: limK, pnl_usd: chosen.pnl_usd, ror_pct: chosen.ror_pct,
+    });
+    setSess('demo-opt-replay-reps', reps);
+    return {
+      ok: true, session_id: sid, chosen, limit_k: limK, within_o1_k: limK <= 0.35,
+      comparison: comp, reveal: rev, stats: computeOptReplayStats(),
+    };
+  }
+
+  // ── Client-Side Crypto Blind Bar-Replay Gym ──────────────────────────────
+  const _crReplayActive = {};
+  function computeCrReplayStats() {
+    const reps = getSess('demo-cr-replay-reps', []);
+    const trades = reps.filter(r => r.action !== 'pass' && r.status !== 'unfilled');
+    const wins = trades.filter(r => Number(r.realized_r || 0) > 0).length;
+    const mean = (arr) => arr.length ? Number((arr.reduce((a, x) => a + x, 0) / arr.length).toFixed(3)) : null;
+    const med = (arr) => {
+      const s = arr.filter(x => x != null && isFinite(x)).sort((a, b) => a - b);
+      if (!s.length) return null;
+      return Number((s.length % 2 ? s[Math.floor(s.length / 2)] : 0.5 * (s[s.length / 2 - 1] + s[s.length / 2])).toFixed(3));
+    };
+    const roll = (w) => {
+      const sl = trades.slice(-w);
+      return {
+        window: w, n: sl.length, ready: sl.length >= w,
+        mean_realized_r: mean(sl.map(r => Number(r.realized_r || 0))),
+        mean_zero_edge_r: mean(sl.map(r => Number(r.zero_edge_expected_r || 0))),
+        mean_skill_alpha_r: mean(sl.map(r => Number(r.skill_alpha_r || 0))),
+        win_rate: sl.length ? Number((sl.filter(r => Number(r.realized_r || 0) > 0).length / sl.length).toFixed(3)) : null,
+      };
+    };
+    let cum = 0;
+    const alphaCurve = trades.map(r => { cum += Number(r.skill_alpha_r || 0); return Number(cum.toFixed(3)); });
+    return {
+      total_reps: reps.length, trade_reps: trades.length,
+      pass_reps: reps.filter(r => r.action === 'pass').length,
+      unfilled_reps: reps.filter(r => r.status === 'unfilled').length,
+      win_rate: trades.length ? Number((wins / trades.length).toFixed(3)) : null,
+      mean_realized_r: mean(trades.map(r => Number(r.realized_r || 0))),
+      mean_skill_alpha_r: mean(trades.map(r => Number(r.skill_alpha_r || 0))),
+      breaks_trap_rate: trades.length ? Number((trades.filter(r => r.breaks_stop_trap).length / trades.length).toFixed(3)) : 0,
+      median_mae_r: med(trades.map(r => Number(r.mae_r))),
+      median_mfe_r: med(trades.map(r => Number(r.mfe_r))),
+      median_edge_efficiency: med(trades.map(r => Number(r.edge_efficiency))),
+      rolling_20: roll(20), rolling_50: roll(50), alpha_curve: alphaCurve,
+      recent_reps: reps.slice().reverse().slice(0, 20),
+    };
+  }
+
+  function startDemoCrReplay(crData, interval) {
+    const pool = (crData && crData.replay_pool) || [];
+    if (!pool.length) return { error: 'No historical crypto replay sessions in demo snapshot.' };
+    const iv = String(interval || '1h').toLowerCase();
+    const matching = pool.filter(x => String((x.session && x.session.interval) || '').toLowerCase() === iv);
+    const list = matching.length ? matching : pool;
+    const kIdx = 'demo-cr-replay-idx-' + iv;
+    const idx = Number(getSess(kIdx, 0)) % list.length;
+    setSess(kIdx, idx + 1);
+    const entry = list[idx];
+    const sid = 'demo-cr-' + Date.now() + '-' + idx;
+    const sess = JSON.parse(JSON.stringify(entry.session));
+    sess.session_id = sid;
+    _crReplayActive[sid] = {
+      sess, future: entry.future_bars || [], reveal: entry.reveal || {},
+      committed: null, cursor: 0, filled: false, fillBar: -1, maeR: 0, mfeR: 0, resolved: false,
+    };
+    return sess;
+  }
+
+  function commitDemoCrReplay(body) {
+    const sid = String(body.session_id || '');
+    const st = _crReplayActive[sid];
+    if (!st) return { error: 'Replay session expired — click New Blind Rep.' };
+    const act = String(body.action || 'long').toLowerCase();
+    const hold = Math.max(1, Math.min(st.future.length || 24, Number(body.hold_bars || st.sess.default_hold_bars || 24)));
+    if (act === 'pass') {
+      st.committed = { ok: true, session_id: sid, action: 'pass', hold_bars: hold };
+      return st.committed;
+    }
+    const entry = Number(body.entry || st.sess.price);
+    const stop = Number(body.stop);
+    const target = Number(body.target);
+    if (!isFinite(stop) || !isFinite(target) || !isFinite(entry)) return { error: 'Enter valid numeric entry, stop, and target prices.' };
+    if (act === 'long' && !(stop < entry && target > entry)) return { error: 'Long requires Stop < Entry < Target.' };
+    if (act === 'short' && !(stop > entry && target < entry)) return { error: 'Short requires Target < Entry < Stop.' };
+    const riskDist = Math.abs(entry - stop);
+    const rewardR = Math.abs(target - entry) / Math.max(1e-9, riskDist);
+    const mode = String(body.order_mode || 'maker_alo');
+    const rtBps = (mode === 'taker' ? Number(st.sess.fee_taker_bps || 4.5) : Number(st.sess.fee_maker_bps || 1.5)) * 2;
+    const feeDragR = Number(((entry * rtBps / 10000) / Math.max(1e-9, riskDist)).toFixed(4));
+    const pWin = riskDist / Math.max(1e-9, riskDist + Math.abs(target - entry));
+    const zeroEdgeR = Number((pWin * rewardR - (1 - pWin) - feeDragR).toFixed(4));
+    const atr = Math.max(entry * 0.005, Number(st.sess.atr || entry * 0.02));
+    const trapLv = (st.sess.levels || []).find(lv => lv.finding === 'BREAKS' && Math.abs(Number(lv.price) - stop) <= 0.35 * atr);
+    st.committed = {
+      ok: true, session_id: sid, action: act, entry, stop, target, order_mode: mode, hold_bars: hold,
+      reward_r: Number(rewardR.toFixed(3)), fee_drag_r: feeDragR, zero_edge_expected_r: zeroEdgeR,
+      breaks_stop_trap: Boolean(trapLv),
+      breaks_trap_note: trapLv ? `Stop sits near ${trapLv.label} (${trapLv.price}), which broke through more often once touched (-5.7 pts).` : '',
+    };
+    return st.committed;
+  }
+
+  function stepDemoCrReplay(body) {
+    const sid = String(body.session_id || '');
+    const st = _crReplayActive[sid];
+    if (!st || !st.committed) return { error: 'Commit a decision before stepping.' };
+    const c = st.committed;
+    const maxStep = Math.min(st.future.length, c.hold_bars);
+    const req = Number(body.steps);
+    const nSteps = req <= 0 ? (maxStep - st.cursor) : Math.min(req, maxStep - st.cursor);
+    const newBars = [];
+    let status = null, exitPx = null;
+
+    for (let i = 0; i < nSteps; i++) {
+      const b = st.future[st.cursor];
+      if (!b) break;
+      st.cursor += 1;
+      newBars.push(b);
+      if (c.action === 'pass') continue;
+
+      const isLong = c.action === 'long';
+      const risk = Math.max(1e-9, Math.abs(c.entry - c.stop));
+      if (!st.filled) {
+        const touched = (Math.abs(c.entry - st.sess.price) / Math.max(1e-9, st.sess.price) <= 0.0005)
+          || (b.l <= c.entry && c.entry <= b.h);
+        if (touched) { st.filled = true; st.fillBar = st.cursor; }
+      }
+      if (st.filled) {
+        const fav = isLong ? (b.h - c.entry) / risk : (c.entry - b.l) / risk;
+        const adv = isLong ? (b.l - c.entry) / risk : (c.entry - b.h) / risk;
+        st.mfeR = Math.max(st.mfeR, fav);
+        st.maeR = Math.min(st.maeR, adv);
+        const hitStop = isLong ? b.l <= c.stop : b.h >= c.stop;
+        const hitTgt = isLong ? b.h >= c.target : b.l <= c.target;
+        if (hitStop) { status = 'stop'; exitPx = c.stop; break; }
+        if (hitTgt) { status = 'target'; exitPx = c.target; break; }
+      }
+    }
+
+    const finished = Boolean(status) || st.cursor >= maxStep;
+    const out = {
+      session_id: sid, cursor: st.cursor, hold_bars: maxStep, filled: st.filled, resolved: finished,
+      new_bars: newBars, live_mae_r: st.filled ? Number(st.maeR.toFixed(3)) : null, live_mfe_r: st.filled ? Number(st.mfeR.toFixed(3)) : null,
+    };
+    if (finished && !st.resolved) {
+      st.resolved = true;
+      let grading;
+      if (c.action === 'pass') {
+        const slice = st.future.slice(0, st.cursor);
+        const p0 = Number(st.sess.price || 1);
+        const atr = Math.max(p0 * 0.005, Number(st.sess.atr || p0 * 0.02));
+        const hi = Math.max(p0, ...slice.map(x => x.h));
+        const lo = Math.min(p0, ...slice.map(x => x.l));
+        const lastC = slice.length ? slice[slice.length - 1].c : p0;
+        grading = {
+          status: 'pass', bars_held: st.cursor,
+          pass_max_up_atr: Number(((hi - p0) / atr).toFixed(2)),
+          pass_max_dn_atr: Number(((p0 - lo) / atr).toFixed(2)),
+          pass_end_ret_pct: Number(((lastC / p0 - 1) * 100).toFixed(2)),
+          realized_r: 0, zero_edge_expected_r: 0, skill_alpha_r: 0,
+        };
+      } else if (!st.filled) {
+        grading = {
+          status: 'unfilled', exit_px: null, gross_r: 0, fee_drag_r: 0, realized_r: 0,
+          zero_edge_expected_r: c.zero_edge_expected_r, skill_alpha_r: 0,
+          mae_r: null, mfe_r: null, edge_efficiency: null, bars_held: st.cursor,
+          breaks_stop_trap: c.breaks_stop_trap, breaks_trap_note: c.breaks_trap_note,
+        };
+      } else {
+        const lastBar = newBars[newBars.length - 1] || st.future[st.cursor - 1];
+        const finalStatus = status || 'time';
+        const finalPx = exitPx != null ? exitPx : Number(lastBar ? lastBar.c : c.entry);
+        const isLong = c.action === 'long';
+        const risk = Math.max(1e-9, Math.abs(c.entry - c.stop));
+        const grossR = (isLong ? (finalPx - c.entry) : (c.entry - finalPx)) / risk;
+        const netR = grossR - c.fee_drag_r;
+        const skill = netR - c.zero_edge_expected_r;
+        const eff = st.mfeR > 0.05 ? netR / st.mfeR : null;
+        grading = {
+          status: finalStatus, exit_px: Number(finalPx.toFixed(4)),
+          gross_r: Number(grossR.toFixed(4)), fee_drag_r: c.fee_drag_r,
+          realized_r: Number(netR.toFixed(4)), zero_edge_expected_r: c.zero_edge_expected_r,
+          skill_alpha_r: Number(skill.toFixed(4)),
+          mae_r: Number(st.maeR.toFixed(4)), mfe_r: Number(st.mfeR.toFixed(4)),
+          edge_efficiency: eff != null ? Number(eff.toFixed(4)) : null,
+          bars_held: Math.max(1, st.cursor - Math.max(0, st.fillBar - 1)),
+          breaks_stop_trap: c.breaks_stop_trap, breaks_trap_note: c.breaks_trap_note,
+        };
+      }
+      const reps = getSess('demo-cr-replay-reps', []);
+      reps.push(Object.assign({
+        id: reps.length + 1, coin: st.reveal.coin || 'BTC', interval: st.reveal.interval || st.sess.interval,
+        action: c.action,
+      }, grading));
+      setSess('demo-cr-replay-reps', reps);
+      out.grading = grading;
+      out.reveal = st.reveal;
+      out.stats = computeCrReplayStats();
+    }
+    return out;
   }
 
   // ── Main Fetch Interceptor ───────────────────────────────────────────────
@@ -1194,8 +1552,43 @@
     if (path === '/decide/api/log-fill') {
       return jsonReply(recordDemoFill(body));
     }
+    if (path === '/decide/api/unified-portfolio') {
+      return jsonReply(core.unified_portfolio || {});
+    }
+    if (path === '/decide/api/weekly-review') {
+      const wr = JSON.parse(JSON.stringify(core.weekly_review || {}));
+      const days = Number(u.searchParams.get('days') || 30);
+      wr.window_days = days;
+      wr.window_label = `Demo ${days}d`;
+      return jsonReply(wr);
+    }
 
     // ── /desk/api/* ──
+    if (path === '/desk/api/unified-portfolio') {
+      return jsonReply(core.unified_portfolio || {});
+    }
+    if (path === '/desk/api/mission-control') {
+      return jsonReply(core.mission_control || {});
+    }
+    if (path === '/desk/api/execution-coach') {
+      return jsonReply(buildDemoExecutionCoach(core));
+    }
+    if (path === '/desk/api/options/forensics') {
+      const op = await loadChunk('options');
+      return jsonReply(op.forensics || { available: true, total_closed: 0, trades: [], summary: {} });
+    }
+    if (path === '/desk/api/options/replay/new') {
+      const op = await loadChunk('options');
+      const res = startDemoOptReplay(op);
+      return jsonReply(res, res.error ? 400 : 200);
+    }
+    if (path === '/desk/api/options/replay/resolve') {
+      const res = resolveDemoOptReplay(body);
+      return jsonReply(res, res.ok === false ? 400 : 200);
+    }
+    if (path === '/desk/api/options/replay/stats') {
+      return jsonReply(computeOptReplayStats());
+    }
     if (path === '/desk/api/overview') {
       const ov = getSess('demo-desk-overview', core.desk_overview);
       return jsonReply(ov);
@@ -1312,6 +1705,9 @@
           },
           o1_verdict: o1v,
           o1_fill_meter: o1v.progress_line,
+          execution_coach: buildDemoExecutionCoach(core),
+          tilt_guard: { triggered: false, severity: 'none', consecutive_losses: 0, daily_loss_util_pct: 0, reasons: [] },
+          thesis_lock: { thesis_note: '', setup_tag: '', chart_read_stance: 'NEUTRAL', chart_read_tone: 'info', chart_read_interval: '1d' },
         },
       });
     }
@@ -1494,6 +1890,102 @@
       return jsonReply({ ok: true });
     }
     if (path === '/crypto/api/paper/tag' || path === '/crypto/api/profile') return jsonReply({ ok: true });
+    if (path === '/crypto/api/execution-coach') {
+      const ec = buildDemoExecutionCoach(core);
+      return jsonReply(ec.crypto_maker || { available: false, status: 'COLLECTING', coaching_note: 'Demo maker audit.' });
+    }
+    if (path === '/crypto/api/plans') {
+      const cr = await loadChunk('crypto');
+      const seeded = cr.plans || { plans: [], calibration: { resolved: 0, decided: 0, ready: false, min: 15, buckets: [] }, forensics: {}, resolved_now: 0 };
+      return jsonReply(getSess('demo-crypto-plans', seeded));
+    }
+    if (path === '/crypto/api/plans/log') {
+      const cr = await loadChunk('crypto');
+      const seeded = cr.plans || { plans: [], calibration: { resolved: 0, decided: 0, ready: false, min: 15, buckets: [] }, forensics: {}, resolved_now: 0 };
+      const st = getSess('demo-crypto-plans', seeded);
+      const card = body.card || {};
+      const nextId = Math.max(500, ...(st.plans || []).map(p => Number(p.id || 0))) + 1;
+      st.plans.unshift({
+        id: nextId, logged_ms: Date.now(), coin: card.coin || 'BTC', side: card.side || 'long',
+        entry: Number(card.entry || 0), stop: Number(card.stop || 0), target: Number(card.target || 0),
+        p_target_no_lean: card.p_target_no_lean ?? 0.33, p_target_geometry: card.p_target_geometry ?? 0.33,
+        status: 'open', r_multiple: null, mae_r: null, mfe_r: null, edge_efficiency: null,
+        time_to_fill_min: null, hold_min: null,
+        setup_tag: body.setup_tag || '', chart_read_stance: body.chart_read_stance || '',
+        chart_read_interval: body.chart_read_interval || '', thesis_note: body.thesis_note || '',
+      });
+      if (st.forensics) { st.forensics.total = st.plans.length; st.forensics.open = st.plans.filter(p => p.status === 'open').length; }
+      setSess('demo-crypto-plans', st);
+      return jsonReply({ id: nextId });
+    }
+    if (path === '/crypto/api/replay/new') {
+      const cr = await loadChunk('crypto');
+      const res = startDemoCrReplay(cr, body.interval);
+      return jsonReply(res, res.error ? 400 : 200);
+    }
+    if (path === '/crypto/api/replay/commit') {
+      const res = commitDemoCrReplay(body);
+      return jsonReply(res, res.error ? 400 : 200);
+    }
+    if (path === '/crypto/api/replay/step') {
+      const res = stepDemoCrReplay(body);
+      return jsonReply(res, res.error ? 400 : 200);
+    }
+    if (path === '/crypto/api/replay/stats') {
+      return jsonReply(computeCrReplayStats());
+    }
+    if (path.startsWith('/crypto/api/levels/')) {
+      const coin = decodeURIComponent(path.split('/').pop() || 'BTC').toUpperCase();
+      const cr = await loadChunk('crypto');
+      const scr = (cr.levels && cr.levels[coin]) || (cr.levels && cr.levels.BTC);
+      if (scr) return jsonReply(scr);
+      return jsonReply({ error: `Levels snapshot loaded for BTC, ETH, and SOL in static demo.` }, 404);
+    }
+    if (path.startsWith('/crypto/api/candles/')) {
+      const coin = decodeURIComponent(path.split('/').pop() || 'BTC').toUpperCase();
+      const iv = String(u.searchParams.get('interval') || '1d').toLowerCase();
+      const cr = await loadChunk('crypto');
+      const byIv = (cr.candles && cr.candles[coin]) || (cr.candles && cr.candles.BTC);
+      if (byIv) return jsonReply(byIv[iv] || byIv['1d'] || Object.values(byIv)[0]);
+      return jsonReply({ error: `Candles snapshot loaded for BTC, ETH, and SOL.` }, 404);
+    }
+    if (path === '/crypto/api/levels-status') {
+      return jsonReply({ status: 'ready', detail: 'Archived liquidation snapshot loaded.' });
+    }
+    if (path === '/crypto/api/levels-map') {
+      return jsonReply({ started: false });
+    }
+    if (path === '/crypto/api/sweeps') {
+      return jsonReply({ asof_ms: Date.now(), coins: ['BTC', 'ETH', 'SOL'], rows: [], note: 'Live 15m sweep radar runs on the local desk server.' });
+    }
+    if (path.startsWith('/crypto/api/intraday-odds/')) {
+      const coin = decodeURIComponent(path.split('/').pop() || 'BTC').toUpperCase();
+      const cr = await loadChunk('crypto');
+      const od = cr.odds && cr.odds[coin] && (cr.odds[coin]['1'] || cr.odds[coin]['7']);
+      return jsonReply({ coin, available: Boolean(od), horizons: [], note: '7-day GARCH range & touch odds live in Tab 7 Odds; intraday 4h-48h bands stayed on v1 after Session-Odds v2 study closed.' });
+    }
+    if (path.startsWith('/crypto/api/suggest/')) {
+      return jsonReply({});
+    }
+    if (path.startsWith('/crypto/api/plan-card/')) {
+      const coin = decodeURIComponent(path.split('/').pop() || 'BTC').toUpperCase();
+      const side = String(u.searchParams.get('side') || 'long').toLowerCase();
+      const stop = Number(u.searchParams.get('stop') || 0);
+      const target = Number(u.searchParams.get('target') || 0);
+      const cr = await loadChunk('crypto');
+      const spot = Number((cr.coins && cr.coins[coin] && cr.coins[coin].mark_px) || 94000);
+      const entry = Number(u.searchParams.get('entry') || spot);
+      const risk = Math.max(1e-9, Math.abs(entry - stop));
+      const rew = Math.abs(target - entry);
+      const rMult = Number((rew / risk).toFixed(2));
+      const pGeom = Number((risk / Math.max(1e-9, risk + rew)).toFixed(3));
+      return jsonReply({
+        coin, side, entry, stop, target, reward_r: rMult,
+        p_target_geometry: pGeom, p_target_no_lean: pGeom,
+        risk_usd: 100, notional_usd: Math.round(100 / Math.max(0.005, risk / Math.max(1, entry))),
+        note: 'Demo plan card — click Log paper plan to test Tab 5 Plan Journal.',
+      });
+    }
 
     return jsonReply({ ok: true });
   }
