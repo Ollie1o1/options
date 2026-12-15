@@ -282,6 +282,7 @@ const S = {
            drawers:{ says:false, tested:false },
            sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } },
   plans:{ data:null, loading:false, error:'', seq:0, at:0, filter:'all' },
+  execCoach:{ data:null, loading:false, error:'', at:0 },
   replay:{ interval:'1h', session:null, bars:[], committed:null, cursor:0, filled:false, liveMae:null, liveMfe:null,
            resolved:false, grading:null, reveal:null, stats:null, loading:false, error:'',
            form:{ side:'long', entry:'', stop:'', target:'', hold:'', mode:'maker_alo' } }
@@ -722,17 +723,57 @@ async function loadPlans(force) {
     if (!act || !['INPUT', 'SELECT', 'TEXTAREA'].includes(act.tagName)) paintPlan();
   }
 }
+function cryptoExecCoachSection() {
+  const ec = (S.execCoach && S.execCoach.data) || null;
+  if (!ec) return '<div class="lv-head"><h2>Execution Edge Coach · Maker ALO vs Missed-Fill Audit</h2></div><p class="muted">Loading crypto maker fill audit…</p>';
+  const st = String(ec.status || 'COLLECTING');
+  const sev = st === 'HIGH_MISS_RATE' ? 'sev-danger' : st === 'TAKER_HEAVY' ? 'sev-warn' : st === 'HEALTHY' ? 'sev-optimal' : 'sev-info';
+  const mfr = ok(ec.maker_fill_rate) ? pct(ec.maker_fill_rate, 0) : na;
+  const msh = ok(ec.maker_share) ? pct(ec.maker_share, 0) : na;
+  const pfr = ok(ec.plan_fill_rate) ? pct(ec.plan_fill_rate, 0) : na;
+  const ttf = ok(ec.plan_median_ttf_min) ? num(ec.plan_median_ttf_min, 0) + 'm' : na;
+  return `<div class="lv-head"><h2>Execution Edge Coach · Maker ALO vs Missed-Fill Audit</h2><span class="tier ${st === 'HEALTHY' ? 'LEAD' : st === 'COLLECTING' ? 'NONE' : 'SPECULATIVE'}">${esc(st.replace(/_/g, ' '))}</span></div>
+    <div class="ec-banner ${sev}">
+      <div class="ec-banner-head"><span>${esc(ec.coaching_note || '')}</span></div>
+    </div>
+    <div class="pf-kpis">
+      <div class="pf-kpi"><span>Maker ALO Fill Rate</span><b class="${ok(ec.maker_fill_rate) && ec.maker_fill_rate < 0.45 ? 'bad' : 'good'}">${mfr}</b><small>${ec.maker_orders_filled || 0} filled · ${ec.maker_orders_missed || 0} missed · ${ec.maker_orders_resting || 0} resting</small></div>
+      <div class="pf-kpi"><span>Maker Share of Desk</span><b>${msh}</b><small>${ec.desk_positions_maker || 0} maker · ${ec.desk_positions_taker || 0} taker</small></div>
+      <div class="pf-kpi"><span>Est. Entry Fees Saved</span><b class="good">${usd(ec.estimated_fee_saved_usd || 0, 2)}</b><small>vs crossing taker spread</small></div>
+      <div class="pf-kpi"><span>Plan Journal Fill Rate</span><b>${pfr}</b><small>${ec.plan_unfilled_count || 0} unfilled / ${ec.plan_total_resolved || 0} resolved · med TTF ${ttf}</small></div>
+    </div>`;
+}
+function paintCryptoExecCoach() {
+  const el = $('book-exec-coach-wrap');
+  if (el) el.innerHTML = cryptoExecCoachSection();
+}
+async function loadCryptoExecCoach(force) {
+  const st = S.execCoach;
+  if (!force && st.data && (Date.now() - st.at) < 30000) return;
+  st.loading = true;
+  try {
+    st.data = await api('execution-coach');
+    st.at = Date.now();
+    st.error = '';
+  } catch (err) {
+    st.error = err.message;
+  } finally {
+    st.loading = false;
+    paintCryptoExecCoach();
+  }
+}
 function renderBook(s) {
   const p = s.paper, u = p.summary, w = s.wallet, tags = S.data.close_tags;
   $('tab-book').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Paper positions</h2>${p.open.map(x=>positionBlock(x,false)).join('') || '<p class="muted">No open paper positions.</p>'}</div>
   <div class="c4 box"><h2>Paper results</h2><dl><dt>Equity</dt><dd>${usd(s.book.equity_usd,2)}</dd><dt>Closed trades</dt><dd>${u.closed_trades}</dd><dt>Realized</dt><dd class="${sgn(u.realized_pnl_usd)}">${susd(u.realized_pnl_usd,2)}</dd><dt>Win rate</dt><dd>${pct(u.win_rate,0)}</dd><dt>Average result</dt><dd>${ok(u.avg_r)?num(u.avg_r)+'R':na}</dd><dt>Profit factor</dt><dd>${num(u.profit_factor)}</dd><dt>Worst drawdown</dt><dd>${pct(u.max_drawdown_frac)}</dd><dt>Resting orders filled</dt><dd>${ok(u.fill_rate)?pct(u.fill_rate,0)+' of '+u.orders_placed:na}</dd><dt>Fees</dt><dd>${usd(u.fees_usd,2)}</dd><dt>Funding</dt><dd>${susd(u.funding_usd,2)}</dd></dl><p style="margin-top:12px"><a class="btn" href="/crypto/api/paper/export">Download tax CSV</a></p></div>
+  <div class="c12 box" id="book-exec-coach-wrap">${cryptoExecCoachSection()}</div>
   <div class="c12 box" id="book-plans-wrap">${planJournalSection()}</div>
   <div class="c12 box"><h2>Equity after each closed trade</h2><div id="ch-eq"></div></div>
   <div class="c12 box"><h2>Closed trades</h2>${!p.closed.length?'<p class="muted">Closed trades appear here. Tag each one with why it ended.</p>':`<div class="scroll"><table><thead><tr><th>Closed</th><th>Trade</th><th>Playbook</th><th class="n">Entry</th><th class="n">Exit</th><th>How it ended</th><th class="n">Funding</th><th class="n">Result</th><th class="n">R</th><th>Why</th></tr></thead><tbody>${p.closed.map(x=>`<tr class="row"><td>${when(x.closed_ms)}</td><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td>${esc(x.playbook)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.exit_px)}</td><td class="${x.exit_reason==='liquidation'?'liq':''}">${words(x.exit_reason)}</td><td class="n">${susd(x.funding_usd,2)}</td><td class="n ${sgn(x.realized_pnl_usd)}">${susd(x.realized_pnl_usd,2)}</td><td class="n">${num(x.r_multiple)}</td><td><select data-tag="${x.id}" aria-label="Why trade ${x.id} ended"><option value="">Choose…</option>${tags.map(t=>`<option value="${esc(t)}" ${t===x.close_tag?'selected':''}>${words(t)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`}</div>
   <div class="c12 box"><h2>Live Hyperliquid account</h2>${w.status==='LIVE'?`<div class="two"><dl><dt>Account value</dt><dd>${usd(w.account_value_usd,2)}</dd><dt>Withdrawable</dt><dd>${usd(w.withdrawable_usd,2)}</dd><dt>Leverage</dt><dd>${num(w.account_leverage)}x</dd></dl><dl><dt>Cross margin used</dt><dd class="${w.cross_margin_ratio>0.5?'liq':''}">${pct(w.cross_margin_ratio,0)} (100% liquidates)</dd><dt>Risk to stops</dt><dd>${usd(w.open_risk_usd,2)}</dd><dt>Without a stop</dt><dd class="${w.unprotected_notional_usd>0?'warn':''}">${usd(w.unprotected_notional_usd,2)}</dd></dl></div>${w.positions.map(x=>positionBlock(x,true)).join('')||'<p class="muted">No open positions.</p>'}`:`<p class="${w.status==='ERROR'?'liq':'muted'}">${esc(w.note)}</p>`}
   <p class="muted">Read only. This desk cannot place, change or cancel an order.</p></div></div>`;
-  if (S.tab==='book') chart('ch-eq', {h:180, series:[{name:'Equity', color:'var(--long)', pts:[[0,s.profile.bankroll_usd],...u.equity_curve.map((q,i)=>[i+1,q.equity_usd])].filter((_,i,a)=>a.length>1)}], yf:v=>usd(v), xf:v=>'trade '+Math.round(v), label:'Paper equity', tip:q=>`after trade ${q[0]}: ${usd(q[1],2)}`, empty:'The curve starts with your first closed trade.'});
+  if (S.tab==='book') { loadCryptoExecCoach(false); chart('ch-eq', {h:180, series:[{name:'Equity', color:'var(--long)', pts:[[0,s.profile.bankroll_usd],...u.equity_curve.map((q,i)=>[i+1,q.equity_usd])].filter((_,i,a)=>a.length>1)}], yf:v=>usd(v), xf:v=>'trade '+Math.round(v), label:'Paper equity', tip:q=>`after trade ${q[0]}: ${usd(q[1],2)}`, empty:'The curve starts with your first closed trade.'}); }
 }
 const FIELDS = [['bankroll_usd','Bankroll, dollars'],['risk_per_trade_pct','Risk per trade, %'],['max_portfolio_heat_pct','Heat budget, %'],['daily_loss_limit_pct','Daily loss limit, %'],['target_annual_vol','Target volatility (0.40 = 40%)'],['max_leverage_cap','Leverage cap, x'],['liq_safety_buffer','Liquidation buffer, stops'],['hl_fee_tier','Hyperliquid fee tier, 0 to 6'],['hl_staking_discount_pct','HYPE staking discount, %'],['min_24h_volume_usd','Minimum daily volume, dollars'],['min_oi_usd','Minimum open interest, dollars']];
 function renderLab(s) {

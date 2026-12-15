@@ -417,6 +417,12 @@ class CryptoDesk:
     def replay_stats(self, *, limit: int = 50) -> Dict[str, Any]:
         return dict(self._get_replay_gym().stats(limit=limit))
 
+    def execution_coach(self) -> Dict[str, Any]:
+        """Maker ALO fill-rate vs missed-fill audit for the desk paper book & plan journal."""
+        from src.execution_coach import build_crypto_maker_audit
+
+        return build_crypto_maker_audit(crypto_paper_db=self.paper_db)
+
     @property
     def last(self) -> Optional[DeskSnapshot]:
         return self._last

@@ -1075,6 +1075,13 @@ def build_desk_unified_portfolio() -> Dict[str, Any]:
     return _clean_json(build_unified_portfolio())
 
 
+def build_desk_execution_coach() -> Dict[str, Any]:
+    """Execution Edge Coach: live H4 OPRA timing window, options realized k vs 0.35 hurdle & crypto maker audit."""
+    from src.execution_coach import build_execution_coach
+
+    return _clean_json(build_execution_coach())
+
+
 def build_desk_options_forensics(
     *,
     provider: Optional[Any] = None,
@@ -1355,6 +1362,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             if path == "/desk/api/unified-portfolio":
                 try:
                     data = build_desk_unified_portfolio()
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/api/execution-coach":
+                try:
+                    data = build_desk_execution_coach()
                     self._send(200, json.dumps(data).encode("utf-8"), "application/json")
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
@@ -1752,6 +1766,13 @@ svg { width:100%; height:auto; display:block; }
         <h3><span>Open Paper Options Book (paper_trades.db)</span><span class="sub-note">21 DTE / 50% TP Alerts &amp; 1-Click Close</span></h3>
         <div class="scroll"><table id="b-open-opts"><thead><tr><th>ID</th><th>Ticker</th><th>Strategy / Thesis</th><th>Exp / DTE</th><th>Strikes</th><th class="num">Entry</th><th class="num">Qty</th><th class="num">Risk $</th><th>Alert</th><th>Action</th></tr></thead><tbody></tbody></table></div>
       </div>
+      <div class="card c12" id="b-exec-coach-card">
+        <h3>
+          <span>Execution Edge Coach (H4 OPRA Timing · Realized Limit k vs 0.35 O1 Hurdle)</span>
+          <span id="b-ec-meta" class="sub-note">data/fills.db</span>
+        </h3>
+        <div id="b-exec-coach"><span class="muted">Loading execution edge audit…</span></div>
+      </div>
       <div class="card c12" id="b-opt-forensics-card">
         <h3><span>Options Path Forensics (MAE / MFE · 50%-TP / 21-DTE Counterfactual · Δ/Θ/Vega Split)</span><span id="b-of-meta" class="sub-note">Reconstructed strictly from archived two-sided chain quotes</span></h3>
         <div id="b-opt-forensics"><span class="muted">Loading closed options path forensics…</span></div>
@@ -2061,6 +2082,7 @@ svg { width:100%; height:auto; display:block; }
       <span id="tm-title">Trade Staging Ticket &amp; Limit Ladder</span>
       <button class="btn" onclick="hideTicketModal()">✕ Close</button>
     </h3>
+    <div id="tm-h4-banner" style="display:none"></div>
     <div id="tm-gates"></div>
     <div id="tm-sizing" class="subcard" style="margin:8px 0"></div>
     <div id="tm-book-impact" class="subcard" style="margin:8px 0;display:none"></div>
@@ -3520,6 +3542,74 @@ async function loadAll(refresh = false) {
     <td><span class="pill ${p.evidence_tier==='VALIDATED'?'good':p.evidence_tier==='LEAD'?'info':'warn'}">${esc(p.evidence_tier)}</span></td>
     <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
   loadUnifiedPortfolio();
+  loadExecutionCoach();
+}
+
+function renderTicketH4Banner(tk) {
+  const el = document.getElementById('tm-h4-banner');
+  if (!el) return;
+  const ec = tk && tk.execution_coach ? tk.execution_coach : null;
+  const h4 = ec && ec.h4_timing ? ec.h4_timing : null;
+  const okA = ec && ec.options_k ? ec.options_k : null;
+  if (!h4 || (tk && tk.asset_type === 'stock')) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  const sev = 'sev-' + String(h4.severity || 'info').replace(/[^a-z]/g, '');
+  const kLine = okA && okA.median_realized_k != null
+    ? `Your realized median k: <b>${Number(okA.median_realized_k).toFixed(2)}</b> vs ${Number(okA.hurdle_k || 0.35).toFixed(2)} O1 hurdle (${okA.n_filled || 0}/${okA.n_attempts || 0} filled)`
+    : `O1 hurdle: work limits inside k <= ${Number((okA && okA.hurdle_k) || 0.35).toFixed(2)} (${(okA && okA.n_filled) || 0} fills logged)`;
+  el.style.display = 'block';
+  el.className = 'ec-banner ' + sev;
+  el.innerHTML = `<div class="ec-banner-head"><span>${esc(h4.headline || '')}</span><span class="pill ${h4.severity==='danger'?'bad':h4.severity==='warn'?'warn':h4.severity==='optimal'?'good':'info'}">${esc(h4.et_time || '')}</span></div>` +
+    `<div>${esc(h4.detail || '')}</div>` +
+    `<div class="ec-banner-meta"><span>Spread regime: <b>${esc(h4.spread_hint || '')}</b></span><span>Optimal: <b>${esc(h4.next_optimal_window || '')}</b></span><span>${kLine}</span></div>`;
+}
+
+function renderDeskExecutionCoach(ec) {
+  const box = document.getElementById('b-exec-coach');
+  if (!box) return;
+  if (!ec || !ec.h4_timing || !ec.options_k) {
+    box.innerHTML = '<p class="muted">Execution coach unavailable.</p>';
+    return;
+  }
+  const h4 = ec.h4_timing;
+  const okA = ec.options_k;
+  const cm = ec.crypto_maker || {};
+  const meta = document.getElementById('b-ec-meta');
+  if (meta) meta.textContent = `${h4.et_time || ''} · ${okA.n_attempts || 0} option fill attempts logged`;
+  const sev = 'sev-' + String(h4.severity || 'info').replace(/[^a-z]/g, '');
+  const medK = okA.median_realized_k != null ? Number(okA.median_realized_k).toFixed(2) : '—';
+  const meanK = okA.mean_realized_k != null ? Number(okA.mean_realized_k).toFixed(2) : '—';
+  const fr = okA.fill_rate != null ? Math.round(okA.fill_rate * 100) + '%' : '—';
+  const inH = okA.pct_within_hurdle != null ? Math.round(okA.pct_within_hurdle * 100) + '%' : '—';
+  const kCls = okA.status === 'BEAT_HURDLE' ? 'good' : okA.status === 'OVER_HURDLE' ? 'bad' : okA.status === 'AT_HURDLE' ? 'warn' : '';
+  const winRows = (okA.by_window_et || []).map(w => `<tr><td>${esc(w.window)}</td><td class="num">${w.filled}/${w.attempts}</td><td class="num">${w.fill_rate!=null?Math.round(w.fill_rate*100)+'%':'—'}</td><td class="num ${w.median_k!=null?(w.median_k<=0.35?'good':'bad'):''}">${w.median_k!=null?Number(w.median_k).toFixed(2):'—'}</td></tr>`).join('');
+  const winTbl = winRows ? `<div class="scroll" style="margin-top:8px"><table><thead><tr><th>ET Execution Window</th><th class="num">Filled / Att</th><th class="num">Fill%</th><th class="num">Median k</th></tr></thead><tbody>${winRows}</tbody></table></div>` : '';
+  const crFr = cm.maker_fill_rate != null ? Math.round(cm.maker_fill_rate * 100) + '%' : '—';
+  box.innerHTML = `<div class="ec-banner ${sev}">
+      <div class="ec-banner-head"><span>${esc(h4.headline || '')}</span><span class="pill ${h4.severity==='danger'?'bad':h4.severity==='warn'?'warn':h4.severity==='optimal'?'good':'info'}">${esc(h4.spread_hint || '')}</span></div>
+      <div>${esc(h4.detail || '')}</div>
+    </div>
+    <div class="pf-kpis">
+      <div class="pf-kpi"><span>Realized Median k</span><b class="${kCls}">${medK}</b><small>Mean ${meanK} vs ${Number(okA.hurdle_k || 0.35).toFixed(2)} O1 hurdle</small></div>
+      <div class="pf-kpi"><span>Options Limit Fill Rate</span><b>${fr}</b><small>${okA.n_filled || 0} filled / ${okA.n_attempts || 0} attempts</small></div>
+      <div class="pf-kpi"><span>Within k &lt;= 0.35</span><b class="${kCls}">${inH}</b><small>${esc(okA.status || 'COLLECTING')}</small></div>
+      <div class="pf-kpi"><span>Crypto Maker ALO Fill%</span><b>${crFr}</b><small>${cm.maker_orders_filled || 0} filled · ${cm.maker_orders_missed || 0} missed · saved $${Number(cm.estimated_fee_saved_usd || 0).toFixed(2)}</small></div>
+    </div>
+    <p class="muted" style="font-size:12px;margin:4px 0">${esc(okA.coaching_note || '')}</p>
+    ${winTbl}`;
+}
+
+async function loadExecutionCoach() {
+  try {
+    const ec = await apiFetch('/desk/api/execution-coach');
+    renderDeskExecutionCoach(ec);
+  } catch (err) {
+    const box = document.getElementById('b-exec-coach');
+    if (box) box.innerHTML = `<p class="muted">Execution coach unavailable (${esc(err?.message || err)}).</p>`;
+  }
 }
 
 let UNIFIED_PORTFOLIO = null;
@@ -3688,6 +3778,7 @@ async function openStageTicket(payload, focusFill = false) {
     const tk = d.ticket;
     LAST_STAGED_OBJ = { ticket: tk, request: payload };
     document.getElementById('tm-title').textContent = `Stage Ticket // ${tk.ticker} ${tk.strategy} (${tk.tfsa_legal ? 'TFSA OK' : 'TAXABLE ONLY'})`;
+    renderTicketH4Banner(tk);
     document.getElementById('tm-gates').innerHTML = (tk.gates || []).map(g => {
       const cls = g.level === 'GREEN' ? 'good' : (g.level === 'RED' ? 'bad' : 'warn');
       return `<div class="gate-row"><span class="pill ${cls}">${esc(g.code)}</span><span>${esc(g.msg)}</span></div>`;

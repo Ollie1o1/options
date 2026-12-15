@@ -576,6 +576,11 @@ def build_trade_staging_ticket(
     if raw_eiv is not None and raw_eiv > 2.5:
         raw_eiv = round(raw_eiv / 100.0, 4)
 
+    from src.execution_coach import build_h4_option_timing_banner, build_options_k_audit
+
+    h4_banner = build_h4_option_timing_banner()
+    k_audit = build_options_k_audit(fills_db=fills_db, recent_limit=5)
+
     return {
         "ticker": ticker,
         "asset_type": asset_type,
@@ -611,6 +616,20 @@ def build_trade_staging_ticket(
         "o1_verdict": o1_v,
         "o1_fill_meter": o1_progress_line(o1_v),
         "heat_status": heat["status"],
+        "execution_coach": {
+            "h4_timing": h4_banner,
+            "options_k": {
+                "hurdle_k": k_audit["hurdle_k"],
+                "n_attempts": k_audit["n_attempts"],
+                "n_filled": k_audit["n_filled"],
+                "fill_rate": k_audit["fill_rate"],
+                "median_realized_k": k_audit["median_realized_k"],
+                "mean_realized_k": k_audit["mean_realized_k"],
+                "pct_within_hurdle": k_audit["pct_within_hurdle"],
+                "status": k_audit["status"],
+                "coaching_note": k_audit["coaching_note"],
+            },
+        },
         "thesis_lock": {
             "thesis_note": thesis_note_in,
             "setup_tag": setup_tag_in,

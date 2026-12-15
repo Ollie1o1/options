@@ -40,7 +40,10 @@
      "read_by": ["stock-perp-carry"], "status": "Spent for stock-perp carry rules."},
     {"grid": "Binance USDT-perp 15m klines, ten coins, 2020-10-02..2022-06-30 and 2023-06-01..2026-11-30 (data/crypto_intraday)",
      "read_by": ["crypto-session-odds-calibration"],
-     "status": "Spent for 4-hour to 7-day move-size and touch calibration. 2022-07..2023-05 was not read by it (intraday levels holdout)."},
+     "status": "Spent for 4-hour to 7-day move-size and touch calibration."},
+    {"grid": "Binance USDT-perp 15m klines, ten coins, 2022-07-01..2023-05-31 (data/crypto_intraday)",
+     "read_by": ["crypto-session-odds-v2"],
+     "status": "Spent for 4-hour to 7-day move-size and touch calibration (Student-t GJR-GARCH + OHLC wick replay). Any future session-odds test requires fresh forward data from 2026-12-07 onward."},
     {"grid": "Binance USDT-perp 15m klines and 5m open interest, ten coins, 2020-09..2023-05 (data/crypto_intraday)",
      "read_by": ["crypto-intraday-levels"],
      "status": "Spent for intraday line (touch, hold/break), sweep-and-reclaim and liquidation-cascade rules. A forward check needs data from 2026-12 on."},
@@ -314,6 +317,13 @@
      "results": ["RESULT_CRYPTO_INTRADAY_LEVELS_20261210.md"],
      "status": "LEAD",
      "finding": "Holdout 2022-07..2023-05 (49 weeks, 10 coins): equal 1h highs/lows (+6.5 pts), round numbers (+4.2) and estimated liquidation clusters (+3.5) were reached within 24h more often than same-distance placebo prices (DRAW); yesterday's high/low broke through more often once touched (-5.7, BREAKS). No line held better. Sweep-and-reclaim FAILED (-0.28R a trade discovery, -0.30R holdout); cascades NO DIFFERENCE. History only.",
-     "interval": {"mean": 3.47, "low": 2.73, "high": 4.20, "unit": "points more 24h touches than placebo prices, estimated liquidation clusters (holdout)"}}
+     "interval": {"mean": 3.47, "low": 2.73, "high": 4.20, "unit": "points more 24h touches than placebo prices, estimated liquidation clusters (holdout)"}},
+    {"id": "crypto-session-odds-v2",
+     "question": "On the unread 2022-07..2023-05 Binance hourly holdout, does Session-Odds v2 (90d variance-targeted Student-t GJR-GARCH(1,1) + quantile-matched empirical OHLC intra-bar wick replay) fix v1's too-narrow 4h-48h bands and beat v1 on touch Brier skill and 0-10% rare-touch calibration?",
+     "prereg": "PREREG_CRYPTO_SESSION_ODDS_V2_20261214.md",
+     "results": ["RESULT_CRYPTO_SESSION_ODDS_V2_20261214.md"],
+     "status": "CLOSED",
+     "finding": "Not promoted: slashed pooled BTC+ETH 0-10% rare-touch calibration error by 65% (2.01 vs 5.78 pts), passed 12/12 primary bands on ETH (18/18 across 4h-168h), and beat v1 on all 10 coins (+2.12% [+0.27%, +3.92%] BTC; +1.90% [+0.05%, +3.53%] SOL), but missed strict joint pass rule (BTC 48h 95% held 89.3%, 24h 50% over-covered 57.0%; ETH skill +1.81% [-0.57%, +3.74%] crossed zero on 48 weeks). Live intraday_odds.py stays on v1.",
+     "interval": {"mean": 2.122, "low": 0.270, "high": 3.924, "unit": "% 4h-48h touch Brier skill vs v1 on BTC (unread 2022-07..2023-05)"}}
   ]
 }
