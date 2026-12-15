@@ -1,9 +1,9 @@
 """Shared design system, theme palette, sizing scale, and interactive UI toolkit for the web cockpit.
 
 Consumed by all four self-contained HTML pages served under `opt web`:
-  - `/decide` (`src/decision_hub/web_page.py`)
+  - `/decide` (`src/decision_hub/ui/`, re-exported by `src/decision_hub/web_page.py`)
   - `/desk`   (`src/web_desk/ui/`, re-exported by `src/web_terminal.py`)
-  - `/crypto` (`src/crypto_desk/web_page.py`)
+  - `/crypto` (`src/crypto_desk/ui/`, re-exported by `src/crypto_desk/web_page.py`)
   - `/guide`  (`src/decision_hub/guide_page.py`)
 
 Single source of truth for:
