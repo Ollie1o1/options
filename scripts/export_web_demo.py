@@ -1319,10 +1319,21 @@ def _build_demo_crypto_levels(
             daily_bars_p = _bars_payload(df, 180)
             h4_bars_p = _bars_payload(h4, 168) if h4 is not None else []
             scr["chart"] = {"daily": daily_bars_p, "hourly": h4_bars_p}
-            reads, strip = cr_mod.build_screen_chart_reads(
-                scr, daily_bars=df, hourly_bars=h4, m15_bars=None,
-                profile=profile, book_state=None, max_leverage=m_lev, margin_table=mt,
-            )
+            strip = [
+                cr_mod._strip_entry("1h", h4, px),
+                cr_mod._strip_entry("1d", df, px),
+            ]
+            reads: Dict[str, Any] = {
+                "1d": cr_mod.build_chart_read(
+                    coin, "1d", df, scr, profile=profile, book_state=None,
+                    max_leverage=m_lev, margin_table=mt, timeframe_strip=strip,
+                ),
+            }
+            if h4 is not None and len(h4) >= 30:
+                reads["1h"] = cr_mod.build_chart_read(
+                    coin, "1h", h4, scr, profile=profile, book_state=None,
+                    max_leverage=m_lev, margin_table=mt, timeframe_strip=strip,
+                )
             scr["chart_reads"] = reads
             scr["timeframe_strip"] = strip
             screens[coin] = scr
@@ -1330,7 +1341,7 @@ def _build_demo_crypto_levels(
                 "1d": {"coin": coin, "interval": "1d", "bars": daily_bars_p, "asof_ms": asof_ms, "chart_read": reads.get("1d")},
                 "4h": {"coin": coin, "interval": "4h", "bars": h4_bars_p or daily_bars_p[-60:], "asof_ms": asof_ms, "chart_read": reads.get("1h") or reads.get("1d")},
                 "1h": {"coin": coin, "interval": "1h", "bars": h4_bars_p or daily_bars_p[-60:], "asof_ms": asof_ms, "chart_read": reads.get("1h") or reads.get("1d")},
-                "15m": {"coin": coin, "interval": "15m", "bars": (h4_bars_p or daily_bars_p)[-60:], "asof_ms": asof_ms, "chart_read": reads.get("15m") or reads.get("1h") or reads.get("1d")},
+                "15m": {"coin": coin, "interval": "15m", "bars": (h4_bars_p or daily_bars_p)[-60:], "asof_ms": asof_ms, "chart_read": reads.get("1h") or reads.get("1d")},
             }
         except Exception as exc:
             print(f"  [warn] crypto_levels {coin} skipped: {exc}")
