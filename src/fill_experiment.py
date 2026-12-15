@@ -33,13 +33,21 @@ CREATE TABLE IF NOT EXISTS real_fills (
     wait_seconds INTEGER,
     notes TEXT DEFAULT '',
     mark_after_mid REAL,
-    mark_after_minutes REAL
+    mark_after_minutes REAL,
+    thesis_note TEXT DEFAULT '',
+    setup_tag TEXT DEFAULT '',
+    chart_read_stance TEXT DEFAULT '',
+    chart_read_interval TEXT DEFAULT ''
 );
 """
 
 _MIGRATION_COLS = (
     ("mark_after_mid", "REAL"),
     ("mark_after_minutes", "REAL"),
+    ("thesis_note", "TEXT DEFAULT ''"),
+    ("setup_tag", "TEXT DEFAULT ''"),
+    ("chart_read_stance", "TEXT DEFAULT ''"),
+    ("chart_read_interval", "TEXT DEFAULT ''"),
 )
 
 
@@ -101,6 +109,10 @@ def log_real_fill(
     fill_price: Optional[float] = None,
     wait_seconds: Optional[int] = None,
     notes: str = "",
+    thesis_note: str = "",
+    setup_tag: str = "",
+    chart_read_stance: str = "",
+    chart_read_interval: str = "",
     ts_utc: Optional[str] = None,
     mark_after_mid: Optional[float] = None,
     mark_after_minutes: Optional[float] = None,
@@ -121,6 +133,10 @@ def log_real_fill(
         raise ValueError("mark_after_mid must be finite")
     if mins_f is not None and (not math.isfinite(mins_f) or mins_f < 0.0):
         raise ValueError("mark_after_minutes must be non-negative")
+    thesis_s = str(thesis_note or "").strip()[:280]
+    tag_s = str(setup_tag or "").strip().upper()[:48]
+    stance_s = str(chart_read_stance or "").strip()[:80]
+    iv_s = str(chart_read_interval or "").strip()[:16]
     con = sqlite3.connect(db_path)
     try:
         cur = con.execute(
@@ -129,8 +145,9 @@ def log_real_fill(
                 ts_utc, broker, ticker, structure, legs_json, side,
                 bid, ask, mid, limit_posted, concession_pct,
                 filled, fill_price, wait_seconds, notes,
-                mark_after_mid, mark_after_minutes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                mark_after_mid, mark_after_minutes,
+                thesis_note, setup_tag, chart_read_stance, chart_read_interval
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts,
@@ -150,6 +167,10 @@ def log_real_fill(
                 str(notes or ""),
                 mark_f,
                 mins_f,
+                thesis_s,
+                tag_s,
+                stance_s,
+                iv_s,
             ),
         )
         con.commit()

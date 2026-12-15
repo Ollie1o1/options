@@ -321,7 +321,13 @@ class CryptoWebApp:
             card = d.get("card")
             if not isinstance(card, dict):
                 return _error("Expected the trade card to log.", 400)
-            return _json(self.desk.log_plan(card))
+            return _json(self.desk.log_plan(
+                card,
+                thesis_note=str(d["thesis_note"]) if d.get("thesis_note") is not None else None,
+                setup_tag=str(d["setup_tag"]) if d.get("setup_tag") is not None else None,
+                chart_read_stance=str(d["chart_read_stance"]) if d.get("chart_read_stance") is not None else None,
+                chart_read_interval=str(d["chart_read_interval"]) if d.get("chart_read_interval") is not None else None,
+            ))
         if path == "/crypto/api/levels-map":
             return _json({"started": self.desk.start_liq_sweep(force=True)})
         if path == "/crypto/api/odds":

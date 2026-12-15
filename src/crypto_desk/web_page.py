@@ -275,10 +275,11 @@ const S = {
   levels:{ coin:'BTC', result:null, loading:false, error:'', seq:0, poll:null, status:null,
            view:(() => { try { return localStorage.getItem('crypto-levels-view') === 'ladder' ? 'ladder' : 'chart'; } catch { return 'chart'; } })(), iv:'1d', zoom:'recent', showPullback:false,
            layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false },
-           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false, suggest:{ coin:'', result:null, loading:false, error:'' },
+           plan:{ coin:'', entry:'', stop:'', target:'', hold:'', risk:'', ctx:'', tctx:'', thesis:'', setup:'' }, candles:{}, planRes:null, planErr:'', planLoading:false, planSeq:0, planLogged:false, suggest:{ coin:'', result:null, loading:false, error:'' },
            pick:null, pickItems:[], inspect:{ key:'', loading:false, data:null, error:'', seq:0 }, inspectCache:{},
            drawers:{ says:false, tested:false },
-           sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } }
+           sweeps:{ result:null, loading:false, error:'', autoRan:false, open:false } },
+  plans:{ data:null, loading:false, error:'', seq:0, at:0, filter:'all' }
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ok = x => typeof x === 'number' && isFinite(x);
@@ -530,11 +531,198 @@ function renderCarry(s) {
   <div class="c7 box"><h2>Widest gaps</h2>${d&&d.top.length?`<div class="scroll"><table><thead><tr><th>Contract</th><th class="n">Expires</th><th class="n">Market</th><th class="n">Deribit</th><th class="n">Gap</th><th class="n">Needed</th></tr></thead><tbody>${d.top.map(x=>`<tr class="row" data-tip="${esc(x.note)}"><td>${esc(x.title)}<br/><span class="muted">${esc(x.venue)}, ${words(x.rule).toLowerCase()} ${[x.low,x.high].filter(ok).map(px).join(' to ')}${x.barrier?', approximate':''}</span></td><td class="n">${hrs(x.dte_days*24)}</td><td class="n">${pct(x.pred)}</td><td class="n">${pct(x.deribit)}</td><td class="n ${x.actionable?'good':''}">${x.gap_pts>=0?'+':''}${num(x.gap_pts,1)}</td><td class="n muted">${num(x.threshold_pts,0)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No comparable contracts.</p>'}</div></div>`;
   if (d && S.tab==='carry') chart('ch-div', {kind:'dot', h:300, xr:[0,1], yr:[0,1], diag:true, series:[{name:'contracts', color:'var(--short)', pts:d.points.map(p=>[p.x,p.y,{hot:p.a,t:p.t,u:p.u,d:p.d}])}], xf:v=>'Deribit '+pct(v,0), yf:v=>pct(v,0), label:'Prediction market probability against Deribit probability', tip:p=>`${esc(p[2].t)}<br/>market ${pct(p[1])}, Deribit ${pct(p[0])}, ${hrs(p[2].d*24)}`});
 }
+const PLAN_SETUP_TAGS = [
+  ['', 'Setup tag (optional)'],
+  ['PULLBACK', 'Pullback'],
+  ['SWEEP_RECLAIM', 'Sweep & Reclaim'],
+  ['BREAKOUT', 'Breakout'],
+  ['LIQ_MAGNET', 'Liq / Draw Magnet'],
+  ['LEVEL_FADE', 'Level Fade'],
+  ['MEAN_REVERT', 'Mean Reversion'],
+  ['RANGE_PLAY', 'Range Play'],
+];
+function fmtDurMin(m) {
+  if (!ok(m)) return na;
+  if (m < 1) return '0m';
+  if (m < 90) return Math.round(m) + 'm';
+  if (m < 48 * 60) return (m / 60).toFixed(1) + 'h';
+  return (m / 1440).toFixed(1) + 'd';
+}
+function fmtSignedR(v) {
+  return ok(v) ? (v >= 0 ? '+' : '') + num(v, 2) + 'R' : na;
+}
+function planCalSvg(cal) {
+  const c = cal || {}, minN = c.min || 20, resN = c.resolved || 0;
+  if (!c.ready) {
+    const pctDone = Math.min(100, Math.round((resN / Math.max(1, minN)) * 100));
+    return `<p class="muted" style="font-size:12px;margin:4px 0">Predicted vs actual reliability unlocks at <b>${minN}</b> resolved plans (<b>${resN} / ${minN}</b> so far).</p>
+      <div class="pf-prog"><i style="width:${pctDone}%"></i></div>
+      <p class="muted" style="font-size:11px;margin:6px 0 0">Log plans from Tab 8 Levels; open plans resolve automatically from 15m candles.</p>`;
+  }
+  const buckets = Array.isArray(c.buckets) ? c.buckets : [];
+  if (!buckets.length) return '<p class="muted" style="font-size:12px">No decided (target/stop) plans with no-lean probabilities yet.</p>';
+  const W = 360, H = 205, m = { l: 38, r: 16, t: 12, b: 28 };
+  const X = v => m.l + Math.max(0, Math.min(1, v)) * (W - m.l - m.r);
+  const Y = v => H - m.b - Math.max(0, Math.min(1, v)) * (H - m.t - m.b);
+  let g = '';
+  [0, 0.25, 0.5, 0.75, 1].forEach(v => {
+    const y = Y(v).toFixed(1), x = X(v).toFixed(1);
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-opacity=".4"/>`;
+    g += `<line x1="${x}" x2="${x}" y1="${m.t}" y2="${H - m.b}" stroke="var(--line)" stroke-opacity=".28"/>`;
+    g += `<text x="${m.l - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end">${Math.round(v * 100)}%</text>`;
+    g += `<text x="${x}" y="${H - 10}" text-anchor="middle">${Math.round(v * 100)}%</text>`;
+  });
+  g += `<line x1="${X(0).toFixed(1)}" y1="${Y(0).toFixed(1)}" x2="${X(1).toFixed(1)}" y2="${Y(1).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="4 3"/>`;
+  const poly = buckets.map(b => `${X(b.predicted).toFixed(1)},${Y(b.happened).toFixed(1)}`).join(' ');
+  if (buckets.length > 1) g += `<polyline fill="none" stroke="var(--blue)" stroke-width="1.8" points="${poly}"/>`;
+  buckets.forEach(b => {
+    const rad = Math.max(4, Math.min(10, 3.5 + Math.sqrt(b.n || 1)));
+    const gap = (b.happened - b.predicted) * 100;
+    const col = b.happened >= b.predicted ? 'var(--good)' : 'var(--warn)';
+    const tipTxt = `${b.bucket} (n=${b.n}): predicted ${pct(b.predicted, 1)} vs actual ${pct(b.happened, 1)} (${gap >= 0 ? '+' : ''}${gap.toFixed(1)}pp)`;
+    g += `<circle cx="${X(b.predicted).toFixed(1)}" cy="${Y(b.happened).toFixed(1)}" r="${rad.toFixed(1)}" fill="${col}" fill-opacity=".88" stroke="var(--surface)" stroke-width="1.5" data-tip="${esc(tipTxt)}"/>`;
+  });
+  g += `<text x="${(W + m.l - m.r) / 2}" y="${H - 1}" text-anchor="middle" style="font-size:9px">Predicted P(target first, no lean)</text>`;
+  const meanLine = `<p class="muted" style="font-size:11px;margin:6px 0 0">Decided: <b>${c.decided || 0}</b> · Mean R <b class="${sgn(c.mean_r)}">${fmtSignedR(c.mean_r)}</b> vs no-edge E[R] <b>${fmtSignedR(c.mean_expected_r_no_edge)}</b></p>`;
+  return `<svg class="lv-svg pf-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Predicted vs actual plan calibration chart">${g}</svg>${meanLine}`;
+}
+function planScatterSvg(plans) {
+  const pts = (plans || []).filter(p => ['target', 'stop', 'time'].includes(p.status) && ok(p.mae_r) && ok(p.mfe_r));
+  if (!pts.length) {
+    return '<p class="muted" style="font-size:12px;margin:4px 0">MAE-vs-MFE scatter starts as soon as your first logged plan resolves from 15m candles.</p>';
+  }
+  const maxMae = Math.max(1.2, ...pts.map(p => Math.abs(p.mae_r))) * 1.08;
+  const maxMfe = Math.max(2.0, ...pts.map(p => Math.max(0, p.mfe_r))) * 1.1;
+  const W = 360, H = 205, m = { l: 42, r: 16, t: 12, b: 28 };
+  const X = v => m.l + (Math.max(0, v) / maxMae) * (W - m.l - m.r);
+  const Y = v => H - m.b - (Math.max(0, v) / maxMfe) * (H - m.t - m.b);
+  let g = '';
+  for (let i = 0; i <= 3; i++) {
+    const yv = maxMfe * i / 3, xv = maxMae * i / 3;
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(yv).toFixed(1)}" y2="${Y(yv).toFixed(1)}" stroke="var(--line)" stroke-opacity=".4"/>`;
+    g += `<text x="${m.l - 6}" y="${(Y(yv) + 3.5).toFixed(1)}" text-anchor="end">+${num(yv, 1)}R</text>`;
+    g += `<text x="${X(xv).toFixed(1)}" y="${H - 10}" text-anchor="middle">-${num(xv, 1)}R</text>`;
+  }
+  if (maxMae >= 1.0) {
+    const sx = X(1.0).toFixed(1);
+    g += `<line x1="${sx}" x2="${sx}" y1="${m.t}" y2="${H - m.b}" stroke="var(--bad)" stroke-opacity=".55" stroke-dasharray="3 3"/>`;
+    g += `<text x="${(+sx + 3).toFixed(1)}" y="${m.t + 10}" style="fill:var(--bad);font-size:9px">1R stop</text>`;
+  }
+  const diagEnd = Math.min(maxMae, maxMfe);
+  g += `<line x1="${X(0).toFixed(1)}" y1="${Y(0).toFixed(1)}" x2="${X(diagEnd).toFixed(1)}" y2="${Y(diagEnd).toFixed(1)}" stroke="var(--muted)" stroke-opacity=".5" stroke-dasharray="4 3"/>`;
+  pts.forEach(p => {
+    const ax = Math.abs(p.mae_r), ay = Math.max(0, p.mfe_r);
+    const col = ok(p.r_multiple) && p.r_multiple > 0 ? 'var(--good)' : (ok(p.r_multiple) && p.r_multiple < 0 ? 'var(--bad)' : 'var(--amber)');
+    const effTxt = ok(p.edge_efficiency) ? ` · Eff ${pct(p.edge_efficiency, 0)}` : '';
+    const tagTxt = p.setup_tag ? ` · ${p.setup_tag}` : '';
+    const noteTxt = p.thesis_note ? ` · ${p.thesis_note}` : '';
+    const hdr = '#' + p.id + ' ' + String(p.coin || '') + ' ' + String(p.side || '') + ' (' + String(p.status || '') + ')';
+    const tipTxt = `${hdr}: R ${fmtSignedR(p.r_multiple)} · MAE ${fmtSignedR(p.mae_r)} · MFE ${fmtSignedR(p.mfe_r)}${effTxt}${tagTxt}${noteTxt}`;
+    g += `<circle cx="${X(ax).toFixed(1)}" cy="${Y(ay).toFixed(1)}" r="4.5" fill="${col}" fill-opacity=".85" stroke="var(--surface)" stroke-width="1.3" data-tip="${esc(tipTxt)}"/>`;
+  });
+  g += `<text x="${(W + m.l - m.r) / 2}" y="${H - 1}" text-anchor="middle" style="font-size:9px">|MAE| adverse excursion (R) vs MFE favorable excursion (R)</text>`;
+  return `<svg class="lv-svg pf-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="MAE vs MFE scatter plot">${g}</svg>
+    <p class="muted" style="font-size:11px;margin:6px 0 0"><span class="good">●</span> profit &nbsp; <span class="bad">●</span> loss &nbsp; <span class="amber">●</span> flat · dashed diagonal = 1:1 MFE/|MAE|</p>`;
+}
+function planJournalSection() {
+  const st = S.plans || {}, d = st.data, filt = st.filter || 'all';
+  const headActs = `<div class="lv-acts">
+    <button type="button" class="btn" data-plansrefresh="1">${st.loading ? 'Refreshing…' : 'Refresh &amp; resolve'}</button>
+    <button type="button" class="btn" data-tab="levels">Log plan in Levels →</button>
+  </div>`;
+  if (st.loading && !d) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><p class="muted" role="status">Loading &amp; resolving paper plans…</p>`;
+  if (st.error) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><div class="notice bad">${esc(st.error)}</div>`;
+  if (!d) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><p class="muted">Click Refresh &amp; resolve to load your logged paper plans.</p>`;
+  const plans = Array.isArray(d.plans) ? d.plans : [];
+  const cal = d.calibration || {};
+  const f = d.forensics || {};
+  const statusPill = s => {
+    const cls = s === 'target' ? 'good' : (s === 'stop' ? 'bad' : (s === 'time' ? 'warn' : 'info'));
+    return `<span class="pill ${cls}">${esc(s || 'open')}</span>`;
+  };
+  const filtered = plans.filter(p => {
+    if (filt === 'open') return p.status === 'open';
+    if (filt === 'resolved') return ['target', 'stop', 'time'].includes(p.status);
+    if (filt === 'unfilled') return p.status === 'unfilled';
+    return true;
+  });
+  const fBtn = (k, lbl, n) => `<button type="button" class="btn${filt === k ? ' active' : ''}" data-plansfilter="${k}">${lbl} (${n})</button>`;
+  const kpis = `<div class="pf-kpis">
+    <div class="pf-kpi"><span>Plans Logged</span><b>${f.total ?? plans.length}</b><small>${f.open ?? 0} open · ${f.resolved ?? 0} resolved · ${f.unfilled ?? 0} unfilled</small></div>
+    <div class="pf-kpi"><span>Mean Realized R</span><b class="${sgn(f.mean_r)}">${fmtSignedR(f.mean_r)}</b><small>${f.targets ?? 0} target · ${f.stops ?? 0} stop · ${f.time_exits ?? 0} time</small></div>
+    <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${fmtSignedR(f.median_mfe_r)}</span> / <span class="bad">${fmtSignedR(f.median_mae_r)}</span></b><small>path n=${f.n_with_path ?? 0}</small></div>
+    <div class="pf-kpi"><span>Median Edge Eff</span><b class="${sgn(f.median_edge_efficiency)}">${pct(f.median_edge_efficiency, 0)}</b><small>realized R / MFE</small></div>
+    <div class="pf-kpi"><span>Win MAE / Loss MFE</span><b>${fmtSignedR(f.winners_median_mae_r)} / ${fmtSignedR(f.losers_median_mfe_r)}</b><small>stop heat vs giveback</small></div>
+    <div class="pf-kpi"><span>Median Fill / Hold</span><b>${fmtDurMin(f.median_time_to_fill_min)} / ${fmtDurMin(f.median_hold_min)}</b><small>15m candle resolution</small></div>
+  </div>`;
+  const tagChips = Array.isArray(f.by_setup_tag) && f.by_setup_tag.length
+    ? `<div class="pf-greek-bar"><span class="muted" style="font-size:11px;align-self:center">By setup tag:</span>${f.by_setup_tag.map(g => `<span class="pf-tag setup">${esc(g.setup_tag)} · n=${g.total}${ok(g.mean_r) ? ' · ' + fmtSignedR(g.mean_r) : ''}</span>`).join('')}</div>`
+    : '';
+  const tbl = !filtered.length
+    ? '<p class="muted">No plans match this filter yet. Check odds on a level in Tab 8 Levels and click <b>Log paper plan</b>.</p>'
+    : `<div class="scroll"><table><thead><tr><th># / Logged</th><th>Coin</th><th>Entry / Stop / Target</th><th class="n">No-Edge P(T)</th><th>Status</th><th class="n">R</th><th class="n">MAE / MFE</th><th class="n">Eff</th><th class="n">Fill / Hold</th><th>Thesis &amp; Context</th></tr></thead><tbody>${filtered.map(p => {
+        const pPred = ok(p.p_target_no_lean) ? pct(p.p_target_no_lean, 0) : pct(p.p_target_geometry, 0);
+        const mm = (ok(p.mae_r) || ok(p.mfe_r))
+          ? `<span class="bad">${fmtSignedR(p.mae_r)}</span> / <span class="good">${fmtSignedR(p.mfe_r)}</span>`
+          : '<span class="muted">n/a</span>';
+        const dur = (ok(p.time_to_fill_min) || ok(p.hold_min))
+          ? `${fmtDurMin(p.time_to_fill_min)} / ${fmtDurMin(p.hold_min)}`
+          : '<span class="muted">n/a</span>';
+        const ctxParts = [];
+        if (p.setup_tag) ctxParts.push(`<span class="pf-tag setup">${esc(p.setup_tag)}</span>`);
+        if (p.chart_read_stance) ctxParts.push(`<span class="pf-tag stance">${p.chart_read_interval ? esc(p.chart_read_interval.toUpperCase()) + ' · ' : ''}${esc(p.chart_read_stance)}</span>`);
+        if (p.thesis_note) ctxParts.push(`<span class="pf-note">${esc(p.thesis_note)}</span>`);
+        return `<tr class="row"><td>#${p.id}<br/><span class="muted" style="font-size:10.5px">${when(p.logged_ms)}</span></td>
+          <td>${coinBtn(p.coin)} <span class="${p.side === 'long' ? 'good' : 'bad'}">${esc(p.side)}</span></td>
+          <td class="mono">${px(p.entry)}<br/><span class="muted" style="font-size:10.5px">S ${px(p.stop)} · T ${px(p.target)}</span></td>
+          <td class="n">${pPred}</td>
+          <td>${statusPill(p.status)}</td>
+          <td class="n ${sgn(p.r_multiple)}"><b>${fmtSignedR(p.r_multiple)}</b></td>
+          <td class="n">${mm}</td>
+          <td class="n ${sgn(p.edge_efficiency)}">${pct(p.edge_efficiency, 0)}</td>
+          <td class="n muted">${dur}</td>
+          <td>${ctxParts.length ? ctxParts.join(' ') : '<span class="muted">—</span>'}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  return `<div class="lv-head" style="margin-bottom:8px"><h2>Paper plan journal &amp; path forensics${d.resolved_now ? ` <span class="pill good">+${d.resolved_now} resolved</span>` : ''}</h2>${headActs}</div>
+    ${kpis}
+    <div class="pf-charts">
+      <div class="pf-chart-box"><h3><span>Calibration Reliability</span><span class="muted" style="font-size:11px">predicted vs actual</span></h3>${planCalSvg(cal)}</div>
+      <div class="pf-chart-box"><h3><span>MAE vs MFE Path Scatter</span><span class="muted" style="font-size:11px">stop heat vs peak R</span></h3>${planScatterSvg(plans)}</div>
+    </div>
+    ${tagChips}
+    <div class="lv-acts" style="margin-bottom:8px">${fBtn('all', 'All', plans.length)}${fBtn('open', 'Open', f.open ?? 0)}${fBtn('resolved', 'Resolved', f.resolved ?? 0)}${fBtn('unfilled', 'Unfilled', f.unfilled ?? 0)}</div>
+    ${tbl}`;
+}
+function paintPlanJournal() {
+  const el = $('book-plans-wrap');
+  if (S.tab === 'book' && el) el.innerHTML = planJournalSection();
+}
+async function loadPlans(force) {
+  const st = S.plans;
+  if (!force && st.data && (Date.now() - st.at) < 30000) return;
+  const seq = ++st.seq;
+  st.loading = true; st.error = '';
+  paintPlanJournal();
+  try {
+    const res = await api('plans');
+    if (seq !== st.seq) return;
+    st.data = res; st.at = Date.now(); st.loading = false; st.error = '';
+  } catch (err) {
+    if (seq !== st.seq) return;
+    st.loading = false; st.error = err.message;
+  }
+  paintPlanJournal();
+  if (S.tab === 'levels' && S.levels.result) {
+    const act = document.activeElement;
+    if (!act || !['INPUT', 'SELECT', 'TEXTAREA'].includes(act.tagName)) paintPlan();
+  }
+}
 function renderBook(s) {
   const p = s.paper, u = p.summary, w = s.wallet, tags = S.data.close_tags;
   $('tab-book').innerHTML = `<div class="grid">
   <div class="c8 box"><h2>Paper positions</h2>${p.open.map(x=>positionBlock(x,false)).join('') || '<p class="muted">No open paper positions.</p>'}</div>
   <div class="c4 box"><h2>Paper results</h2><dl><dt>Equity</dt><dd>${usd(s.book.equity_usd,2)}</dd><dt>Closed trades</dt><dd>${u.closed_trades}</dd><dt>Realized</dt><dd class="${sgn(u.realized_pnl_usd)}">${susd(u.realized_pnl_usd,2)}</dd><dt>Win rate</dt><dd>${pct(u.win_rate,0)}</dd><dt>Average result</dt><dd>${ok(u.avg_r)?num(u.avg_r)+'R':na}</dd><dt>Profit factor</dt><dd>${num(u.profit_factor)}</dd><dt>Worst drawdown</dt><dd>${pct(u.max_drawdown_frac)}</dd><dt>Resting orders filled</dt><dd>${ok(u.fill_rate)?pct(u.fill_rate,0)+' of '+u.orders_placed:na}</dd><dt>Fees</dt><dd>${usd(u.fees_usd,2)}</dd><dt>Funding</dt><dd>${susd(u.funding_usd,2)}</dd></dl><p style="margin-top:12px"><a class="btn" href="/crypto/api/paper/export">Download tax CSV</a></p></div>
+  <div class="c12 box" id="book-plans-wrap">${planJournalSection()}</div>
   <div class="c12 box"><h2>Equity after each closed trade</h2><div id="ch-eq"></div></div>
   <div class="c12 box"><h2>Closed trades</h2>${!p.closed.length?'<p class="muted">Closed trades appear here. Tag each one with why it ended.</p>':`<div class="scroll"><table><thead><tr><th>Closed</th><th>Trade</th><th>Playbook</th><th class="n">Entry</th><th class="n">Exit</th><th>How it ended</th><th class="n">Funding</th><th class="n">Result</th><th class="n">R</th><th>Why</th></tr></thead><tbody>${p.closed.map(x=>`<tr class="row"><td>${when(x.closed_ms)}</td><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td>${esc(x.playbook)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.exit_px)}</td><td class="${x.exit_reason==='liquidation'?'liq':''}">${words(x.exit_reason)}</td><td class="n">${susd(x.funding_usd,2)}</td><td class="n ${sgn(x.realized_pnl_usd)}">${susd(x.realized_pnl_usd,2)}</td><td class="n">${num(x.r_multiple)}</td><td><select data-tag="${x.id}" aria-label="Why trade ${x.id} ended"><option value="">Choose…</option>${tags.map(t=>`<option value="${esc(t)}" ${t===x.close_tag?'selected':''}>${words(t)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`}</div>
   <div class="c12 box"><h2>Live Hyperliquid account</h2>${w.status==='LIVE'?`<div class="two"><dl><dt>Account value</dt><dd>${usd(w.account_value_usd,2)}</dd><dt>Withdrawable</dt><dd>${usd(w.withdrawable_usd,2)}</dd><dt>Leverage</dt><dd>${num(w.account_leverage)}x</dd></dl><dl><dt>Cross margin used</dt><dd class="${w.cross_margin_ratio>0.5?'liq':''}">${pct(w.cross_margin_ratio,0)} (100% liquidates)</dd><dt>Risk to stops</dt><dd>${usd(w.open_risk_usd,2)}</dd><dt>Without a stop</dt><dd class="${w.unprotected_notional_usd>0?'warn':''}">${usd(w.unprotected_notional_usd,2)}</dd></dl></div>${w.positions.map(x=>positionBlock(x,true)).join('')||'<p class="muted">No open positions.</p>'}`:`<p class="${w.status==='ERROR'?'liq':'muted'}">${esc(w.note)}</p>`}
@@ -2071,6 +2259,21 @@ function planResultHtml(c) {
   const liq = ok(s.safe_leverage) && s.safe_leverage >= 1 ? `up to ${num(s.safe_leverage, 1)}x isolated keeps liquidation 3 stops away${ok(s.liq_px_at_safe) ? ' (' + axp(s.liq_px_at_safe) + ')' : ''}` : 'stop too wide for a 3-stop liquidation buffer at 1x';
   const when = ok(pv.as_of_ms) ? new Date(pv.as_of_ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
   const stopPct = ok(g.stop_dist) ? (g.stop_dist * 100).toFixed(2) : '';
+  const activeRead = lvActiveChartRead(S.levels);
+  const stanceTxt = activeRead && activeRead.stance ? `${activeRead.interval_label || (S.levels.iv || '1d').toUpperCase()} · ${activeRead.stance}` : '';
+  const stanceTone = activeRead && activeRead.stance_tone ? String(activeRead.stance_tone).replace(/[^a-z]/g, '') : 'info';
+  const thesisVal = S.levels.plan.thesis || '';
+  const setupVal = S.levels.plan.setup || '';
+  const thesisBox = `<div class="thesis-lock">
+      <div class="thesis-lock-head">
+        <span>Pre-Trade Thesis Lock (optional)</span>
+        <span class="thesis-lock-meta">${stanceTxt ? `<span class="cr-stance tone-${stanceTone}" title="Auto-attached from active Chart Read">${esc(stanceTxt)}</span>` : '<span class="muted">Chart Read stance attaches when loaded</span>'}</span>
+      </div>
+      <div class="thesis-lock-row">
+        <input id="pl-thesis" data-planmeta="thesis" maxlength="280" autocomplete="off" placeholder="1-line thesis (e.g. reclaim PDL into equal-1h highs draw)" value="${esc(thesisVal)}"/>
+        <select id="pl-setup" data-planmeta="setup" aria-label="Setup tag">${PLAN_SETUP_TAGS.map(([k, lbl]) => `<option value="${esc(k)}" ${setupVal === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
+      </div>
+    </div>`;
   return `<div class="lv-insp-grid">
       <div class="lv-insp-cell"><span>Geometry (no lean)</span><b>${pct(g.p_target_no_lean, 0)} target first</b></div>
       <div class="lv-insp-cell"><span>Break-even after fees</span><b>${pct(be.win_share, 0)} (fees ${num(be.cost_r, 2)}R)</b></div>
@@ -2082,16 +2285,19 @@ function planResultHtml(c) {
     <p style="font-size:12px;margin:0 0 6px">Size: risk <b>${usd(s.risk_usd)}</b> (${num(s.risk_pct, 2)}%${s.risk_capped ? ', capped: untested' : ''}) · position <b>${usd(s.notional_usd)}</b> = ${num(s.account_multiple, 2)}x account · ${esc(liq)}.</p>
     <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
     <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
-    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button><button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade Lab</button></div>`;
+    ${thesisBox}
+    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button>${S.levels.planLogged ? '<button type="button" class="btn" data-openjournal="1">View in Book →</button>' : ''}<button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade Lab</button></div>`;
 }
 function planBox(r) {
   const p = S.levels.plan;
-  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
+  if (p.coin !== r.coin) { Object.assign(p, { coin: r.coin, entry: '', stop: '', target: '', ctx: '', tctx: '', thesis: '', setup: '' }); S.levels.planRes = null; S.levels.planErr = ''; }
   if (S.levels.suggest.coin && S.levels.suggest.coin !== r.coin) S.levels.suggest = { coin: '', result: null, loading: false, error: '' };
   const rows = planLines(r).map(x => `<div class="lv-pl-row"><span class="mono">${esc(axp(x.price))}</span><span class="lv-pl-lbl" title="${esc(x.label)}">${esc(x.label)}</span>${gradePill(x.grade, x.finding)}<span class="muted">${pct(x.dist, 1)}</span><button type="button" class="btn" data-lvplan="stop|${x.price}|${esc(x.key)}">Stop</button><button type="button" class="btn" data-lvplan="target|${x.price}|${esc(x.key)}">Target</button></div>`).join('');
   const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
   const res = S.levels.planRes;
-  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><span class="lv-pill">paper only</span></div></div>
+  const pTot = S.plans && S.plans.data && Array.isArray(S.plans.data.plans) ? S.plans.data.plans.length : null;
+  const jLbl = pTot !== null ? `Journal (${pTot}) →` : 'Plan journal →';
+  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><button type="button" class="btn" data-openjournal="1" title="View logged paper plans, calibration &amp; MAE/MFE forensics in Tab 5 Book">${jLbl}</button><span class="lv-pill">paper only</span></div></div>
     ${suggestHtml()}
     <p class="muted" style="font-size:11.5px;margin:0 0 6px">Set a stop and a target from the lines (or type them; Shift+S / Shift+T use the clicked ladder line). The card shows the no-edge odds, the fee break-even and what history measured for this kind of line.</p>
     <div class="lv-pl-h">Lines by evidence</div><div class="lv-pl-list">${rows || '<p class="muted">No lines within reach.</p>'}</div>
@@ -2172,7 +2378,20 @@ async function runPlanCard() {
 }
 async function planLog() {
   const c = S.levels.planRes; if (!c || S.levels.planLogged) return;
-  try { await api('plans/log', { card: c }); S.levels.planLogged = true; } catch (err) { S.levels.planErr = err.message; }
+  const activeRead = lvActiveChartRead(S.levels);
+  const body = {
+    card: c,
+    thesis_note: String(S.levels.plan.thesis || '').trim(),
+    setup_tag: String(S.levels.plan.setup || '').trim(),
+    chart_read_stance: activeRead && activeRead.stance ? String(activeRead.stance) : '',
+    chart_read_interval: activeRead && activeRead.interval ? String(activeRead.interval) : String(S.levels.iv || ''),
+  };
+  try {
+    await api('plans/log', body);
+    S.levels.planLogged = true;
+    showHudToast('Paper plan logged to journal', 'good');
+    loadPlans(true);
+  } catch (err) { S.levels.planErr = err.message; }
   paintPlan();
 }
 async function fetchInspectOdds(coin, side, stopPx) {
@@ -2684,6 +2903,9 @@ function show(tab) {
   try { localStorage.setItem('crypto-desk-tab', tab); } catch {}
   paint();
   if (tab === 'odds') requestAnimationFrame(fitFans);
+  if (tab === 'book') {
+    if (!S.plans.loading && (!S.plans.data || (Date.now() - (S.plans.at || 0)) > 30000)) loadPlans(false);
+  }
   if (tab === 'levels') {
     if (!S.levels.result && !S.levels.loading) runLevels();
     if (!S.levels.sweeps.autoRan && !S.levels.sweeps.loading) { S.levels.sweeps.autoRan = true; runSweeps(false); }
@@ -2823,6 +3045,13 @@ document.addEventListener('click', async e => {
   else if (ds.plansuggest) { runSuggest(); }
   else if (ds.planuse) { useSuggested(ds.planuse); }
   else if (ds.planlog) { planLog(); }
+  else if (ds.openjournal) {
+    show('book');
+    loadPlans(false);
+    requestAnimationFrame(() => { const el = $('book-plans-wrap'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  }
+  else if (ds.plansrefresh) { loadPlans(true); }
+  else if (ds.plansfilter) { S.plans.filter = ds.plansfilter; paintPlanJournal(); }
   else if (ds.lvradar) {
     S.levels.sweeps.open = !S.levels.sweeps.open;
     const rad = $('levels-radar');
@@ -2884,6 +3113,7 @@ function readTradeInput(t, immediate) {
 }
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.dataset && t.dataset.planmeta) { S.levels.plan[t.dataset.planmeta] = t.value; return; }
   if (t.form && t.form.id === 'tl-form') { readTradeInput(t, t.tagName === 'SELECT'); return; }
   if (t.dataset && t.dataset.tag && t.value) { try { await api('paper/tag', {id:+t.dataset.tag, tag:t.value}); } catch (err) { alert(err.message); } t.blur(); load(true); }
   if (t.id==='odds-lev-slider') { S.odds.leverage = String(t.value); const f = $('f-odds'); if (f && f.leverage) f.leverage.value = String(t.value); runOdds(); return; }
@@ -2900,8 +3130,10 @@ document.addEventListener('input', e => {
   if (t.id==='cmd-input') paintCryptoCmd(t.value);
 });
 document.addEventListener('input', e => {
-  const f = e.target.form; if (f && f.id==='f-odds' && e.target.name) S.odds[e.target.name] = e.target.value;
-  if (f && f.id==='f-plan' && e.target.name in S.levels.plan) { S.levels.plan[e.target.name] = e.target.value.trim(); S.levels.planRes = null; syncChartOverlays(); }
+  const t = e.target;
+  if (t.dataset && t.dataset.planmeta) { S.levels.plan[t.dataset.planmeta] = t.value; return; }
+  const f = t.form; if (f && f.id==='f-odds' && t.name) S.odds[t.name] = t.value;
+  if (f && f.id==='f-plan' && t.name in S.levels.plan) { S.levels.plan[t.name] = t.value.trim(); S.levels.planRes = null; syncChartOverlays(); }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;

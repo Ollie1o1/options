@@ -293,6 +293,10 @@ class DeskDataProvider:
         max_loss_usd: Optional[float] = None,
         entry_iv: Optional[float] = None,
         entry_delta: Optional[float] = None,
+        thesis_note: Optional[str] = None,
+        setup_tag: Optional[str] = None,
+        chart_read_stance: Optional[str] = None,
+        chart_read_interval: Optional[str] = None,
     ) -> bool:
         from src.paper_manager import PaperManager
 
@@ -318,6 +322,14 @@ class DeskDataProvider:
             payload["entry_iv"] = float(entry_iv)
         if entry_delta is not None:
             payload["entry_delta"] = float(entry_delta)
+        if thesis_note and str(thesis_note).strip():
+            payload["thesis_note"] = str(thesis_note).strip()[:280]
+        if setup_tag and str(setup_tag).strip():
+            payload["setup_tag"] = str(setup_tag).strip().upper()[:48]
+        if chart_read_stance and str(chart_read_stance).strip():
+            payload["chart_read_stance"] = str(chart_read_stance).strip()[:80]
+        if chart_read_interval and str(chart_read_interval).strip():
+            payload["chart_read_interval"] = str(chart_read_interval).strip()[:16]
         return bool(mgr.log_trade(payload))
 
     def close_paper_option(

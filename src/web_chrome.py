@@ -914,6 +914,170 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 [data-density="compact"] .cr-headline { font-size: 12px; margin-bottom: 5px; }
 [data-density="compact"] .cr-col { padding: 6px 8px; }
 [data-density="compact"] .cr-fac { padding: 4px 7px; font-size: 11px; }
+/* Pre-Trade Thesis Lock & Path Forensics (shared by /crypto and /desk) */
+.thesis-lock {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--panel) 72%, var(--bg));
+}
+.thesis-lock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.thesis-lock-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.8fr) minmax(120px, 0.9fr);
+  gap: 7px;
+  align-items: center;
+}
+@media (max-width: 720px) { .thesis-lock-row { grid-template-columns: 1fr; } }
+.thesis-lock input, .thesis-lock select {
+  width: 100%;
+  min-height: var(--ctrl-h);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--strong);
+  font-size: 12px;
+}
+.thesis-lock-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.pf-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.pf-kpi {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+}
+.pf-kpi span {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.pf-kpi b {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--strong);
+}
+.pf-kpi small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.pf-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+@media (max-width: 960px) { .pf-charts { grid-template-columns: 1fr; } }
+.pf-chart-box {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.pf-chart-box h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pf-prog {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  margin: 6px 0;
+}
+.pf-prog > i {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+}
+.pf-greek-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.pf-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.pf-tag.stance {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+.pf-tag.setup {
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
+  background: color-mix(in srgb, var(--amber) 12%, var(--bg));
+  color: var(--amber);
+}
+.pf-note {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 280px;
+  white-space: normal;
+  line-height: 1.35;
+}
+.pf-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.pf-svg text {
+  fill: var(--muted);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+[data-density="compact"] .thesis-lock { padding: 6px 8px; margin: 6px 0; }
+[data-density="compact"] .pf-kpi { padding: 5px 8px; }
+[data-density="compact"] .pf-kpi b { font-size: 12.5px; }
+[data-density="compact"] .pf-chart-box { padding: 8px 10px; }
 """
 
 

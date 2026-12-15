@@ -192,3 +192,165 @@ def test_cli_plans_json(env: Dict[str, Any], monkeypatch: pytest.MonkeyPatch) ->
     res = CliRunner().invoke(cli, ["--json", "crypto", "plans"])
     assert res.exit_code == 0, res.output
     assert json.loads(res.output)["plans"][0]["coin"] == "AAA"
+
+
+# ── Phase 1: MAE/MFE path forensics, timing, edge efficiency & thesis lock ──
+
+
+def test_resolve_path_forensics_target_stop_time_short_and_limit():
+    # 1. Immediate long target hit after -0.5R drawdown -> mae_r=-0.5, mfe_r=+3.0, eff=1.0
+    c_win = bars([(100.0, 100.8, 99.5, 100.4), (100.4, 103.4, 100.0, 103.0)])
+    up = pj.resolve_one(row(), c_win, now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert up is not None
+    assert up["status"] == "target"
+    assert up["mae_r"] == pytest.approx(-0.5)
+    assert up["mfe_r"] == pytest.approx(3.0)
+    assert up["time_to_fill_min"] == pytest.approx(0.0)
+    assert up["hold_min"] == pytest.approx(30.0)
+    assert up["edge_efficiency"] == pytest.approx(1.0)
+
+    # 2. Stop hit after seeing +1.8R favorable excursion -> mfe_r=+1.8, mae_r=-1.0, eff=-1/1.8
+    c_stop = bars([(100.0, 101.8, 99.6, 101.2), (101.2, 101.4, 98.7, 99.0)])
+    up_s = pj.resolve_one(row(), c_stop, now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert up_s is not None and up_s["status"] == "stop"
+    assert up_s["mfe_r"] == pytest.approx(1.8)
+    assert up_s["mae_r"] == pytest.approx(-1.0)
+    assert up_s["edge_efficiency"] == pytest.approx(-1.0 / 1.8)
+
+    # 3. Gap through stop on open -> mae_r=-2.0, mfe_r=0.0, edge_efficiency=None
+    c_gap = bars([(98.0, 98.5, 97.5, 98.2)])
+    up_g = pj.resolve_one(row(), c_gap, now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert up_g is not None and up_g["mae_r"] == pytest.approx(-2.0)
+    assert up_g["mfe_r"] == pytest.approx(0.0)
+    assert up_g["edge_efficiency"] is None
+
+    # 4. Time exit with partial capture -> 0 < edge_efficiency < 1
+    c_time = bars([(100.0, 102.0, 99.6, 101.0)] + [(101.0, 101.2, 100.4, 100.8)] * 95)
+    up_t = pj.resolve_one(row(), c_time, now_ms=T0 + 120 * BAR, interval_ms=BAR)
+    assert up_t is not None and up_t["status"] == "time"
+    assert up_t["mfe_r"] == pytest.approx(2.0)
+    assert up_t["mae_r"] == pytest.approx(-0.4)
+    assert up_t["r_multiple"] == pytest.approx(0.8)
+    assert up_t["edge_efficiency"] == pytest.approx(0.4)
+    assert up_t["hold_min"] == pytest.approx(96 * 15.0)
+
+    # 5. Short trade path forensics (favorable is down, adverse is up)
+    r_sh = row(side="short", entry=100.0, stop=101.0, target=97.0, price_at_log=100.0)
+    c_sh = bars([(100.0, 100.4, 98.5, 98.8), (98.8, 99.1, 96.5, 97.1)])
+    up_sh = pj.resolve_one(r_sh, c_sh, now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert up_sh is not None and up_sh["status"] == "target"
+    assert up_sh["r_multiple"] == pytest.approx(3.0)
+    assert up_sh["mae_r"] == pytest.approx(-0.4)
+    assert up_sh["mfe_r"] == pytest.approx(3.0)
+    assert up_sh["edge_efficiency"] == pytest.approx(1.0)
+
+    # 6. Delayed limit fill: time_to_fill_min = 30m (bar index 2), fill-bar high doesn't inflate MFE
+    r_lim = row(entry=99.0, stop=98.0, target=102.0, price_at_log=100.0)
+    c_lim = bars([
+        (100.0, 100.5, 99.5, 100.2),   # bar 0: no fill
+        (100.2, 100.4, 99.3, 99.6),    # bar 1: no fill
+        (99.6, 101.5, 98.7, 99.2),     # bar 2: limit fills @ 99.0 (pre-fill high 101.5 ignored; close 99.2 -> +0.2R, low 98.7 -> -0.3R)
+        (99.2, 99.6, 97.9, 98.1),      # bar 3: stops @ 98.0
+    ])
+    up_l = pj.resolve_one(r_lim, c_lim, now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert up_l is not None and up_l["status"] == "stop"
+    assert up_l["time_to_fill_min"] == pytest.approx(30.0)
+    assert up_l["hold_min"] == pytest.approx(30.0)
+    assert up_l["mfe_r"] == pytest.approx(0.2)
+    assert up_l["mae_r"] == pytest.approx(-1.0)
+
+    # 7. Unfilled expiration keeps forensics fields None
+    r_unf = row(entry=95.0, stop=94.0, target=98.0, price_at_log=100.0)
+    up_u = pj.resolve_one(r_unf, bars([(100.0, 100.5, 99.5, 100.1)] * 97), now_ms=T0 + 200 * BAR, interval_ms=BAR)
+    assert up_u is not None and up_u["status"] == "unfilled"
+    assert up_u["mae_r"] is None and up_u["mfe_r"] is None and up_u["time_to_fill_min"] is None
+    assert up_u["hold_min"] is None and up_u["edge_efficiency"] is None
+
+
+def test_thesis_lock_persistence_migration_and_forensics_summary(tmp_path: Path):
+    import sqlite3
+
+    # Create a legacy plan_journal table WITHOUT the 9 new columns to verify idempotent ALTER migration
+    db_file = str(tmp_path / "legacy_plans.db")
+    con = sqlite3.connect(db_file)
+    con.executescript(
+        """
+        CREATE TABLE plan_journal (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            logged_ms INTEGER NOT NULL, coin TEXT NOT NULL, side TEXT NOT NULL,
+            entry REAL NOT NULL, stop REAL NOT NULL, target REAL NOT NULL,
+            hold_hours REAL NOT NULL, price_at_log REAL NOT NULL,
+            p_target_geometry REAL, p_target_no_lean REAL, p_stop_no_lean REAL,
+            break_even REAL, cost_r REAL, expected_r REAL,
+            measured_grade TEXT, measured_key TEXT, risk_usd REAL,
+            card_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+            fill_ms INTEGER, resolved_ms INTEGER, exit_px REAL, r_multiple REAL
+        );
+        """
+    )
+    con.close()
+
+    pid1 = pj.log_plan(
+        card(),
+        db_path=db_file,
+        now_ms=T0,
+        thesis_note="Reclaim PDL into equal 1h highs draw",
+        setup_tag="sweep_reclaim",
+        chart_read_stance="LONG PULLBACK · CLEAN DRAW",
+        chart_read_interval="1h",
+    )
+    pid2 = pj.log_plan(
+        card(coin="ETH"),
+        db_path=db_file,
+        now_ms=T0 + BAR,
+        thesis_note="Short fade failed",
+        setup_tag="LEVEL_FADE",
+        chart_read_stance="CHOP / STAND ASIDE",
+        chart_read_interval="15m",
+    )
+    rows = pj.list_plans(db_path=db_file)
+    by_id = {r["id"]: r for r in rows}
+    assert by_id[pid1]["thesis_note"] == "Reclaim PDL into equal 1h highs draw"
+    assert by_id[pid1]["setup_tag"] == "SWEEP_RECLAIM"
+    assert by_id[pid1]["chart_read_stance"] == "LONG PULLBACK · CLEAN DRAW"
+    assert by_id[pid1]["chart_read_interval"] == "1h"
+
+    u1 = pj.resolve_one(by_id[pid1], bars([(100.0, 100.6, 99.6, 100.3), (100.3, 103.2, 100.1, 103.0)]),
+                        now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    u2 = pj.resolve_one(by_id[pid2], bars([(100.0, 101.4, 99.5, 101.0), (101.0, 101.1, 98.8, 99.0)], start=T0 + BAR),
+                        now_ms=T0 + 10 * BAR, interval_ms=BAR)
+    assert u1 is not None and u2 is not None
+    pj.save_resolutions([u1, u2], db_path=db_file)
+
+    resolved_rows = pj.list_plans(db_path=db_file)
+    f = pj.forensics_summary(resolved_rows)
+    assert f["total"] == 2 and f["resolved"] == 2 and f["targets"] == 1 and f["stops"] == 1
+    assert f["n_with_path"] == 2
+    assert f["winners_median_mae_r"] == pytest.approx(-0.4)
+    assert f["losers_median_mfe_r"] == pytest.approx(1.4)
+    assert {g["setup_tag"] for g in f["by_setup_tag"]} == {"SWEEP_RECLAIM", "LEVEL_FADE"}
+    assert len(f["by_stance"]) == 2
+
+
+def test_routes_persist_thesis_metadata_and_return_forensics(env: Dict[str, Any]) -> None:  # noqa: F811
+    from src.crypto_desk.web import CryptoWebApp
+
+    app = CryptoWebApp(env["desk"], run_async=lambda fn: fn())
+    payload = {
+        "card": _live_card(env),
+        "thesis_note": "Testing thesis lock over HTTP",
+        "setup_tag": "pullback",
+        "chart_read_stance": "BULLISH PULLBACK",
+        "chart_read_interval": "1h",
+    }
+    r = app.handle("POST", "/crypto/api/plans/log", headers=WRITE, body=json.dumps(payload).encode())
+    assert r is not None and r.status == 200, r.body if r else None
+    g = app.handle("GET", "/crypto/api/plans", headers=HOST)
+    assert g is not None and g.status == 200
+    data = json.loads(g.body.decode())
+    assert "forensics" in data and data["forensics"]["total"] == 1
+    p0 = data["plans"][0]
+    assert p0["thesis_note"] == "Testing thesis lock over HTTP"
+    assert p0["setup_tag"] == "PULLBACK"
+    assert p0["chart_read_stance"] == "BULLISH PULLBACK"
+    assert p0["chart_read_interval"] == "1h"
