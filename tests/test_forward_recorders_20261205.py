@@ -322,3 +322,14 @@ def test_crypto_crowding_archive_and_forward_lock(tmp_path):
 
     out = cf.read(today=dt.date(2027, 6, 1), log_path=str(log_path), bars_loader=lambda c: bars)
     assert out["resolved"] == 3 and out["crowded_n"] == 1
+
+
+def test_news_volume_universe_was_widened_to_100_stocks_before_any_observation() -> None:
+    from src.selector_study.db import AGREED_SYMBOLS
+
+    syms = nvf._study_symbols("unused")
+    stocks = [s for s in syms if s not in nvf.FUNDS]
+    assert len(stocks) == 100 and len(set(nvf.ADDED_20261216)) == len(nvf.ADDED_20261216) == 84
+    assert {s for s in AGREED_SYMBOLS if s not in nvf.FUNDS} <= set(stocks)
+    assert not set(nvf.ADDED_20261216) & nvf.FUNDS
+
