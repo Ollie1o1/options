@@ -294,6 +294,21 @@ def test_files_already_downloaded_are_imported_when_the_network_is_down(cloud, t
     assert got["sync"] == "failed: could not resolve host" and got["chains"]["symbols"] == 2
 
 
+def test_jobs_that_start_together_take_turns(cloud, tmp_path, monkeypatch):
+    # 2026-12-15 21:02: three jobs started in the same second and two pulled at once; one failed with
+    # "cannot lock ref 'refs/remotes/origin/main'".
+    (cloud / ".git").mkdir()
+    pulls = []
+    monkeypatch.setattr(cr, "_git", lambda *a, **k: pulls.append(a) or (0, ""))
+    dbs = {"chain_db": str(tmp_path / "c.db"), "estimates_db": str(tmp_path / "e.db")}
+    with cr._one_at_a_time(cloud) as mine:
+        assert mine
+        busy = cr.sync_and_import(cloud, wait=0.2, **dbs)
+    assert busy == {"sync": "skipped: another job was still importing"} and pulls == []
+    done = cr.sync_and_import(cloud, wait=0.2, **dbs)
+    assert done["sync"] == "ok" and done["chains"]["symbols"] == 2 and len(pulls) == 1
+
+
 def test_the_research_job_imports_before_it_looks_for_missed_sessions(monkeypatch, capsys):
     order = []
     monkeypatch.setattr(cr, "sync_and_import", lambda: order.append("import") or {"sync": "ok"})
