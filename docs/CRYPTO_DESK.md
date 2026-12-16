@@ -285,7 +285,7 @@ own panels), or `opt crypto call BTC` (`opt crypto call` shows all three).
   chain could not be read; they are never extended past the listed expiries.
 - **Opening one on paper** needs a written reason, because no call has a proven edge.
 - **Forward log.** One call per coin per week is stored on the first scan of Monday (UTC). Results stay unread until
-  **2028-01-03**; only the count is shown.
+  **2027-06-01** (moved from 2028-01-03 on 2026-12-16); only the count is shown.
 
 ## High risk (paper only)
 

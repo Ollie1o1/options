@@ -151,3 +151,7 @@ cost, read date or minimum count changes, and the text above is left as register
 - **Late capture.** The research job did not run on 2026-12-11 (computer off). That session was captured on 2026-12-13
   from the chains archived at 18:15–18:19 ET on 2026-12-11, with the earnings dates archived that evening, as section 1
   allows for any archived session.
+
+## Amendment 2026-12-16: sequential reads
+
+`selector-liquidity-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

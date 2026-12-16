@@ -830,7 +830,7 @@ def log_call(week_ms: int, call: CoinCall, *, db_path: str = DEFAULT_PAPER_DB_PA
 
 
 def call_log_count(*, db_path: str = DEFAULT_PAPER_DB_PATH) -> int:
-    """Counts only. Outcomes of the forward log stay unread until 2028-01-03."""
+    """Counts only. Outcomes of the forward log stay unread until 2027-06-01 (moved from 2028-01-03 on 2026-12-16)."""
     with _connect(db_path) as conn:
         return int(conn.execute("SELECT COUNT(*) AS n FROM coin_calls").fetchone()["n"])
 

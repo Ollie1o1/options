@@ -35,8 +35,15 @@
 ## Research rules
 - Start at `docs/RESEARCH_LEDGER.md`. Register a study in `configs/research_ledger.json` and commit its
   preregistration before running the estimator; regenerate the page with `python -m scripts.research_ledger`.
-- Forward studies have locked read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative
-  2027-06-01, crypto shadow book 2027-06-01, crypto pullbacks 2027-06-01, crypto coin calls 2028-01-03, revisions 2027-01-15). Never print or summarize their returns before then.
+- Owner's rule (2026-12-16): nothing waits a year, or weeks at a time, unless there is truly no other way. Do the work
+  today instead of proposing it. Prefer unspent existing data to forward collection; when only forward data will do,
+  register two-week sequential looks from the start, size the universe so the minimum sample fills in weeks, and set a
+  final read within months, never past a year. Say plainly when something cannot be sped up, and why.
+- Forward studies have final read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative 2027-06-01,
+  crypto shadow book 2027-06-01, crypto pullbacks 2027-06-01, crypto coin calls 2027-06-01, revisions 2027-01-15) and
+  are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
+  one look every two weeks against a bar fixed in advance. Never print or summarize a running study's returns,
+  interval or statistic, and never look outside that schedule; a study that stopped shows its registered read.
 - Historical grids listed under "Data already read" in the ledger are spent; a new question needs fresh data.
 - `data/equity_ohlcv.db` closes are split and dividend adjusted; never compare them raw against option strikes.
 

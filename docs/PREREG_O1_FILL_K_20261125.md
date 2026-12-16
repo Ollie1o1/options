@@ -54,3 +54,7 @@ promote O1: the promotion decision also needs the SPY-only caveat (the backtest 
   that cost. A later test can compare the mark a few minutes after each fill.
 - **Self-reported quotes:** bid/ask are typed or pre-filled at posting time; a stale quote
   biases `k`. The TUI pre-fills them from the live chain the scan just read.
+
+## Amendment 2026-12-16: sequential reads
+
+`o1-fill-k`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

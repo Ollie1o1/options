@@ -23,3 +23,19 @@ Compare 5-session 80% band breach rates (`flagged - unflagged`) with a 10,000-dr
 
 - **PASS:** 80% breach-rate difference 95% CI lower bound `> 0` with at least 30 flagged stock-sessions.
 - **Effect on the desk:** Display-only `[UNCHECKED]` warning until 2027-06-01. If PASS, upgrades the warning label to `CHECKED` (and justifies registering a range-widening model test).
+
+## Amendment 2026-12-16: sequential reads
+
+`news-volume-odds-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
+
+## Amendment 2026-12-16: 100 stocks instead of 16 (before any observation was logged)
+
+On 2026-12-16 the log held 0 observations: the 16 selector stocks were still building their 15-session baselines, and
+at the flag rate this rule implies they would give too few flagged stock-sessions to reach the registered 30 for many
+months. The universe becomes 100 stocks: the 16, the other 24 stocks the nightly chain archive records, and the 60 most
+traded other stocks in `data/equity_ohlcv.db` (median close x volume over the 60 sessions to 2026-12-15, at least 252
+sessions of history, funds and the second Alphabet share class left out), listed as `ADDED_20261216` in
+`src/odds/news_volume_forward.py` and frozen. Headlines for the added stocks are archived from 2026-12-16; each starts
+being logged after its own 15 archived sessions, with no back-fill. Everything else above is unchanged: the flag, the
+bands, the pooled breach-rate difference, its clustered interval and the 30-flagged minimum. The study is read under
+`docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`.

@@ -95,3 +95,7 @@ kept.
   uses the tier as shown.
 - Twenty-six weeks is a small sample for picks that overlap for weeks (the core sleeve holds a month, O1 60–120
   days). An unreadable CI at the read date means "keep recording", not a result.
+
+## Amendment 2026-12-16: sequential reads
+
+`decision-hub-picks-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

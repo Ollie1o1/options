@@ -59,3 +59,7 @@ registered above changes.
   stated against share below, with a 95% interval resampling whole origin weeks (10,000 resamples), Brier of each and
   their difference with the same interval, ten-point reliability buckets; for all, funds and stocks separately.
 - **Counts any time:** `python -m src.odds.pop_forward counts`.
+
+## Amendment 2026-12-16: sequential reads
+
+`screener-pop-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

@@ -23,3 +23,7 @@ Compute the difference in exceedance rate (`P(realized > implied | underpriced) 
 
 - **PASS:** 95% CI lower bound `> 0` with at least 25 resolved events in each arm.
 - **Effect on the desk:** Display-only `[UNCHECKED]` until 2027-06-01. If PASS, upgrades the earnings-move warning label to `CHECKED`; never changes directional picks or sizes automatically.
+
+## Amendment 2026-12-16: sequential reads
+
+`earnings-implied-move-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

@@ -213,7 +213,7 @@ LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
         read_module="src.crypto_desk.coin_call",
         read_entrypoint="build_call",
         read_command="opt crypto call BTC",
-        target_note="Weekly BTC/ETH/SOL trend calls (read 2028-01-03)",
+        target_note="Weekly BTC/ETH/SOL trend calls (read 2027-06-01)",
     ),
     "o1-fill-k": _StudySpec(
         study_id="o1-fill-k",

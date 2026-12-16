@@ -21,7 +21,7 @@ COINS: Tuple[str, ...] = ("BTC", "ETH", "SOL")
 RET_DAYS, SMA_DAYS = 28, 100
 STOP_ATR, HOLD_DAYS = 2.0, 7
 DAY_MS = 86_400_000
-READ_DATE = "2028-01-03"
+READ_DATE = "2027-06-01"      # was 2028-01-03; no read waits past 2027-06-01 (docs/AMENDMENT_SEQUENTIAL_READS_20261216.md)
 # Sides whose registered history test supports the larger size. ETH short also met the letter of its rule, on an average
 # of +0.03% a trade, and is kept at the smaller size (docs/RESULT_CRYPTO_ETH_TREND_20261130.md).
 SUPPORTED = frozenset({("BTC", "long"), ("ETH", "long")})

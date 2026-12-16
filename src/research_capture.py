@@ -165,6 +165,13 @@ def run(now: Optional[dt.datetime] = None, *, check: bool = False) -> dict[str, 
         result["selector"], finished = advance_selector(day)
         if not finished:
             result["status"] = _worse(result["status"], "partial")
+    # Sequential reads (docs/AMENDMENT_SEQUENTIAL_READS_20261216.md): one look per forward study every two weeks,
+    # after the selector capture so its look includes tonight. Decisions and counts only; a failed look is retried by
+    # the next run and never marks the capture partial.
+    try:
+        result["interim_reads"] = record_interim_reads(local.date())
+    except Exception as exc:
+        result["interim_reads"] = f"failed: {describe(exc)}"
     return result
 
 
@@ -426,6 +433,13 @@ def record_lens_forward(day: str, *, snapshot: Optional[Any] = None, state_path:
     maintenance.save_state(path, state)
     return {"status": "recorded", "lenses": int(counts.get("lenses") or 0),
             "rows_seen": int(counts.get("rows_seen") or 0), "rows_new": int(counts.get("rows_new") or 0)}
+
+
+def record_interim_reads(today: dt.date) -> dict[str, str]:
+    """The looks due tonight under docs/AMENDMENT_SEQUENTIAL_READS_20261216.md, as study -> decision."""
+    from src import interim_reads
+
+    return {entry["study"]: entry["decision"] for entry in interim_reads.look(today)}
 
 
 def record_catalyst_theses(today: dt.date) -> dict[str, Any]:

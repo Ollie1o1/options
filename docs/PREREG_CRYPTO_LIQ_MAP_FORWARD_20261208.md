@@ -56,3 +56,7 @@ to say clusters were touched more often than volatility alone says. Any use as a
 
 **Estimator:** to be written before the read date, from this registration.
 **Result:** `docs/RESULT_CRYPTO_LIQ_MAP_FORWARD_20270601.md`.
+
+## Amendment 2026-12-16: sequential reads
+
+`crypto-liq-map-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
