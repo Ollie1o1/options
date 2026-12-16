@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, Union
@@ -26,6 +27,12 @@ from zoneinfo import ZoneInfo
 
 from src import chain_archive, estimates_archive
 from src.paths import repo_path
+
+try:
+    import fcntl
+except ImportError:      # Windows
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 PathLike = Union[str, Path]
 CHAINS, ESTIMATES = "chains", "estimates"
@@ -258,17 +265,56 @@ def set_up(url: str, store: Optional[PathLike] = None) -> str:
     return _outcome(*_git("clone", "--quiet", url, str(target), timeout=600.0))
 
 
+SYNC_WAIT = 900.0      # seconds a job waits for another job's download and import to finish
+
+
+@contextmanager
+def _one_at_a_time(folder: Path, *, wait: float = SYNC_WAIT, poll: float = 0.1) -> Iterator[bool]:
+    """One download and import at a time. Yields False if another job still holds it after `wait` seconds.
+
+    On 2026-12-15 at 21:02 three scheduled jobs started in the same second and two pulled at once; one failed with
+    "cannot lock ref". The OS releases the lock if a job dies, so a crash never leaves it held.
+    """
+    deadline = time.monotonic() + wait
+    with open(folder / ".git" / "options-sync.lock", "a+b") as handle:
+        while True:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(poll)
+        try:
+            yield True
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            else:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def sync_and_import(store: Optional[PathLike] = None, *, chain_db: PathLike = chain_archive.DEFAULT_DB,
-                    estimates_db: PathLike = estimates_archive.DEFAULT_DB, crypto_files: Any = None) -> dict[str, Any]:
+                    estimates_db: PathLike = estimates_archive.DEFAULT_DB, crypto_files: Any = None,
+                    wait: float = SYNC_WAIT) -> dict[str, Any]:
     """Download new nights and copy them in. Without a network, what was downloaded before is still imported."""
     folder = Path(store or default_store())
     if not (folder / ".git").exists():
         return {"sync": "not_set_up"}
-    sync = _outcome(*_git("-C", str(folder), "pull", "--ff-only", "--quiet"))
-    from src.cloud_crypto import import_crypto      # it builds on this module
+    with _one_at_a_time(folder, wait=wait) as mine:
+        if not mine:      # its files may be half pulled; the next start, job or `opt lab cloud-sync` imports them
+            return {"sync": "skipped: another job was still importing"}
+        sync = _outcome(*_git("-C", str(folder), "pull", "--ff-only", "--quiet"))
+        from src.cloud_crypto import import_crypto      # it builds on this module
 
-    return {"sync": sync, "chains": import_chains(folder, chain_db), "estimates": import_estimates(folder, estimates_db),
-            "crypto": import_crypto(folder, crypto_files)}
+        return {"sync": sync, "chains": import_chains(folder, chain_db),
+                "estimates": import_estimates(folder, estimates_db), "crypto": import_crypto(folder, crypto_files)}
 
 
 def sync_in_background(run_async: Optional[Callable[[Callable[[], None]], Any]] = None) -> bool:
