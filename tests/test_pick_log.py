@@ -105,24 +105,28 @@ def test_bear_picks_are_graded_on_the_short_side(tmp_path: Path) -> None:
     assert rep["results"]["tier2"]["mean"] == pytest.approx(-3 * math.log(1.02) - 0.002)
 
 
-def test_crypto_trend_rows_stay_locked_until_2028(tmp_path: Path) -> None:
+def test_crypto_trend_rows_are_read_with_the_rest_since_the_2026_12_16_amendment(tmp_path: Path) -> None:
+    # They were held back to 2028-01-03; docs/AMENDMENT_SEQUENTIAL_READS_20261216.md reads them on 2027-06-01.
     db = str(tmp_path / "picks.db")
     for d in _mondays(dt.date(2026, 12, 7), 27):
         out = _finder([_item("BTC", "btc_trend_long", asset_class="crypto")], [_item("AAA", "equity_lens_confluence")])
         pl.record_picks(out, now_ms=_ms(d), db_path=db)
+    first, last = dt.date(2026, 12, 1), dt.date(2027, 8, 31)
     closes = {
-        "AAA": _weekday_closes(dt.date(2026, 12, 1), dt.date(2027, 8, 31), growth=0.01),
-        "SPY": _weekday_closes(dt.date(2026, 12, 1), dt.date(2027, 8, 31), growth=0.0),
+        ("equity", "AAA"): _weekday_closes(first, last, growth=0.01),
+        ("equity", "SPY"): _weekday_closes(first, last, growth=0.0),
+        ("crypto", "BTC"): {(first + dt.timedelta(days=i)).isoformat(): 100.0 for i in range((last - first).days + 1)},
     }
+    priced: set = set()
 
     def fn(ac: str, sym: str) -> Dict[str, float]:
-        assert ac == "equity", "the Bitcoin trend picks must not be priced before 2028-01-03"
-        return closes[sym]
+        priced.add(ac)
+        return closes[(ac, sym)]
 
+    assert pl.forward_report(today=dt.date(2027, 5, 31), db_path=db, closes_fn=fn)["locked"] and not priced
     rep = pl.forward_report(today=dt.date(2027, 7, 1), db_path=db, closes_fn=fn)
-    assert "btc_trend_long" not in rep["results"]["by_signal"]
-    assert rep["results"]["excluded_until"]["btc_trend_long"] == "2028-01-03"
-    assert rep["results"]["tier1"]["n_weeks"] == 0
+    assert rep["results"]["excluded_until"] == {} and "btc_trend_long" in rep["results"]["by_signal"]
+    assert priced == {"equity", "crypto"}
 
 
 def test_finder_records_to_the_env_database_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

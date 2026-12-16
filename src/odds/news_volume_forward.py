@@ -301,10 +301,11 @@ def read(
     *,
     log_path: Optional[str] = None,
     ohlcv_db: Optional[str] = None,
+    interim: bool = False,
 ) -> Dict[str, Any]:
     """Compare 5-session band breach rates on flagged vs. unflagged days. Locked until READ_DATE."""
     today = today or dt.date.today()
-    if today < READ_DATE:
+    if today < READ_DATE and not interim:      # interim: docs/AMENDMENT_SEQUENTIAL_READS_20261216.md
         raise ReadLocked(
             f"News-volume Odds study is locked until {READ_DATE.isoformat()} "
             f"(today is {today.isoformat()}). Use counts() instead."

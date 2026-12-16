@@ -26,3 +26,7 @@ Compare 7-day 80% band breach rates (`crowded - uncrowded`) pooled across BTC, E
 
 - **PASS:** 80% breach-rate difference 95% CI lower bound `> 0` with at least 20 crowded coin-days.
 - **Effect on the desk:** Display-only `[UNCHECKED]` warning until 2027-06-01. If PASS, authorizes registering a crowding-widened leverage/liquidation Odds adjustment.
+
+## Amendment 2026-12-16: sequential reads
+
+`crypto-crowding-odds-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

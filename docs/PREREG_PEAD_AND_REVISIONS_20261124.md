@@ -93,3 +93,7 @@ For each archived symbol `s` on each snapshot date `t` (`snap_date` in `2026-10-
 **Estimators:**
 - Arm A: `scripts/backtest_pead_equity.py` → `docs/RESULT_PEAD_EQUITY_20261124.md`
 - Arm B: `scripts/estimate_revisions_test.py` (date-gated `>= 2027-01-15`) → `docs/RESULT_ESTIMATE_REVISIONS_20270115.md`
+
+## Amendment 2026-12-16: sequential reads
+
+`pead-and-revisions`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

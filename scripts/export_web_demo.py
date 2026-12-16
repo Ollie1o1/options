@@ -556,7 +556,7 @@ def _build_offline_crypto_bundle() -> Tuple[Dict[str, Any], Dict[str, Any], Dict
                     else f"{coin} below 100-day average — short lean is unsupported, sized small"
                 ),
                 "evidence_text": (
-                    "Pre-2020 trend lead on BTC/ETH; forward coin calls stay sealed (counts only) until 2028-01-03."
+                    "Pre-2020 trend lead on BTC/ETH; forward coin calls stay sealed (counts only) until 2027-06-01."
                 ),
                 "qty": round(notional / px, 4) if px > 0 else 0.0,
                 "notional_usd": notional,
@@ -572,11 +572,11 @@ def _build_offline_crypto_bundle() -> Tuple[Dict[str, Any], Dict[str, Any], Dict
                     f"2x ATR(14) stop sits {stop_frac * 100:.1f}% away.",
                 ],
                 "reasons_against": [
-                    "Trend rule only passed on historical pre-2020 sample; forward book stays unread until 2028-01-03.",
+                    "Trend rule only passed on historical pre-2020 sample; forward book stays unread until 2027-06-01.",
                     f"20d realized vol is {rv20 * 100:.0f}% annualized — keep leverage conservative.",
                 ],
                 "logged": 0,
-                "read_date": "2028-01-03",
+                "read_date": "2027-06-01",
             }
 
     # Build clean demo open paper position on BTC using real BTC spot
@@ -690,7 +690,7 @@ def _build_offline_crypto_bundle() -> Tuple[Dict[str, Any], Dict[str, Any], Dict
                         "tested": True,
                         "tier": "LEAD",
                         "regime_priority": btc_regime == "bull",
-                        "thesis": f"BTC close ${btc_px:,.2f} vs 100d SMA ${btc_sma100:,.2f} (pre-2020 trend lead; forward calls sealed until 2028-01-03).",
+                        "thesis": f"BTC close ${btc_px:,.2f} vs 100d SMA ${btc_sma100:,.2f} (pre-2020 trend lead; forward calls sealed until 2027-06-01).",
                         "edge": "Pre-2020 lead (paper only)",
                         "invalidation": f"Daily close {'below' if btc_regime == 'bull' else 'above'} ${btc_sma100:,.0f}",
                         "flags": [{"level": "warn", "text": "Forward shadow/call read dates are locked — paper only"}],

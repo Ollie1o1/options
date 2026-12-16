@@ -105,3 +105,7 @@ its risk at `0.5%`, matching any rule without a replicated edge.
 
 **Estimator:** `src/crypto_desk/pullback_forward.py` (`python -m src.crypto_desk.pullback_forward [counts|record|read]`).
 **Result:** `docs/RESULT_CRYPTO_PULLBACK_FORWARD_20270601.md`.
+
+## Amendment 2026-12-16: sequential reads
+
+`crypto-pullback-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

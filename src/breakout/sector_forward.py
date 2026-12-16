@@ -194,7 +194,7 @@ def record(day: str, protocol: dict[str, Any], *, prices_db: str = PRICES, db_pa
         return out
 
 
-def progress(*, db_path: str = DATABASE, today: str | None = None) -> dict[str, Any]:
+def progress(*, db_path: str = DATABASE, today: str | None = None, interim: bool = False) -> dict[str, Any]:
     today = today or dt.date.today().isoformat()
     result: dict[str, Any] = {"weeks_recorded": 0, "weeks_resolved": 0, "resolved": 0, "missing_inputs": 0,
                               "unresolved": 0, "read_after": READ_AFTER, "ready": False}
@@ -205,7 +205,8 @@ def progress(*, db_path: str = DATABASE, today: str | None = None) -> dict[str, 
             resolved_weeks, pairs = conn.execute("SELECT COUNT(DISTINCT day), COUNT(*) FROM sector_observations WHERE hit IS NOT NULL").fetchone()
             result.update(weeks_recorded=weeks, missing_inputs=missing, weeks_resolved=resolved_weeks,
                           resolved=pairs, unresolved=unresolved)
-            if today >= READ_AFTER and resolved_weeks >= MIN_WEEKS and pairs >= MIN_PAIRS:
+            # interim: a look under docs/AMENDMENT_SEQUENTIAL_READS_20261216.md (src/interim_reads.py)
+            if (today >= READ_AFTER or interim) and resolved_weeks >= MIN_WEEKS and pairs >= MIN_PAIRS:
                 rows = conn.execute(
                     "SELECT AVG((baseline-hit)*(baseline-hit)), AVG((challenger-hit)*(challenger-hit)) "
                     "FROM sector_observations WHERE hit IS NOT NULL GROUP BY day ORDER BY day"

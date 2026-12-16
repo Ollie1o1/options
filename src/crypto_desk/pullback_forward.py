@@ -450,10 +450,11 @@ def read(
     log_path: Optional[str] = None,
     bars_loader: Optional[BarsLoader] = None,
     funding_loader: Optional[FundingLoader] = None,
+    interim: bool = False,
 ) -> Dict[str, Any]:
     """Replay logged H2 long pullback signals after READ_DATE. Strictly raises ReadLocked before 2027-06-01."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    if today < READ_DATE:
+    if today < READ_DATE and not interim:      # interim: docs/AMENDMENT_SEQUENTIAL_READS_20261216.md
         raise ReadLocked(
             f"Crypto pullback forward study is locked until {READ_DATE.isoformat()} "
             f"(today is {today.isoformat()}). Use counts() instead."

@@ -79,3 +79,7 @@ PROVEN needs a full out-of-sample backtest; a forward read alone never grants it
   varies; the row's own data date is what is recorded and evaluated.
 - Six months of weekly observations is a small sample. An unreadable CI at the read date means
   keep recording, not a verdict.
+
+## Amendment 2026-12-16: sequential reads
+
+`discover-lens-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

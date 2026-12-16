@@ -83,3 +83,7 @@ levels, and computed no playbook return, found input errors, which were correcte
 - Hyperliquid serves zero-volume candles from before a coin was listed. They supply indicator history only: a coin cannot
   be eligible until its real 14-day volume clears the floor.
 - `validation.py` gained one stored field (`window_returns`) after the registration commit. It is reporting only.
+
+## Amendment 2026-12-16: sequential reads
+
+`crypto-playbooks-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

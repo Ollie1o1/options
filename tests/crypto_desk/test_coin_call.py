@@ -237,7 +237,7 @@ def test_the_terminal_card_shows_the_answer_and_both_cases() -> None:
             con = Console(width=width, record=True, file=io.StringIO())
             con.print(call_panel(d))
             text = " ".join(con.export_text().split())
-            for token in ("lean", "Size", "Risk", "stop", "For", "Against", "2028-01-03", "3 weekly calls"):
+            for token in ("lean", "Size", "Risk", "stop", "For", "Against", "2027-06-01", "3 weekly calls"):
                 assert token in text
     none = call_payload(_call(daily=_daily(-0.01).iloc[:-1]), logged=0)
     con = Console(width=100, record=True, file=io.StringIO())

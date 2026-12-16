@@ -58,3 +58,7 @@ needs about 600 independent calls), so the read is descriptive and can only lowe
 Dates, volumes and bar consistency only. 2,341 of 2,344 days have trading; 2015-01-06 to 2015-01-08 are missing (exchange
 outage). As registered they give no position while any needed window contains them, about 15 weeks, counted as zero. No
 bar is inconsistent or has an isolated spike. Nothing was changed.
+
+## Amendment 2026-12-16: sequential reads
+
+`crypto-coin-call`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

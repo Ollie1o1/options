@@ -49,12 +49,13 @@ def block_bootstrap_ci(values: Sequence[float], *, draws: int, block: int, seed:
     return lo, hi
 
 
-def build(conn: sqlite3.Connection, *, today: Optional[str] = None) -> Dict[str, Any]:
+def build(conn: sqlite3.Connection, *, today: Optional[str] = None, interim: bool = False) -> Dict[str, Any]:
     settings = load_settings(conn)
     rd = settings["readout"]
     today = today or dt.date.today().isoformat()
     synthetic = is_synthetic(conn)
-    locked = (not synthetic) and today < rd["read_after"]
+    # interim: a look under docs/AMENDMENT_SEQUENTIAL_READS_20261216.md (src/interim_reads.py shows decisions only)
+    locked = (not synthetic) and today < rd["read_after"] and not interim
 
     obs = [dict(r) for r in conn.execute("SELECT * FROM observations")]
     runs = [dict(r) for r in conn.execute("SELECT run_id, session, status FROM capture_runs")]

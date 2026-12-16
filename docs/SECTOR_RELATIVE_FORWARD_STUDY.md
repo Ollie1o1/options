@@ -27,3 +27,7 @@ Written before any observation of the affected weeks exists and without reading 
 - **Record.** `sector_weeks.recorded_on` is the session whose run recorded it; empty means same-session.
 - **Scope.** Weeks from 2026-12-07. The 2026-11-30 week stays missed unless the owner decides otherwise.
 - **Unchanged.** Outcome, settlement, the read rule, the read date and the minimum counts.
+
+## Amendment 2026-12-16: sequential reads
+
+`sector-relative-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

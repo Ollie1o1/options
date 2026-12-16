@@ -31,7 +31,9 @@ DEFAULT_DB = os.path.join("data", "pick_log.db")
 DB_PATH_ENV = "OPTIONS_PICK_LOG_DB"            # the test runners point this at a temp file
 PREREG = "docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md"
 READ_NOT_BEFORE = "2027-06-01"
-SIGNAL_READ_NOT_BEFORE: Dict[str, str] = {"btc_trend_long": "2028-01-03", "eth_trend_long": "2028-01-03"}
+# Amendment 2026-12-16: the BTC/ETH trend picks are read with the rest from READ_NOT_BEFORE instead of waiting to
+# 2028-01-03 (docs/AMENDMENT_SEQUENTIAL_READS_20261216.md). Kept so a later exclusion has one place to go.
+SIGNAL_READ_NOT_BEFORE: Dict[str, str] = {}
 MIN_WEEKS = 26
 COST: Dict[str, float] = {"equity": 0.001, "crypto": 0.002}      # round trip, subtracted once per pick
 BENCH: Dict[str, str] = {"equity": "SPY", "crypto": "BTC"}

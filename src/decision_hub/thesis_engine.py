@@ -1657,7 +1657,7 @@ def build_catalyst_theses(
                 "Expressing via spot ETF (IBIT/FBTC) in TFSA avoids perp funding drag and liquidation risk.",
             ],
             devil_extra=[
-                "Pre-2020 LEAD evidence has not yet cleared the 2028-01-03 forward read; keep size disciplined.",
+                "Pre-2020 LEAD evidence has not yet cleared the 2027-06-01 forward read; keep size disciplined.",
             ],
             kill_extra="Daily close falls below 100-day SMA or 28d return turns negative",
             account_type=account_type,

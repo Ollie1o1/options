@@ -39,6 +39,8 @@ os.environ.setdefault(
     os.path.join(tempfile.gettempdir(), "options_test_capture_heartbeats.json"))
 # The stock-side Odds fetch SEC earnings dates and VIX; tests never call out (src/odds/service.py).
 os.environ.setdefault("OPTIONS_ODDS_OFFLINE", "1")
+# The sequential reads of the real forward studies (src/interim_reads.py): the nightly job's look stays off in tests.
+os.environ.setdefault("OPTIONS_INTERIM_LOOKS", "off")
 
 
 import pytest  # noqa: E402

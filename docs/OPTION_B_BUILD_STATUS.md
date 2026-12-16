@@ -32,7 +32,7 @@ The two studies below are on `feat/crypto-carry-and-eth-studies` (not pushed).
    Stock-perp carry: registered, run once and FAILED (`docs/RESULT_STOCK_PERP_CARRY_20261130.md`; nothing built). ETH 2016 to
    2019 coin-call test: passed narrowly (`docs/RESULT_CRYPTO_ETH_TREND_20261130.md`), ETH longs risk 1%, shorts stay at 0.5%.
    Coin call built 2026-11-30 (`src/crypto_desk/coin_call.py`, `opt crypto call`, web): registered Bitcoin 2014 to 2019 test
-   passed (t 2.58, timing p 0.020), longs only (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). Forward log locked to 2028-01-03.
+   passed (t 2.58, timing p 0.020), longs only (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`). Forward log locked to 2027-06-01 (was 2028-01-03).
 3. Decided 2026-11-30: the user does not want the recorder task (`scripts/install_crypto_task.ps1`), because their PC cannot
    stay on. The shadow book and the weekly call log therefore grow only when the desk is opened. For the call log that is
    Monday UTC: Sunday 7 pm to Monday 7 pm Eastern (8 pm to 8 pm in summer). Missed weeks stay missing; never backfill them.

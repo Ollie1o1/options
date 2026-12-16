@@ -230,10 +230,11 @@ def read(
     *,
     log_path: Optional[str] = None,
     bars_loader: Optional[BarsLoader] = None,
+    interim: bool = False,
 ) -> Dict[str, Any]:
     """Compare 7-day Odds band breach rates on crowded vs. uncrowded days. Locked until READ_DATE."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    if today < READ_DATE:
+    if today < READ_DATE and not interim:      # interim: docs/AMENDMENT_SEQUENTIAL_READS_20261216.md
         raise ReadLocked(
             f"Crypto crowding Odds study is locked until {READ_DATE.isoformat()} "
             f"(today is {today.isoformat()}). Use counts() instead."

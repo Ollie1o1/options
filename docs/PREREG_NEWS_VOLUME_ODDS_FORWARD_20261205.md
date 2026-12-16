@@ -23,3 +23,7 @@ Compare 5-session 80% band breach rates (`flagged - unflagged`) with a 10,000-dr
 
 - **PASS:** 80% breach-rate difference 95% CI lower bound `> 0` with at least 30 flagged stock-sessions.
 - **Effect on the desk:** Display-only `[UNCHECKED]` warning until 2027-06-01. If PASS, upgrades the warning label to `CHECKED` (and justifies registering a range-widening model test).
+
+## Amendment 2026-12-16: sequential reads
+
+`news-volume-odds-forward`: read every two weeks under its pass bar from 2026-12-16. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.

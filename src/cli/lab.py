@@ -519,6 +519,31 @@ def lab_health(ctx: click.Context, as_json: bool) -> None:
     console.print(rtbl)
 
 
+@lab_group.command("interim")
+@click.option("--look", "do_look", is_flag=True, help="Make the look if one is due (the nightly research job does this).")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def lab_interim(ctx: click.Context, do_look: bool, as_json: bool) -> None:
+    """Sequential reads of the forward studies: each one's latest decision and counts, never a running estimate.
+
+    docs/AMENDMENT_SEQUENTIAL_READS_20261216.md. A study that stopped shows its registered read.
+    """
+    from src import interim_reads as ir
+
+    entries = ir.look() if do_look else list(ir.latest().values())
+    if as_json or bool((ctx.obj or {}).get("json")):
+        click.echo(json.dumps({"entries": entries, "next_look": ir.next_look(dt.date.today()).isoformat()},
+                              indent=2, default=str))
+        return
+    if not entries:
+        click.echo("No look made yet." if not do_look else "No look due today.")
+    for entry in entries:
+        click.echo(ir.describe(entry))
+        if entry.get("result"):
+            click.echo(json.dumps(entry["result"], indent=2, default=str))
+    click.echo(f"Next look: {ir.next_look(dt.date.today()).isoformat()} ({ir.AMENDMENT})")
+
+
 @lab_group.command("playbooks")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
