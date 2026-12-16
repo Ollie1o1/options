@@ -171,10 +171,24 @@ def read_log(path: Optional[str] = None) -> List[Dict[str, Any]]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+# Amendment 2026-12-16, before any observation was logged (docs/PREREG_NEWS_VOLUME_ODDS_FORWARD_20261205.md): the 16
+# selector stocks gave too few stock-sessions to reach 30 flagged in months. Added: the other 24 stocks the nightly chain
+# archive records, then the 60 most traded other stocks in data/equity_ohlcv.db (median close x volume over the 60
+# sessions to 2026-12-15, at least 252 sessions of history, funds and the second Alphabet class left out). Frozen.
+ADDED_20261216: Tuple[str, ...] = (
+    "ARM", "CAT", "COIN", "COST", "CRWD", "CVX", "GE", "GEV", "HOOD", "INTC", "LLY", "MPC", "MRVL", "MU", "ORCL",
+    "PANW", "PLTR", "SHOP", "SOFI", "TSM", "UBER", "WFC", "WMT", "XOM",
+    "LITE", "NBIS", "DELL", "STX", "AMAT", "MRNA", "LRCX", "WDC", "BRK-B", "ASML", "MSTR", "CSCO", "JNJ", "TXN",
+    "COHR", "QCOM", "KLAC", "CRM", "KO", "APP", "NOW", "PG", "ABBV", "HD", "ADI", "IREN", "TMO", "SNOW", "MRK", "MCD",
+    "BA", "PEP", "ANET", "VRT", "ACN", "ALAB", "C", "IBM", "AMGN", "NET", "SMCI", "BKNG", "MS", "GLW", "NXPI", "APH",
+    "MPWR", "VLO", "VZ", "LIN", "INTU", "TJX", "T", "DIS", "NEE", "PM", "ETN", "CIEN", "RKLB", "ADBE",
+)
+
+
 def _study_symbols(ohlcv_db: str) -> List[str]:
     from src.selector_study.db import AGREED_SYMBOLS
 
-    return sorted(set(AGREED_SYMBOLS))
+    return sorted(set(AGREED_SYMBOLS) | set(ADDED_20261216))
 
 
 def record(
