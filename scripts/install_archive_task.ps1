@@ -93,15 +93,19 @@ $action = New-ScheduledTaskAction -Execute $program -Argument $argLine -WorkingD
 # 22:30: the provider's bar for the day had no close at 20:15 and 21:15 on 3 of 4 evenings (2026-11-30..12-03).
 # Notify (08:50, 10:05, 14:35, 23:10 ET): pre-open rebalance/sleeve-guard check, intraday exits, pre-close exits,
 # and post-window dead-man's switch alert for any failed/stale nightly capture job.
-$times = if ($Research) { @('20:15','21:15','22:30') } elseif ($Notify) { @('08:50','10:05','14:35','23:10') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
+# Research 23:30 and 07:30: the provider still had no 2026-12-15 bar at 22:30, so that session stayed partial with no
+# later attempt. A start after the evening window finishes a partial or missed session (`run_scheduled` -> `catch_up`)
+# and does nothing when the evening was recorded. 07:30 runs daily so a weekend start finishes Friday.
+$times = if ($Research) { @('20:15','21:15','22:30','23:30') } elseif ($Notify) { @('08:50','10:05','14:35','23:10') } elseif ($CryptoCrowding) { @('19:10') } else { @('18:15','18:45','19:15','19:40') }
+$dailyTimes = if ($Research) { @('07:30') } elseif ($CryptoCrowding) { $times } else { @() }
 $limit = if ($Research) { 45 } elseif ($CryptoCrowding) { 20 } elseif ($Notify) { 10 } else { 24 }
-$triggers = foreach ($time in $times) {
-    if ($CryptoCrowding) {
-        New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($time,'HH:mm',$null))
-    } else {
+$triggers = @(foreach ($time in $times) {
+    if (-not $CryptoCrowding) {
         New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At ([datetime]::ParseExact($time,'HH:mm',$null))
     }
-}
+}) + @(foreach ($time in $dailyTimes) {
+    New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($time,'HH:mm',$null))
+})
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Minutes $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $description = if ($Research) {
