@@ -21,7 +21,8 @@ for p in .env data paper_trades.db paper_trades.db.calibration_marker.json paper
          longterm_plan.json settings.json .oi_snapshot.json trades_log state; do
   [[ -e "$p" ]] && items+=("$p")
 done
-rsync -az --partial --info=progress2 --exclude 'cloud_records/' --exclude '*.dataless-*' \
+rsync -az --partial --chmod=go-rwx --info=progress2 --exclude 'cloud_records/' --exclude '*.dataless-*' \
   "${items[@]}" "$target:$remote/"
+ssh "$target" "chmod 600 $remote/.env 2>/dev/null; true"
 echo "Copied: ${items[*]}"
 echo "On the server: cd $remote && bash scripts/server/install_cron.sh"

@@ -32,6 +32,7 @@ check "paper ledger (paper_trades.db)" '[[ -s paper_trades.db ]]'
 check "chain archive (data/chain_archive.db)" '[[ -s data/chain_archive.db ]]'
 check "price history (data/equity_ohlcv.db)" '[[ -s data/equity_ohlcv.db ]]'
 check "settings and keys (.env)" '[[ -s .env ]]'
+check ".env readable by you only (chmod 600 .env)" '[[ -z "$(find .env -perm /077 2>/dev/null)" ]]'
 check "Discord webhook for alerts (DISCORD_WEBHOOK_URL in .env)" 'grep -q "^DISCORD_WEBHOOK_URL=." .env 2>/dev/null'
 if [[ "${1:-}" == "--check" ]]; then exit "$problems"; fi
 if (( problems )); then

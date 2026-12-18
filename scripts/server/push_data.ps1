@@ -9,6 +9,7 @@ param(
     [string]$RemoteFolder = 'options'
 )
 $ErrorActionPreference = 'Stop'
+$bundle = $null
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Push-Location $repo
 try {
@@ -26,10 +27,11 @@ try {
     Write-Host "Sending $([math]::Round((Get-Item $bundle).Length / 1GB, 1)) GB ..."
     scp $bundle "${Target}:options-desk-data.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw 'scp failed' }
-    ssh $Target "mkdir -p $RemoteFolder && tar -xzf options-desk-data.tar.gz -C $RemoteFolder && rm options-desk-data.tar.gz"
+    # umask 077: the keys in .env and the ledgers stay readable by your user only.
+    ssh $Target "umask 077 && mkdir -p $RemoteFolder && tar -xzf options-desk-data.tar.gz -C $RemoteFolder && chmod 600 $RemoteFolder/.env && rm options-desk-data.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw 'unpacking on the server failed' }
-    Remove-Item $bundle
     Write-Host "Done. On the server: cd $RemoteFolder; bash scripts/server/install_cron.sh"
 } finally {
+    if ($bundle -and (Test-Path $bundle)) { Remove-Item $bundle }
     Pop-Location
 }
