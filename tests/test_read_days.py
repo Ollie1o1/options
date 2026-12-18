@@ -128,4 +128,37 @@ def test_study_ending_interim_decisions_are_announced_once(tmp_path):
 def test_upcoming_lists_dates_only(tmp_path):
     up = rd.upcoming(dt.date(2027, 1, 1), days=30, log_path=str(tmp_path / "log.jsonl"))
     assert [u["id"] for u in up] == ["bull-put-decision-rule", "pead-and-revisions", "b1f-bear-call-forward"]
-    assert set(up[0]) == {"id", "date", "days", "estimator"}
+    assert set(up[0]) == {"id", "date", "days", "estimator", "only_if_short"}
+
+
+def _pead_runner(text, calls):
+    def runner(args, out_path):
+        calls.append(list(args))
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return 0
+    return runner
+
+
+def test_a_short_revisions_read_runs_again_on_its_registered_extension(tmp_path, monkeypatch):
+    monkeypatch.setattr(rd, "READS", tuple(r for r in rd.READS if r.id == "pead-and-revisions"))
+    calls, posts = [], []
+    kw = dict(log_path=str(tmp_path / "log.jsonl"), out_dir=str(tmp_path / "out"), poster=posts.append,
+              interim_log=str(tmp_path / "interim.jsonl"),
+              runner=_pead_runner("INSUFFICIENT: only 3 snapshots met symbol floor (40).\n", calls))
+    rd.run(dt.date(2027, 1, 15), **kw)
+    rd.run(dt.date(2027, 2, 28), **kw)
+    assert len(calls) == 1
+    assert rd.run(dt.date(2027, 3, 1), **kw)["ran"] == ["pead-and-revisions"] and len(calls) == 2
+
+
+def test_a_complete_revisions_read_is_not_run_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(rd, "READS", tuple(r for r in rd.READS if r.id == "pead-and-revisions"))
+    calls, posts = [], []
+    kw = dict(log_path=str(tmp_path / "log.jsonl"), out_dir=str(tmp_path / "out"), poster=posts.append,
+              interim_log=str(tmp_path / "interim.jsonl"),
+              runner=_pead_runner("Mean cross-sectional rank IC across 4 non-overlapping snapshots: +0.0100\n", calls))
+    rd.run(dt.date(2027, 1, 15), **kw)
+    rd.run(dt.date(2027, 3, 1), **kw)
+    assert len(calls) == 1 and len(posts) == 1
+    assert rd.due(dt.date(2027, 12, 31), log_path=kw["log_path"]) == []

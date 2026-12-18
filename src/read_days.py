@@ -31,8 +31,9 @@ LOG_PATH = "data/read_days.jsonl"
 OUT_DIR = "data/read_days"
 TIMEOUT_SEC = 2 * 3600                  # per read; the cron job allows 300 minutes in all
 DISCORD_TAIL = 1500
+SHORT_MARKER = "INSUFFICIENT: only"      # what a read prints when its registered minimum sample was not there
 MAX_ATTEMPTS = 3                        # a read that fails this many nights stops and asks for a hand
-DONE = ("ran", "no_estimator", "gave_up")
+DONE = ("ran", "no_estimator", "gave_up", "not_needed")
 
 
 @dataclass(frozen=True)
@@ -42,12 +43,17 @@ class ReadDay:
     doc: str                                   # the registration or rule that fixes the read
     args: Optional[Tuple[str, ...]]            # python arguments; "{cache}" becomes a new empty folder; None = no estimator yet
     note: str = ""
+    extends: Optional[dt.date] = None          # runs only if this study's read on that date printed SHORT_MARKER
 
 
 READS: Tuple[ReadDay, ...] = (
     ReadDay("pead-and-revisions", dt.date(2027, 1, 15), "docs/PREREG_PEAD_AND_REVISIONS_20261124.md",
             ("-m", "scripts.estimate_revisions_test"),
             "Needs 4 non-overlapping estimate snapshots (merge the Mac's archive: docs/SERVER.md)."),
+    ReadDay("pead-and-revisions", dt.date(2027, 3, 1), "docs/PREREG_PEAD_AND_REVISIONS_20261124.md",
+            ("-m", "scripts.estimate_revisions_test"),
+            "Registered extension: runs only if the 2027-01-15 read was short of 4 snapshots.",
+            extends=dt.date(2027, 1, 15)),
     ReadDay("bull-put-decision-rule", dt.date(2027, 1, 15), "docs/DECISION_RULE_20261015.md",
             ("-m", "scripts.delta_matched_benchmark", "--cache", "{cache}", "--exit-through", "2027-01-15"),
             "Section 2: binding on Bull Put entries (already blocked)."),
@@ -151,6 +157,14 @@ def run(today: Optional[dt.date] = None, *, log_path: Optional[str] = None, out_
             _append({"id": read.id, "date": read.date.isoformat(), "status": "no_estimator", "at": stamp}, log_path)
             result["no_estimator"].append(read.id)
             continue
+        if read.extends is not None:
+            earlier = [r for r in load_log(log_path) if r.get("id") == read.id
+                       and r.get("date") == read.extends.isoformat() and r.get("status") in DONE]
+            if not earlier:
+                continue                                    # the first read has not finished yet
+            if earlier[-1]["status"] == "ran" and not earlier[-1].get("short"):
+                _append({"id": read.id, "date": read.date.isoformat(), "status": "not_needed", "at": stamp}, log_path)
+                continue
         out = folder / f"{read.id}_{today.isoformat()}.txt"
         cache = folder / f"cache_{read.id}_{dt.datetime.now().strftime('%Y%m%d%H%M%S')}"
         args = [str(cache) if a == "{cache}" else a for a in read.args]
@@ -167,7 +181,7 @@ def run(today: Optional[dt.date] = None, *, log_path: Optional[str] = None, out_
                     f"`python {' '.join(args)}` exit {code}. Full output: `{rel}`. Rule: {read.doc}\n```\n"
                     f"{_tail(str(out))}\n```", ok=ok))
         _append({"id": read.id, "date": read.date.isoformat(), "status": status, "at": stamp, "output": rel,
-                 "exit": code}, log_path)
+                 "exit": code, "short": ok and SHORT_MARKER in _tail(str(out), limit=10**7)}, log_path)
         result["ran" if ok else "failed"].append(read.id)
     result["announced"] = announce_interim(log_path=log_path, interim_log=interim_log, poster=post)
     return result
@@ -198,10 +212,11 @@ def announce_interim(*, log_path: Optional[str] = None, interim_log: Optional[st
 
 def upcoming(today: dt.date, days: int = 30, *, log_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """Reads due within `days` (or overdue and not yet run), soonest first. Dates and names only."""
-    pending = {r.id for r in due(dt.date.max, log_path=log_path)}
-    return [{"id": r.id, "date": r.date.isoformat(), "days": (r.date - today).days, "estimator": r.args is not None}
+    pending = {(r.id, r.date) for r in due(dt.date.max, log_path=log_path)}
+    return [{"id": r.id, "date": r.date.isoformat(), "days": (r.date - today).days, "estimator": r.args is not None,
+             "only_if_short": r.extends.isoformat() if r.extends else None}
             for r in sorted(READS, key=lambda r: (r.date, r.id))
-            if r.id in pending and (r.date - today).days <= days]
+            if (r.id, r.date) in pending and (r.date - today).days <= days]
 
 
 def missing_estimators() -> List[Dict[str, str]]:
@@ -219,6 +234,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     today = dt.date.today()
     for r in upcoming(today, days=400):
         flag = "" if r["estimator"] else "  (no estimator yet)"
+        if r["only_if_short"]:
+            flag += f"  (only if the {r['only_if_short']} read is short)"
         print(f"{r['date']}  {r['id']}  in {r['days']} days{flag}")
     return 0
 

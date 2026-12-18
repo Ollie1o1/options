@@ -273,7 +273,9 @@ def to_embed(d: Dict[str, Any]) -> Dict[str, Any]:
     r = d.get("reads") or {}
     if "upcoming" in r:
         lines = [f"{u['date']} {u['id']} ({'in ' + str(u['days']) + 'd' if u['days'] >= 0 else 'overdue'})"
-                 + ("" if u["estimator"] else ", NO ESTIMATOR") for u in r["upcoming"]]
+                 + ("" if u["estimator"] else ", NO ESTIMATOR")
+                 + (f", only if the {u['only_if_short']} read is short" if u.get("only_if_short") else "")
+                 for u in r["upcoming"]]
         if r["missing"]:
             lines.append("No estimator yet: " + ", ".join(f"{m['id']} ({m['date']})" for m in r["missing"]))
         fields.append({"name": "Reads in the next 30 days", "value": _clip("\n".join(lines) or "None.")})
