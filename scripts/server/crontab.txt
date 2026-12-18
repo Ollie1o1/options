@@ -1,0 +1,41 @@
+# Options Desk — the always-on server's schedule (docs/SERVER.md). Installed by scripts/server/install_cron.sh,
+# which replaces @REPO@. The server's clock is America/New_York, so every time below is Eastern.
+# This is the union of the Windows tasks (install_archive_task.ps1 -All, install_windows_tasks.ps1,
+# install_crypto_task.ps1) and the Mac's paper-book LaunchAgents. Run it on ONE machine only: two machines
+# logging the same books drift apart.
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+J=@REPO@/scripts/server/run_job.sh
+
+# --- Code: follow main, like the cloud recorders -------------------------------------------------------------
+50 5 * * *        cd @REPO@ && mkdir -p logs/server && git pull -q --ff-only --autostash origin main >> logs/server/update_$(date +\%F).log 2>&1
+
+# --- Research capture (forward studies; final reads in CLAUDE.md) --------------------------------------------
+15,45 18 * * 1-5  $J chain_archive 60 -m src.scheduled_run src.daily_archive
+15,40 19 * * 1-5  $J chain_archive 60 -m src.scheduled_run src.daily_archive
+15 20,21 * * 1-5  $J research 120 -m src.scheduled_run src.research_capture
+30 22,23 * * 1-5  $J research 120 -m src.scheduled_run src.research_capture
+30 7 * * *        $J research 120 -m src.scheduled_run src.research_capture
+10 19 * * *       $J crypto_crowding 30 -m src.scheduled_run src.crypto_desk.crowding_forward record
+4,34 * * * *      $J crypto_record 10 -m src.cli.main crypto record
+30 16 * * *       $J predmarkets 30 -m src.predmarkets
+5 18 * * 1-5      $J evening_refresh 60 -m src.cli.main refresh
+
+# --- Paper books (were the Mac LaunchAgents) ------------------------------------------------------------------
+# Entry windows, marks and health: src.maintenance decides which windows are due and logs each once a day.
+20 10,12 * * 1-5  $J maintenance 45 -m src.maintenance
+5 14 * * 1-5      $J maintenance 45 -m src.maintenance
+30 16,18,20 * * 1-5 $J maintenance 45 -m src.maintenance
+7 14 * * 1-5      $J equity_exits 30 -m src.options_screener --enforce-exits
+5 * * * *         $J crypto_exits 10 -m src.crypto exits
+0 0,4,8,12,16,20 * * * $J crypto_log 15 -m src.crypto log
+30 10,12 * * 1-5  $J trade_alerts 10 -m src.trade_alerts
+15 14 * * 1-5     $J trade_alerts 10 -m src.trade_alerts
+40 10 * * *       $J earnings_refresh 30 -m src.dolt_earnings --refresh --max-age-days 7
+
+# --- Alerts to the phone (Discord webhook in .env) ------------------------------------------------------------
+45 8 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --morning
+50 8 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --check
+5 10 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --check
+35 14 * * 1-5     $J notify 5 -m src.scheduled_run src.cli.main notify --check
+10 23 * * 1-5     $J notify 5 -m src.scheduled_run src.cli.main notify --check

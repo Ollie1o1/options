@@ -21,6 +21,9 @@
   Labels live in `configs/probability_labels.json`; a new probability on any screen gets an entry there.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.
+- Always-on server (owner's direction 2026-12-18: no PC or laptop needs to be on): `docs/SERVER.md`, schedule in
+  `scripts/server/crontab.txt`, logs in `logs/server/`. Only one machine runs the schedule; keep the crontab in step with
+  the Windows tasks below when either changes.
 - Scheduled jobs run windowless (`pythonw -m src.scheduled_run <job>`); their output is in
   `logs/scheduled/<job>_<date>.log`. Re-register tasks with `scripts/install_archive_task.ps1 [-Research]`.
 - `chain_snapshots` is what the locked selector and PoP studies choose expirations from: never add rows to it. Later
