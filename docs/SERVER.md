@@ -64,6 +64,9 @@ The research job then imports each night before it runs, as it did on the PC.
   switch). Silence on Discord with no alert means the night was recorded.
 - `ssh user@server 'cd options && .venv/bin/python -m src.cli.main lab capture-health'` shows every study's last
   capture.
+- Paper studies, counts only: `.venv/bin/python -m src.o1_paper status` and
+  `.venv/bin/python -m src.crypto_desk.trend_paper status` (`docs/PREREG_O1_PAPER_FORWARD_20261218.md`,
+  `docs/PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md`). Their decisions appear in `opt lab interim` every two weeks.
 - Pause everything: `touch ~/options/state/server_paused`; resume: remove that file.
 
 ## Known risk

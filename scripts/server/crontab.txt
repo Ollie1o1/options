@@ -32,6 +32,10 @@ J=@REPO@/scripts/server/run_job.sh
 30 10,12 * * 1-5  $J trade_alerts 10 -m src.trade_alerts
 15 14 * * 1-5     $J trade_alerts 10 -m src.trade_alerts
 40 10 * * *       $J earnings_refresh 30 -m src.dolt_earnings --refresh --max-age-days 7
+# Forward paper studies (docs/PREREG_O1_PAPER_FORWARD_20261218.md, docs/PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md).
+# O1 acts only in the 20 minutes before the close (12:45 covers 13:00 early closes); trend after 00:00 UTC.
+45 12,15 * * 1-5  $J o1_paper 15 -m src.o1_paper record
+30 20 * * *       $J trend_paper 15 -m src.crypto_desk.trend_paper record
 
 # --- Alerts to the phone (Discord webhook in .env) ------------------------------------------------------------
 45 8 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --morning

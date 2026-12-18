@@ -288,6 +288,30 @@ def _sector(today: dt.date) -> Reading:
     return Reading(True, z_from_ci(r["skill"], lo, hi), float(r["skill"]) >= 0.01, counts, full=r)
 
 
+def _o1_paper(today: dt.date) -> Reading:
+    from src import o1_paper as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"closed_weeks": r["closed_weeks"], "weeks_needed": m.MIN_WEEKS, "entered": c["entered"],
+              "refused": c["refused"], "missed": c["missed"], "open": c["open"]}
+    ci = r.get("excess_ci_95")
+    if r.get("verdict") == "WAITING_SAMPLE" or not ci:
+        return Reading(False, counts=counts, full=r)
+    ok = float(r["pf_ci_95"][0]) > 1.0 and float(r["mean_excess_dyn"]) > 0.0
+    return Reading(True, z_from_ci(r["mean_excess"], *ci), ok, counts, full=r)
+
+
+def _trend_paper(today: dt.date) -> Reading:
+    from src.crypto_desk import trend_paper as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"completed_weeks": c["completed_weeks"], "weeks_needed": m.MIN_WEEKS, "long_weeks": c["long_weeks"],
+              "long_weeks_needed": m.MIN_ACTIVE_WEEKS, "missing": c["missing"]}
+    if r.get("verdict") == "WAITING_SAMPLE":
+        return Reading(False, counts=counts, full=r)
+    return Reading(True, float(r["t"]), float(r["mean_weekly_2x"]) > 0.0, counts, full=r)
+
+
 STUDIES: List[Study] = [
     Study("crypto-crowding-odds-forward", dt.date(2026, 12, 5), dt.date(2027, 6, 1),
           "PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205.md", _crowding),
@@ -301,6 +325,10 @@ STUDIES: List[Study] = [
           "PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md", _selector),
     Study("sector-relative-forward", dt.date(2026, 11, 30), dt.date(2027, 6, 1),
           "SECTOR_RELATIVE_FORWARD_STUDY.md", _sector),
+    Study("o1-paper-forward", dt.date(2026, 12, 18), dt.date(2027, 6, 1),
+          "PREREG_O1_PAPER_FORWARD_20261218.md", _o1_paper),
+    Study("crypto-trend-paper-forward", dt.date(2026, 12, 18), dt.date(2027, 6, 1),
+          "PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md", _trend_paper),
 ]
 
 
