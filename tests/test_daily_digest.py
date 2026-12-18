@@ -79,6 +79,7 @@ def _digest(**over):
                   "trend": {"completed_weeks": 0, "weeks_needed": 12, "long_weeks": 0, "long_weeks_needed": 8,
                             "open": 2}},
         "reads": {"upcoming": [], "missing": []},
+        "backup": {"set_up": True, "age_hours": 7.5},
         "disk_free_gb": 40.0,
     }
     d.update(over)
@@ -127,3 +128,10 @@ def test_the_server_crontab_parses_and_names_real_modules():
         modules = [parts[9]] + ([parts[10]] if parts[9] == "src.scheduled_run" else [])
         for module in modules:
             assert importlib.util.find_spec(module) is not None, line
+
+
+def test_a_missing_or_stale_backup_is_flagged_on_the_server():
+    assert any("not set up" in i for i in dd.problems(_digest(backup={"set_up": False, "age_hours": None})))
+    assert any("72.0 hours" in i for i in dd.problems(_digest(backup={"set_up": True, "age_hours": 72.0})))
+    off_server = _digest(backup={"set_up": False, "age_hours": None}, jobs={"present": False})
+    assert not any("backup" in i for i in dd.problems(off_server))

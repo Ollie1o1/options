@@ -40,6 +40,9 @@ J=@REPO@/scripts/server/run_job.sh
 # Registered final reads, each once on or after its date, posted to Discord with the output kept in data/read_days/;
 # also announces a sequential-read decision that ends a study (src/read_days.py). After the 22:30 research run.
 50 23 * * *       $J read_days 300 -m src.read_days run
+# Off-site copy of the records that cannot be fetched again (paper books, forward-study logs), to the private
+# options-data repository's server-backup branch (src/server_backup.py; set up once, docs/SERVER.md).
+15 1 * * *        $J server_backup 30 -m src.server_backup
 
 # --- Alerts to the phone (Discord webhook in .env) ------------------------------------------------------------
 # One system check a day, every day: job runs, capture, study counts, reads coming up. Counts only.

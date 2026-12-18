@@ -181,8 +181,15 @@ def build(now: Optional[dt.datetime] = None) -> Dict[str, Any]:
 
         return {"upcoming": read_days.upcoming(today, days=30), "missing": read_days.missing_estimators()}
 
+    def backup() -> Dict[str, Any]:
+        from src import server_backup
+
+        last = server_backup.last_backup()
+        return {"set_up": (server_backup.store_path() / ".git").exists(),
+                "age_hours": round((now - last).total_seconds() / 3600.0, 1) if last else None}
+
     for key, fn in (("jobs", jobs), ("pipeline", pipeline), ("studies", studies), ("interim", interim),
-                    ("paper", paper), ("reads", reads)):
+                    ("paper", paper), ("reads", reads), ("backup", backup)):
         value, err = _safe(fn)
         out[key] = value if err is None else {"error": err}
     usage = shutil.disk_usage(repo_path("."))
@@ -197,7 +204,7 @@ def _clip(text: str) -> str:
 def problems(d: Dict[str, Any]) -> List[str]:
     """What needs attention; empty when everything recorded."""
     out: List[str] = []
-    for key in ("jobs", "pipeline", "studies", "interim", "paper", "reads"):
+    for key in ("jobs", "pipeline", "studies", "interim", "paper", "reads", "backup"):
         if isinstance(d.get(key), dict) and d[key].get("error"):
             out.append(f"{key} section failed: {d[key]['error']}")
     j = d.get("jobs") or {}
@@ -219,6 +226,12 @@ def problems(d: Dict[str, Any]) -> List[str]:
     for r in (d.get("reads") or {}).get("upcoming", []):
         if r["days"] < 0:
             out.append(f"read overdue: {r['id']} ({r['date']})")
+    b = d.get("backup") or {}
+    if j.get("present") and "set_up" in b:            # on the server only
+        if not b["set_up"]:
+            out.append("off-site backup not set up (docs/SERVER.md)")
+        elif b.get("age_hours") is None or b["age_hours"] > 48:
+            out.append(f"off-site backup last pushed {b.get('age_hours')} hours ago")
     if d.get("disk_free_gb", 999) < 10:
         out.append(f"disk free {d['disk_free_gb']} GB")
     return out
@@ -268,7 +281,14 @@ def to_embed(d: Dict[str, Any]) -> Dict[str, Any]:
         fields.insert(0, {"name": f"Needs attention ({len(issues)})", "value": _clip("\n".join(f"- {x}" for x in issues))})
     return {"title": f"System check · {d['asof']} · {'ATTENTION' if issues else 'all recording'}",
             "color": 0xC62828 if issues else 0x2E7D32, "fields": fields[:25],
-            "footer": {"text": f"Disk free {d.get('disk_free_gb')} GB · counts and decisions only"}}
+            "footer": {"text": f"Disk free {d.get('disk_free_gb')} GB{_backup_note(d.get('backup') or {})}"
+                               " · counts and decisions only"}}
+
+
+def _backup_note(b: Dict[str, Any]) -> str:
+    if b.get("age_hours") is not None:
+        return f" · backup {b['age_hours']:.0f}h ago"
+    return " · no off-site backup" if b.get("set_up") is False else ""
 
 
 def to_text(embed: Dict[str, Any]) -> str:

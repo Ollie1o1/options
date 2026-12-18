@@ -48,7 +48,7 @@ class _StudySpec:
     target_note: str = ""
 
 
-# Exact structural registry for all 16 LOCKED studies in configs/research_ledger.json.
+# Exact structural registry for every LOCKED study in configs/research_ledger.json (tests check they match).
 # Strictly count/timestamp columns ONLY — zero return/PnL/outcome columns are ever queried.
 LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
     "pead-and-revisions": _StudySpec(
@@ -517,7 +517,7 @@ def build_mission_control(
     heartbeats_path: Optional[str] = None,
     cloud_store: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build the 16-study Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY).
+    """Build the Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY).
 
     With `base_dir`, heartbeats and the cloud store are read under it too (`data/capture_heartbeats.json`,
     `data/cloud_records`), unless given explicitly.

@@ -13,7 +13,8 @@ keeps that state on its own disk and runs the same code as CI (Linux, Python 3.1
 
 Any provider with Ubuntu 24.04, 2 or more vCPUs, 4 GB of memory and **at least 40 GB of disk** (the data is about
 14 GB and grows). Small plans cost roughly $5-10 a month. Add your SSH key when you create it; the rest of this page
-assumes you can run `ssh user@server`.
+assumes you can run `ssh user@server`. Turn on the provider's automatic daily backups (about 20% more a month): they
+are the only copy of the whole 14 GB if the disk fails. Step 6 adds a free off-site copy of the small records.
 
 ## 2. Install the code (on the server)
 
@@ -64,6 +65,20 @@ So a night the server misses is filled from the GitHub recorder, give the server
 (a fine-grained token with Contents: Read on that one repository) and run
 `.venv/bin/python -m src.cli.main lab cloud-sync --setup https://github.com/Ollie1o1/options-data.git`.
 The research job then imports each night before it runs, as it did on the PC.
+
+## 6. Off-site copy of the records that cannot be fetched again
+
+The paper books and the forward studies' own records (about 13 MB as text) are pushed each night at 01:15 ET to the
+`server-backup` branch of the private `options-data` repository, so a lost server never loses a locked study. Make a
+fine-grained token with **Contents: Read and write** on `options-data` only, then on the server:
+
+```
+cd ~/options && .venv/bin/python -m src.server_backup --setup https://x-access-token:TOKEN@github.com/Ollie1o1/options-data.git
+```
+
+The daily system check says so if the copy is missing or more than two days old. To rebuild the records on a new
+server: set it up the same way, then `.venv/bin/python -m src.server_backup --restore ~/restored` and move the files
+into place before installing the schedule.
 
 ## Watching it from the phone
 
