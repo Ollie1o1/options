@@ -152,7 +152,7 @@ def test_demo_mastery_builders_sanitized_and_zero_locked_leaks() -> None:
     assert "forensics" in cp and "calibration" in cp
 
     mc = _build_demo_mission_control()
-    assert mc["summary"]["total_locked"] == 14
+    assert mc["summary"]["total_locked"] == 16
     dumped = json.dumps(mc).lower()
     for forbidden in ("forward_return", "excess_return", "sharpe", "win_rate", "c:\\users\\"):
         assert forbidden not in dumped

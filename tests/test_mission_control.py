@@ -18,14 +18,14 @@ from src.mission_control import (
 from src.web_terminal import TERMINAL_HTML
 
 
-def test_all_14_locked_studies_tracked_ordered_and_dry_run_verified() -> None:
+def test_all_16_locked_studies_tracked_ordered_and_dry_run_verified() -> None:
     mc = build_mission_control(
         now_utc=dt.datetime(2026, 12, 14, 18, 0, tzinfo=dt.timezone.utc),
         verify_scripts=True,
     )
     sm = mc["summary"]
-    assert sm["total_locked"] == 14
-    assert sm["dry_run_verified_count"] == 14, [
+    assert sm["total_locked"] == 16
+    assert sm["dry_run_verified_count"] == 16, [
         (s["id"], s["read_script"]["error"])
         for s in mc["studies"]
         if not s["read_script"]["dry_run_ok"]
@@ -180,7 +180,7 @@ vm.createContext(ctx);
 vm.runInContext(src, ctx);
 ctx.renderMissionControl(mc);
 const html = byId['l-mission-control'].innerHTML;
-for (const tok of ['LOCKED-STUDY GUARDRAIL', 'ZERO-LEAK MODE', '2027-01-15', 'PEAD_AND_REVISIONS', '2027-03-01', 'SELECTOR_LIQUIDITY_BASELINE', 'DRY-RUN OK', '14 / 14']) {
+for (const tok of ['LOCKED-STUDY GUARDRAIL', 'ZERO-LEAK MODE', '2027-01-15', 'PEAD_AND_REVISIONS', '2027-03-01', 'SELECTOR_LIQUIDITY_BASELINE', 'DRY-RUN OK', '16 / 16']) {
   if (!html.includes(tok)) throw new Error('Mission Control UI missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in Mission Control UI');

@@ -48,7 +48,7 @@ class _StudySpec:
     target_note: str = ""
 
 
-# Exact structural registry for all 14 LOCKED studies in configs/research_ledger.json.
+# Exact structural registry for all 16 LOCKED studies in configs/research_ledger.json.
 # Strictly count/timestamp columns ONLY — zero return/PnL/outcome columns are ever queried.
 LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
     "pead-and-revisions": _StudySpec(
@@ -227,6 +227,32 @@ LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
         read_entrypoint="o1_fill_verdict",
         read_command="opt lab o1-fills",
         target_note="Real IBKR/Wealthsimple O1 limit fill attempts (target: 20)",
+    ),
+    "o1-paper-forward": _StudySpec(
+        study_id="o1-paper-forward",
+        short_label="O1_PAPER_FORWARD",
+        archive_rel="data/o1_paper.db",
+        kind="sqlite",
+        table="weeks",
+        ts_col="recorded_utc",
+        cadence="weekly",
+        read_module="src.o1_paper",
+        read_entrypoint="counts",
+        read_command="python -m src.o1_paper status",
+        target_note="Weekly SPY O1 paper entries (needs 8 closed weeks)",
+    ),
+    "crypto-trend-paper-forward": _StudySpec(
+        study_id="crypto-trend-paper-forward",
+        short_label="CRYPTO_TREND_PAPER",
+        archive_rel="data/trend_paper.db",
+        kind="sqlite",
+        table="weeks",
+        ts_col="recorded_utc",
+        cadence="weekly",
+        read_module="src.crypto_desk.trend_paper",
+        read_entrypoint="counts",
+        read_command="python -m src.crypto_desk.trend_paper status",
+        target_note="Weekly long BTC/ETH trend paper weeks (needs 12, 8 with a long)",
     ),
 }
 
@@ -491,7 +517,7 @@ def build_mission_control(
     heartbeats_path: Optional[str] = None,
     cloud_store: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build the 14-study Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY).
+    """Build the 16-study Locked-Study Mission Control payload (counts, timestamps & dry-runs ONLY).
 
     With `base_dir`, heartbeats and the cloud store are read under it too (`data/capture_heartbeats.json`,
     `data/cloud_records`), unless given explicitly.
