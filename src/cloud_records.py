@@ -197,6 +197,27 @@ def merge_estimates(conn: sqlite3.Connection, *, snapshots: bool = True) -> dict
     return {"symbols": symbols, "rows": rows, "actions": actions}
 
 
+def merge_estimates_file(source: PathLike, db_path: PathLike = estimates_archive.DEFAULT_DB) -> dict[str, int]:
+    """Merge another machine's whole estimates archive (a plain SQLite file) into `db_path`, in one transaction.
+
+    Moving to the server (docs/SERVER.md): each machine archived snapshots on days the other did not, and the
+    revisions read needs four snapshots 21 days apart, so the copies are merged rather than one replacing the other.
+    """
+    estimates_schema(str(db_path))
+    with closing(sqlite3.connect(str(db_path), timeout=60.0, isolation_level=None)) as conn:
+        conn.execute("ATTACH DATABASE ? AS night", (str(source),))           # read only: nothing writes to it
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            counts = merge_estimates(conn)
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.execute("DETACH DATABASE night")
+    return counts
+
+
 # ---- import on the PC -------------------------------------------------------------------------------------------
 
 def import_nights(store: PathLike, dataset: str, db_path: PathLike, schema: Callable[[str], Any],

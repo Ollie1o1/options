@@ -25,10 +25,12 @@ bash bootstrap.sh
 This installs Python 3.12, clones the code to `~/options`, builds `.venv` from `requirements-lock.txt` and sets the
 server's clock to Eastern time, so every time in the schedule is a market time.
 
-## 3. Copy the data (once, from the machine whose data is newest)
+## 3. Copy the data (from every machine that ran part of the schedule)
 
-The Windows PC runs the research capture, so its `data/` is normally the newest. Stop that machine's schedule
-first, so the books are never written in two places:
+The two machines hold different things: the Windows PC ran the research capture (chain archive, the forward studies,
+`data/interim_looks.jsonl`, the crypto shadow book), and the Mac ran the paper books (`paper_trades.db`,
+`paper_trades_crypto.db`, `data/candidates.db`, prediction markets). Copy from **both**, in either order. Stop each
+machine's schedule first, so the books are never written in two places:
 
 - **Windows PC:** `scripts\install_archive_task.ps1 -All -Remove`, `scripts\install_windows_tasks.ps1 -Uninstall`,
   `scripts\install_crypto_task.ps1 -Uninstall`, then
@@ -37,7 +39,12 @@ first, so the books are never written in two places:
   (`for a in maintenance auto-log-equity enforce-exits crypto-auto-log crypto-enforce-exits predmarkets; do launchctl bootout gui/$(id -u)/com.ollie.options.$a; done`),
   then `bash scripts/server/push_data.sh user@server`
 
-Both copy `data/`, the paper ledgers, `.env` (keys and the Discord webhook) and the small state files.
+Each copies `data/`, the paper ledgers, `.env` (keys and the Discord webhook) and the small state files. A file
+already on the server is replaced only when the machine's copy is **newer**, so the order does not matter and an old
+copy never overwrites the other machine's newer books. The estimates archive is **merged** instead
+(`scripts/server/merge_estimates.py`): each machine archived snapshots on days the other lacks, and the revisions read
+on 2027-01-15 needs four snapshots 21 days apart (the Mac holds 2026-10-14, 11-09 and 11-30). The server folder is
+made readable by your account only.
 
 ## 4. Start the schedule (on the server)
 
@@ -60,6 +67,14 @@ The research job then imports each night before it runs, as it did on the PC.
 
 ## Watching it from the phone
 
+- **08:40 ET every day, "System check"** (`src/daily_digest.py`): every server job's runs, failures and any start
+  that did not happen, the capture pipeline, each locked study's recorder, the cloud recorder, the two-week reads'
+  decisions, the paper studies' counts, reads due in the next 30 days and disk space. Problems are listed first and
+  the title says ATTENTION. Counts and decisions only. `python -m src.daily_digest` prints it.
+- **Read days** (`src/read_days.py`, 23:50 ET): each registered final read runs once on or after its date; the
+  verdict goes to Discord and the full output stays in `data/read_days/`. A read that fails is tried again the next
+  night. A study that the two-week reads stop or close is announced once. `python -m src.read_days list` shows what
+  is due when.
 - The 23:10 ET `notify --check` sends a Discord alert when a nightly capture failed or went stale (the dead-man's
   switch). Silence on Discord with no alert means the night was recorded.
 - `ssh user@server 'cd options && .venv/bin/python -m src.cli.main lab capture-health'` shows every study's last

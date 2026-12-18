@@ -21,6 +21,7 @@ sudo systemctl enable --now cron
 if [[ ! -d "$DEST/.git" ]]; then
   git clone -q "$REPO_URL" "$DEST"
 fi
+chmod 700 "$DEST"          # the owner's alone: .env and the ledgers will live here
 cd "$DEST"
 git pull -q --ff-only origin main
 python3.12 -m venv .venv
