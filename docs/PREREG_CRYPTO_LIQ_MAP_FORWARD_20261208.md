@@ -60,3 +60,19 @@ to say clusters were touched more often than volatility alone says. Any use as a
 ## Amendment 2026-12-16: sequential reads
 
 `crypto-liq-map-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
+
+## Estimator note 2026-12-18 (written before any outcome was computed)
+
+The estimator is `src/crypto_desk/liq_map_forward.py`, through `levels_study.weekly_diff` and `read_weekly` (the H1 code).
+Only counts were read while writing it (1 snapshot on the computer it was written on); its tests use synthetic data. The
+registration left these open, and they are fixed here:
+
+- **The 168 hours** are the 168 one-hour bars that open at or after the snapshot. The bar containing the snapshot time is
+  left out because part of it came before the snapshot.
+- **A level without a stored touch probability** has no excess and is left out.
+- **Weeks** are UTC weeks starting Monday.
+- **The minimum sample** counts only snapshots whose 168 hours have passed.
+- **Structural order book shelves** are walls classified `structural_shelf`.
+- **The two-week reads** (`src/interim_reads.py`, study `crypto-liq-map-forward`) use z = t, two-sided like the
+  registered reading. `|mean| >= 0.03` and `|t| >= 2.24` stay pass conditions, so the spending bar can only make the read
+  stricter than registered, never looser.

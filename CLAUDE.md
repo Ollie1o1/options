@@ -21,6 +21,10 @@
   Labels live in `configs/probability_labels.json`; a new probability on any screen gets an entry there.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.
+- Always-on server (owner's direction 2026-12-18: no PC or laptop needs to be on): `docs/SERVER.md`, schedule in
+  `scripts/server/crontab.txt`, logs in `logs/server/`. Only one machine runs the schedule; keep the crontab in step with
+  the Windows tasks below when either changes. Final reads run themselves there on their dates (`src/read_days.py`;
+  a new dated read gets an entry in its `READS`), and `src/daily_digest.py` posts the 08:40 ET system check.
 - Scheduled jobs run windowless (`pythonw -m src.scheduled_run <job>`); their output is in
   `logs/scheduled/<job>_<date>.log`. Re-register tasks with `scripts/install_archive_task.ps1 [-Research]`.
 - `chain_snapshots` is what the locked selector and PoP studies choose expirations from: never add rows to it. Later
@@ -40,8 +44,8 @@
   register two-week sequential looks from the start, size the universe so the minimum sample fills in weeks, and set a
   final read within months, never past a year. Say plainly when something cannot be sped up, and why.
 - Forward studies have final read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative 2027-06-01,
-  crypto shadow book 2027-06-01, crypto pullbacks 2027-06-01, crypto coin calls 2027-06-01, revisions 2027-01-15) and
-  are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
+  crypto shadow book 2027-06-01, crypto pullbacks 2027-06-01, crypto coin calls 2027-06-01, O1 paper 2027-06-01,
+  crypto trend paper 2027-06-01, revisions 2027-01-15) and are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
   one look every two weeks against a bar fixed in advance. Never print or summarize a running study's returns,
   interval or statistic, and never look outside that schedule; a study that stopped shows its registered read.
 - Historical grids listed under "Data already read" in the ledger are spent; a new question needs fresh data.

@@ -18,14 +18,22 @@ from src.mission_control import (
 from src.web_terminal import TERMINAL_HTML
 
 
-def test_all_14_locked_studies_tracked_ordered_and_dry_run_verified() -> None:
+def _ledger_locked_ids() -> set:
+    ledger = json.loads((Path(__file__).resolve().parents[1] / "configs" / "research_ledger.json").read_text("utf-8"))
+    return {s["id"] for s in ledger["studies"] if s.get("status") == "LOCKED"}
+
+
+def test_all_locked_studies_tracked_ordered_and_dry_run_verified() -> None:
+    # Every LOCKED study in the ledger has a spec, so a new registration cannot go untracked; the count follows.
+    assert set(LOCKED_STUDY_SPECS) == _ledger_locked_ids()
+    n = len(LOCKED_STUDY_SPECS)
     mc = build_mission_control(
         now_utc=dt.datetime(2026, 12, 14, 18, 0, tzinfo=dt.timezone.utc),
         verify_scripts=True,
     )
     sm = mc["summary"]
-    assert sm["total_locked"] == 14
-    assert sm["dry_run_verified_count"] == 14, [
+    assert sm["total_locked"] == n
+    assert sm["dry_run_verified_count"] == n, [
         (s["id"], s["read_script"]["error"])
         for s in mc["studies"]
         if not s["read_script"]["dry_run_ok"]
@@ -180,14 +188,14 @@ vm.createContext(ctx);
 vm.runInContext(src, ctx);
 ctx.renderMissionControl(mc);
 const html = byId['l-mission-control'].innerHTML;
-for (const tok of ['LOCKED-STUDY GUARDRAIL', 'ZERO-LEAK MODE', '2027-01-15', 'PEAD_AND_REVISIONS', '2027-03-01', 'SELECTOR_LIQUIDITY_BASELINE', 'DRY-RUN OK', '14 / 14']) {
+for (const tok of ['LOCKED-STUDY GUARDRAIL', 'ZERO-LEAK MODE', '2027-01-15', 'PEAD_AND_REVISIONS', '2027-03-01', 'SELECTOR_LIQUIDITY_BASELINE', 'DRY-RUN OK', '__N__ / __N__']) {
   if (!html.includes(tok)) throw new Error('Mission Control UI missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in Mission Control UI');
 console.log('mc_ui_ok');
 """
     rf = tmp_path / "run_mc.js"
-    rf.write_text(runner, encoding="utf-8")
+    rf.write_text(runner.replace("__N__", str(len(LOCKED_STUDY_SPECS))), encoding="utf-8")
     res = subprocess.run([node, str(rf), str(js), str(pfile)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr[-2000:]
     assert "mc_ui_ok" in res.stdout

@@ -288,6 +288,64 @@ def _sector(today: dt.date) -> Reading:
     return Reading(True, z_from_ci(r["skill"], lo, hi), float(r["skill"]) >= 0.01, counts, full=r)
 
 
+def _o1_paper(today: dt.date) -> Reading:
+    from src import o1_paper as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"closed_weeks": r["closed_weeks"], "weeks_needed": m.MIN_WEEKS, "entered": c["entered"],
+              "refused": c["refused"], "missed": c["missed"], "open": c["open"]}
+    ci = r.get("excess_ci_95")
+    if r.get("verdict") == "WAITING_SAMPLE" or not ci:
+        return Reading(False, counts=counts, full=r)
+    ok = float(r["pf_ci_95"][0]) > 1.0 and float(r["mean_excess_dyn"]) > 0.0
+    return Reading(True, z_from_ci(r["mean_excess"], *ci), ok, counts, full=r)
+
+
+def _trend_paper(today: dt.date) -> Reading:
+    from src.crypto_desk import trend_paper as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"completed_weeks": c["completed_weeks"], "weeks_needed": m.MIN_WEEKS, "long_weeks": c["long_weeks"],
+              "long_weeks_needed": m.MIN_ACTIVE_WEEKS, "missing": c["missing"]}
+    if r.get("verdict") == "WAITING_SAMPLE":
+        return Reading(False, counts=counts, full=r)
+    return Reading(True, float(r["t"]), float(r["mean_weekly_2x"]) > 0.0, counts, full=r)
+
+
+def _liq_map(today: dt.date) -> Reading:
+    from src.crypto_desk import liq_map_forward as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"cluster_weeks": c["cluster_weeks"], "weeks_needed": m.MIN_WEEKS, "clusters": c["clusters"],
+              "clusters_needed": m.MIN_CLUSTERS}
+    main = r.get("clusters") or {}
+    if r.get("verdict") == "WAITING_SAMPLE" or main.get("weeks", 0) < 2 or not main.get("sd"):
+        return Reading(False, counts=counts, full=r)
+    t = float(main["t"])
+    # DRAW or REPEL: the registered reading is two-sided at |t| >= 2.24 with |mean| >= 0.03. Both stay pass
+    # conditions, so the spending bar can make the read stricter than registered, never looser.
+    ok = abs(float(main["mean"])) >= m.MIN_EFFECT and abs(t) >= m.T_BAR
+    return Reading(True, t, ok, counts, two_sided=True, full=r)
+
+
+# The four registered playbooks (src/crypto_desk/playbooks_forward.py::PLAYBOOKS), each read on its own once it has
+# 30 closed trades over 12 entry weeks (docs/PREREG_CRYPTO_PLAYBOOKS_20261129.md, amendment of 2026-12-16).
+PLAYBOOKS = ("xsect_momentum", "funding_carry", "oi_washout_reversal", "neg_funding_squeeze")
+
+
+def _playbook(playbook: str) -> Callable[[dt.date], Reading]:
+    def reader(today: dt.date) -> Reading:
+        from src.crypto_desk import playbooks_forward as m
+        r = m.read_playbook(playbook)
+        c = r["counts"]
+        counts = {"closed": c["closed"], "trades_needed": m.MIN_TRADES, "entry_weeks": c["entry_weeks"],
+                  "weeks_needed": m.MIN_WEEKS}
+        if r.get("verdict") == "WAITING_SAMPLE" or r.get("t") is None:
+            return Reading(False, counts=counts, full=r)
+        return Reading(True, float(r["t"]), float(r["mean"]) > 0.0, counts, full=r)
+    return reader
+
+
 STUDIES: List[Study] = [
     Study("crypto-crowding-odds-forward", dt.date(2026, 12, 5), dt.date(2027, 6, 1),
           "PREREG_CRYPTO_CROWDING_ODDS_FORWARD_20261205.md", _crowding),
@@ -301,6 +359,14 @@ STUDIES: List[Study] = [
           "PREREG_SELECTOR_LIQUIDITY_BASELINE_20261126.md", _selector),
     Study("sector-relative-forward", dt.date(2026, 11, 30), dt.date(2027, 6, 1),
           "SECTOR_RELATIVE_FORWARD_STUDY.md", _sector),
+    Study("o1-paper-forward", dt.date(2026, 12, 18), dt.date(2027, 6, 1),
+          "PREREG_O1_PAPER_FORWARD_20261218.md", _o1_paper),
+    Study("crypto-trend-paper-forward", dt.date(2026, 12, 18), dt.date(2027, 6, 1),
+          "PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md", _trend_paper),
+    Study("crypto-liq-map-forward", dt.date(2026, 12, 8), dt.date(2027, 6, 1),
+          "PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md", _liq_map),
+    *[Study(f"crypto-playbooks-forward:{pb}", dt.date(2026, 11, 29), dt.date(2027, 6, 1),
+            "PREREG_CRYPTO_PLAYBOOKS_20261129.md", _playbook(pb)) for pb in PLAYBOOKS],
 ]
 
 

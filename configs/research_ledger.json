@@ -324,6 +324,20 @@
      "results": ["RESULT_CRYPTO_SESSION_ODDS_V2_20261214.md"],
      "status": "CLOSED",
      "finding": "Not promoted: slashed pooled BTC+ETH 0-10% rare-touch calibration error by 65% (2.01 vs 5.78 pts), passed 12/12 primary bands on ETH (18/18 across 4h-168h), and beat v1 on all 10 coins (+2.12% [+0.27%, +3.92%] BTC; +1.90% [+0.05%, +3.53%] SOL), but missed strict joint pass rule (BTC 48h 95% held 89.3%, 24h 50% over-covered 57.0%; ETH skill +1.81% [-0.57%, +3.74%] crossed zero on 48 weeks). Live intraday_odds.py stays on v1.",
-     "interval": {"mean": 2.122, "low": 0.270, "high": 3.924, "unit": "% 4h-48h touch Brier skill vs v1 on BTC (unread 2022-07..2023-05)"}}
+     "interval": {"mean": 2.122, "low": 0.270, "high": 3.924, "unit": "% 4h-48h touch Brier skill vs v1 on BTC (unread 2022-07..2023-05)"}},
+    {"id": "o1-paper-forward",
+     "question": "Does the O1 SPY 60-120 DTE bull put (TP50, 21-DTE exit, limit k = 0.35) beat its own delta and pay on a forward paper record?",
+     "prereg": "PREREG_O1_PAPER_FORWARD_20261218.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Decision rule §3 step 3 on paper, one entry a week from the always-on server (src/o1_paper.py). Two-week sequential looks; counts only until it stops. Needs 8 closed entry weeks."},
+    {"id": "crypto-trend-paper-forward",
+     "question": "Does the long-only BTC/ETH weekly trend lean earn after costs on a forward paper record?",
+     "prereg": "PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Forward paper book of the registered trend rule, long side only, from Hyperliquid daily bars (src/crypto_desk/trend_paper.py). Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position."}
   ]
 }

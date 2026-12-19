@@ -22,6 +22,7 @@ from scripts.export_web_demo import (
     _sanitize_desk_overview,
     rewrite_demo_html,
 )
+from src.mission_control import LOCKED_STUDY_SPECS
 from src.web_vendor import LWC_URL
 from src.crypto_desk.web_page import CRYPTO_HTML
 from src.decision_hub.guide_page import GUIDE_HTML
@@ -152,7 +153,7 @@ def test_demo_mastery_builders_sanitized_and_zero_locked_leaks() -> None:
     assert "forensics" in cp and "calibration" in cp
 
     mc = _build_demo_mission_control()
-    assert mc["summary"]["total_locked"] == 14
+    assert mc["summary"]["total_locked"] == len(LOCKED_STUDY_SPECS)
     dumped = json.dumps(mc).lower()
     for forbidden in ("forward_return", "excess_return", "sharpe", "win_rate", "c:\\users\\"):
         assert forbidden not in dumped
