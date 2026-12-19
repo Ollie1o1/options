@@ -338,6 +338,6 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-06-01",
-     "finding": "Forward paper book of the registered trend rule, long side only, from Hyperliquid daily bars (src/crypto_desk/trend_paper.py). Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position."}
+     "finding": "Forward paper book of the registered trend rule, long side only, from Hyperliquid daily bars (src/crypto_desk/trend_paper.py). Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. A pass leads only to the execution pilot in DECISION_RULE_CRYPTO_TREND_20261218.md."}
   ]
 }
