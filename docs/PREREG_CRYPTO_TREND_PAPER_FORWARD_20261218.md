@@ -42,3 +42,8 @@ history to use instead (see the ledger's "Data already read").
 
 **Code:** `src/crypto_desk/trend_paper.py` (record, `read`), ledger `data/trend_paper.db`, schedule
 `scripts/server/crontab.txt`.
+
+## Decision rule note 2026-12-18
+
+What each outcome leads to (a small real-money execution pilot on a pass, nothing otherwise) is fixed in
+`docs/DECISION_RULE_CRYPTO_TREND_20261218.md`, committed before the first paper week. The text above is left as registered.

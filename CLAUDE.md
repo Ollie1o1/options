@@ -48,6 +48,8 @@
   crypto trend paper 2027-06-01, revisions 2027-01-15) and are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
   one look every two weeks against a bar fixed in advance. Never print or summarize a running study's returns,
   interval or statistic, and never look outside that schedule; a study that stopped shows its registered read.
+- What a stopped study leads to is fixed in advance: bull puts and O1 `docs/DECISION_RULE_20261015.md`, the BTC/ETH
+  trend paper book `docs/DECISION_RULE_CRYPTO_TREND_20261218.md`. Follow those; never decide real money after a result.
 - Historical grids listed under "Data already read" in the ledger are spent; a new question needs fresh data.
 - `data/equity_ohlcv.db` closes are split and dividend adjusted; never compare them raw against option strikes.
 
