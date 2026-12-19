@@ -5,7 +5,7 @@ import datetime as dt
 import json
 import os
 import shutil
-from typing import Any, TextIO
+from typing import Any, Dict, List, TextIO
 
 import click
 from rich.table import Table
@@ -488,20 +488,38 @@ def lab_health(ctx: click.Context, as_json: bool) -> None:
         mb = round(os.path.getsize(p) / (1024 ** 2), 2) if exists else 0.0
         db_info.append({"path": rel, "exists": exists, "size_mb": mb})
 
-    readouts = [
-        {"date": "2027-01-15", "name": "Estimate Revisions Arm B", "cmd": "python -m scripts.estimate_revisions_test"},
-        {"date": "2027-01-15", "name": "Bull Put §2 Forward", "cmd": "python -m scripts.delta_matched_benchmark"},
-        {"date": "2027-01-20", "name": "B1-F ETF Bear Call Forward", "cmd": "python -m scripts.bear_call_absolute --forward"},
-        {"date": "2027-03-15", "name": "E2 Earnings Forward", "cmd": "python -m scripts.earnings_premium_dolt --forward"},
-        {"date": "2027-05-25", "name": "Discover lens forward read (26 weeks)", "cmd": "opt discover --forward"},
-    ]
-    payload = {"disk_free_gb": free_gb, "databases": db_info, "pending_readouts": readouts}
+    from src.tui.state import DeskDataProvider
+
+    health = DeskDataProvider().get_health()
+    pipes = health.get("pipes") or {}
+    dynamic_readouts = health.get("readouts") or []
+    readouts: List[Dict[str, str]] = []
+    for item in dynamic_readouts:
+        if ":" in item:
+            rd_s, rest = item.split(":", 1)
+            readouts.append({"date": rd_s.strip(), "name": rest.strip(), "cmd": "python -m src.read_days list"})
+    payload = {
+        "disk_free_gb": free_gb,
+        "worst": health.get("worst", "OK"),
+        "pipes": pipes,
+        "databases": db_info,
+        "pending_readouts": readouts,
+    }
     if use_json:
         click.echo(json.dumps(payload, indent=2))
         return
 
     console = make_console(no_color=no_color)
-    console.print(f"[bold]Disk Free:[/bold] {free_gb:.2f} GB")
+    console.print(f"[bold]Disk Free:[/bold] {free_gb:.2f} GB  |  [bold]Overall:[/bold] {health.get('worst', 'OK')}")
+    if pipes:
+        ptbl = Table(title="Pipeline Freshness LEDs", pad_edge=False)
+        ptbl.add_column("Pipe")
+        ptbl.add_column("Status")
+        ptbl.add_column("Detail")
+        for pname, pinfo in pipes.items():
+            pst = str(pinfo.get("status") or "OK")
+            ptbl.add_row(pname.upper(), pst, str(pinfo.get("detail") or ""))
+        console.print(ptbl)
     tbl = Table(title="Local Databases", pad_edge=False)
     tbl.add_column("Database")
     tbl.add_column("Status")

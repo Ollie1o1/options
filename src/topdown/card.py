@@ -147,6 +147,12 @@ def build_evidence_card(
         avoid.append(f"Sector {sector_row.etf} has a regime-gated BEARISH Outlook call")
     if dossier.dist_sma200_pct is not None and dossier.dist_sma200_pct < 0:
         warnings.append("Below its 200-day average")
+    for rf in dossier.risk_flags or []:
+        rf_s = str(rf)
+        if rf_s.startswith("STALE_PRICES("):
+            warnings.append(f"Stored daily prices are stale ({rf_s[13:-1]}) — refresh prices before acting on levels/stops")
+        elif rf_s.startswith("CHAIN_SPOT_DRIFT("):
+            warnings.append(f"Newer option chain shows material price move ({rf_s[17:-1]}) vs stored OHLCV close")
     spy_tuple = ohlcv.get("SPY")
     if spy_tuple is not None and len(spy_tuple[1]) >= 200:
         sc = np.asarray(spy_tuple[1], dtype=float)

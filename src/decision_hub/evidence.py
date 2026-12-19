@@ -49,7 +49,7 @@ SIGNALS: Dict[str, SignalSpec] = {s.id: s for s in (
     SignalSpec("crypto_funding_carry", "Spot-perp funding carry", ("crypto-playbooks",), "crypto", None, ("bull",),
                False, "Positive only if every order fills passively; the registered test failed."),
     SignalSpec("equity_lens_confluence", "Multi-lens confluence (shares)", (), "equity", None, ("bull",),
-               True, "No registered test; combining features did not beat single features (ensemble, NULL)."),
+               False, "No registered test; combining features did not beat single features (ensemble, NULL)."),
     SignalSpec("crypto_compass_confluence", "Evidence-compass confluence (crypto)", (), "crypto", None,
                ("bull", "bear"), False, "No registered test; the momentum, washout and squeeze playbooks failed."),
     SignalSpec("my_idea", "Your own idea", (), "any", None, ("bull", "bear"), True,

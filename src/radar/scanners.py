@@ -519,7 +519,7 @@ def scan_vol_managed_outlook(
                     friction_label="0.06% etf",
                     friction_value=0.0006,
                     confluence_count=1,
-                    as_of=as_of,
+                    as_of=tgt.as_of,
                     extra={
                         "rank": rank, "target_weight": w, "vol_scale": tgt.scale,
                         "basket_rv20": tgt.basket_rv20, "prices_as_of": tgt.as_of,
@@ -969,6 +969,9 @@ def scan_archived_etf_wide_spreads(
         )
         if sl is None or len(sl.puts) < 2:
             continue
+        # Always pair option strikes/deltas with the chain snapshot's own raw spot
+        # (never mix an older or dividend-adjusted OHLCV close with a newer chain).
+        chain_spot = float(sl.spot) if (sl.spot is not None and sl.spot > 0) else spot
 
         # Share the exact Test O1 -0.25 delta rule (`wide_spread_rule.select_legs`)
         # with the live scanner and backtest replay.
@@ -984,9 +987,9 @@ def scan_archived_etf_wide_spreads(
                 from src.data_quality import implied_vol_from_price
                 from src.utils import bs_delta
 
-                iv_sol = c.iv or implied_vol_from_price("put", spot, c.strike, t_yr, r_rate, c.mid, q_yield)
+                iv_sol = c.iv or implied_vol_from_price("put", chain_spot, c.strike, t_yr, r_rate, c.mid, q_yield)
                 if iv_sol is not None:
-                    dl = float(bs_delta("put", spot, c.strike, t_yr, r_rate, iv_sol, q_yield))
+                    dl = float(bs_delta("put", chain_spot, c.strike, t_yr, r_rate, iv_sol, q_yield))
             leg_quotes.append(
                 LegQuote(
                     strike=c.strike,
@@ -1000,7 +1003,7 @@ def scan_archived_etf_wide_spreads(
             )
         legs, _reason = select_legs(
             leg_quotes,
-            spot=spot,
+            spot=chain_spot,
             side="bull_put",
             expiration=sl.expiration,
             dte=float(sl.dte),
@@ -1042,7 +1045,7 @@ def scan_archived_etf_wide_spreads(
                 playbook_label=pb.label,
                 evidence_tier="CONTEXT" if is_closed_5a else pb.evidence_tier,
                 direction="LONG",
-                spot=round(spot, 2),
+                spot=round(chain_spot, 2),
                 chg_1d_pct=None,
                 chg_5d_pct=None,
                 horizon_label=f"{sl.dte}d",
@@ -1448,15 +1451,15 @@ def compute_regime_header(
         for rel_path, date_fn, val_fn, lbl in (
             (
                 "data/macro_rates_cache.json",
-                lambda d: (d.get("as_of") or {}).get("VIXCLS"),
+                lambda d: (d.get("as_of") or {}).get("VIXCLS") or (d.get("as_of") or {}).get("VIX"),
                 lambda d: d.get("vixcls"),
-                "FRED",
+                "CACHE",
             ),
             (
                 "data/odds_cache/vix_latest.json",
                 lambda d: d.get("date"),
                 lambda d: d.get("vix"),
-                "FRED",
+                "CACHE",
             ),
         ):
             fp = repo_path(rel_path)

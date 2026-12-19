@@ -204,7 +204,7 @@ Press `:` anywhere in `opt` (or `opt web`) and enter:
 
 Run `opt web` (or `opt web --port 8080 --no-open`) to open `http://127.0.0.1:8000/desk`. Works out of the box with zero extra packages (uses `uvicorn`/`fastapi` when installed, or built-in stdlib `ThreadingHTTPServer`).
 
-- **`1` – `6`**: Switch tabs (`TODAY & TFSA`, `SECTORS & RRG`, `ALPHA LABS`, `GHOST RACE & BOOK`, `MISSION LAB`, `EVIDENCE CARD`)
+- **`0` – `9`**: Switch tabs (`60s Ritual`, `TODAY & TFSA`, `SECTORS & RRG`, `ALPHA LABS`, `GHOST RACE & BOOK`, `MISSION LAB`, `EVIDENCE CARD`, `PAYOFF SANDBOX`, `OPTIONS HUB`, `DISCOVERY (800+)`)
 - **`:` or `/`**: Focus top command bar (`NVDA`, `SKEW`, `MACRO`, `REB`, ...)
 - **`t`**: Cycle `Amber CRT` → `Quant Desk` → `Paper`
 - **`r`**: Refresh local data
@@ -223,7 +223,7 @@ Run `opt web` (or `opt web --port 8080 --no-open`) to open `http://127.0.0.1:800
 
 The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto` (**[B] CRYPTO** in the top bar, or Shift+B; `a` returns). Guide: [CRYPTO_DESK.md](CRYPTO_DESK.md).
 
-- **`1` – `5`**: Desk, Signals, Carry and options, Book, Lab · **`s`**: scan · **`t`**: theme · click any coin to chart it and plan a trade
+- **`1` – `9`**: Desk, Trade Lab, Signals, Carry and options, Book, Lab, Odds, Levels, Replay · **`s`**: scan · **`t`**: theme · click any coin to chart it and plan a trade
 - Deep links: `/crypto#tab=signals`, `/crypto#coin=SOL`
 
 | Command | What it does |

@@ -559,9 +559,16 @@ class DeskDataProvider:
             st = load_state(DEFAULT_STATE_PATH)
             rep = compute_health(st, dt.datetime.now())
             silence = launchd_silence_days()
-            if getattr(rep, "worst", None) in ("STALE", "WARN") and worst == "OK":
-                worst = str(rep.worst)
-            stale_n = sum(1 for j in getattr(rep, "jobs", []) if getattr(j, "status", "") == "STALE")
+            rep_worst = str(getattr(rep, "worst", "") or "").upper()
+            if rep_worst in ("STALE", "CRITICAL"):
+                worst = "STALE"
+            elif rep_worst == "WARN" and worst == "OK":
+                worst = "WARN"
+            stale_n = sum(
+                1
+                for j in getattr(rep, "jobs", [])
+                if str(getattr(j, "severity", getattr(j, "status", "")) or "").upper() in ("STALE", "CRITICAL")
+            )
             maint_summary = f"Jobs stale: {stale_n}" + (f" · Launchd quiet: {silence}d" if silence else "")
         except Exception:
             pass
@@ -611,13 +618,69 @@ class DeskDataProvider:
             "ohlcv_symbols": ohlcv_syms,
             "ohlcv_last": ohlcv_last,
             "pipes": pipes,
-            "readouts": [
-                "2027-01-15: Estimate Revisions Arm B + Bull Put §2",
-                "2027-01-20: B1-F ETF Bear Call Forward",
-                "2027-03-15: E2 Earnings Forward",
-                "2027-05-25: Discover lens forward read (26 weeks)",
-            ],
+            "readouts": self._load_upcoming_readouts(),
         }
+
+    @staticmethod
+    def _load_upcoming_readouts(today: Optional[dt.date] = None) -> List[str]:
+        """Build upcoming preregistered read dates dynamically from the ledger and read_days."""
+        cur = today or dt.date.today()
+        by_date: Dict[str, List[str]] = {}
+        seen: set[Tuple[str, str]] = set()
+
+        def _add(date_str: str, label: str) -> None:
+            ds = str(date_str or "").strip()[:10]
+            lbl = str(label or "").strip()
+            if not ds or not lbl:
+                return
+            try:
+                if dt.date.fromisoformat(ds) < cur:
+                    return
+            except ValueError:
+                return
+            key = (ds, lbl)
+            if key in seen:
+                return
+            seen.add(key)
+            by_date.setdefault(ds, []).append(lbl)
+
+        try:
+            ledger_path = repo_path("configs/research_ledger.json")
+            if os.path.exists(ledger_path):
+                import json
+
+                with open(ledger_path, encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                for study in raw.get("studies") or []:
+                    if not isinstance(study, dict):
+                        continue
+                    if str(study.get("status") or "").upper() != "LOCKED":
+                        continue
+                    rd = study.get("read_date") or study.get("final_read_date")
+                    sid = study.get("id") or study.get("title")
+                    if rd and sid:
+                        _add(str(rd), str(sid))
+        except Exception:
+            pass
+
+        try:
+            from src.read_days import READS
+
+            for rd_item in READS:
+                if getattr(rd_item, "extends", None) is not None:
+                    continue
+                _add(rd_item.date.isoformat(), rd_item.id)
+        except Exception:
+            pass
+
+        out: List[str] = []
+        for ds in sorted(by_date.keys()):
+            names = sorted(by_date[ds])
+            if len(names) <= 3:
+                out.append(f"{ds}: {', '.join(names)}")
+            else:
+                out.append(f"{ds}: {len(names)} locked studies ({', '.join(names[:2])}, +{len(names) - 2} more)")
+        return out
 
     def _compute_pipe_health(
         self,
@@ -637,10 +700,20 @@ class DeskDataProvider:
 
         pipes: Dict[str, Dict[str, Any]] = {}
 
-        # 1. OHLCV
+        # 1. OHLCV (OK <=4d, WARN <=7d, STALE >7d or empty — aligned with chains)
         o_age = _age_days(ohlcv_last)
-        o_st = "OK" if (ohlcv_syms > 0 and o_age is not None and o_age <= 4) else ("WARN" if ohlcv_syms > 0 else "STALE")
-        pipes["ohlcv"] = {"status": o_st, "detail": f"{ohlcv_syms} syms ({ohlcv_last or '—'})", "as_of": ohlcv_last}
+        if ohlcv_syms > 0 and o_age is not None and o_age <= 4:
+            o_st = "OK"
+        elif ohlcv_syms > 0 and o_age is not None and o_age <= 7:
+            o_st = "WARN"
+        else:
+            o_st = "STALE"
+        o_age_s = f", {o_age}d old" if (o_age is not None and o_age > 4) else ""
+        pipes["ohlcv"] = {
+            "status": o_st,
+            "detail": f"{ohlcv_syms} syms ({ohlcv_last or '—'}{o_age_s})",
+            "as_of": ohlcv_last,
+        }
 
         # 2. Chain Archive
         ch_last = ""

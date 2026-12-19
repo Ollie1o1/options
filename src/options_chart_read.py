@@ -1092,7 +1092,11 @@ def build_sandbox_reads(
 # ── 5. Sectors & Relative Rotation Graph (RRG) Read ──────────────────────────
 
 
-def build_rrg_read(sector_rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+def build_rrg_read(
+    sector_rows: Sequence[Mapping[str, Any]],
+    *,
+    regime_posture: Optional[str] = None,
+) -> Dict[str, Any]:
     """Synthesize Tab 2 RRG quadrants, 5-week comet acceleration tails, and TFSA Core alignment."""
     leading: List[Dict[str, Any]] = []
     improving: List[Dict[str, Any]] = []
@@ -1191,7 +1195,19 @@ def build_rrg_read(sector_rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
             + ("sit solidly in leadership." if len(core_in_lead) >= len(core_in_weak) else "have exposure rotating into weakening/lagging quadrants — monitor next monthly rebalance."),
         ))
 
-    if len(leading) >= 4:
+    posture_u = str(regime_posture or "").upper()
+    is_risk_off = posture_u == "RISK_OFF"
+    core_etf_set = {r["etf"] for r in core_rows}
+    non_core_fading = [e for e in (weak_names + lag_names[:2]) if e not in core_etf_set]
+    core_cooling = [r["etf"] for r in core_in_weak]
+
+    if is_risk_off:
+        stance, tone = f"DEFENSIVE RELATIVE LEADERSHIP (RISK_OFF · {len(leading)} LEADING VS SPY)", "warn"
+        primary = (
+            f"Market regime is RISK_OFF — 'Leading' ({', '.join(lead_names) or 'none'}) only means relative strength vs a weak SPY. "
+            "Stay in Core TFSA + SGOV defensive buffer and avoid chasing aggressive discretionary longs."
+        )
+    elif len(leading) >= 4:
         stance, tone = f"BROAD LEADERSHIP · {len(leading)} SECTORS LEADING", "good"
         primary = f"Focus new long setups inside Leading clusters ({', '.join(lead_names)}) and scan Improving names ({', '.join(imp_names) or 'none'}) for early rotation."
     elif len(leading) <= 1 and len(lagging) >= 4:
@@ -1201,22 +1217,28 @@ def build_rrg_read(sector_rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         stance, tone = "SELECTIVE SECTOR ROTATION", "info"
         primary = f"Concentrate ideas in Leading ({', '.join(lead_names) or 'none'}) and Improving ({', '.join(imp_names) or 'none'}) sectors; skip Lagging ({', '.join(lag_names) or 'none'})."
 
+    what_you_see = [
+        f"Top-right Leaders (★ = Core TFSA): {', '.join(lead_names) or 'none currently'}; comet tails show 5-week clockwise rotation.",
+        f"Emerging rotation (Improving): {', '.join(imp_names) or 'none'} · Non-core Fading/Avoid: {', '.join(non_core_fading) or 'none'}.",
+    ]
+    if core_cooling:
+        what_you_see.append(
+            f"Core TFSA sleeve (12-1m horizon) cooling on 5-week RRG: {', '.join(core_cooling)} — follow monthly rebalance rules rather than whipsawing on weekly tails."
+        )
+
     return {
         "context_label": "RRG MAP",
         "stance": stance,
         "stance_tone": tone,
         "headline": f"{len(leading)} sectors Lead ({', '.join(lead_names) or 'none'}), {len(improving)} Improve, {len(weakening)} Weaken, and {len(lagging)} Lag vs SPY.",
-        "what_you_see": [
-            f"Top-right Leaders (★ = Core TFSA): {', '.join(lead_names) or 'none currently'}; comet tails show 5-week clockwise rotation.",
-            f"Emerging rotation (Improving): {', '.join(imp_names) or 'none'} · Fading/Avoid: {', '.join(weak_names + lag_names[:2]) or 'none'}.",
-        ],
+        "what_you_see": what_you_see,
         "course_of_action": {
             "primary": primary,
             "stop_hygiene": "Click any Leading/Improving ETF dot to inspect its multi-timeframe Evidence Card before entering single-stock names.",
             "target_focus": "Take profits or tighten stops when a sector's comet tail hooks downward into Weakening.",
         },
         "personal_pills": [
-            {"label": "Leading", "value": str(len(leading)), "tone": "good" if leading else "warn"},
+            {"label": "Leading", "value": str(len(leading)), "tone": "warn" if is_risk_off else ("good" if leading else "warn")},
             {"label": "Improving", "value": str(len(improving)), "tone": ""},
             {"label": "Core Aligned", "value": f"{len(core_in_lead)}/{len(core_rows)}" if core_rows else "Cash", "tone": "good" if core_in_lead else ""},
         ],
@@ -1290,10 +1312,18 @@ def build_ghost_race_read(
         _factor(
             "Core Sleeve Drawdown Guard",
             guard_state,
-            "caution" if guard_state not in ("NORMAL", "OK", "GREEN", "ACTIVE") else "bullish",
+            (
+                "caution"
+                if guard_state in ("REVIEW", "PAUSE", "STOP", "HALT")
+                else ("info" if guard_state in ("WAITING", "UNAVAILABLE", "PENDING") else "bullish")
+            ),
             2,
             "STRUCTURAL",
-            f"Automated sleeve stop-rule state is {guard_state} (governed by docs/CORE_SLEEVE_STOP_RULES.md).",
+            (
+                "Awaiting first session after stop-rule start — no drawdown stop is active yet (docs/CORE_SLEEVE_STOP_RULES.md)."
+                if guard_state in ("WAITING", "UNAVAILABLE", "PENDING")
+                else f"Automated sleeve stop-rule state is {guard_state} (governed by docs/CORE_SLEEVE_STOP_RULES.md)."
+            ),
         ),
     ]
     if real_ret is not None:
@@ -1307,15 +1337,18 @@ def build_ghost_race_read(
             f"Your logged picks are {'beating' if real_vs_spy >= 0 else 'lagging'} SPY by {abs(real_vs_spy):.1f}% over the tracked period.",
         ))
 
+    guard_triggered = guard_state in ("REVIEW", "PAUSE", "STOP", "HALT")
+    guard_pending = guard_state in ("WAITING", "UNAVAILABLE", "PENDING")
     if heat_pct >= 85:
         stance, tone = "NEAR HEAT CAP · PROTECT CAPITAL", "warn"
         primary = f"Pause adding new discretionary risk until open heat drops below 70% ({_usd(rem_heat)} left); focus on managing active stops."
-    elif guard_state not in ("NORMAL", "OK", "GREEN", "ACTIVE"):
+    elif guard_triggered:
         stance, tone = f"SLEEVE GUARD: {guard_state}", "warn"
         primary = f"Respect the {guard_state} drawdown stop rule on the Core TFSA sleeve before increasing equity exposure."
     elif spread >= 0:
         stance, tone = "CORE OUTPERFORMING · ROOM TO DEPLOY", "good"
-        primary = f"Core + SGOV leads SPY by {_spct(spread)} with {_usd(rem_heat)} of open heat available for disciplined, evidence-backed setups."
+        guard_note = " (Core sleeve stop guard is WAITING for its first session after rule start.)" if guard_pending else ""
+        primary = f"Core + SGOV leads SPY by {_spct(spread)} with {_usd(rem_heat)} of open heat available for disciplined, evidence-backed setups.{guard_note}"
     else:
         stance, tone = "CORE TRAILING SPY · STAY DISCIPLINED", "info"
         primary = f"Core lags SPY by {abs(spread):.1f}% (often normal during high-beta narrow rallies when holding SGOV cash). Stick to rebalance cadence rather than abandoning risk rules."
@@ -1337,7 +1370,7 @@ def build_ghost_race_read(
         "personal_pills": [
             {"label": "vs SPY", "value": _spct(spread), "tone": "good" if spread >= 0 else "warn"},
             {"label": "Heat Left", "value": _usd(rem_heat), "tone": "warn" if heat_pct >= 80 else "good"},
-            {"label": "Guard", "value": guard_state, "tone": "good" if guard_state in ("NORMAL", "OK", "GREEN", "ACTIVE") else "warn"},
+            {"label": "Guard", "value": guard_state, "tone": "warn" if guard_triggered else ("info" if guard_pending else "good")},
         ],
         "factors": factors,
         "disclaimer": "Benchmark curves are indexed to 100 from local OHLCV history.",

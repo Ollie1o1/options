@@ -219,6 +219,18 @@ def load_cached_radar(
         cached_as_of = str(snap.ohlcv_as_of or "")[:10]
         if latest_db and (not cached_as_of or latest_db > cached_as_of):
             return None
+    # Hydrate missing VIX from fresh local VIX caches so cached Radar agrees with macro_plumbing.
+    if snap.vix is None:
+        try:
+            from src.alpha.macro_plumbing import _read_fresh_rates_vix
+
+            fresh_v = _read_fresh_rates_vix(max_age_days=7)
+            if fresh_v is not None:
+                snap.vix_as_of, snap.vix = fresh_v
+                if not snap.vix_term or snap.vix_term == "UNKNOWN":
+                    snap.vix_term = "CACHE"
+        except Exception:
+            pass
     return snap
 
 

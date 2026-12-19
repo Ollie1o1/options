@@ -593,7 +593,8 @@ def classify_regime_posture(
         posture = "TREND_ELEVATED_VOL"
         headline = "Uptrend intact with elevated vol/policy repricing — favor 60-90d spreads & O1 limit fills."
         if elevated_vol and vix is not None:
-            reasons.append(f"VIX moderately elevated ({vix:.1f}) in contango")
+            term_note = " in contango" if vix_label == "CONTANGO" else ""
+            reasons.append(f"VIX moderately elevated ({vix:.1f}){term_note}")
         if big_policy_shock:
             reasons.append("Active >=10pt 24h prediction-market policy repricing")
         options_playbook = {

@@ -4,15 +4,12 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 import click
-from rich.panel import Panel
-from rich.prompt import Confirm, Prompt
 
 from src.own_picks import list_equity_picks, log_equity_pick
 from src.radar import RadarSnapshot, TickerDossier, build_dossier, load_cached_radar, run_radar
 from src.radar.live_options import refresh_local_prices
 from src.structure.express import compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
-from .render import make_console, render_core_allocation, render_dossier, render_express_table, render_radar_table
 
 TIER_PLAIN = {
     "VALIDATED": "PROVEN",
@@ -51,10 +48,24 @@ def plain_english_regime(snap: RadarSnapshot) -> Tuple[str, str]:
 
 def plain_english_action_plan(snap: RadarSnapshot) -> List[str]:
     """Generate a concrete 3-step plain-English daily checklist."""
+    import datetime as dt
+
     headline, advice = plain_english_regime(snap)
-    steps = [
+    steps: List[str] = []
+    ohlcv_as_of = str(getattr(snap, "ohlcv_as_of", "") or "")[:10]
+    if ohlcv_as_of:
+        try:
+            age_d = (dt.date.today() - dt.date.fromisoformat(ohlcv_as_of)).days
+            if age_d > 4:
+                steps.append(
+                    f"0. STALE DATA ({age_d}d old, last daily bar {ohlcv_as_of}): "
+                    "Run `opt refresh` before sizing rebalance orders or acting on levels."
+                )
+        except ValueError:
+            pass
+    steps.append(
         f"1. Market Mood: {headline} — {advice}",
-    ]
+    )
     if snap.core_allocation:
         mix = ", ".join(
             f"{c['ticker']} {float(c['target_weight'])*100:.0f}%"
@@ -196,6 +207,8 @@ PLAIN-ENGLISH GUIDE TO YOUR TRADING DESK
 @click.pass_context
 def refresh_cmd(ctx: click.Context, expand: bool) -> None:
     """Update local stock/ETF prices and refresh today's Radar ideas in one command."""
+    from .render import make_console
+
     no_color = bool((ctx.obj or {}).get("no_color"))
     ohlcv_db = (ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db")
     cache_path = (ctx.obj or {}).get("cache_path", "data/radar_cache.json")
@@ -231,6 +244,10 @@ def refresh_cmd(ctx: click.Context, expand: bool) -> None:
 @click.pass_context
 def guide_cmd(ctx: click.Context) -> None:
     """Step-by-step plain-English guided assistant — zero commands or flags to memorize."""
+    from rich.panel import Panel
+    from rich.prompt import Confirm, Prompt
+    from .render import make_console, render_core_allocation, render_dossier, render_express_table, render_radar_table
+
     no_color = bool((ctx.obj or {}).get("no_color"))
     ohlcv_db = (ctx.obj or {}).get("ohlcv_db", "data/equity_ohlcv.db")
     cache_path = (ctx.obj or {}).get("cache_path", "data/radar_cache.json")

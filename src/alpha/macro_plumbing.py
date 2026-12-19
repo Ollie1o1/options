@@ -409,10 +409,21 @@ def parse_cftc_cot(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
-def _read_local_vix_csv(name: str) -> Optional[float]:
+def _parse_csv_date(raw: str) -> Optional[dt.date]:
+    s = str(raw or "").strip()[:10]
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d"):
+        try:
+            return dt.datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _read_local_vix_csv(name: str, *, max_age_days: Optional[int] = 7) -> Optional[float]:
     p = Path(repo_path(f"data/discovery/{name}_History.csv"))
     if not p.is_file():
         return None
+    today = dt.date.today()
     try:
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
         for ln in reversed(lines[1:]):
@@ -422,6 +433,10 @@ def _read_local_vix_csv(name: str) -> Optional[float]:
                 try:
                     f = float(val)
                     if f > 0:
+                        if max_age_days is not None:
+                            d = _parse_csv_date(parts[0])
+                            if d is not None and (today - d).days > max_age_days:
+                                return None
                         return round(f, 2)
                 except ValueError:
                     continue
@@ -430,8 +445,46 @@ def _read_local_vix_csv(name: str) -> Optional[float]:
     return None
 
 
+def _read_fresh_rates_vix(*, max_age_days: int = 7) -> Optional[Tuple[str, float]]:
+    """Read fresh VIX close from `data/macro_rates_cache.json` or `data/odds_cache/vix_latest.json`."""
+    today = dt.date.today()
+    sources: Tuple[Tuple[str, Callable[[Dict[str, Any]], Any], Callable[[Dict[str, Any]], Any]], ...] = (
+        (
+            "data/macro_rates_cache.json",
+            lambda d: (d.get("as_of") or {}).get("VIXCLS") or (d.get("as_of") or {}).get("VIX"),
+            lambda d: d.get("vixcls"),
+        ),
+        (
+            "data/odds_cache/vix_latest.json",
+            lambda d: d.get("date"),
+            lambda d: d.get("vix"),
+        ),
+    )
+    for rel_path, date_fn, val_fn in sources:
+        fp = Path(repo_path(rel_path))
+        if not fp.is_file():
+            continue
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                continue
+            d_raw = date_fn(raw)
+            v_raw = val_fn(raw)
+            if v_raw is None:
+                continue
+            d = _parse_csv_date(str(d_raw or ""))
+            if d is None or (today - d).days > max_age_days:
+                continue
+            v = float(v_raw)
+            if v > 0:
+                return d.isoformat(), round(v, 2)
+        except (OSError, ValueError, TypeError):
+            continue
+    return None
+
+
 def load_macro_plumbing(cache_path: str = DEFAULT_PLUMBING_CACHE) -> MacroPlumbingSnapshot:
-    """Instant offline read of cached macro plumbing + local CBOE VIX CSVs."""
+    """Instant offline read of cached macro plumbing + fresh local CBOE/rates VIX data."""
     full = Path(repo_path(cache_path))
     snap = MacroPlumbingSnapshot()
     if full.is_file():
@@ -440,12 +493,20 @@ def load_macro_plumbing(cache_path: str = DEFAULT_PLUMBING_CACHE) -> MacroPlumbi
         except (OSError, ValueError):
             snap = MacroPlumbingSnapshot()
 
-    # Always hydrate VIX / VIX3M from local discovery CSVs if absent in cache
+    # Hydrate VIX / VIX3M from local discovery CSVs only when fresh (<=7d old),
+    # so month-old VIX backwardation CSVs never hallucinate an active event shock.
     for k, csv_name in (("vix", "VIX"), ("vix3m", "VIX3M")):
         if snap.vix_curve.get(k) is None:
-            v = _read_local_vix_csv(csv_name)
+            v = _read_local_vix_csv(csv_name, max_age_days=7)
             if v is not None:
                 snap.vix_curve[k] = v
+    if snap.vix_curve.get("vix") is None:
+        fresh_v = _read_fresh_rates_vix(max_age_days=7)
+        if fresh_v is not None:
+            d_str, v_val = fresh_v
+            snap.vix_curve["vix"] = v_val
+            if not snap.updated_at:
+                snap.updated_at = d_str
     if snap.vix_curve.get("vix") is not None and snap.vix_curve.get("vix3m") is not None:
         snap.vix_term_label = (
             "BACKWARDATION"

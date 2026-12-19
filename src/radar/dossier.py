@@ -289,6 +289,13 @@ def build_dossier(
         risk_flags.append(crash_map[sym])
     if d200 is not None and d200 < 0:
         risk_flags.append("BELOW_200MA")
+    if spot_as_of:
+        try:
+            spot_age_d = (dt.date.today() - dt.date.fromisoformat(str(spot_as_of)[:10])).days
+            if spot_age_d > 4:
+                risk_flags.append(f"STALE_PRICES({spot_age_d}d:{str(spot_as_of)[:10]})")
+        except ValueError:
+            pass
 
     # Real chain IV + SVI Risk-Neutral Density (archived instant, live when fetch_chain=True)
     atm_iv = iv_rank = imp_move = p_up5 = p_dn5 = None
@@ -313,6 +320,21 @@ def build_dossier(
     if chain_slice is not None and spot is not None and spot > 0:
         chain_source = chain_slice.source
         chain_as_of = chain_slice.snap_date
+        # Use the chain snapshot's own unadjusted spot when computing RND probabilities
+        # and flag when a newer chain snapshot shows meaningful price drift vs OHLCV.
+        chain_spot = float(chain_slice.spot) if (chain_slice.spot is not None and chain_slice.spot > 0) else spot
+        if (
+            chain_slice.spot is not None
+            and chain_slice.spot > 0
+            and spot_as_of
+            and chain_as_of
+            and str(chain_as_of)[:10] > str(spot_as_of)[:10]
+        ):
+            drift_pct = (chain_spot - spot) / spot
+            if abs(drift_pct) >= 0.03:
+                risk_flags.append(
+                    f"CHAIN_SPOT_DRIFT(${chain_spot:.2f}@{str(chain_as_of)[:10]}:{drift_pct*100:+.1f}%)"
+                )
         if chain_slice.atm_iv is not None:
             atm_iv = round(chain_slice.atm_iv * 100.0, 1)
             if rv20 is not None and rv20 > 0:
@@ -321,8 +343,8 @@ def build_dossier(
         if chain_slice.rnd_density is not None:
             dens = chain_slice.rnd_density
             rnd_source = chain_slice.rnd_source
-            p_up5 = round(dens.prob_above(spot * 1.05), 3)
-            p_dn5 = round(dens.prob_below(spot * 0.95), 3)
+            p_up5 = round(dens.prob_above(chain_spot * 1.05), 3)
+            p_dn5 = round(dens.prob_below(chain_spot * 0.95), 3)
             t_slice = max(chain_slice.dte, 1) / 365.0
             if chain_slice.atm_iv is not None:
                 imp_move = round(chain_slice.atm_iv * float(np.sqrt(t_slice)) * 100.0, 2)
