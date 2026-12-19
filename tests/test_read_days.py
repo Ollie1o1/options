@@ -33,7 +33,7 @@ def test_every_read_names_a_real_module_and_document():
 def test_every_dated_locked_study_has_a_final_read():
     with open(os.path.join(ROOT, "configs", "research_ledger.json"), encoding="utf-8") as fh:
         ledger = json.load(fh)
-    covered = {r.id for r in rd.READS} | {s.id for s in ir.STUDIES}
+    covered = {r.id for r in rd.READS} | {s.id.split(":")[0] for s in ir.STUDIES}
     dated = {s["id"] for s in ledger["studies"] if s.get("status") == "LOCKED" and s.get("read_date")}
     assert dated - covered == set()
 
@@ -98,16 +98,21 @@ def test_a_read_that_keeps_failing_stops_after_three_tries(tmp_path, monkeypatch
     assert rd.due(dt.date(2027, 1, 20), log_path=kw["log_path"]) == []
 
 
-def test_a_read_without_an_estimator_is_flagged_once(tmp_path):
+def test_a_read_without_an_estimator_is_flagged_once(tmp_path, monkeypatch):
     posts, calls, runner, poster = _env()
+    pending = rd.ReadDay("some-study", dt.date(2027, 6, 1), "docs/SERVER.md", None, "not written")
+    monkeypatch.setattr(rd, "READS", (*rd.READS, pending))
     kw = dict(log_path=str(tmp_path / "log.jsonl"), out_dir=str(tmp_path / "out"), runner=runner, poster=poster,
               interim_log=str(tmp_path / "interim.jsonl"))
+    assert rd.missing_estimators() == [{"id": "some-study", "date": "2027-06-01", "note": "not written"}]
     out = rd.run(dt.date(2027, 6, 1), **kw)
-    missing = {m["id"] for m in rd.missing_estimators()}
-    assert set(out["no_estimator"]) == missing and missing
-    assert all(not any(m in " ".join(c) for m in missing) for c in calls)
+    assert out["no_estimator"] == ["some-study"] and any("no estimator" in p["title"] for p in posts)
     posts.clear()
     assert rd.run(dt.date(2027, 6, 2), **kw)["no_estimator"] == [] and posts == []
+
+
+def test_every_registered_read_now_has_an_estimator():
+    assert rd.missing_estimators() == []
 
 
 def test_study_ending_interim_decisions_are_announced_once(tmp_path):

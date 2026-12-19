@@ -62,3 +62,22 @@ bar is inconsistent or has an isolated spike. Nothing was changed.
 ## Amendment 2026-12-16: sequential reads
 
 `crypto-coin-call`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
+
+## Estimator note for the forward log, 2026-12-18 (written before any outcome of the log was computed)
+
+The estimator is `src/crypto_desk/coin_call_forward.py`. It is descriptive and is read once on 2027-06-01 by `src/read_days.py`.
+Only counts were read while writing it; its tests use synthetic data.
+
+- **How each call is followed.** Each call is traded as the rule trades (`btc_trend_study.trade`):
+  - entry at Monday's open, on Hyperliquid daily bars;
+  - exit at the next Monday's open, or at a stop set at the call's own stop distance (|price - stop|, 2 ATR) from entry;
+  - weight, costs and financing as registered.
+
+  A week without a lean counts as zero. A week with a missing bar is left out and counted.
+- **Reported per coin:**
+  - the weekly mean and t at 1x and 2x cost;
+  - per side: trades, mean net per trade, the share that went the right way, and the stop share next to the call's
+    stop-touch odds;
+  - the share of weeks that ended below the call's price, next to its `p_below`.
+- **Reported across coins:** the pooled weekly mean.
+- **No pass rule.** As registered, the read can only lower a label or a size, and that is the owner's decision.

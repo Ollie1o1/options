@@ -67,13 +67,11 @@ READS: Tuple[ReadDay, ...] = (
             ("-m", "src.odds.pop_forward", "read")),
     ReadDay("decision-hub-picks-forward", dt.date(2027, 6, 1), "docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md",
             ("-m", "src.decision_hub.pick_log", "--report")),
-    ReadDay("crypto-playbooks-forward", dt.date(2027, 6, 1), "docs/PREREG_CRYPTO_PLAYBOOKS_20261129.md", None,
-            "Forward shadow-book read per playbook (30 closed trades) is not written yet."),
-    ReadDay("crypto-liq-map-forward", dt.date(2027, 6, 1), "docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md", None,
-            "Registration: estimator to be written before the read; 12 cluster weeks first hold in March."),
-    ReadDay("crypto-coin-call", dt.date(2027, 6, 1), "docs/PREREG_CRYPTO_BTC_TREND_20261130.md", None,
-            "Descriptive read of the weekly call log is not written yet."),
+    ReadDay("crypto-coin-call", dt.date(2027, 6, 1), "docs/PREREG_CRYPTO_BTC_TREND_20261130.md",
+            ("-m", "src.crypto_desk.coin_call_forward", "read"), "Descriptive: can only lower a label or a size."),
 )
+# crypto-playbooks-forward (one study per playbook) and crypto-liq-map-forward are read by the two-week reads
+# (src/interim_reads.py), which make their final look on the read date; their decisions are announced above.
 
 Runner = Callable[[Sequence[str], str], int]
 Poster = Callable[[Dict[str, Any]], bool]

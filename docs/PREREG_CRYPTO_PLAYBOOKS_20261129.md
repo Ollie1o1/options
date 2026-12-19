@@ -87,3 +87,16 @@ levels, and computed no playbook return, found input errors, which were correcte
 ## Amendment 2026-12-16: sequential reads
 
 `crypto-playbooks-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
+
+## Estimator note for the forward shadow sample, 2026-12-18 (written before any shadow outcome was computed)
+
+The estimator is `src/crypto_desk/playbooks_forward.py`. Only counts were read while writing it; its tests use synthetic data.
+
+- **Net return of a trade** = its realized net PnL as the shadow book booked it (fees, slippage, funding) over its entry
+  notional (filled quantity times entry price).
+- **Entry-week-clustered mean** = the mean over trades, with a cluster-robust (CR1) standard error by UTC entry week
+  (Monday start); t = mean / SE.
+- **Only the four registered playbooks are read.** Other playbooks in the shadow book are not part of this study.
+- **Each playbook is its own two-week read** (`crypto-playbooks-forward:<playbook>` in `src/interim_reads.py`). The test
+  uses z = t, and a pass also needs a positive mean. The amendment's spending bar (1.96 or higher at the final read)
+  replaces the registered 1.645, which makes the read stricter.
