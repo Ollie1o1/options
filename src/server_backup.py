@@ -176,13 +176,13 @@ def restore(dest: str, store: Optional[str] = None) -> List[str]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["--setup"] and len(args) == 2:
-        result = set_up(args[1])
-        print(result)
-        return 0 if not result.startswith("failed") else 1
+        outcome = set_up(args[1])
+        print(outcome)
+        return 0 if not outcome.startswith("failed") else 1
     if args[:1] == ["--restore"] and len(args) == 2:
         print("\n".join(restore(args[1])) or "nothing to restore")
         return 0
-    result = run()
+    result: Dict[str, Any] = run()
     print(json.dumps(result))
     if result["status"] == "not_set_up":
         print("Off-site backup is not set up: python -m src.server_backup --setup URL (docs/SERVER.md)",
