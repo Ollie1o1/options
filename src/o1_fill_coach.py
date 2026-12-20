@@ -77,11 +77,12 @@ def build_o1_fill_coach_ticket(
     try:
         reg = load_playbooks(playbooks_path)
         ohlcv = load_local_ohlcv_safe(ohlcv_db, symbols=["SPY"])
-        opps = []
+        opps: List[Any] = []
         if live:
             from src.radar.live_options import scan_live_etf_wide_spreads
 
-            opps = scan_live_etf_wide_spreads(symbols=("SPY",), playbooks_path=playbooks_path)
+            live_opps, _live_warns = scan_live_etf_wide_spreads(symbols=("SPY",))
+            opps = list(live_opps)
             source = "live"
         if not opps:
             opps = scan_archived_etf_wide_spreads(

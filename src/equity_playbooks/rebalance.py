@@ -178,7 +178,7 @@ def compute_tfsa_rebalance(
                 buy_only_alloc[tk] = gap * scale
 
     for tk in all_etfs:
-        t_row: Optional[Dict[str, Any]] = target_by_ticker.get(tk)
+        t_row = target_by_ticker.get(tk)
         t_weight = float(t_row.get("target_weight", 0.0)) if t_row else 0.0
         spot = (
             float(t_row["spot"])

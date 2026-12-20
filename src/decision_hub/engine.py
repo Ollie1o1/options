@@ -1028,7 +1028,7 @@ class DecisionHub:
                 entry_px=float(pl["entry_px"]),
                 stop_px=float(pl["stop_px"]),
                 target_px=float(pl["target_px"]) if pl.get("target_px") else None,
-                daily_df=daily_df,
+                daily_df=done,
             )
         except Exception:
             line_geometry = {}
