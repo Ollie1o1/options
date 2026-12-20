@@ -19,6 +19,7 @@ J=@REPO@/scripts/server/run_job.sh
 10 19 * * *       $J crypto_crowding 30 -m src.scheduled_run src.crypto_desk.crowding_forward record
 4,34 * * * *      $J crypto_record 10 -m src.cli.main crypto record
 30 16 * * *       $J predmarkets 30 -m src.predmarkets
+35 18 * * 1-5     $J predmarket_gap 15 -m src.scheduled_run src.odds.predmarket_gap_forward record
 5 18 * * 1-5      $J evening_refresh 60 -m src.cli.main refresh
 
 # --- Paper books (were the Mac LaunchAgents) ------------------------------------------------------------------
@@ -51,4 +52,7 @@ J=@REPO@/scripts/server/run_job.sh
 50 8 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --check
 5 10 * * 1-5      $J notify 5 -m src.scheduled_run src.cli.main notify --check
 35 14 * * 1-5     $J notify 5 -m src.scheduled_run src.cli.main notify --check
+# H4 peak-liquidity SPY O1 limit-fill coach (12:00 & 15:20 ET weekdays; auto-quiets after 20/20 fills).
+0 12 * * 1-5      $J o1_coach 5 -m src.scheduled_run src.cli.main notify --o1-window --live
+20 15 * * 1-5     $J o1_coach 5 -m src.scheduled_run src.cli.main notify --o1-window --live
 10 23 * * 1-5     $J notify 5 -m src.scheduled_run src.cli.main notify --check

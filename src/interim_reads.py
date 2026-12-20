@@ -328,6 +328,24 @@ def _liq_map(today: dt.date) -> Reading:
     return Reading(True, t, ok, counts, two_sided=True, full=r)
 
 
+def _predmarket_gap(today: dt.date) -> Reading:
+    from src.odds import predmarket_gap_forward as m
+    r = m.read(today, interim=True)
+    c = r.get("counts") or {}
+    counts = {
+        "resolved": c.get("resolved", 0),
+        "weeks": c.get("weeks", 0),
+        "weeks_needed": m.MIN_WEEKS,
+        "flagged": c.get("flagged", 0),
+        "unflagged": c.get("unflagged", 0),
+    }
+    ci = r.get("ci_95")
+    if r.get("verdict") == "WAITING_SAMPLE" or not ci:
+        return Reading(False, counts=counts, full=r)
+    diff = float(r["delta_breach80"])
+    return Reading(True, z_from_ci(diff, float(ci[0]), float(ci[1])), diff >= m.PASS_EFFECT, counts, full=r)
+
+
 # The four registered playbooks (src/crypto_desk/playbooks_forward.py::PLAYBOOKS), each read on its own once it has
 # 30 closed trades over 12 entry weeks (docs/PREREG_CRYPTO_PLAYBOOKS_20261129.md, amendment of 2026-12-16).
 PLAYBOOKS = ("xsect_momentum", "funding_carry", "oi_washout_reversal", "neg_funding_squeeze")
@@ -365,6 +383,8 @@ STUDIES: List[Study] = [
           "PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md", _trend_paper),
     Study("crypto-liq-map-forward", dt.date(2026, 12, 8), dt.date(2027, 6, 1),
           "PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md", _liq_map),
+    Study("predmarket-options-gap-forward", dt.date(2026, 12, 20), dt.date(2027, 5, 15),
+          "PREREG_PREDMARKET_OPTIONS_GAP_20261220.md", _predmarket_gap),
     *[Study(f"crypto-playbooks-forward:{pb}", dt.date(2026, 11, 29), dt.date(2027, 6, 1),
             "PREREG_CRYPTO_PLAYBOOKS_20261129.md", _playbook(pb)) for pb in PLAYBOOKS],
 ]

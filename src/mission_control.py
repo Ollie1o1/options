@@ -254,6 +254,17 @@ LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
         read_command="python -m src.crypto_desk.trend_paper status",
         target_note="Weekly long BTC/ETH trend paper weeks (needs 12, 8 with a long)",
     ),
+    "predmarket-options-gap-forward": _StudySpec(
+        study_id="predmarket-options-gap-forward",
+        short_label="PREDMARKET_OPTIONS_GAP",
+        archive_rel="data/predmarket_gap_forward.jsonl",
+        kind="jsonl",
+        cadence="daily_market",
+        read_module="src.odds.predmarket_gap_forward",
+        read_entrypoint="read",
+        read_command="python -m src.odds.predmarket_gap_forward status",
+        target_note="Daily Kalshi macro entropy/shift vs SPY/TLT 5d band complacency (>=12 weeks)",
+    ),
 }
 
 

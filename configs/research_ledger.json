@@ -338,6 +338,25 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-06-01",
-     "finding": "Forward paper book of the registered trend rule, long side only, from Hyperliquid daily bars (src/crypto_desk/trend_paper.py). Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. A pass leads only to the execution pilot in DECISION_RULE_CRYPTO_TREND_20261218.md."}
+     "finding": "Forward paper book of the registered trend rule, long side only, from Hyperliquid daily bars (src/crypto_desk/trend_paper.py). Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. A pass leads only to the execution pilot in DECISION_RULE_CRYPTO_TREND_20261218.md."},
+    {"id": "cross-asset-diversifier-tfsa",
+     "question": "Does a 10-ETF cross-asset defensive diversifier sleeve disjoint from VM_OUTLOOK_TOP3 earn positive risk-adjusted returns and improve a 70/30 TFSA core blend on the 2016-2026 holdout?",
+     "prereg": "PREREG_CROSS_ASSET_DIVERSIFIER_20261220.md",
+     "results": [],
+     "status": "RECORDED",
+     "finding": "Preregistered 2026-12-20 before running estimator on data/equity_ohlcv.db (EFA, EEM, IEF, SHY, DBC, HYG, LQD, UUP, SLV, VNQ)."},
+    {"id": "covered-call-tfsa-dolt",
+     "question": "On real 2020-2026 dolt_options.db chains (15 zero-split symbols including XLV and XLI), does VRP-gated monthly 0.25-delta covered-call overwriting beat buy-and-hold and always-write after k=0.35 fills?",
+     "prereg": "PREREG_COVERED_CALL_TFSA_20261220.md",
+     "results": [],
+     "status": "RECORDED",
+     "finding": "Preregistered 2026-12-20 before running estimator on data/dolt_options.db."},
+    {"id": "predmarket-options-gap-forward",
+     "question": "When Kalshi macro uncertainty or 5-day probability repricing is elevated while SPY/TLT implied or realized volatility is complacent, do 5-session moves breach the 80% Equity Odds range more often?",
+     "prereg": "PREREG_PREDMARKET_OPTIONS_GAP_20261220.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-05-15",
+     "finding": "Forward log comparing data/predmarkets.db Kalshi macro series against SPY/TLT 5-session 80% bands (src/odds/predmarket_gap_forward.py). Two-week sequential looks; counts only until 2027-05-15 or sequential stop (>=12 weeks, >=15 flagged and >=15 unflagged)."}
   ]
 }

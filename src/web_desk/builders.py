@@ -194,6 +194,9 @@ def build_desk_overview(
             spot_lookup=spot_lookup,
             fractional=prof.fractional_shares,
             drift_threshold_pct=prof.drift_threshold_pct,
+            ws_usd_account=prof.ws_usd_account,
+            ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
+            account_type=prof.account_type,
         )
         due, due_msg = rebalance_due_status(
             prof,

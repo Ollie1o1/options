@@ -30,6 +30,8 @@ from .render import make_console
 @click.option("--cash-etf", default=None, help="Defensive cash T-bill ETF (e.g. SGOV, BIL, CBIL.TO).")
 @click.option("--room-cad", type=float, default=None, help="Set annual CRA TFSA contribution room in CAD.")
 @click.option("--contributed-cad", type=float, default=None, help="Set YTD TFSA contributions made in CAD.")
+@click.option("--usd-account/--cad-only", "ws_usd_account", default=None, help="Wealthsimple $10/mo USD account (default: enabled; avoids 1.5% FX fee).")
+@click.option("--setup", "run_setup", is_flag=True, help="60-second interactive TFSA profile setup wizard.")
 @click.option("--holdings", default=None, help="Set current Core ETF shares (e.g. XLE:10,XLV:4,XLP:5).")
 @click.option("--import-ws", "ws_csv", default=None, help="Import Wealthsimple Activity/Statement CSV.")
 @click.option("--watch-downloads", "watch_dl", is_flag=True, help="Auto-find & import newest Wealthsimple CSV in ~/Downloads.")
@@ -45,6 +47,8 @@ def profile_cmd(
     cash_etf: Optional[str],
     room_cad: Optional[float],
     contributed_cad: Optional[float],
+    ws_usd_account: Optional[bool],
+    run_setup: bool,
     holdings: Optional[str],
     ws_csv: Optional[str],
     watch_dl: bool,
@@ -76,6 +80,17 @@ def profile_cmd(
 
     prof = load_profile(profile_path)
     changed = False
+    if run_setup:
+        prof.tfsa_usd = max(100.0, float(click.prompt("TFSA Core sleeve balance ($ USD)", default=prof.tfsa_usd, type=float)))
+        prof.taxable_usd = max(0.0, float(click.prompt("Taxable / IBKR balance ($ USD, 0 if none)", default=prof.taxable_usd, type=float)))
+        prof.risk_budget_usd = max(25.0, float(click.prompt("Max per-trade risk budget ($ USD)", default=prof.risk_budget_usd, type=float)))
+        prof.ws_usd_account = bool(click.confirm("Wealthsimple USD account ($10/mo; $0 at $100k+ -> avoids 1.5% FX)?", default=prof.ws_usd_account))
+        prof.cash_etf = str(click.prompt("Defensive T-bill / Cash ETF", default=prof.cash_etf)).strip().upper()
+        cur_spec = ",".join(f"{k}:{v:g}" for k, v in sorted(prof.core_holdings.items()))
+        h_in = str(click.prompt("Current Core ETF shares (e.g. XLE:10,XLV:4 or blank for cash)", default=cur_spec)).strip()
+        if h_in:
+            prof.core_holdings = parse_holdings_spec(h_in)
+        changed = True
     if tfsa is not None:
         prof.tfsa_usd = max(100.0, float(tfsa))
         changed = True
@@ -99,6 +114,9 @@ def profile_cmd(
         changed = True
     if contributed_cad is not None:
         prof.tfsa_contributed_ytd_cad = max(0.0, float(contributed_cad))
+        changed = True
+    if ws_usd_account is not None:
+        prof.ws_usd_account = bool(ws_usd_account)
         changed = True
     if holdings is not None:
         prof.core_holdings = parse_holdings_spec(holdings)

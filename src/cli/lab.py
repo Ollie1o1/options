@@ -762,3 +762,39 @@ def lab_cleanup(ctx: click.Context, confirm: bool, as_json: bool) -> None:
         console.print(f"[#5ec98d]✓ Reclaimed {total_mb:.1f} MB.[/]")
     else:
         console.print(f"[bold]Total reclaimable:[/bold] {total_mb:.1f} MB — run `opt lab cleanup --confirm` to delete.")
+
+
+@lab_group.command("server-check")
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+@click.pass_context
+def lab_server_check(ctx: click.Context, as_json: bool) -> None:
+    """Check always-on server readiness, forward paper clocks, and 2027-01-15 revisions spacing (counts only)."""
+    from src.server_check import build_server_check
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    rep = build_server_check()
+    if use_json:
+        click.echo(json.dumps(rep, indent=2))
+        return
+
+    console = make_console(no_color=no_color)
+    srv = rep["server"]
+    est = rep["estimates_jan15"]
+    clocks = rep["paper_clocks"]
+    srv_s = f"ACTIVE ({srv['log_files']} logs, latest {srv['latest_mtime_utc']})" if srv["deployed"] else "NOT DEPLOYED ON THIS HOST YET"
+    est_s = f"READY ({est['spaced_count']}/{est['needed']} snapshots >=21d apart)" if est["ready_for_jan15"] else f"SHORT ({est['spaced_count']}/{est['needed']} spaced)"
+    tbl = Table(title="Server & Forward Unlock Readiness (Counts Only)", pad_edge=False)
+    tbl.add_column("Check", style="bold")
+    tbl.add_column("Status")
+    tbl.add_row("Always-On Server (logs/server)", srv_s)
+    tbl.add_row("Crontab Kit (scripts/server/crontab.txt)", "OK" if rep["crontab_ready"] else "MISSING")
+    tbl.add_row("Cloud Recorder Backup", "CONFIGURED" if rep["cloud_sync_configured"] else "NOT SET UP")
+    tbl.add_row(f"Jan-15 Revisions Archive ({est['days_until_read']}d away)", est_s)
+    tbl.add_row("O1 Paper Clock (starts 2026-12-21)", f"{clocks['o1_paper']['entered']} entered · {clocks['o1_paper']['closed']}/{clocks['o1_paper']['needed_closed']} closed")
+    tbl.add_row("Crypto Trend Paper Clock (starts 2026-12-20)", f"{clocks['crypto_trend_paper']['weeks']}/{clocks['crypto_trend_paper']['needed_weeks']} weeks ({clocks['crypto_trend_paper']['long_weeks']} long)")
+    tbl.add_row("O1 Real-Fill Sprint (k <= 0.35)", f"{clocks['o1_real_fills']['filled']}/{clocks['o1_real_fills']['needed']} ({clocks['o1_real_fills']['verdict']})")
+    tbl.add_row("Disk Free", f"{rep['disk_free_gb']:.2f} GB")
+    console.print(tbl)
+    for i, step in enumerate(rep.get("next_steps") or [], 1):
+        console.print(f"  {i}. {step}")
