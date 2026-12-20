@@ -550,6 +550,17 @@ function ghostLeave(svg) {
   hudTip(null);
 }
 
+let RADAR_TIER = 'ALL';
+
+function setRadarTier(tier) {
+  RADAR_TIER = tier;
+  ['ALL', 'VALIDATED', 'LEAD', 'WATCHLIST'].forEach(t => {
+    const el = document.getElementById('rt-' + t);
+    if (el) el.classList.toggle('active', t === tier);
+  });
+  renderRadarTable();
+}
+
 function toggleRadarDiversify() {
   RADAR_DIVERSIFY = !RADAR_DIVERSIFY;
   const btn = document.getElementById('btn-radar-div');
@@ -561,7 +572,18 @@ function toggleRadarDiversify() {
 }
 
 function renderRadarTable() {
-  let opps = (STATE?.snapshot?.opportunities || []).slice();
+  const allOpps = (STATE?.snapshot?.opportunities || []).slice();
+  const tierCounts = { ALL: allOpps.length, VALIDATED: 0, LEAD: 0, WATCHLIST: 0 };
+  allOpps.forEach(o => {
+    const t = String(o.evidence_tier || '').toUpperCase();
+    if (t in tierCounts) tierCounts[t] += 1;
+  });
+  const tierLabels = { ALL: 'All', VALIDATED: 'Validated', LEAD: 'Lead', WATCHLIST: 'Watchlist' };
+  Object.entries(tierLabels).forEach(([k, lbl]) => {
+    const el = document.getElementById('rt-' + k);
+    if (el) el.textContent = `${lbl} (${tierCounts[k] || 0})`;
+  });
+  let opps = RADAR_TIER === 'ALL' ? allOpps : allOpps.filter(o => String(o.evidence_tier || '').toUpperCase() === RADAR_TIER);
   if (RADAR_DIVERSIFY) {
     const seenTk = new Set();
     const seenPb = {};
@@ -580,12 +602,20 @@ function renderRadarTable() {
   document.querySelector('#t-radar tbody').innerHTML = opps.map((o, idx) => {
     const cf = Number(o.confluence_count || 0);
     const cfPct = Math.min(100, Math.round((cf / maxConf) * 100));
+    const costStr = String(o.friction_label || '—');
+    const costMatch = costStr.match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+    const costPct = costMatch ? parseFloat(costMatch[1]) : null;
+    const costCls = costPct == null ? '' : (costPct <= 12 ? 'good' : costPct <= 22 ? 'warn' : 'bad');
+    const flagsHtml = (o.risk_flags || []).length
+      ? `<div class="tag-wrap">${(o.risk_flags || []).map(f => `<span class="mtag warn">${esc(f)}</span>`).join('')}</div>`
+      : '<span class="muted">—</span>';
     return `<tr class="clickable" onclick="openCard('${esc(o.ticker)}')">
     <td><span class="pill ${o.evidence_tier==='VALIDATED'?'good':o.evidence_tier==='LEAD'?'info':'warn'}">${esc(o.evidence_tier)}</span></td>
-    <td><b>${esc(o.ticker)}</b></td><td>${esc(o.playbook_label)}</td>
+    <td><span class="tk-sym">${esc(o.ticker)}</span></td><td>${esc(o.playbook_label)}</td>
     <td class="${o.direction==='LONG'?'good':o.direction==='SHORT'?'bad':'muted'}">${esc(o.direction)}</td>
-    <td class="num cbar" style="--p:${cfPct}%;--cbar-c:var(--amber)">${cf}</td><td class="num">${esc(o.friction_label)}</td>
-    <td class="warn">${esc((o.risk_flags||[]).join(', ')||'—')}</td><td>${esc(o.setup_summary)}</td>
+    <td class="num cbar" style="--p:${cfPct}%;--cbar-c:var(--amber)">${cf}</td>
+    <td class="num ${costCls}">${esc(costStr)}</td>
+    <td>${flagsHtml}</td><td>${esc(o.setup_summary)}</td>
     <td><button class="btn good-btn" onclick="event.stopPropagation();stageRadarOpp(${idx})">Stage</button></td></tr>`;
   }).join('') || '<tr><td colspan="9" class="muted">No radar setups right now.</td></tr>';
 }
@@ -678,6 +708,7 @@ function stageBestActionDte(idx) {
 JS_DISCOVER = """// ── [9] BROAD MARKET DISCOVERY (11 Evidence Lenses + 800+ Stock/ETF Screener) ──
 let DISCOVER_DATA = null;
 let BROAD_PRESET = 'all';
+let BROAD_LIMIT = 150;
 let ACTIVE_LENS = 'ALL';
 
 function showDiscSub(sub) {
@@ -711,59 +742,156 @@ async function loadDiscover(force = false) {
   }
 }
 
+const _BROAD_PRESET_LABELS = {
+  all: 'All',
+  favor_leaders: 'FAVOR Leaders',
+  pullbacks: 'Pullbacks',
+  hot_flow: 'Hot Flow',
+  near_high: 'Near 52wH',
+  oversold: 'RSI(2)≤15',
+  options: 'Has Options',
+  etfs: 'ETFs',
+};
+
+function _matchBroadPreset(r, preset) {
+  const tags = r.tags || [];
+  if (preset === 'favor_leaders') return tags.includes('FAVOR_SEC') && (r.mom_12_1_pct || 0) > 10 && !(r.flags || []).includes('BELOW_200D');
+  if (preset === 'pullbacks') return tags.includes('PULLBACK') || tags.includes('NEAR_PULLBACK');
+  if (preset === 'hot_flow') return tags.includes('HOT_FLOW');
+  if (preset === 'near_high') return tags.includes('NEAR_52W_HIGH');
+  if (preset === 'oversold') return r.rsi_2 != null && r.rsi_2 <= 15;
+  if (preset === 'options') return !!r.in_chain_archive;
+  if (preset === 'etfs') return r.asset_class === 'etf';
+  return true;
+}
+
+function _fmtDollarVol(m) {
+  if (m == null || !isFinite(m)) return '—';
+  const v = Number(m);
+  if (v >= 1000) return '$' + (v / 1000).toFixed(1) + 'B';
+  return '$' + Math.round(v).toLocaleString() + 'M';
+}
+
 function setBroadPreset(preset) {
   BROAD_PRESET = preset;
-  ['all','favor_leaders','pullbacks','hot_flow','near_high','oversold','options','etfs'].forEach(p => {
+  BROAD_LIMIT = 150;
+  Object.keys(_BROAD_PRESET_LABELS).forEach(p => {
     const el = document.getElementById('dsp-' + p);
     if (el) el.classList.toggle('active', p === preset);
   });
   renderBroadScreener();
 }
 
-function renderBroadScreener() {
+function showMoreBroad() {
+  BROAD_LIMIT += 150;
+  renderBroadScreener(true);
+}
+
+function renderBroadScreener(keepLimit = false) {
+  if (!keepLimit) BROAD_LIMIT = 150;
   const rows = DISCOVER_DATA?.screener_rows || [];
   const q = (document.getElementById('ds-q')?.value || '').trim().toLowerCase();
   const sec = (document.getElementById('ds-sec')?.value || '').trim().toUpperCase();
-  const filtered = rows.filter(r => {
-    const tags = r.tags || [];
+
+  // Update live counts on preset buttons against current sector/search slice
+  const baseRows = rows.filter(r => {
     if (sec && r.sector_etf !== sec) return false;
-    if (BROAD_PRESET === 'favor_leaders' && !(tags.includes('FAVOR_SEC') && (r.mom_12_1_pct || 0) > 10 && !(r.flags || []).includes('BELOW_200D'))) return false;
-    if (BROAD_PRESET === 'pullbacks' && !(tags.includes('PULLBACK') || tags.includes('NEAR_PULLBACK'))) return false;
-    if (BROAD_PRESET === 'hot_flow' && !tags.includes('HOT_FLOW')) return false;
-    if (BROAD_PRESET === 'near_high' && !tags.includes('NEAR_52W_HIGH')) return false;
-    if (BROAD_PRESET === 'oversold' && !(r.rsi_2 != null && r.rsi_2 <= 15)) return false;
-    if (BROAD_PRESET === 'options' && !r.in_chain_archive) return false;
-    if (BROAD_PRESET === 'etfs' && r.asset_class !== 'etf') return false;
     if (q) {
-      const hay = `${r.ticker} ${r.sector_etf} ${r.sector_posture} ${tags.join(' ')} ${(r.flags||[]).join(' ')}`.toLowerCase();
+      const hay = `${r.ticker} ${r.sector_etf} ${r.sector_posture} ${(r.tags||[]).join(' ')} ${(r.flags||[]).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+  Object.entries(_BROAD_PRESET_LABELS).forEach(([p, lbl]) => {
+    const el = document.getElementById('dsp-' + p);
+    if (!el) return;
+    const n = p === 'all' ? baseRows.length : baseRows.filter(r => _matchBroadPreset(r, p)).length;
+    el.textContent = `${lbl} (${n})`;
+  });
+
+  const filtered = baseRows.filter(r => _matchBroadPreset(r, BROAD_PRESET));
   window._BROAD_VIEW = filtered;
+  const shownCount = Math.min(filtered.length, BROAD_LIMIT);
   const cnt = document.getElementById('ds-count');
-  if (cnt) cnt.textContent = `${filtered.length} / ${rows.length} shown`;
-  document.querySelector('#ds-tbl tbody').innerHTML = filtered.slice(0, 150).map((r, i) => {
-    const tagPills = (r.tags || []).slice(0, 4).map(t => `<span class="pill ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}">${esc(t)}</span>`).join(' ');
-    const flagPills = (r.flags || []).slice(0, 2).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
+  if (cnt) cnt.textContent = filtered.length > shownCount
+    ? `Showing ${shownCount} of ${filtered.length} (${rows.length} total)`
+    : `${filtered.length} / ${rows.length} shown`;
+
+  // Filtered slice summary strip
+  const sumEl = document.getElementById('ds-summary');
+  if (sumEl) {
+    if (filtered.length) {
+      const d1 = filtered.map(r => Number(r.chg_1d_pct)).filter(isFinite).sort((a, b) => a - b);
+      const med1d = d1.length ? d1[Math.floor(d1.length / 2)] : null;
+      const with200 = filtered.filter(r => r.dist_sma200_pct != null);
+      const pctAbove200 = with200.length ? Math.round((with200.filter(r => r.dist_sma200_pct >= 0).length / with200.length) * 100) : null;
+      const optCnt = filtered.filter(r => r.in_chain_archive).length;
+      const rvs = filtered.map(r => Number(r.rv20_pct)).filter(isFinite);
+      const avgRv = rvs.length ? (rvs.reduce((a, b) => a + b, 0) / rvs.length) : null;
+      sumEl.style.display = 'flex';
+      sumEl.innerHTML =
+        `<span class="mchip"><span>Matches</span><b>${filtered.length}</b></span>` +
+        (med1d != null ? `<span class="mchip ${med1d>=0?'good':'bad'}"><span>Median 1d</span><b>${med1d>=0?'+':''}${med1d.toFixed(2)}%</b></span>` : '') +
+        (pctAbove200 != null ? `<span class="mchip ${pctAbove200>=60?'good':pctAbove200<=40?'bad':'warn'}"><span>Above 200d</span><b>${pctAbove200}%</b></span>` : '') +
+        `<span class="mchip"><span>With Options</span><b>${optCnt}</b></span>` +
+        (avgRv != null ? `<span class="mchip"><span>Avg RV20</span><b>${avgRv.toFixed(1)}%</b></span>` : '');
+    } else {
+      sumEl.style.display = 'none';
+      sumEl.innerHTML = '';
+    }
+  }
+
+  document.querySelector('#ds-tbl tbody').innerHTML = filtered.slice(0, BROAD_LIMIT).map((r, i) => {
+    const rawTags = r.tags || [];
+    const inlineBadges = (r.asset_class === 'etf' ? '<span class="mtag info">ETF</span>' : '') +
+      (r.in_chain_archive ? '<span class="mtag">OPT</span>' : '');
+    const displayTags = rawTags.filter(t => t !== 'OPTIONS' && t !== 'ETF');
+    const tagPills = displayTags.slice(0, 4).map(t => `<span class="mtag ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}">${esc(t)}</span>`).join('');
+    const flagPills = (r.flags || []).slice(0, 2).map(f => `<span class="mtag bad">${esc(f)}</span>`).join('');
+    const sp = typeof sparkSvg === 'function' ? sparkSvg(r.spark_21d || [], {w: 52, h: 16}) : '';
+    const pos = r.pos_52w_pct != null ? Math.max(0, Math.min(100, Number(r.pos_52w_pct))) : null;
+    const dotCls = pos != null ? (pos >= 85 ? 'hi' : pos <= 25 ? 'lo' : '') : '';
+    const rngHtml = pos != null
+      ? `<span class="rng-cell" title="52w range position: ${pos.toFixed(0)}%"><span class="rng-track"><span class="rng-dot ${dotCls}" style="left:${pos.toFixed(0)}%"></span></span><span>${r.dist_52w_high_pct!=null?r.dist_52w_high_pct+'%':'—'}</span></span>`
+      : (r.dist_52w_high_pct != null ? `${r.dist_52w_high_pct}%` : '—');
+    const rsiVal = r.rsi_2 != null ? Number(r.rsi_2) : null;
+    const rsiHtml = rsiVal == null ? '—'
+      : (rsiVal <= 10 ? `<span class="rsi-hot">${rsiVal}</span>`
+        : (rsiVal <= 20 ? `<span class="rsi-warm">${rsiVal}</span>`
+          : (rsiVal >= 85 ? `<span class="rsi-ob">${rsiVal}</span>` : String(rsiVal))));
     return `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
-      <td><b>${esc(r.ticker)}</b></td>
+      <td><span class="tk-cell"><span class="tk-sym">${esc(r.ticker)}</span>${inlineBadges}</span></td>
       <td class="${r.sector_posture==='FAVOR'?'good':r.sector_posture==='AVOID'?'bad':'muted'}">${esc(r.sector_etf)}</td>
+      <td class="spark-box">${sp || '<span class="muted">—</span>'}</td>
       <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
       <td class="num ${(r.chg_1d_pct||0)>=0?'good':'bad'}">${r.chg_1d_pct>=0?'+':''}${Number(r.chg_1d_pct||0).toFixed(1)}%</td>
       <td class="num ${(r.chg_5d_pct||0)>=0?'good':'bad'}">${r.chg_5d_pct>=0?'+':''}${Number(r.chg_5d_pct||0).toFixed(1)}%</td>
       <td class="num cbar ${(r.mom_12_1_pct||0)>=0?'good':'bad'}" style="--p:${Math.min(100,Math.round(Math.abs(Number(r.mom_12_1_pct||0))*1.4))}%;--cbar-c:${(r.mom_12_1_pct||0)>=0?'var(--good)':'var(--bad)'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
       <td class="num ${(r.dist_sma200_pct||0)>=0?'good':'bad'}">${r.dist_sma200_pct!=null?(r.dist_sma200_pct>=0?'+':'')+r.dist_sma200_pct+'%':'—'}</td>
-      <td class="num">${r.dist_52w_high_pct!=null?r.dist_52w_high_pct+'%':'—'}</td>
-      <td class="num ${(r.rsi_2!=null && r.rsi_2<=15)?'good':''}">${r.rsi_2!=null?r.rsi_2:'—'}</td>
+      <td class="num" data-sort="${r.dist_52w_high_pct!=null?r.dist_52w_high_pct:''}">${rngHtml}</td>
+      <td class="num" data-sort="${rsiVal!=null?rsiVal:''}">${rsiHtml}</td>
       <td class="num">${r.rv20_pct!=null?r.rv20_pct+'%':'—'}</td>
-      <td class="num">${r.dv20_m!=null?Math.round(r.dv20_m).toLocaleString():'—'}</td>
-      <td>${tagPills} ${flagPills}</td>
+      <td class="num" data-sort="${r.dv20_m!=null?r.dv20_m:''}">${_fmtDollarVol(r.dv20_m)}</td>
+      <td><div class="tag-wrap">${tagPills}${flagPills}</div></td>
       <td>
-        <button class="btn good-btn" onclick="event.stopPropagation();stageBroadStock(${i})">Stage</button>
-        <button class="btn" onclick="event.stopPropagation();openWebChainFromScan('${esc(r.ticker)}','');showTab('options')">Opt</button>
+        <span class="btn-pair">
+          <button class="btn good-btn" onclick="event.stopPropagation();stageBroadStock(${i})">Stage</button>
+          <button class="btn" onclick="event.stopPropagation();openWebChainFromScan('${esc(r.ticker)}','');showTab('options')">Opt</button>
+        </span>
       </td></tr>`;
-  }).join('') || '<tr><td colspan="13" class="muted">No tickers matched current filter.</td></tr>';
+  }).join('') || '<tr><td colspan="14" class="muted">No tickers matched current filter.</td></tr>';
+
+  const moreEl = document.getElementById('ds-more');
+  if (moreEl) {
+    if (filtered.length > BROAD_LIMIT) {
+      const rem = filtered.length - BROAD_LIMIT;
+      moreEl.style.display = 'flex';
+      moreEl.innerHTML = `<span class="muted">Showing ${BROAD_LIMIT} of ${filtered.length} matching tickers</span><button class="btn" onclick="showMoreBroad()">Show +${Math.min(150, rem)} more</button>`;
+    } else {
+      moreEl.style.display = 'none';
+      moreEl.innerHTML = '';
+    }
+  }
 }
 
 function stageBroadStock(idx) {

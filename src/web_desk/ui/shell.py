@@ -53,15 +53,20 @@ SHELL_BODY = """</style>
 <main class="wrap">
   <div class="ctx-deck">
     <div class="ctx-row">
-      <span id="tb-spy" class="pill">SPY —</span>
-      <span id="tb-vix" class="pill">VIX —</span>
-      <span id="tb-regime" class="pill">—</span>
-      <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
-      <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
-      <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (BTC-SPY correlation adjusted)">X-HEAT —</span>
-      <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
-      <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
-      <span id="tb-uni" class="pill info" style="cursor:pointer" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
+      <span class="ctx-group">
+        <span id="tb-spy" class="ctx-chip">SPY —</span>
+        <span id="tb-vix" class="ctx-chip">VIX —</span>
+        <span id="tb-uni" class="ctx-chip clickable" onclick="showTab('discover'); loadDiscover(false)" title="Tracked equities / expanded target &amp; archived chains">UNI —</span>
+      </span>
+      <span class="ctx-sep" aria-hidden="true"></span>
+      <span class="ctx-group">
+        <span id="tb-regime" class="pill">—</span>
+        <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
+        <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
+        <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (BTC-SPY correlation adjusted)">X-HEAT —</span>
+        <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
+        <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
+      </span>
       <span id="tb-macro" class="muted" style="margin-left:auto">Next: —</span>
     </div>
     <div class="ctx-row subtle">
@@ -134,7 +139,13 @@ SHELL_BODY = """</style>
       <div class="card c12">
         <h3>
           <span>Unified Opportunity Radar <span class="sub-note">Click row for Evidence Card · Stage for auto-sized ticket</span></span>
-          <button class="btn" id="btn-radar-div" onclick="toggleRadarDiversify()">Diversify: OFF</button>
+          <span class="tier-bar">
+            <button class="btn active" id="rt-ALL" onclick="setRadarTier('ALL')">All</button>
+            <button class="btn" id="rt-VALIDATED" onclick="setRadarTier('VALIDATED')">Validated</button>
+            <button class="btn" id="rt-LEAD" onclick="setRadarTier('LEAD')">Lead</button>
+            <button class="btn" id="rt-WATCHLIST" onclick="setRadarTier('WATCHLIST')">Watchlist</button>
+            <button class="btn" id="btn-radar-div" onclick="toggleRadarDiversify()">Diversify: OFF</button>
+          </span>
         </h3>
         <div class="scroll"><table id="t-radar"><thead><tr><th>Tier</th><th>Ticker</th><th>Strategy</th><th>Dir</th><th class="num">Match</th><th class="num">Cost</th><th>Flags</th><th>Setup</th><th>Stage</th></tr></thead><tbody></tbody></table></div>
       </div>
@@ -367,39 +378,45 @@ SHELL_BODY = """</style>
           </span>
         </h3>
         <div id="oh-pane-scan">
-          <div class="form-row">
-            <select id="oh-strat" class="inp" onchange="loadOptionsScan(false)">
-              <option value="all">All Strategies</option>
-              <option value="surface">Surface Optimizer [BEST · TAX]</option>
-              <option value="covered_call">Covered Calls [TFSA OK]</option>
-              <option value="long_call">Long Call [TFSA OK]</option>
-              <option value="long_put">Long Put [TFSA OK]</option>
-              <option value="bull_put">Bull Put [O1 · TAX]</option>
-              <option value="calendar">Calendar [WATCHLIST · TAX]</option>
-              <option value="bear_call">Bear Call [CAUTION · TAX]</option>
-              <option value="iron_condor">Iron Condor [CAUTION · TAX]</option>
-              <option value="short_put">Short Put [TAXABLE]</option>
-            </select>
-            <select id="oh-scope" class="inp" title="Universe Scope for Archive / Live Options Scan">
-              <option value="auto">Scope: All Archived DB</option>
-              <option value="core60">Scope: Core Liquid (60)</option>
-              <option value="broad150">Scope: Broad Market (190+)</option>
-              <option value="hotlist">Scope: Dynamic Flow Hotlist (OCC/FINRA/EDGAR)</option>
-              <option value="custom">Scope: Custom Tickers →</option>
-            </select>
-            <input id="oh-tickers" class="inp" style="width:170px" placeholder="Custom: RKLB,HOOD,SOFI,APP"/>
-            <input id="oh-q" class="inp" style="width:210px" placeholder="Filter: tfsa clean fric<12% dte>=30" oninput="renderOptScanRows()"/>
-            <button class="btn good-btn" onclick="document.getElementById('oh-strat').value='surface';loadOptionsScan(false)">Surface Best</button>
-            <button class="btn" onclick="document.getElementById('oh-strat').value='covered_call';loadOptionsScan(false)">Covered Call</button>
-            <button class="btn" onclick="document.getElementById('oh-q').value='tfsa clean';renderOptScanRows()">TFSA Clean</button>
-            <button class="btn" onclick="document.getElementById('oh-q').value='fric<12%';renderOptScanRows()">Fric&lt;12%</button>
-            <button class="btn" onclick="loadOptionsScan(false)">Archive Scan</button>
-            <button class="btn good-btn" onclick="loadOptionsScan(true)">Live Scan</button>
-            <span id="oh-scan-note" class="muted"></span>
+          <div class="scan-toolbar">
+            <div class="scan-bar-row">
+              <span class="scan-lbl">Scan</span>
+              <select id="oh-strat" class="inp" onchange="loadOptionsScan(false)">
+                <option value="all">All Strategies</option>
+                <option value="surface">Surface Optimizer [BEST · TAX]</option>
+                <option value="covered_call">Covered Calls [TFSA OK]</option>
+                <option value="long_call">Long Call [TFSA OK]</option>
+                <option value="long_put">Long Put [TFSA OK]</option>
+                <option value="bull_put">Bull Put [O1 · TAX]</option>
+                <option value="calendar">Calendar [WATCHLIST · TAX]</option>
+                <option value="bear_call">Bear Call [CAUTION · TAX]</option>
+                <option value="iron_condor">Iron Condor [CAUTION · TAX]</option>
+                <option value="short_put">Short Put [TAXABLE]</option>
+              </select>
+              <select id="oh-scope" class="inp" title="Universe Scope for Archive / Live Options Scan">
+                <option value="auto">Scope: All Archived DB</option>
+                <option value="core60">Scope: Core Liquid (60)</option>
+                <option value="broad150">Scope: Broad Market (190+)</option>
+                <option value="hotlist">Scope: Dynamic Flow Hotlist (OCC/FINRA/EDGAR)</option>
+                <option value="custom">Scope: Custom Tickers →</option>
+              </select>
+              <input id="oh-tickers" class="inp" style="width:170px" placeholder="Custom: RKLB,HOOD,SOFI,APP"/>
+              <button class="btn" onclick="loadOptionsScan(false)">Archive Scan</button>
+              <button class="btn good-btn" onclick="loadOptionsScan(true)">Live Scan</button>
+              <span id="oh-scan-note" class="muted" style="margin-left:auto;font-size:11.5px"></span>
+            </div>
+            <div class="scan-bar-row filters">
+              <span class="scan-lbl">Filter</span>
+              <input id="oh-q" class="inp" style="width:230px" placeholder="tfsa clean fric<12% dte>=30" oninput="renderOptScanRows()"/>
+              <button class="btn good-btn" onclick="document.getElementById('oh-strat').value='surface';loadOptionsScan(false)">Surface Best</button>
+              <button class="btn" onclick="document.getElementById('oh-strat').value='covered_call';loadOptionsScan(false)">Covered Call</button>
+              <button class="btn" onclick="document.getElementById('oh-q').value='tfsa clean';renderOptScanRows()">TFSA Clean</button>
+              <button class="btn" onclick="document.getElementById('oh-q').value='fric<12%';renderOptScanRows()">Fric&lt;12%</button>
+            </div>
           </div>
           <div class="grid">
-            <div class="c7" style="overflow-x:auto">
-              <table id="oh-scan-tbl"><thead><tr><th>Badge</th><th>Ticker</th><th>Strategy</th><th>Exp</th><th>Strikes</th><th class="num">Mid</th><th class="num">Ref Price</th><th class="num">Fric%</th><th class="num">Risk$</th><th>TFSA</th></tr></thead><tbody></tbody></table>
+            <div class="c7" style="max-height:580px;overflow:auto">
+              <table id="oh-scan-tbl" class="sticky-tbl"><thead><tr><th>Badge</th><th>Ticker</th><th>Strategy</th><th>Exp</th><th>Strikes</th><th class="num">Mid / RoR</th><th class="num">Ref Price</th><th class="num">Fric%</th><th class="num">Risk$</th><th>TFSA</th></tr></thead><tbody></tbody></table>
             </div>
             <div class="c5">
               <div id="oh-scan-insp" class="card" style="background:var(--panel)"><span class="muted">Click any candidate row to inspect its 2D Price×IV Risk Heatmap, Stage an auto-sized ticket, or log a real fill.</span></div>
@@ -421,7 +438,7 @@ SHELL_BODY = """</style>
           </div>
           <div class="grid">
             <div class="c7" style="max-height:520px;overflow:auto">
-              <table id="oh-ch-tbl" class="no-sort"><thead><tr><th>Stage C</th><th class="num">C.OI</th><th class="num">C.IV</th><th class="num">C.Δ</th><th class="num">C.Bid/Ask</th><th style="text-align:center">STRIKE</th><th class="num">P.Bid/Ask</th><th class="num">P.Δ</th><th class="num">P.IV</th><th class="num">P.OI</th><th>Stage P</th></tr></thead><tbody></tbody></table>
+              <table id="oh-ch-tbl" class="no-sort sticky-tbl"><thead><tr><th>Stage C</th><th class="num">C.OI</th><th class="num">C.IV</th><th class="num">C.Δ</th><th class="num">C.Bid/Ask</th><th style="text-align:center">STRIKE</th><th class="num">P.Bid/Ask</th><th class="num">P.Δ</th><th class="num">P.IV</th><th class="num">P.OI</th><th>Stage P</th></tr></thead><tbody></tbody></table>
             </div>
             <div class="c5">
               <div class="form-row">
@@ -516,14 +533,16 @@ SHELL_BODY = """</style>
             <button class="btn" id="dsp-oversold" onclick="setBroadPreset('oversold')">RSI(2)≤15</button>
             <button class="btn" id="dsp-options" onclick="setBroadPreset('options')">Has Options</button>
             <button class="btn" id="dsp-etfs" onclick="setBroadPreset('etfs')">ETFs</button>
-            <span id="ds-count" class="muted"></span>
+            <span id="ds-count" class="muted" style="margin-left:auto"></span>
           </div>
+          <div id="ds-summary" class="summary-strip" style="display:none"></div>
           <div style="max-height:560px;overflow:auto">
-            <table id="ds-tbl">
-              <thead><tr><th>Ticker</th><th>Sec</th><th class="num">Spot</th><th class="num">1d%</th><th class="num">5d%</th><th class="num">12-1m%</th><th class="num">vs 200d</th><th class="num">vs 52wH</th><th class="num">RSI(2)</th><th class="num">RV20%</th><th class="num">DV($M)</th><th>Tags / Flags</th><th>Action</th></tr></thead>
-              <tbody><tr><td colspan="13" class="muted">Click [9] DISCOVERY to load full market screen…</td></tr></tbody>
+            <table id="ds-tbl" class="sticky-tbl">
+              <thead><tr><th>Ticker</th><th>Sec</th><th>21d</th><th class="num">Spot</th><th class="num">1d%</th><th class="num">5d%</th><th class="num">12-1m%</th><th class="num">vs 200d</th><th class="num">52w Pos / Hi</th><th class="num">RSI(2)</th><th class="num">RV20%</th><th class="num">Vol ($/d)</th><th>Tags / Flags</th><th>Action</th></tr></thead>
+              <tbody><tr><td colspan="14" class="muted">Click [9] DISCOVERY to load full market screen…</td></tr></tbody>
             </table>
           </div>
+          <div id="ds-more" class="show-more-bar" style="display:none"></div>
         </div>
 
         <div id="disc-pane-lenses" style="display:none">

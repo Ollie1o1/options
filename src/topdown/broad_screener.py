@@ -185,7 +185,14 @@ def build_broad_stock_screen(
         rv20_pct = round(rv20_raw * 100.0, 1) if np.isfinite(rv20_raw) else None
 
         hi52 = float(np.max(cs[-252:])) if len(cs) >= 20 else spot
+        lo52 = float(np.min(cs[-252:])) if len(cs) >= 20 else spot
         dist_hi52 = round(((spot / hi52) - 1.0) * 100.0, 1) if hi52 > 0 else None
+        pos_52w_pct = (
+            round(max(0.0, min(100.0, ((spot - lo52) / (hi52 - lo52)) * 100.0)), 1)
+            if hi52 > lo52
+            else (100.0 if hi52 > 0 else None)
+        )
+        spark_21d = [round(float(x), 2) for x in cs[-21:] if np.isfinite(x)]
 
         sec = sym if is_etf and sym in postures else get_sector_etf(sym)
         posture = str(postures.get(sec, "NEUTRAL")) if sec else "NEUTRAL"
@@ -233,6 +240,8 @@ def build_broad_stock_screen(
                 "mom_12_1_pct": mom12_1,
                 "dist_sma200_pct": round(dist200, 1) if dist200 is not None else None,
                 "dist_52w_high_pct": dist_hi52,
+                "pos_52w_pct": pos_52w_pct,
+                "spark_21d": spark_21d,
                 "rsi_2": rsi2,
                 "rv20_pct": rv20_pct,
                 "dv20_m": round(dv20_m, 1),
