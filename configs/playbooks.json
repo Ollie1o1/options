@@ -26,6 +26,30 @@
       "notes": "Core TFSA allocation sleeve: top-3 Outlook ETFs scaled by clip(0.14/sigma_20, 0.25, 1.00)."
     },
     {
+      "id": "cross_asset_diversifier",
+      "label": "Cross-Asset Defensive Diversifier",
+      "asset_class": "etf",
+      "horizon_days": [21, 63],
+      "accounts": ["tfsa", "taxable"],
+      "evidence_tier": "VALIDATED",
+      "prereg": "docs/PREREG_CROSS_ASSET_DIVERSIFIER_20261220.md",
+      "result": "docs/RESULT_CROSS_ASSET_DIVERSIFIER_20261220.md",
+      "stats": {
+        "n": 130,
+        "window": "2016-2026 holdout (2007-2015 sanity confirmed)",
+        "sharpe": 0.685,
+        "cagr": 0.0525,
+        "max_dd": -0.0943,
+        "corr_vs_vm_outlook": 0.4464,
+        "blend_70_30_sharpe": 1.155,
+        "blend_70_30_max_dd": -0.1154,
+        "delta_max_dd_ci_lo": 0.0018,
+        "delta_max_dd_ci_hi": 0.0545
+      },
+      "default_friction_bps": 10,
+      "notes": "Optional 30% TFSA defensive complement to VM_OUTLOOK_TOP3 using 10 disjoint macro/global ETFs (EFA, EEM, IEF, SHY, DBC, HYG, LQD, UUP, SLV, VNQ) filtered by mom_12_1>0 & close>SMA200, vol-scaled clip(0.10/rv20, 0.25, 1.00). Cuts portfolio vol (-19%) and MaxDD (+0.91% [+0.18%, +5.45%]) while trading ~2.4%/yr raw CAGR vs 100% VM_OUTLOOK_TOP3."
+    },
+    {
       "id": "equity_pullback",
       "label": "Uptrend Pullback (Shares)",
       "asset_class": "stock",
@@ -133,7 +157,7 @@
       "result": null,
       "stats": {},
       "default_friction_bps": null,
-      "notes": "25-60 DTE ~0.25d covered call screen on >=100-share holdings above cost basis."
+      "notes": "25-60 DTE ~0.25d covered call screen on >=100-share holdings above cost basis. CAUTION (RESULT_COVERED_CALL_TFSA_20261220.md, CLOSED): on 2020-2026 real Dolt chains, monthly 0.25d covered calls (even VRP-gated >=1.15x) lagged Buy-and-Hold by -1.4% to -2.6%/yr; use only when intentionally willing to exit shares at the strike, not as an alpha overlay."
     },
     {
       "id": "insider_cluster",

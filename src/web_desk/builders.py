@@ -276,9 +276,18 @@ def build_desk_overview(
     # via `/desk/api/options-forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
     options_forensics: Dict[str, Any] = {"lazy": True}
 
+    profit_loop: Dict[str, Any] = {}
+    try:
+        from src.profit_loop import build_profit_loop
+
+        profit_loop = build_profit_loop(rebalance=rebalance, sleeve_guard=sleeve_guard)
+    except Exception:
+        pass
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
+            "profit_loop": profit_loop,
             "action_plan": plain_english_action_plan(snap),
             "best_action": best_action_data,
             "execution_window": exec_window,

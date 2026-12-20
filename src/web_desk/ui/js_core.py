@@ -310,6 +310,23 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
     `<div class="ritual-step"><b>${st.step}. ${esc(st.title)}</b> <span class="pill info">${esc(st.status)}</span><div>${esc(st.headline)}</div><div class="muted">${esc(st.detail)}</div></div>`
   ).join('');
 
+  // [1] Profit Loop Summary Strip (Core TFSA, O1 SPY, Crypto Trend, Next Unlock & Server)
+  const plEl = document.getElementById('t-profit-loop');
+  const plCards = STATE.profit_loop?.cards || [];
+  if (plEl && plCards.length) {
+    plEl.innerHTML = plCards.map(c => {
+      const cls = c.status === 'OK' ? 'good' : (c.status === 'WARN' ? 'warn' : 'info');
+      return `<div class="subcard" style="padding:8px 10px">
+        <div class="subcard-head" style="margin-bottom:2px"><span class="muted" style="font-size:11px;font-weight:700">${esc(c.title)}</span><span class="pill ${cls}">${esc(c.status)}</span></div>
+        <div style="font-weight:700;font-size:13px;color:var(--ink-strong)">${esc(c.headline)}</div>
+        <div class="muted" style="font-size:11px;margin-top:2px">${esc(c.subline)}</div>
+      </div>`;
+    }).join('');
+  } else if (plEl) {
+    const plc = document.getElementById('t-profit-loop-card');
+    if (plc) plc.style.display = 'none';
+  }
+
   // [1] Market & Vol Telemetry Strip (SPY 30d tape, CBOE VIX Term Structure, Liquidity & Heat)
   const mp = STATE.alpha?.macro_plumbing || {};
   const vc = mp.vix_curve || {};
@@ -458,6 +475,35 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
   document.querySelector('#a-edgar tbody').innerHTML = (alpha.edgar_events || []).slice(0, 20).map(e => `<tr class="clickable" onclick="openCard('${esc(e.ticker)}')">
     <td><span class="pill warn">${esc(e.event_type)}</span></td><td><b>${esc(e.ticker)}</b></td>
     <td>${esc(e.filed_date)}</td><td>${esc(e.summary)}</td><td class="muted">${esc(e.source)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Click UPD ALPHA to fetch SEC EDGAR filings.</td></tr>';
+
+  // Collapse 0-row Alpha Labs tables into compact 1-line toggles so populated panels stay prominent
+  [
+    ['a-skew', (alpha.skew_signals || []).length, '0 skew/GEX signals cached — click UPD ALPHA to archive chains.'],
+    ['a-occ', (alpha.occ_uoa || []).length, '0 OCC volume/OI surges cached — click UPD ALPHA or run `opt alpha archive-occ`.'],
+    ['a-cal', (alpha.calendar_spreads || []).length, '0 front-rich ETF calendars right now.'],
+    ['a-finra', (alpha.finra_flow || []).length, '0 FINRA Reg SHO rows cached — click UPD ALPHA to refresh.'],
+    ['a-edgar', (alpha.edgar_events || []).length, '0 SEC EDGAR events cached — click UPD ALPHA to refresh.'],
+  ].forEach(([tid, cnt, hint]) => {
+    const tbl = document.getElementById(tid);
+    const wrap = tbl?.closest('.scroll');
+    if (!wrap) return;
+    let note = wrap.parentElement?.querySelector(`.empty-toggle[data-for="${tid}"]`);
+    if (cnt === 0) {
+      wrap.style.display = 'none';
+      if (!note) {
+        note = document.createElement('details');
+        note.className = 'empty-toggle muted';
+        note.setAttribute('data-for', tid);
+        note.style.cssText = 'font-size:12px;margin-top:4px';
+        wrap.parentElement.appendChild(note);
+      }
+      note.innerHTML = `<summary style="cursor:pointer">${esc(hint)} (show empty table)</summary>`;
+      note.ontoggle = () => { wrap.style.display = note.open ? '' : 'none'; };
+    } else {
+      wrap.style.display = '';
+      if (note) note.remove();
+    }
+  });
 
   // [4] Portfolio Heat, 3-Bucket Attribution, Open Paper Options, Ghost Race & Book
   const hPctBar = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));

@@ -90,6 +90,9 @@ SHELL_BODY = """</style>
   <!-- [1] TODAY -->
   <div id="tab-today" class="tab active">
     <div class="grid">
+      <div class="card c12" id="t-profit-loop-card" style="padding:10px 14px">
+        <div id="t-profit-loop" class="kpi-grid"></div>
+      </div>
       <div class="card c12" id="t-pulse-card" style="padding:12px 14px">
         <div id="t-pulse" class="pulse-grid">
           <div class="pulse-tile"><div class="skel" style="height:64px"></div></div>
