@@ -129,4 +129,63 @@ svg { width:100%; height:auto; display:block; }
 .oi-p { background-image:linear-gradient(90deg, color-mix(in srgb,var(--bad) 18%,transparent) var(--p,0%), transparent var(--p,0%)); }
 .tier-bar { display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; }
 .show-more-bar { display:flex; justify-content:center; align-items:center; gap:10px; padding:10px 0 2px; }
+
+/* ── 60-Second Morning Ritual Cockpit ── */
+.ritual-hero {
+  display:flex; flex-direction:column; gap:10px; padding:16px 18px; border-radius:var(--radius);
+  background:linear-gradient(135deg, color-mix(in srgb, var(--amber) 9%, var(--surface)), var(--surface) 62%);
+  border:1px solid color-mix(in srgb, var(--amber) 35%, var(--line));
+  border-left:4px solid var(--amber);
+}
+.ritual-hero.tone-good {
+  background:linear-gradient(135deg, color-mix(in srgb, var(--good) 9%, var(--surface)), var(--surface) 62%);
+  border-color:color-mix(in srgb, var(--good) 35%, var(--line)); border-left-color:var(--good);
+}
+.ritual-hero.tone-bad {
+  background:linear-gradient(135deg, color-mix(in srgb, var(--bad) 11%, var(--surface)), var(--surface) 62%);
+  border-color:color-mix(in srgb, var(--bad) 45%, var(--line)); border-left-color:var(--bad);
+}
+.ritual-hero.tone-warn {
+  background:linear-gradient(135deg, color-mix(in srgb, var(--warn) 10%, var(--surface)), var(--surface) 62%);
+  border-color:color-mix(in srgb, var(--warn) 40%, var(--line)); border-left-color:var(--warn);
+}
+.ritual-hero-top { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.ritual-verdict { font-size:16px; font-weight:700; color:var(--strong); line-height:1.35; letter-spacing:-0.01em; }
+.ritual-prog-wrap { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.ritual-prog-bar { flex:1 1 180px; height:7px; border-radius:999px; background:var(--bg); border:1px solid var(--line); overflow:hidden; }
+.ritual-prog-fill { height:100%; background:var(--good); border-radius:999px; transition:width .2s ease; }
+.ritual-kpis { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; }
+@media (max-width:1100px) { .ritual-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+@media (max-width:600px) { .ritual-kpis { grid-template-columns:1fr; } }
+.ritual-step {
+  border:1px solid var(--line); border-left:3px solid var(--amber); padding:12px 15px; margin:10px 0;
+  background:var(--panel); border-radius:var(--radius); transition:border-color .15s ease, opacity .15s ease;
+}
+.ritual-step.tone-good { border-left-color:var(--good); }
+.ritual-step.tone-bad { border-left-color:var(--bad); }
+.ritual-step.tone-warn { border-left-color:var(--warn); }
+.ritual-step.tone-info { border-left-color:var(--blue); }
+.ritual-step.done { opacity:0.68; border-left-color:var(--good); }
+.ritual-step-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.ritual-step-left { display:flex; align-items:center; gap:9px; min-width:0; }
+.ritual-check {
+  width:24px; height:24px; border-radius:50%; border:1.5px solid var(--line-strong);
+  background:var(--bg); color:var(--strong); font-family:var(--font-mono); font-size:11.5px; font-weight:700;
+  display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;
+  transition:background .15s ease, border-color .15s ease, color .15s ease;
+}
+.ritual-check:hover { border-color:var(--amber); }
+.ritual-step.done .ritual-check { background:var(--good); border-color:var(--good); color:var(--on-amber); }
+.ritual-step-title { font-size:13.5px; font-weight:700; color:var(--strong); }
+.ritual-step-hl { font-size:13px; font-weight:600; color:var(--ink); margin:2px 0 4px; }
+.ritual-step-body { margin-top:8px; padding-top:8px; border-top:1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.ritual-setup-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:8px; margin-top:6px; }
+.ritual-setup-card {
+  background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:9px 11px;
+  display:flex; flex-direction:column; gap:5px;
+}
+.ritual-alloc-bar {
+  display:flex; height:10px; border-radius:999px; overflow:hidden; background:var(--bg);
+  border:1px solid var(--line); margin:6px 0;
+}
 """

@@ -87,9 +87,25 @@ SHELL_BODY = """</style>
   </div>
   <!-- [0] 60-SECOND MORNING RITUAL -->
   <div id="tab-ritual" class="tab">
-    <div class="card">
-      <h3>60-Second Morning Ritual <span id="r-grade" class="pill good">—</span></h3>
-      <div id="r-steps">Loading morning checklist…</div>
+    <div class="grid">
+      <div class="c12" id="r-hero">
+        <div class="card">
+          <h3>60-Second Morning Ritual <span id="r-grade" class="pill good">—</span></h3>
+          <div class="muted">Loading morning briefing…</div>
+        </div>
+      </div>
+      <div class="c12" id="r-kpis"></div>
+      <div class="card c12">
+        <h3>
+          <span>5-Step Pre-Flight Checklist <span id="r-asof" class="sub-note"></span></span>
+          <span class="btn-pair">
+            <span id="r-prog-txt" class="muted" style="font-size:11.5px;margin-right:4px">0 / 5 reviewed</span>
+            <button class="btn" onclick="resetRitualChecklist()">Reset Checks</button>
+            <button class="btn good-btn" onclick="showTab('today')">Open Today Cockpit →</button>
+          </span>
+        </h3>
+        <div id="r-steps">Loading morning checklist…</div>
+      </div>
     </div>
   </div>
 
