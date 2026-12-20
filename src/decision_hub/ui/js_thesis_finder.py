@@ -19,13 +19,23 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
     crTxt = `${mins < 1 ? 'live' : mins + 'm ago'} (${cr.universe_count || 0} coins)`;
   }
   const dis = S.refreshingData ? 'disabled' : '';
+  const needEq = eq.status !== 'fresh';
+  const needCh = ch.status !== 'fresh';
+  const needCr = cr.status !== 'fresh' && cr.status !== 'refreshing';
+  const allFresh = !needEq && !needCh && !needCr;
+  const fBadge = allFresh
+    ? '<span class="badge b-green" title="All local prices, chains, and crypto are current">UP TO DATE — No refresh needed</span>'
+    : (eq.status === 'empty' || eq.status === 'stale'
+        ? '<span class="badge b-red" title="Click Refresh All to pull latest prices &amp; chains">OUT OF DATE — Update recommended</span>'
+        : '<span class="badge b-amber" title="Some feeds are behind; refresh recommended">UPDATE RECOMMENDED</span>');
   el.innerHTML = `
+    ${fBadge}
     <span>${dot(eq.status)}<b>OHLCV:</b> ${esc(eqTxt)}</span>
     <span>${dot(ch.status)}<b>Chains:</b> ${esc(chTxt)}</span>
     <span>${dot(cr.status)}<b>Crypto:</b> ${esc(crTxt)}</span>
     <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-      <button type="button" class="btn" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : 'Refresh Crypto'}</button>
-      <button type="button" class="btn" data-dref="all" ${dis}>Refresh All</button>
+      <button type="button" class="btn ${needCr ? 'go' : ''}" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : (needCr ? 'Refresh Crypto' : 'Crypto Fresh')}</button>
+      <button type="button" class="btn ${(needEq || needCh) ? 'go' : ''}" data-dref="all" ${dis}>${(needEq || needCh) ? 'Refresh All' : 'All Fresh'}</button>
     </span>`;
 }
 
@@ -496,6 +506,25 @@ function finderCard(it, tierCls) {
   </div>`;
 }
 
+function profitLoopStripHtml(pl) {
+  const cards = (pl && Array.isArray(pl.cards)) ? pl.cards : [];
+  if (!cards.length) return '';
+  return `<div class="box" style="margin-bottom:10px;padding:10px 12px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+      <b style="color:var(--strong);font-size:12px;text-transform:uppercase;letter-spacing:.4px">Profit Loop</b>
+      <span class="muted" style="font-size:11px">Core TFSA · O1 Fills · Crypto Trend · Next Unlock (counts only)</span>
+    </div>
+    <div class="kpis kpis-4">${cards.map(c => {
+      const bCls = c.status === 'OK' ? 'b-green' : (c.status === 'WARN' ? 'b-amber' : 'b-blue');
+      return `<div class="kpi" style="text-align:left">
+        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>${esc(c.title)}</span><span class="badge ${bCls}">${esc(c.status)}</span></div>
+        <b style="font-size:13px;display:block;margin-top:3px">${esc(c.headline)}</b>
+        <div class="muted" style="font-size:11px;margin-top:2px;font-weight:400">${esc(c.subline)}</div>
+      </div>`;
+    }).join('')}</div>
+  </div>`;
+}
+
 function renderFinder() {
   const d = S.finder;
   const filtBar = `<div class="finder-bar">
@@ -508,7 +537,7 @@ function renderFinder() {
   const w = d.execution_window || {};
   if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
-  $('tab-finder').innerHTML = regimeMiniStripHtml() + filtBar + `<div class="grid">
+  $('tab-finder').innerHTML = profitLoopStripHtml(d.profit_loop) + regimeMiniStripHtml() + filtBar + `<div class="grid">
     ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
     ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
     ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}

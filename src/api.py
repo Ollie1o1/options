@@ -32,7 +32,7 @@ load_project_env()
 
 logger = logging.getLogger("api")
 app = FastAPI(title="Options Screener API", version="1.0.0")
-_executor = ThreadPoolExecutor(max_workers=2)
+_executor = ThreadPoolExecutor(max_workers=6)
 
 # ── Market context TTL cache (60s) ─────────────────────────────────────────
 _market_cache: Dict[str, Any] = {}
@@ -319,8 +319,9 @@ def _build_desk_card(
 @app.get("/desk", response_class=HTMLResponse)
 async def desk_terminal_page():
     """Serve the zero-reload Bloomberg × Amber CRT local Web Cockpit."""
-    from .web_terminal import TERMINAL_HTML
+    from .web_terminal import TERMINAL_HTML, ensure_cross_surface_warm
 
+    ensure_cross_surface_warm(origin="desk")
     return HTMLResponse(content=TERMINAL_HTML)
 
 
@@ -673,6 +674,10 @@ async def crypto_desk_route(request: Request, rest: str = ""):
     import asyncio
 
     from .crypto_desk.web import get_app
+    from .web_terminal import ensure_cross_surface_warm
+
+    if rest == "":
+        ensure_cross_surface_warm(origin="crypto")
 
     body = await request.body()
     raw_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")

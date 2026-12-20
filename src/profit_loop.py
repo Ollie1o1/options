@@ -1,0 +1,148 @@
+"""High-signal Profit Loop summary strip shared by `/desk` and `/decide`.
+
+HARD ZERO-LEAK INVARIANT:
+  - Never queries or surfaces returns, PnL, win rates, or outcomes of any LOCKED forward study.
+  - Reports ONLY portfolio execution state (TFSA core, FX/WHT posture, Sleeve Guard), O1 real fill
+    counts + H4 liquidity window, forward-study week counts, and server/unlock readiness.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+
+
+def build_profit_loop(
+    *,
+    rebalance: Optional[Dict[str, Any]] = None,
+    sleeve_guard: Optional[Dict[str, Any]] = None,
+    now_utc: Optional[dt.datetime] = None,
+    estimates_db: str = "data/estimates_archive.db",
+    server_log_dir: str = "logs/server",
+) -> Dict[str, Any]:
+    """Assemble the 4-card Profit Loop summary dict (strictly counts/status only)."""
+    from src.profile import load_profile
+    from src.radar.live_options import options_execution_window_guidance
+    from src.server_check import build_server_check
+    from src.tfsa_tax import estimate_wealthsimple_fx_economics
+
+    now = now_utc or dt.datetime.now(dt.timezone.utc)
+    now_et = now.astimezone(ET) if now.tzinfo else now.replace(tzinfo=dt.timezone.utc).astimezone(ET)
+    prof = load_profile()
+    sc = build_server_check(
+        today=now_et.date(),
+        estimates_db=estimates_db,
+        server_log_dir=server_log_dir,
+    )
+    win = options_execution_window_guidance(now_et=now_et)
+    h4_open = str(win.get("window") or "") == "OPTIMAL_OPRA_WINDOW"
+    h4_label = "OPEN" if h4_open else str(win.get("window") or "CLOSED").replace("_", " ")
+
+    # 1. Core TFSA Sleeve
+    reb = rebalance or {}
+    fx = reb.get("fx_economics") or estimate_wealthsimple_fx_economics(
+        account_usd=prof.tfsa_usd,
+        rebalance_turnover_usd=float(reb.get("turnover_usd") or prof.tfsa_usd * 0.35),
+        ws_usd_account=prof.ws_usd_account,
+        ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
+    )
+    sg = sleeve_guard or reb.get("sleeve_guard") or {}
+    sg_state = str(sg.get("state") or "WAITING").upper()
+    due_flag = bool(reb.get("due"))
+    ex_div_n = len(reb.get("ex_div_warnings") or [])
+    fx_tag = str(fx.get("mode") or ("Wealthsimple USD ($10/mo)" if fx.get("ws_usd_account") else "CAD FX 1.5%/leg"))
+    annual_sav = float(fx.get("annual_savings_usd") or 0.0)
+    sav_note = f"saves ~${annual_sav:,.0f}/yr" if annual_sav >= 0 else f"breakeven ${float(fx.get('breakeven_monthly_turnover_usd') or 667):,.0f}/mo"
+    tfsa_status = "WARN" if (sg_state in ("REVIEW", "PAUSE") or due_flag) else "OK"
+    tfsa_card = {
+        "id": "tfsa_core",
+        "title": "1. Core TFSA (VM_OUTLOOK_TOP3)",
+        "headline": f"${prof.tfsa_usd:,.0f} · Guard {sg_state}" + (" · REBAL DUE" if due_flag else " · On Target"),
+        "subline": (
+            f"{fx_tag} ({sav_note})"
+            + (f" · {ex_div_n} ex-div WHT note" if ex_div_n else "")
+            + " · Optional 30% Cross-Asset Diversifier VALIDATED"
+        ),
+        "status": tfsa_status,
+        "sleeve_guard_state": sg_state,
+        "rebalance_due": due_flag,
+        "ws_usd_account": bool(fx.get("ws_usd_account")),
+    }
+
+    # 2. O1 SPY Limit-Fill & Paper Clock (counts only)
+    clocks = sc.get("paper_clocks") or {}
+    o1_fills = clocks.get("o1_real_fills") or {}
+    o1_paper = clocks.get("o1_paper") or {}
+    fills_n = int(o1_fills.get("filled") or 0)
+    fills_target = int(o1_fills.get("needed") or 20)
+    o1_closed = int(o1_paper.get("closed") or 0)
+    o1_need = int(o1_paper.get("needed_closed") or 8)
+    o1_status = "OK" if h4_open else "INFO"
+    o1_card = {
+        "id": "o1_spy",
+        "title": "2. O1 SPY Spreads (k <= 0.35)",
+        "headline": f"{fills_n}/{fills_target} Real Fills · H4 {h4_label}",
+        "subline": (
+            f"O1 paper {o1_closed}/{o1_need} closed wks (counts only) · "
+            + ("Peak liquidity OPEN now" if h4_open else "Wait for 11:30-13:30 / 15:15-15:50 ET H4 window")
+        ),
+        "status": o1_status,
+        "real_fills": fills_n,
+        "real_fills_target": fills_target,
+        "h4_open": h4_open,
+        "o1_paper_closed_weeks": o1_closed,
+    }
+
+    # 3. Crypto Trend Paper Clock (counts only)
+    tr_paper = clocks.get("crypto_trend_paper") or {}
+    tr_weeks = int(tr_paper.get("weeks") or 0)
+    tr_need = int(tr_paper.get("needed_weeks") or 12)
+    crypto_card = {
+        "id": "crypto_trend",
+        "title": "3. Crypto Trend (BTC/ETH Paper)",
+        "headline": f"{tr_weeks}/{tr_need} Paper Wks · Maker-Only Discipline",
+        "subline": "Long-only trend paper clock (counts only) · Limit maker 0.015% vs taker 0.045% RT",
+        "status": "OK" if tr_weeks >= tr_need else "INFO",
+        "completed_weeks": tr_weeks,
+        "target_weeks": tr_need,
+    }
+
+    # 4. Next Unlock & Always-On Server Readiness
+    est = sc.get("estimates_jan15") or {}
+    snaps = int(est.get("spaced_count") or 0)
+    snaps_req = int(est.get("needed") or 4)
+    srv = sc.get("server") or {}
+    srv_deployed = bool(srv.get("deployed"))
+    if snaps >= snaps_req:
+        est_note = f"2027-01-15 revisions ready ({snaps}/{snaps_req} 21d snaps)"
+    else:
+        spaced_dates = est.get("spaced_dates") or []
+        next_elig = ""
+        if spaced_dates:
+            try:
+                next_elig = (dt.date.fromisoformat(str(spaced_dates[-1])) + dt.timedelta(days=21)).isoformat()
+            except ValueError:
+                next_elig = ""
+        est_note = (
+            f"2027-01-15 needs {snaps_req - snaps} more snap ({snaps}/{snaps_req}"
+            + (f", next >= {next_elig})" if next_elig else ")")
+        )
+    srv_status = "OK" if (srv_deployed and snaps >= snaps_req) else "WARN"
+    unlock_card = {
+        "id": "next_unlock_server",
+        "title": "4. Next Unlock & Server",
+        "headline": f"2027-01-15 PEAD/Rev · {'Server LIVE' if srv_deployed else 'Pre-Server (Local)'}",
+        "subline": f"{est_note} · Run `opt lab server-check` before deploy",
+        "status": srv_status,
+        "next_unlock_date": "2027-01-15",
+        "estimates_spaced_snapshots": snaps,
+        "estimates_required_snapshots": snaps_req,
+        "server_deployed": srv_deployed,
+    }
+
+    return {
+        "as_of_utc": now.isoformat(timespec="seconds"),
+        "cards": [tfsa_card, o1_card, crypto_card, unlock_card],
+    }

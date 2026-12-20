@@ -775,6 +775,18 @@ class DecisionHub:
         )
 
         mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
+        exec_guards: Dict[str, Any] = {}
+        try:
+            from src.decision_hub.execution_guards import evaluate_equity_execution_guards
+
+            exec_guards = evaluate_equity_execution_guards(
+                selected_vehicle=chosen_v,
+                window_code=win_code,
+                risk_usd=rk,
+                spread_bps=float(real_spread_bps) if real_spread_bps is not None else None,
+            )
+        except Exception:
+            exec_guards = {}
         return {
             "asset_class": "equity",
             "symbol": ticker,
@@ -802,6 +814,7 @@ class DecisionHub:
             "history_odds": history_odds,
             "market_vs_model": market_vs_model,
             "book_impact": book_impact,
+            "execution_guards": exec_guards,
             "o1_fill_progress": self.o1_fill_progress(),
             "labels": _probability_labels("equity"),
             "chain_ranking": chain_ranking,
@@ -1005,6 +1018,21 @@ class DecisionHub:
             book_impact=book_impact,
         )
 
+        line_geometry: Dict[str, Any] = {}
+        try:
+            from src.decision_hub.execution_guards import evaluate_crypto_line_geometry
+
+            line_geometry = evaluate_crypto_line_geometry(
+                coin=coin,
+                side="long" if direction == "bull" else "short",
+                entry_px=float(pl["entry_px"]),
+                stop_px=float(pl["stop_px"]),
+                target_px=float(pl["target_px"]) if pl.get("target_px") else None,
+                daily_df=done,
+            )
+        except Exception:
+            line_geometry = {}
+
         return {
             "asset_class": "crypto",
             "symbol": coin,
@@ -1024,6 +1052,7 @@ class DecisionHub:
             "selected_vehicle_id": chosen_v["id"],
             "history_odds": history_odds,
             "book_impact": book_impact,
+            "line_geometry": line_geometry,
             "labels": _probability_labels("crypto"),
             "crypto_structure_ranking": crypto_ranking,
             "steelman_redteam": steel_red,

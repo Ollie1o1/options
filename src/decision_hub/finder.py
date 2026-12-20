@@ -609,8 +609,17 @@ def build_opportunity_finder(
     tier2 = _finish(t2, 12)
     tier3 = _finish(t3, 10)
 
+    profit_loop: Dict[str, Any] = {}
+    try:
+        from src.profit_loop import build_profit_loop
+
+        profit_loop = build_profit_loop()
+    except Exception:
+        pass
+
     return {
         "asset_filter": filt,
+        "profit_loop": profit_loop,
         "sources": {
             "equity_available": equity_hub is not None or equity_best is not None,
             "crypto_available": crypto_snap is not None,

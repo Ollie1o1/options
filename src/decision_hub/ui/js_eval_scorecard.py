@@ -302,6 +302,45 @@ function bookImpactHtml(bi) {
   </div>`;
 }
 
+function executionGuardsHtml(d) {
+  const items = [];
+  const eg = d && d.execution_guards;
+  if (eg && Array.isArray(eg.warnings)) {
+    eg.warnings.forEach(w => items.push({
+      level: w.severity === 'WARN' ? 'amber' : 'blue',
+      code: w.code || 'EXEC_GUARD',
+      headline: w.title || w.headline || '',
+      detail: w.detail || '',
+    }));
+  }
+  const lg = d && d.line_geometry;
+  if (lg) {
+    (lg.warnings || []).forEach(w => items.push({
+      level: w.severity === 'WARN' ? 'amber' : 'blue',
+      code: w.code || 'LINE_GEOMETRY',
+      headline: w.title || w.headline || '',
+      detail: w.detail || '',
+    }));
+    if (ok(lg.breakeven_maker_p) && ok(lg.breakeven_taker_p)) {
+      const mDrag = ok(lg.maker_fee_r) ? `${num(lg.maker_fee_r * 100, 1)}% of 1R` : na;
+      const tDrag = ok(lg.taker_fee_r) ? `${num(lg.taker_fee_r * 100, 1)}% of 1R` : na;
+      items.push({
+        level: (ok(lg.taker_fee_r) && lg.taker_fee_r >= 0.06) ? 'amber' : 'blue',
+        code: 'MAKER_VS_TAKER',
+        headline: `Maker limit (${mDrag}) vs Taker market (${tDrag}) — saves ${ok(lg.maker_vs_taker_bps_saved) ? num(lg.maker_vs_taker_bps_saved, 1) : '6.0'} bps RT`,
+        detail: `Fee-adjusted target-first breakeven: Maker ${pct(lg.breakeven_maker_p, 1)} vs Taker ${pct(lg.breakeven_taker_p, 1)}`
+          + (ok(lg.breakeven_geometry_p) ? ` (zero-fee geometry ${pct(lg.breakeven_geometry_p, 1)})` : '') + '.',
+      });
+    }
+  }
+  if (!items.length) return '';
+  return `<div class="brakes" style="margin-top:8px">${items.map(it => `<div class="brake-item">
+    <span class="badge b-${esc(it.level)}">${esc(words(it.code))}</span>
+    <b style="color:var(--strong);margin-left:6px">${esc(it.headline)}</b>
+    <div class="muted" style="font-size:12px;margin-top:3px">${esc(it.detail)}</div>
+  </div>`).join('')}</div>`;
+}
+
 function o1ReadoutText(o1) {
   if (!o1) return 'O1 Fill Experiment: 0 attempts · 0/20 filled · med k — vs 0.35 · COLLECTING';
   const att = Number(o1.attempts || 0), fil = Number(o1.filled || 0), need = Number(o1.needed || 20);
@@ -423,6 +462,7 @@ function paintEvalResult() {
     </div>
     ${tiltHtml}
     ${brakesHtml}
+    ${executionGuardsHtml(d)}
     <div class="checks">${g.checks.map(c => `<div class="chk ${esc(c.status)}">
       <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(c.label)}</b><span class="badge b-${esc(c.status)}">${esc(c.status)}</span></div>
       <div style="color:var(--strong);margin:3px 0">${esc(c.headline)}</div>

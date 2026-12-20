@@ -167,17 +167,6 @@ def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide:
 
         threading.Thread(target=_open, daemon=True, name="web-browser-open").start()
 
-    def _warm_crypto() -> None:
-        # Importing crypto_desk pulls numpy/pandas (~2-3s); run off the main thread so the HTTP port binds immediately.
-        try:
-            from src.crypto_desk.web import warm_levels_map
-
-            warm_levels_map()
-        except Exception:
-            pass
-
-    threading.Thread(target=_warm_crypto, daemon=True, name="crypto-warm-import").start()
-
     try:  # nights recorded on GitHub while this PC was off
         from src.cloud_records import sync_in_background
 
@@ -185,10 +174,10 @@ def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide:
     except Exception:
         pass
 
-    try:  # build the desk overview and Options intel now (a few seconds) so the first page load reuses them
-        from src.web_terminal import warm_desk_caches
+    try:  # parallel bidirectional warm-up: /desk + /crypto (live refresh) + /decide all start ASAP
+        from src.web_terminal import warm_all_surfaces
 
-        warm_desk_caches()
+        warm_all_surfaces()
     except Exception:
         pass
 

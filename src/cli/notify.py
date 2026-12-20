@@ -43,6 +43,7 @@ from src.tui.state import DeskDataProvider
 @click.option("--test-macos", "--test-desktop", "test_macos", is_flag=True, help="Send one clean test desktop notification (macOS / Windows Toast).")
 @click.option("--test-discord", is_flag=True, help="Send one test Bloomberg embed to DISCORD_WEBHOOK_URL.")
 @click.option("--crypto", is_flag=True, help="Scan the Option B crypto desk and alert only on liquidation risk, exits and LEAD signals.")
+@click.option("--o1-window", "o1_window", is_flag=True, help="H4-window SPY O1 Limit-Fill Coach (k=0.00/0.20/0.35 ladder + 15m markout check).")
 @click.option("--dry-run", is_flag=True, help="Preview payloads without sending or advancing dedupe state.")
 @click.option("--refresh", is_flag=True, help="Refresh local radar before checking.")
 @click.pass_context
@@ -61,6 +62,7 @@ def notify_cmd(
     test_macos: bool,
     test_discord: bool,
     crypto: bool,
+    o1_window: bool,
     dry_run: bool,
     refresh: bool,
 ) -> None:
@@ -100,6 +102,23 @@ def notify_cmd(
 
     if crypto:
         _notify_crypto(dry_run=dry_run, use_json=use_json)
+        return
+
+    if o1_window:
+        from src.o1_fill_coach import build_o1_coach_embed, build_o1_fill_coach_ticket
+
+        ticket = build_o1_fill_coach_ticket(live=live)
+        embed = build_o1_coach_embed(ticket)
+        if dry_run:
+            click.echo(json.dumps({"ticket": ticket, "discord_embed": embed}, indent=2))
+            return
+        if not ticket.get("should_alert"):
+            msg = f"Quiet: outside H4 OPRA window ({ticket.get('next_window_et')}) and 0 pending 15m markouts."
+            click.echo(json.dumps({"sent": False, "reason": msg, "ticket": ticket}, indent=2) if use_json else msg)
+            return
+        sent = send_discord_embed(embed)
+        out = {"sent": sent, "ticket": ticket}
+        click.echo(json.dumps(out, indent=2) if use_json else ("✓ O1 Fill Coach embed sent to Discord." if sent else "✗ Discord post failed (check DISCORD_WEBHOOK_URL)."))
         return
 
     if send_options:

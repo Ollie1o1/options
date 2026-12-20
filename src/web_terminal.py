@@ -50,6 +50,12 @@ from src.web_desk.builders import (
     run_desk_stage_ticket,
     run_desk_update_profile,
 )
+from src.web_desk.freshness import (
+    build_freshness_banner,
+    ensure_cross_surface_warm,
+    invalidate_desk_overview_cache,
+    warm_all_surfaces,
+)
 from src.web_desk.server import _FAVICON_SVG, build_reports_index_html, serve_web_terminal
 from src.web_desk.ui import TERMINAL_HTML, build_terminal_html
 
@@ -60,20 +66,30 @@ def warm_desk_caches(*, run_async: Optional[Any] = None) -> None:
     """At server launch, build the desk's file-backed caches off the launching thread.
 
     Builds the overview once (which fills the shared Discover hub, skew scan and exit-quote check) and the
-    Options-hub intel bundle, so the first page load reuses them instead of building them while the user
-    waits. A request that arrives mid-build waits for that build rather than repeating it. Reads local files
-    only; any failure is ignored, because each request builds what it needs anyway.
+    Options-hub intel bundle in parallel, so the first page load reuses them instead of building them while
+    the user waits. A request that arrives mid-build waits for that build rather than repeating it. Reads
+    local files only; any failure is ignored, because each request builds what it needs anyway.
     """
     import threading
 
-    def work() -> None:
-        for build in (build_desk_overview, build_desk_options_intel):
-            try:
-                build()
-            except Exception:  # noqa: BLE001 - a warm start is optional; the server must come up regardless
-                pass
+    def _safe(fn: Any) -> None:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - a warm start is optional; the server must come up regardless
+            pass
 
-    (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="desk-warm").start()))(work)
+    if run_async is not None:
+        def work() -> None:
+            for build in (build_desk_overview, build_desk_options_intel):
+                _safe(build)
+        run_async(work)
+        return
+
+    for name, build in (
+        ("desk-warm-overview", build_desk_overview),
+        ("desk-warm-intel", build_desk_options_intel),
+    ):
+        threading.Thread(target=_safe, args=(build,), daemon=True, name=name).start()
 
 
 __all__ = [

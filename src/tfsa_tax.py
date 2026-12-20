@@ -22,6 +22,116 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from src.paths import repo_path
 
 US_DIVIDEND_WITHHOLDING_RATE = 0.15
+WS_CAD_FX_FEE_RATE = 0.015
+WS_PREMIUM_FREE_USD_THRESHOLD = 100_000.0
+# SPDR Select Sector ETFs (XL*) go ex-dividend quarterly near the 3rd Monday of Mar/Jun/Sep/Dec.
+_SPDR_QUARTERLY_ETFS = frozenset({"XLE", "XLP", "XLU", "XLRE", "XLV", "XLF", "XLI", "XLB", "XLK", "XLY", "XLC"})
+
+
+def estimate_wealthsimple_fx_economics(
+    *,
+    account_usd: float,
+    rebalance_turnover_usd: float,
+    ws_usd_account: bool = True,
+    ws_usd_monthly_fee_usd: float = 10.0,
+    fx_fee_rate: float = WS_CAD_FX_FEE_RATE,
+    rebalances_per_year: int = 12,
+) -> Dict[str, Any]:
+    """Compare Wealthsimple USD account ($10/mo, $0 at $100k+) vs 1.5% CAD FX fee on monthly turnover."""
+    acct = max(0.0, float(account_usd))
+    turn = max(0.0, float(rebalance_turnover_usd))
+    annual_turnover = turn * max(1, int(rebalances_per_year))
+    cad_fx_this_rebal = round(turn * fx_fee_rate, 2)
+    cad_fx_annual = round(annual_turnover * fx_fee_rate, 2)
+    premium_free = acct >= WS_PREMIUM_FREE_USD_THRESHOLD
+    usd_sub_monthly = 0.0 if premium_free else max(0.0, float(ws_usd_monthly_fee_usd))
+    usd_sub_annual = round(usd_sub_monthly * 12.0, 2)
+    breakeven_monthly_turn = round(usd_sub_monthly / fx_fee_rate, 2) if fx_fee_rate > 0 else 0.0
+    annual_savings = round(cad_fx_annual - usd_sub_annual, 2)
+    active_annual_cost = usd_sub_annual if ws_usd_account else cad_fx_annual
+    mode_label = (
+        "Wealthsimple USD (Premium $0/mo)"
+        if (ws_usd_account and premium_free)
+        else (f"Wealthsimple USD (${usd_sub_monthly:.0f}/mo)" if ws_usd_account else "Wealthsimple CAD (1.5% FX/leg)")
+    )
+    if ws_usd_account:
+        verdict = (
+            f"USD account saves ~${annual_savings:,.0f}/yr vs 1.5% CAD FX (est. ${cad_fx_annual:,.0f}/yr FX vs ${usd_sub_annual:,.0f}/yr sub)."
+            if annual_savings >= 0
+            else f"At this turnover (${turn:,.0f}/mo < ${breakeven_monthly_turn:,.0f}/mo breakeven), USD sub (${usd_sub_annual:,.0f}/yr) exceeds CAD FX (${cad_fx_annual:,.0f}/yr) by ${abs(annual_savings):,.0f}/yr."
+        )
+    else:
+        verdict = (
+            f"CAD 1.5% FX costs ~${cad_fx_this_rebal:,.2f} this rebalance (~${cad_fx_annual:,.0f}/yr); switching to $10/mo USD account saves ~${annual_savings:,.0f}/yr."
+            if annual_savings > 0
+            else f"CAD 1.5% FX (~${cad_fx_this_rebal:,.2f} this rebalance, ~${cad_fx_annual:,.0f}/yr) is cheaper than $10/mo USD sub at low turnover."
+        )
+    return {
+        "mode": mode_label,
+        "ws_usd_account": bool(ws_usd_account),
+        "premium_free_tier": premium_free,
+        "usd_sub_annual_usd": usd_sub_annual,
+        "cad_fx_this_rebalance_usd": cad_fx_this_rebal,
+        "cad_fx_annual_est_usd": cad_fx_annual,
+        "annual_savings_usd": annual_savings,
+        "breakeven_monthly_turnover_usd": breakeven_monthly_turn,
+        "active_annual_cost_usd": active_annual_cost,
+        "verdict": verdict,
+    }
+
+
+def check_ex_div_wht_warnings(
+    buy_orders_usd: Dict[str, float],
+    *,
+    account_type: str = "tfsa",
+    today: Optional[dt.date] = None,
+) -> List[Dict[str, Any]]:
+    """Warn when buying high-yield US ETFs inside a TFSA right around quarterly ex-dividend windows."""
+    if str(account_type or "tfsa").lower() != "tfsa":
+        return []
+    cur = today or dt.date.today()
+    # SPDR quarterly ex-dividend dates cluster around day 14..24 of Mar/Jun/Sep/Dec.
+    in_spdr_window = cur.month in (3, 6, 9, 12) and 10 <= cur.day <= 24
+    warnings: List[Dict[str, Any]] = []
+    for tk, usd in sorted(buy_orders_usd.items()):
+        sym = str(tk).upper().strip()
+        amt = float(usd or 0.0)
+        if amt <= 0:
+            continue
+        info = ETF_YIELD_ESTIMATES.get(sym)
+        if not info or not info.get("us_withholding"):
+            continue
+        y_pct = float(info.get("yield_pct") or 0.0)
+        if y_pct < 2.0:
+            continue
+        qtr_wht_usd = round(amt * (y_pct / 100.0 / 4.0) * US_DIVIDEND_WITHHOLDING_RATE, 2)
+        annual_wht_usd = round(amt * (y_pct / 100.0) * US_DIVIDEND_WITHHOLDING_RATE, 2)
+        imminent = in_spdr_window and sym in _SPDR_QUARTERLY_ETFS
+        if imminent:
+            note = (
+                f"{sym} (~{y_pct:.1f}% yield) is in its quarterly Mar/Jun/Sep/Dec ex-div window — "
+                f"buying before ex-div triggers ~${qtr_wht_usd:.2f} instant 15% US WHT (alt: {info.get('cad_alt', '—')})."
+            )
+            warnings.append({
+                "ticker": sym,
+                "imminent_ex_div": True,
+                "est_yield_pct": y_pct,
+                "quarterly_wht_usd": qtr_wht_usd,
+                "annual_wht_usd": annual_wht_usd,
+                "cad_alternative": str(info.get("cad_alt") or "—"),
+                "note": note,
+            })
+        elif annual_wht_usd >= 5.0:
+            warnings.append({
+                "ticker": sym,
+                "imminent_ex_div": False,
+                "est_yield_pct": y_pct,
+                "quarterly_wht_usd": qtr_wht_usd,
+                "annual_wht_usd": annual_wht_usd,
+                "cad_alternative": str(info.get("cad_alt") or "—"),
+                "note": f"{sym} (~{y_pct:.1f}% yield) incurs ~${annual_wht_usd:.2f}/yr 15% US dividend WHT in TFSA (alt: {info.get('cad_alt', '—')}).",
+            })
+    return warnings
 
 # Approximate trailing annual dividend yields for common TFSA Core ETFs & T-bill ETFs
 # (descriptive estimates used to quantify 15% IRS withholding drag in a TFSA).

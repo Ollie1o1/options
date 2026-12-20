@@ -6,8 +6,16 @@ from __future__ import annotations
 
 JS_DESK_BOOK = r"""function head(d) {
   const s = d.snapshot;
-  $('h-age').textContent = d.refreshing ? 'Scanning the market…' : s ? 'Scanned '+Math.max(0,Math.round((s.server_ms-s.asof_ms)/1000))+'s ago' : '';
-  $('h-age').className = 'muted'+(d.refreshing?' scanning':''); $('b-scan').disabled = d.refreshing;
+  const ageSec = s ? Math.max(0, Math.round((s.server_ms - s.asof_ms) / 1000)) : null;
+  const isStale = ageSec !== null && ageSec > 300;
+  $('h-age').textContent = d.refreshing
+    ? 'Scanning in background…'
+    : s
+      ? (isStale ? `OUT OF DATE (${Math.round(ageSec/60)}m ago) — Click Scan now` : `UP TO DATE (${ageSec < 60 ? ageSec+'s' : Math.round(ageSec/60)+'m'} ago · no refresh needed)`)
+      : 'Waiting for first scan…';
+  $('h-age').className = d.refreshing ? 'muted scanning' : (isStale ? 'warn' : (s ? 'good' : 'muted'));
+  $('b-scan').disabled = d.refreshing;
+  $('b-scan').classList.toggle('go', isStale || !s);
   let n = '';
   if (d.error) n += `<div class="notice bad"><b>${esc(d.error)}</b>${s?' Showing the last good scan.':''}</div>`;
   if (!s) { $('notices').innerHTML = n + `<div class="notice">${d.refreshing?'First scan is running. It downloads price history for each coin, which takes about a minute; later scans take seconds.':'No scan yet. Press Scan now.'}</div>`; return; }

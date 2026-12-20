@@ -8,8 +8,15 @@ import datetime as dt
 import math
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from src.web_desk.freshness import (
+    build_freshness_banner,
+    cached_overview_call,
+    invalidate_desk_overview_cache,
+)
 
 
 def _clean_json(v: Any) -> Any:
@@ -43,6 +50,20 @@ def build_desk_overview(
     provider: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Assemble full local cockpit JSON payload for `/desk` (100% offline-safe)."""
+    if provider is not None:
+        return _build_desk_overview_uncached(refresh=refresh, provider=provider)
+    return cached_overview_call(
+        lambda: _build_desk_overview_uncached(refresh=refresh, provider=None),
+        refresh=refresh,
+    )
+
+
+def _build_desk_overview_uncached(
+    *,
+    refresh: bool = False,
+    provider: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Uncached parallel builder for `/desk/api/overview`."""
     from src.alpha.edgar_events import load_cached_edgar_events
     from src.alpha.formatters import format_macro_text
     from src.alpha.macro_plumbing import load_macro_plumbing
@@ -61,127 +82,113 @@ def build_desk_overview(
     prof = load_profile()
     _y_ann, y_lbl = estimate_cash_yield_annual()
 
-    sector_board: List[Dict[str, Any]] = []
-    spot_lookup: Dict[str, float] = {}
-    best_action_data: Dict[str, Any] = {}
-    spy_spark: List[float] = []
-    try:
+    def _safe_call(fn: Callable[[], Any], default: Any) -> Any:
+        try:
+            return fn()
+        except Exception:
+            return default
+
+    def _build_hub_block() -> Tuple[List[Dict[str, Any]], Dict[str, float], Dict[str, Any], List[float]]:
         from src.topdown.best_action import build_best_action
 
         hub = prov.get_hub(refresh=refresh)
-        sector_board = hub.board.to_dict().get("rows", [])
-        spot_lookup = {
+        sb = hub.board.to_dict().get("rows", [])
+        sl = {
             sym: float(cs[-1])
             for sym, (_ds, cs, _vs) in (hub.ohlcv or {}).items()
             if len(cs) > 0
         }
+        sp: List[float] = []
         if "SPY" in (hub.ohlcv or {}):
             _sds, scs, _svs = hub.ohlcv["SPY"]
-            spy_spark = [round(float(x), 2) for x in scs[-30:] if math.isfinite(float(x)) and float(x) > 0.0]
-        best_action_data = build_best_action(hub, chain_db=prov.chain_db, live_options=False).to_dict()
-    except Exception:
-        pass
+            sp = [round(float(x), 2) for x in scs[-30:] if math.isfinite(float(x)) and float(x) > 0.0]
+        ba = build_best_action(hub, chain_db=prov.chain_db, live_options=False).to_dict()
+        return sb, sl, ba, sp
+
+    def _build_heat_attr() -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        from src.structure.staging import build_pnl_attribution, compute_portfolio_heat
+
+        return (
+            compute_portfolio_heat(own_picks_db=prov.own_picks_db, paper_db=prov.paper_db, ohlcv_db=prov.ohlcv_db),
+            build_pnl_attribution(own_picks_db=prov.own_picks_db, paper_db=prov.paper_db),
+        )
+
+    def _build_macro() -> Tuple[str, Dict[str, Any]]:
+        mac_snap = load_macro_plumbing()
+        return format_macro_text(mac_snap, rich=False), mac_snap.to_dict()
+
+    def _build_capture_health() -> Dict[str, Any]:
+        from src.capture_health import capture_health as _ch
+
+        return _ch(days=5, chain_db=prov.chain_db, equity_db=prov.ohlcv_db)
+
+    def _build_sleeve_guard() -> Dict[str, Any]:
+        from src.outlook.sleeve_guard import evaluate_local
+
+        return evaluate_local(ohlcv_db=prov.ohlcv_db)
+
+    def _build_universe_stats() -> Dict[str, Any]:
+        from src.topdown.broad_screener import get_universe_coverage_stats
+
+        return get_universe_coverage_stats(ohlcv_db=prov.ohlcv_db, chain_db=prov.chain_db)
+
+    def _build_cross_regime() -> Dict[str, Any]:
+        from src.regime_router import build_cross_asset_regime
+
+        return build_cross_asset_regime(ohlcv_db=prov.ohlcv_db)
+
+    def _build_finra() -> List[Dict[str, Any]]:
+        from src.finra_flow import scan_finra_flow_signals
+
+        return [f.to_dict() for f in scan_finra_flow_signals(limit=15)]
+
+    def _build_ghost() -> Dict[str, Any]:
+        race = prov.get_ghost_race()
+        return race.to_dict() if race is not None else {}
+
+    # Run independent local SQLite/analysis sections concurrently (cuts cold wall-clock ~3-4x)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_hub = pool.submit(_safe_call, _build_hub_block, ([], {}, {}, []))
+        f_cap = pool.submit(_safe_call, _build_capture_health, {})
+        f_health = pool.submit(_safe_call, prov.get_health, {})
+        f_heat = pool.submit(_safe_call, _build_heat_attr, ({}, {}))
+        f_finra = pool.submit(_safe_call, _build_finra, [])
+        f_skew = pool.submit(_safe_call, lambda: [s.to_dict() for s in scan_option_signals_for_shares(chain_db=prov.chain_db)[:20]], [])
+        f_macro = pool.submit(_safe_call, _build_macro, ("", {}))
+        f_edgar = pool.submit(_safe_call, lambda: [e.to_dict() for e in load_cached_edgar_events(limit=30)], [])
+        f_occ = pool.submit(_safe_call, lambda: [u.to_dict() for u in scan_occ_uoa(limit=15)], [])
+        f_cal = pool.submit(_safe_call, lambda: [c.to_dict() for c in scan_etf_calendar_spreads(chain_db=prov.chain_db)[:12]], [])
+        f_ghost = pool.submit(_safe_call, _build_ghost, {})
+        f_book = pool.submit(_safe_call, prov.get_book, {})
+        f_guard = pool.submit(_safe_call, _build_sleeve_guard, {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"})
+        f_uni = pool.submit(_safe_call, _build_universe_stats, {})
+        f_xreg = pool.submit(_safe_call, _build_cross_regime, {})
+        f_pb = pool.submit(_safe_call, lambda: [asdict(p) for p in prov.get_playbooks()], [])
+        f_ritual = pool.submit(_safe_call, lambda: build_morning_ritual(provider=prov, refresh=False), {})
+
+        sector_board, spot_lookup, best_action_data, spy_spark = f_hub.result()
+        capture_health_data = f_cap.result()
+        health_info = f_health.result()
+        portfolio_heat, attribution = f_heat.result()
+        finra_flow = f_finra.result()
+        skew_signals = f_skew.result()
+        macro_text, macro_plumbing_data = f_macro.result()
+        edgar_events = f_edgar.result()
+        occ_uoa = f_occ.result()
+        calendar_spreads = f_cal.result()
+        ghost_race = f_ghost.result()
+        book = f_book.result()
+        sleeve_guard = f_guard.result()
+        universe_stats = f_uni.result()
+        cross_asset_regime = f_xreg.result()
+        playbooks = f_pb.result()
+        morning_ritual = f_ritual.result()
 
     exec_window: Dict[str, Any] = {}
     try:
         from src.radar.live_options import options_execution_window_guidance
 
         exec_window = options_execution_window_guidance()
-    except Exception:
-        pass
-
-    portfolio_heat: Dict[str, Any] = {}
-    attribution: Dict[str, Any] = {}
-    try:
-        from src.structure.staging import build_pnl_attribution, compute_portfolio_heat
-
-        portfolio_heat = compute_portfolio_heat(
-            own_picks_db=prov.own_picks_db,
-            paper_db=prov.paper_db,
-            ohlcv_db=prov.ohlcv_db,
-        )
-        attribution = build_pnl_attribution(
-            own_picks_db=prov.own_picks_db,
-            paper_db=prov.paper_db,
-        )
-    except Exception:
-        pass
-
-    finra_flow: List[Dict[str, Any]] = []
-    try:
-        from src.finra_flow import scan_finra_flow_signals
-
-        finra_flow = [f.to_dict() for f in scan_finra_flow_signals(limit=15)]
-    except Exception:
-        pass
-
-    capture_health_data: Dict[str, Any] = {}
-    try:
-        from src.capture_health import capture_health as _build_capture_health
-
-        capture_health_data = _build_capture_health(
-            days=5,
-            chain_db=prov.chain_db,
-            equity_db=prov.ohlcv_db,
-        )
-    except Exception:
-        pass
-
-    skew_signals: List[Dict[str, Any]] = []
-    try:
-        skew_signals = [
-            s.to_dict()
-            for s in scan_option_signals_for_shares(chain_db=prov.chain_db)[:20]
-        ]
-    except Exception:
-        pass
-
-    macro_text = ""
-    macro_plumbing_data: Dict[str, Any] = {}
-    try:
-        mac_snap = load_macro_plumbing()
-        macro_plumbing_data = mac_snap.to_dict()
-        macro_text = format_macro_text(mac_snap, rich=False)
-    except Exception:
-        pass
-
-    edgar_events: List[Dict[str, Any]] = []
-    try:
-        edgar_events = [e.to_dict() for e in load_cached_edgar_events(limit=30)]
-    except Exception:
-        pass
-
-    occ_uoa: List[Dict[str, Any]] = []
-    try:
-        occ_uoa = [u.to_dict() for u in scan_occ_uoa(limit=15)]
-    except Exception:
-        pass
-
-    calendar_spreads: List[Dict[str, Any]] = []
-    try:
-        calendar_spreads = [c.to_dict() for c in scan_etf_calendar_spreads(chain_db=prov.chain_db)[:12]]
-    except Exception:
-        pass
-
-    ghost_race: Dict[str, Any] = {}
-    try:
-        race = prov.get_ghost_race()
-        if race is not None:
-            ghost_race = race.to_dict()
-    except Exception:
-        pass
-
-    book: Dict[str, Any] = {}
-    try:
-        book = prov.get_book()
-    except Exception:
-        pass
-
-    sleeve_guard: Dict[str, Any] = {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"}
-    try:
-        from src.outlook.sleeve_guard import evaluate_local
-
-        sleeve_guard = evaluate_local(ohlcv_db=prov.ohlcv_db)
     except Exception:
         pass
 
@@ -194,6 +201,9 @@ def build_desk_overview(
             spot_lookup=spot_lookup,
             fractional=prof.fractional_shares,
             drift_threshold_pct=prof.drift_threshold_pct,
+            ws_usd_account=prof.ws_usd_account,
+            ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
+            account_type=prof.account_type,
         )
         due, due_msg = rebalance_due_status(
             prof,
@@ -220,43 +230,6 @@ def build_desk_overview(
     except Exception:
         pass
 
-    morning_ritual: Dict[str, Any] = {}
-    try:
-        morning_ritual = build_morning_ritual(provider=prov, refresh=False)
-    except Exception:
-        pass
-
-    health_info: Dict[str, Any] = {}
-    try:
-        health_info = prov.get_health()
-    except Exception:
-        pass
-
-    playbooks: List[Dict[str, Any]] = []
-    try:
-        playbooks = [asdict(p) for p in prov.get_playbooks()]
-    except Exception:
-        pass
-
-    universe_stats: Dict[str, Any] = {}
-    try:
-        from src.topdown.broad_screener import get_universe_coverage_stats
-
-        universe_stats = get_universe_coverage_stats(
-            ohlcv_db=prov.ohlcv_db,
-            chain_db=prov.chain_db,
-        )
-    except Exception:
-        pass
-
-    cross_asset_regime: Dict[str, Any] = {}
-    try:
-        from src.regime_router import build_cross_asset_regime
-
-        cross_asset_regime = build_cross_asset_regime(ohlcv_db=prov.ohlcv_db)
-    except Exception:
-        pass
-
     rrg_read: Optional[Dict[str, Any]] = None
     ghost_race_read: Optional[Dict[str, Any]] = None
     try:
@@ -273,9 +246,30 @@ def build_desk_overview(
     # via `/desk/api/options-forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
     options_forensics: Dict[str, Any] = {"lazy": True}
 
+    profit_loop: Dict[str, Any] = {}
+    try:
+        from src.profit_loop import build_profit_loop
+
+        profit_loop = build_profit_loop(rebalance=rebalance, sleeve_guard=sleeve_guard)
+    except Exception:
+        pass
+
+    chain_last = None
+    try:
+        pipes = health_info.get("pipes") or {}
+        chain_last = (pipes.get("chains") or {}).get("as_of")
+    except Exception:
+        chain_last = None
+    freshness_banner = build_freshness_banner(
+        ohlcv_last=health_info.get("ohlcv_last") or snap.ohlcv_as_of,
+        chain_last=chain_last,
+    )
+
     return _clean_json(
         {
             "snapshot": snap.to_dict(),
+            "profit_loop": profit_loop,
+            "freshness_banner": freshness_banner,
             "action_plan": plain_english_action_plan(snap),
             "best_action": best_action_data,
             "execution_window": exec_window,
@@ -474,6 +468,7 @@ def run_desk_price_update(*, expand: bool = False) -> Dict[str, Any]:
     prov = DeskDataProvider()
     res = prov.update_prices(expand_universe=bool(expand))
     prov.get_radar(refresh=True)
+    invalidate_desk_overview_cache()
     return _clean_json({"ok": True, "expanded": bool(expand), "result": res})
 
 

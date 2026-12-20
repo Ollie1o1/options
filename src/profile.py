@@ -47,6 +47,8 @@ class UserProfile:
     last_rebalance_date: Optional[str] = None
     tfsa_room_cad: Optional[float] = None
     tfsa_contributed_ytd_cad: float = 0.0
+    ws_usd_account: bool = True          # Wealthsimple USD account ($10/mo; free at $100k+ -> avoids 1.5% FX per leg)
+    ws_usd_monthly_fee_usd: float = 10.0
     core_holdings: Dict[str, float] = field(default_factory=dict)
     imported_hashes: List[str] = field(default_factory=list)
 
@@ -99,6 +101,8 @@ def load_profile(path: str = DEFAULT_PROFILE_PATH) -> UserProfile:
         last_rebalance_date=data.get("last_rebalance_date"),
         tfsa_room_cad=(float(data["tfsa_room_cad"]) if data.get("tfsa_room_cad") is not None else None),
         tfsa_contributed_ytd_cad=max(0.0, float(data.get("tfsa_contributed_ytd_cad", 0.0) or 0.0)),
+        ws_usd_account=bool(data.get("ws_usd_account", base.ws_usd_account)),
+        ws_usd_monthly_fee_usd=max(0.0, float(data.get("ws_usd_monthly_fee_usd", base.ws_usd_monthly_fee_usd))),
         core_holdings=holdings,
         imported_hashes=[str(x) for x in (data.get("imported_hashes") or [])[-500:]],
     )

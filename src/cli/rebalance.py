@@ -42,6 +42,8 @@ def _load_open_vm_holdings(own_picks_db: str) -> Dict[str, float]:
 )
 @click.option("--fractional/--whole", default=None, help="Allow fractional shares (Wealthsimple default: fractional).")
 @click.option("--drift-threshold", type=float, default=None, help="Min weight drift % to recommend rebalancing.")
+@click.option("--new-cash", type=float, default=0.0, help="Incoming USD cash contribution to deploy with this rebalance.")
+@click.option("--buy-only", is_flag=True, help="Allocate --new-cash strictly to underweight ETFs with zero SELL turnover.")
 @click.option("--apply", "apply_save", is_flag=True, help="Save resulting target shares & today's date to data/tfsa_profile.json.")
 @click.option("--refresh", is_flag=True, help="Re-run Radar before calculating rebalance.")
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
@@ -52,6 +54,8 @@ def rebalance_cmd(
     current: str,
     fractional: Optional[bool],
     drift_threshold: Optional[float],
+    new_cash: float,
+    buy_only: bool,
     apply_save: bool,
     refresh: bool,
     as_json: bool,
@@ -89,6 +93,11 @@ def rebalance_cmd(
         spot_lookup=spot_lookup,
         fractional=eff_frac,
         drift_threshold_pct=eff_drift,
+        new_cash_usd=max(0.0, float(new_cash or 0.0)),
+        buy_only=buy_only,
+        ws_usd_account=prof.ws_usd_account,
+        ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
+        account_type=prof.account_type,
     )
     y_ann, y_lbl = estimate_cash_yield_annual()
     est_yield_yr = round(plan.estimated_cash_after_usd * y_ann, 2)
@@ -144,6 +153,18 @@ def rebalance_cmd(
     rv_str = f" · Basket RV20 {plan.basket_rv20*100:.1f}%" if plan.basket_rv20 is not None else ""
     if plan.spy_rv20 is not None:
         rv_str += f" (SPY {plan.spy_rv20*100:.1f}%)"
+    stale_line = (
+        f"\n[bold #e06c75]⚠ STALE PRICES ({plan.prices_stale_days}d old, as of {plan.prices_as_of}) — run `opt refresh` before placing orders.[/]"
+        if plan.prices_stale
+        else ""
+    )
+    fx_verdict = str((plan.fx_economics or {}).get("verdict") or "")
+    cost_line = f"\nEst. Turnover: ${plan.turnover_usd:,.0f} · Spread drag ~${plan.est_spread_cost_usd:.2f}" + (
+        f" · {fx_verdict}" if fx_verdict else ""
+    )
+    ex_div_lines = "".join(
+        f"\n[bold #d6a452]⚠ WHT/Ex-Div:[/] {w['note']}" for w in (plan.ex_div_warnings or [])[:3]
+    )
     console.print(
         Panel(
             f"{verdict}\n"
@@ -151,9 +172,13 @@ def rebalance_cmd(
             f"Account: ${plan.account_usd:,.2f} USD · Vol Scale: {plan.vol_scale*100:.0f}%{rv_str} · "
             f"{prof.cash_etf} Reserve: ${plan.estimated_cash_after_usd:,.2f} "
             f"(~${est_yield_yr:,.0f}/yr @ {y_lbl})"
+            + (" · [bold #5ec98d]BUY-ONLY NEW CASH MODE[/]" if plan.buy_only_mode else "")
+            + cost_line
+            + stale_line
+            + ex_div_lines
             + ("\n[bold #5ec98d]✓ Saved target holdings to data/tfsa_profile.json.[/]" if apply_save else ""),
             title="TFSA CORE REBALANCE PLAN (VALIDATED: VM_OUTLOOK_TOP3)",
-            border_style="#e06c75" if sg_st == "PAUSE" else ("#d6a452" if sg_st == "REVIEW" else ("#5ec98d" if plan.rebalance_recommended else "#82aad2")),
+            border_style="#e06c75" if (sg_st == "PAUSE" or plan.prices_stale) else ("#d6a452" if sg_st == "REVIEW" else ("#5ec98d" if plan.rebalance_recommended else "#82aad2")),
         )
     )
 

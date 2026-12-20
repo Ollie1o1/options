@@ -70,10 +70,11 @@ SHELL_BODY = """</style>
         <button class="btn go" onclick="runCmd()">Go</button>
       </div>
       <div class="tool-group">
+        <span id="tb-fresh" class="pill info" title="Data freshness vs latest completed NYSE session">Checking freshness…</span>
         <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">Live ETFs</button>
         <button class="btn" onclick="openQuickFillModal()">Log Fill</button>
-        <button class="btn" onclick="updatePricesLive(false)">Upd Prices</button>
-        <button class="btn" onclick="refreshAlphaLive()">Upd Alpha</button>
+        <button class="btn" id="btn-upd-prices" onclick="updatePricesLive(false)">Upd Prices</button>
+        <button class="btn" id="btn-upd-alpha" onclick="refreshAlphaLive()">Upd Alpha</button>
         <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">Live Tape: OFF</button>
         <a class="btn" href="/desk/reports" target="_blank">Reports</a>
       </div>
@@ -90,6 +91,9 @@ SHELL_BODY = """</style>
   <!-- [1] TODAY -->
   <div id="tab-today" class="tab active">
     <div class="grid">
+      <div class="card c12" id="t-profit-loop-card" style="padding:10px 14px">
+        <div id="t-profit-loop" class="kpi-grid"></div>
+      </div>
       <div class="card c12" id="t-pulse-card" style="padding:12px 14px">
         <div id="t-pulse" class="pulse-grid">
           <div class="pulse-tile"><div class="skel" style="height:64px"></div></div>
