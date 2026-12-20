@@ -284,7 +284,7 @@ def load_archived_chain_slice(
             columns = {str(row[1]) for row in con.execute("PRAGMA table_info(chain_snapshots)")}
             provenance = ", ".join(
                 name if name in columns else "NULL"
-                for name in ("last_trade_time", "snapshot_ts", "source", "bid_size", "ask_size")
+                for name in ("last_trade_time", "snapshot_ts", "source", "bid_size", "ask_size", "spot")
             )
             rows = con.execute(
                 f"""
@@ -301,7 +301,11 @@ def load_archived_chain_slice(
 
     calls: List[ChainContract] = []
     puts: List[ChainContract] = []
-    for k_raw, t_raw, b_raw, a_raw, iv_raw, dl_raw, th_raw, oi_raw, vol_raw, trade_at, snapshot_at, source, bsz_raw, asz_raw in rows:
+    spot_vals: List[float] = []
+    for k_raw, t_raw, b_raw, a_raw, iv_raw, dl_raw, th_raw, oi_raw, vol_raw, trade_at, snapshot_at, source, bsz_raw, asz_raw, spot_raw in rows:
+        sp = _clean_float(spot_raw)
+        if sp is not None and sp > 0:
+            spot_vals.append(sp)
         k = _clean_float(k_raw)
         b = _clean_float(b_raw)
         a = _clean_float(a_raw)
@@ -338,6 +342,10 @@ def load_archived_chain_slice(
         return None
     calls.sort(key=lambda x: x.strike)
     puts.sort(key=lambda x: x.strike)
+    # Prefer the chain snapshot's own unadjusted spot (same date as quotes/strikes)
+    # over caller-provided OHLCV closes which may be split-adjusted or from an older date.
+    chain_spot = float(np.median(spot_vals)) if spot_vals else None
+    effective_spot = chain_spot if (chain_spot is not None and chain_spot > 0) else spot
     sl = ChainSlice(
         symbol=sym,
         expiration=chosen_exp,
@@ -346,8 +354,9 @@ def load_archived_chain_slice(
         source="chain_archive",
         calls=calls,
         puts=puts,
+        spot=effective_spot,
     )
-    return _summarize_slice(sl, spot=spot, build_rnd=build_rnd)
+    return _summarize_slice(sl, spot=effective_spot, build_rnd=build_rnd)
 
 
 def load_live_chain_slice(

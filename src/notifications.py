@@ -542,11 +542,20 @@ def build_morning_embed(
     )
     fred_s = _load_fred_telemetry_snippet()
     as_of_s = getattr(snap, "ohlcv_as_of", None)
+    ohlcv_stale_days: Optional[int] = None
+    if as_of_s:
+        try:
+            age_d = (dt.date.today() - dt.date.fromisoformat(str(as_of_s)[:10])).days
+            if age_d > 4:
+                ohlcv_stale_days = age_d
+        except ValueError:
+            pass
     macro_line = f"Next: `{snap.next_macro_event}`{kalshi_s}"
     if fred_s:
         macro_line = f"{fred_s} · {macro_line}"
     if as_of_s:
-        macro_line += f"\n_Data as of `{as_of_s}` close_"
+        stale_note = f" ⚠ **STALE ({ohlcv_stale_days}d old)**" if ohlcv_stale_days is not None else ""
+        macro_line += f"\n_Data as of `{as_of_s}` close_{stale_note}"
 
     core_lines = []
     for c in snap.core_allocation or []:
@@ -616,10 +625,19 @@ def build_morning_embed(
             },
         ]
     )
+    stale_title_tag = f" · [STALE: {as_of_s}]" if ohlcv_stale_days is not None else ""
+    desc = _regime_directive(posture, rv20_val)
+    if ohlcv_stale_days is not None:
+        desc = (
+            f"⚠ **STALE EQUITY DATA ({ohlcv_stale_days}d old, last bar `{as_of_s}`)** — "
+            f"run `opt refresh` before sizing orders.\n{desc}"
+        )
+        if color == COLOR_GOOD:
+            color = COLOR_WARN
     return {
-        "title": f"Options Desk Dispatch · {today_str} · [{posture}]",
+        "title": f"Options Desk Dispatch · {today_str} · [{posture}]{stale_title_tag}",
         "color": color,
-        "description": _regime_directive(posture, rv20_val),
+        "description": desc,
         "fields": fields,
         "footer": {"text": "Options Desk · Run `opt` for full cockpit · Live execution OFF"},
     }

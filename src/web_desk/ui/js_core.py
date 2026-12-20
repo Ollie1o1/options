@@ -51,6 +51,33 @@ function showTab(id) {
   });
   const pane = document.getElementById('tab-' + id);
   if (pane) pane.classList.add('active');
+  if (id === 'book') loadOptionsForensics(false);
+}
+
+let _OF_LOADING = false;
+async function loadOptionsForensics(force=false) {
+  if (!STATE) return;
+  if (!force && STATE.options_forensics && !STATE.options_forensics.lazy) return;
+  if (_OF_LOADING) return;
+  _OF_LOADING = true;
+  const ofEl = document.getElementById('b-opt-forensics');
+  const ofMeta = document.getElementById('b-of-meta');
+  if (ofEl && (!STATE.options_forensics || STATE.options_forensics.lazy)) {
+    ofEl.innerHTML = '<p class="muted">Loading closed-trade options forensics…</p>';
+  }
+  try {
+    const data = await api('/desk/api/options-forensics?limit=100');
+    STATE.options_forensics = data;
+    if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(data);
+    if (ofMeta && data) {
+      const rng = Array.isArray(data.chain_archive_range) ? ` · archive ${data.chain_archive_range[0]}..${data.chain_archive_range[1]}` : '';
+      ofMeta.textContent = `${data.reconstructed_count || 0}/${data.total_closed || 0} closed with archived paths${rng}`;
+    }
+  } catch (err) {
+    if (ofEl) ofEl.innerHTML = `<p class="muted">Options forensics unavailable (${esc(err.message || String(err))}).</p>`;
+  } finally {
+    _OF_LOADING = false;
+  }
 }
 
 function _anyModalOpen() {
@@ -481,12 +508,18 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
     <td><button class="btn" onclick="openCloseOptModal(${o.entry_id},'${esc(o.ticker)}','${esc(o.strategy_name)}',${Number(o.net_credit || o.entry_price || 0)})">Close</button></td></tr>`).join('') || '<tr><td colspan="10" class="muted">No open paper option positions in paper_trades.db.</td></tr>';
 
   const ofEl = document.getElementById('b-opt-forensics');
-  if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(STATE.options_forensics);
   const ofMeta = document.getElementById('b-of-meta');
-  if (ofMeta && STATE.options_forensics) {
-    const of = STATE.options_forensics;
-    const rng = Array.isArray(of.chain_archive_range) ? ` · archive ${of.chain_archive_range[0]}..${of.chain_archive_range[1]}` : '';
-    ofMeta.textContent = `${of.reconstructed_count || 0}/${of.total_closed || 0} closed with archived paths${rng}`;
+  if (STATE.options_forensics && STATE.options_forensics.lazy) {
+    if (ofEl) ofEl.innerHTML = '<p class="muted">Opens automatically when viewing the Book tab…</p>';
+    if (ofMeta) ofMeta.textContent = 'Lazy-loaded on Book tab';
+    if (document.getElementById('tab-book')?.classList.contains('active')) loadOptionsForensics(false);
+  } else {
+    if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(STATE.options_forensics);
+    if (ofMeta && STATE.options_forensics) {
+      const of = STATE.options_forensics;
+      const rng = Array.isArray(of.chain_archive_range) ? ` · archive ${of.chain_archive_range[0]}..${of.chain_archive_range[1]}` : '';
+      ofMeta.textContent = `${of.reconstructed_count || 0}/${of.total_closed || 0} closed with archived paths${rng}`;
+    }
   }
 
   const race = STATE.ghost_race || {};

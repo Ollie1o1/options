@@ -237,6 +237,29 @@ def _collect_equity_tiers(
             if len(hits) >= 2:
                 lens_names = ", ".join(dict.fromkeys(h["lens"] for h in hits[:4]))
                 has_lead = any(h["label"] in ("PROVEN", "PROMISING") for h in hits)
+                all_flags = {str(f).upper() for h in hits for f in (h.get("flags") or ())}
+                if "BEAR_REGIME" in all_flags:
+                    t3.append(_item(
+                        asset_class="equity",
+                        symbol=tk,
+                        direction="bull",
+                        tier=3,
+                        badge="REGIME HOLD",
+                        headline=f"{tk} — {len(hits)} lenses active, paused by BEAR_REGIME",
+                        why=f"{lens_names}. {hits[0]['why']}",
+                        friction_note=(
+                            "Blocked by BEAR_REGIME (SPY <200d or high vol) — watchlist only; do not force longs."
+                            + (f" ({exec_win})" if exec_win else "")
+                        ),
+                        trigger_note="Re-evaluate once market regime clears BEAR_REGIME.",
+                        signal_id="equity_lens_confluence",
+                        ref=_equity_ref(hub, tk),
+                        horizon_days=21.0,
+                        stop_pct=0.05,
+                        source_tag="tier2_confluence",
+                        score_key=float(len(hits) * 10),
+                    ))
+                    continue
                 t2.append(_item(
                     asset_class="equity",
                     symbol=tk,

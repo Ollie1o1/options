@@ -7,6 +7,7 @@ monthly TFSA rebalance in 60 seconds with zero spreadsheet work.
 """
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -39,7 +40,13 @@ class RebalancePlan:
     # RV20 of the selected basket — the number that actually sets vol_scale
     # (clip(0.14 / basket_rv20, 0.25, 1.00)). spy_rv20 is shown for context only.
     basket_rv20: Optional[float] = None
+    prices_as_of: Optional[str] = None
+    prices_stale_days: Optional[int] = None
     orders: List[RebalanceOrder] = field(default_factory=list)
+
+    @property
+    def prices_stale(self) -> bool:
+        return bool(self.prices_stale_days is not None and self.prices_stale_days > 4)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -47,6 +54,9 @@ class RebalancePlan:
             "vol_scale": self.vol_scale,
             "spy_rv20": self.spy_rv20,
             "basket_rv20": self.basket_rv20,
+            "prices_as_of": self.prices_as_of,
+            "prices_stale": self.prices_stale,
+            "prices_stale_days": self.prices_stale_days,
             "max_drift_pct": self.max_drift_pct,
             "rebalance_recommended": self.rebalance_recommended,
             "drift_threshold_pct": self.drift_threshold_pct,
@@ -96,6 +106,7 @@ def compute_tfsa_rebalance(
     vol_scale = 1.0
     spy_rv20: Optional[float] = None
     basket_rv20: Optional[float] = None
+    prices_as_of: Optional[str] = None
     for row in core_allocation:
         tk = str(row.get("ticker", "")).upper()
         if not tk:
@@ -107,6 +118,8 @@ def compute_tfsa_rebalance(
             spy_rv20 = float(row["spy_rv20"])
         if row.get("basket_rv20") is not None:
             basket_rv20 = float(row["basket_rv20"])
+        if row.get("as_of") and not prices_as_of:
+            prices_as_of = str(row["as_of"])[:10]
 
     # Include any currently held ETFs that dropped out of the top-3 (must be SOLD)
     all_etfs: List[str] = [tk for tk in target_by_ticker if tk != "CASH"]
@@ -207,6 +220,13 @@ def compute_tfsa_rebalance(
     has_actionable = any(o.action in ("BUY", "SELL") for o in orders)
     rebalance_rec = bool(has_actionable and (max_drift >= drift_threshold_pct or not cur_map))
 
+    prices_stale_days: Optional[int] = None
+    if prices_as_of:
+        try:
+            prices_stale_days = max(0, (dt.date.today() - dt.date.fromisoformat(prices_as_of)).days)
+        except ValueError:
+            prices_stale_days = None
+
     return RebalancePlan(
         account_usd=round(account_usd, 2),
         vol_scale=round(vol_scale, 3),
@@ -217,5 +237,7 @@ def compute_tfsa_rebalance(
         fractional_shares=fractional,
         estimated_cash_after_usd=round(est_cash_after, 2),
         basket_rv20=round(basket_rv20, 4) if basket_rv20 is not None else None,
+        prices_as_of=prices_as_of,
+        prices_stale_days=prices_stale_days,
         orders=orders,
     )

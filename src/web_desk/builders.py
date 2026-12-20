@@ -262,22 +262,16 @@ def build_desk_overview(
     try:
         from src.options_chart_read import build_ghost_race_read, build_rrg_read
 
-        rrg_read = build_rrg_read(sector_board)
+        rrg_read = build_rrg_read(sector_board, regime_posture=snap.regime_posture)
         ghost_race_read = build_ghost_race_read(
             ghost_race, heat=portfolio_heat, sleeve_guard=sleeve_guard, profile=prof,
         )
     except Exception:
         pass
 
-    options_forensics: Dict[str, Any] = {}
-    try:
-        from src.options_forensics import build_options_forensics
-
-        options_forensics = build_options_forensics(
-            paper_db=prov.paper_db, chain_db=prov.chain_db, limit=100,
-        )
-    except Exception:
-        pass
+    # Options forensics (100 reconstructed closed-trade paths, ~180 KB) is lazy-loaded
+    # via `/desk/api/options-forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
+    options_forensics: Dict[str, Any] = {"lazy": True}
 
     return _clean_json(
         {

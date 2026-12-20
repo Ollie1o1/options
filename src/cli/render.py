@@ -69,6 +69,16 @@ def render_ribbon(snap: RadarSnapshot) -> Text:
         t.append(f" · Kalshi {k0['label']} {k0['prob_pct']:.0f}%", style=f"dim {pal['primary']}")
     if snap.from_cache:
         t.append("  |  cached", style="dim")
+    ohlcv_as_of = str(getattr(snap, "ohlcv_as_of", "") or "")[:10]
+    if ohlcv_as_of:
+        try:
+            import datetime as _dt
+
+            age_d = (_dt.date.today() - _dt.date.fromisoformat(ohlcv_as_of)).days
+            if age_d > 4:
+                t.append(f"  |  STALE ({ohlcv_as_of}, {age_d}d old)", style=f"bold {pal['bad']}")
+        except ValueError:
+            pass
     return t
 
 

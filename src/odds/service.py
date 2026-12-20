@@ -153,7 +153,27 @@ def stock_odds(ticker: str, *, horizon_days: int = 7, expiry: Optional[dt.date] 
         out, t, hist=hist, accepted=accepted, next_earn=next_earn, asof=asof, next_ex_div=next_ex_div,
         calendar_path=calendar_path, archive_db=archive_db, news_db=news_db, vol_db=vol_db,
     )
-    out["price_note"] = f"As of the close of {asof.isoformat()} (stored prices)."
+    today = dt.date.today()
+    stale_days = max(0, (today - asof).days)
+    end_dt: Optional[dt.date] = None
+    try:
+        end_dt = dt.date.fromisoformat(str(out.get("end_date") or "")[:10])
+    except ValueError:
+        end_dt = None
+    is_stale = stale_days > 4 or (end_dt is not None and end_dt < today)
+    out["stale_days"] = stale_days
+    out["stale"] = is_stale
+    if is_stale:
+        past_note = f"; window ended {end_dt.isoformat()}" if (end_dt is not None and end_dt < today) else ""
+        stale_msg = (
+            f"STALE DATA ({stale_days}d old, last bar {asof.isoformat()}{past_note}) — "
+            f"run `opt refresh` before using these ranges."
+        )
+        out["price_note"] = stale_msg
+        if isinstance(out.get("lines"), list):
+            out["lines"] = [stale_msg, *out["lines"]]
+    else:
+        out["price_note"] = f"As of the close of {asof.isoformat()} (stored prices)."
     if problem:
         out["earnings_problem"] = problem
     return out
@@ -269,6 +289,17 @@ def refresh_vix_cache(
                 return _write_vix_cache(path, str(row[0])[:10], float(row[1]), source="vol_context_archive")
     except Exception:  # noqa: BLE001
         pass
+    # Fallback 2b: macro_rates_cache.json
+    try:
+        r_full = Path(repo_path("data/macro_rates_cache.json"))
+        if r_full.is_file():
+            rc = json.loads(r_full.read_text(encoding="utf-8"))
+            raw_v = rc.get("vixcls")
+            raw_d = (rc.get("as_of") or {}).get("VIXCLS") or (rc.get("as_of") or {}).get("VIX")
+            if raw_v is not None and float(raw_v) > 0 and raw_d:
+                return _write_vix_cache(path, str(raw_d)[:10], float(raw_v), source="macro_rates_cache")
+    except Exception:  # noqa: BLE001
+        pass
     # Fallback 3: yfinance ^VIX
     if not _offline():
         try:
@@ -309,7 +340,12 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
     r = o["regime"]
     lo, hi = o["range"]["80"]
     calm = float(r["calmer_than"])
-    text = (f"SPY: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually {r['vol_daily_usual'] * 100:.1f}%), "
+    stale_prefix = (
+        f"[STALE {o['stale_days']}d · as of {o['asof']}] "
+        if o.get("stale") and o.get("stale_days")
+        else ""
+    )
+    text = (f"{stale_prefix}SPY: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually {r['vol_daily_usual'] * 100:.1f}%), "
             f"{mood(calm)}. 4 weeks in 5 it ends the week between ${lo:,.0f} and ${hi:,.0f}.")
     ratio = None
     v = vix if vix is not None else latest_vix()
@@ -328,7 +364,8 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
                 note = "about the usual premium"
             text += (f" Options (VIX {v[1]:.1f}) price the next month about {ratio:.1f}x as wide as history suggests "
                      f"(usually about {TYPICAL_VIX_RATIO:.1f}x): {note}.")
-    return {"text": text, "asof": o["asof"], "vix": v, "vix_ratio": ratio, "calmer_than": calm,
+    return {"text": text, "asof": o["asof"], "stale": bool(o.get("stale")), "stale_days": int(o.get("stale_days") or 0),
+            "vix": v, "vix_ratio": ratio, "calmer_than": calm,
             "vol_daily": r["vol_daily"], "vol_daily_usual": r["vol_daily_usual"], "evidence": o["evidence"]["label"]}
 
 

@@ -22,7 +22,32 @@ from src.crypto_desk.payload import call_payload, clean, profile_payload, snapsh
 
 
 _WEATHER_TTL_S = 3600.0
+_WEATHER_ERR_TTL_S = 30.0
 _weather_cache: Dict[str, Any] = {}
+
+
+def _clean_user_error(exc: BaseException | str) -> str:
+    """Turn raw urllib3/DNS/socket errors into clean human-readable offline notices."""
+    msg = str(exc or "").strip()
+    if not msg:
+        return type(exc).__name__ if isinstance(exc, BaseException) else "Request failed."
+    low = msg.lower()
+    if any(
+        tok in low
+        for tok in (
+            "nameresolutionerror",
+            "failed to resolve",
+            "max retries exceeded",
+            "httpsconnectionpool",
+            "connection refused",
+            "temporary failure in name resolution",
+            "nodename nor servname",
+        )
+    ):
+        prefix = msg.split(":", 1)[0].strip() if ":" in msg and len(msg.split(":", 1)[0]) <= 40 else ""
+        detail = "Offline — cannot reach live crypto API right now."
+        return f"{prefix}: {detail}" if prefix else detail
+    return msg
 
 
 def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
@@ -30,12 +55,15 @@ def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
     import time as _t
 
     hit = _weather_cache.get(key)
-    if hit is not None and _t.time() - hit[0] < _WEATHER_TTL_S:
-        return dict(hit[1])
+    if hit is not None:
+        ts, val = hit
+        ttl = _WEATHER_ERR_TTL_S if val.get("error") else _WEATHER_TTL_S
+        if _t.time() - ts < ttl:
+            return dict(val)
     try:
         val = build()
     except Exception as exc:          # noqa: BLE001
-        val = {"lines": [], "error": str(exc) or type(exc).__name__}
+        val = {"lines": [], "error": _clean_user_error(exc)}
     _weather_cache[key] = (_t.time(), val)
     return dict(val)
 from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
@@ -117,7 +145,7 @@ class CryptoWebApp:
                 self.desk.refresh(force=force)
                 self._error = ""
             except DeskError as exc:
-                self._error = str(exc)
+                self._error = _clean_user_error(exc)
             except Exception:
                 logger.exception("crypto refresh failed")
                 self._error = "The scan failed unexpectedly; see the server log."
@@ -179,7 +207,7 @@ class CryptoWebApp:
                 return self._post(path, data)
             return _error("Method not allowed.", 405)
         except (DeskError, pb.PaperBookError, ValueError) as exc:
-            return _error(str(exc), 400)
+            return _error(_clean_user_error(exc), 400)
         except Exception:
             logger.exception("crypto request failed: %s %s", method, path)
             return _error("Something failed on the desk server; see its log.", 500)

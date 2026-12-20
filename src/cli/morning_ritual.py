@@ -14,11 +14,9 @@ import json
 from typing import Any, Dict, List, Optional
 
 import click
-from rich.panel import Panel
 
 from src.alpha.macro_plumbing import load_macro_plumbing
 from src.cli.guide import plain_english_regime
-from src.cli.render import accent_color, make_console
 from src.equity_playbooks.rebalance import compute_tfsa_rebalance
 from src.profile import estimate_cash_yield_annual, load_profile, rebalance_due_status
 from src.tfsa_tax import compute_tfsa_safety_report
@@ -59,6 +57,8 @@ def build_morning_ritual(
 
     # Step 3: TFSA Core Rebalance + CRA Safety
     rebal_due = False
+    rebal_stale_days: Optional[int] = None
+    rebal_as_of: Optional[str] = None
     rebal_msg = "Core allocation unavailable"
     orders_summary: List[str] = []
     if snap.core_allocation:
@@ -75,6 +75,13 @@ def build_morning_ritual(
                 max_drift_pct=plan.max_drift_pct,
                 rebalance_recommended=plan.rebalance_recommended,
             )
+            if plan.prices_stale:
+                rebal_stale_days = plan.prices_stale_days
+                rebal_as_of = plan.prices_as_of
+                rebal_msg = (
+                    f"STALE PRICES ({rebal_stale_days}d old, as of {rebal_as_of}) — "
+                    f"refresh prices (`opt refresh`) before sizing: {rebal_msg}"
+                )
             for o in plan.orders:
                 if o.action in ("BUY", "SELL"):
                     orders_summary.append(f"{o.action} {o.delta_shares:+.2f} {o.ticker} (${o.delta_usd:+,.0f})")
@@ -111,6 +118,12 @@ def build_morning_ritual(
     if exit_alerts:
         next_action = f"ACT FIRST: Handle {len(exit_alerts)} open position exit alert(s) before opening anything new."
         status_grade = "ACTION_REQUIRED"
+    elif rebal_stale_days is not None:
+        next_action = (
+            f"REFRESH DATA FIRST: Daily prices are {rebal_stale_days}d old (as of {rebal_as_of}). "
+            "Run `opt refresh` before sizing rebalance orders or setups."
+        )
+        status_grade = "STALE_DATA"
     elif rebal_due:
         next_action = f"REBALANCE DUE: Execute your monthly TFSA Core orders (`opt rebalance --apply`), then review clean setups."
         status_grade = "REBALANCE_DUE"
@@ -123,13 +136,14 @@ def build_morning_ritual(
         next_action = "STAND DOWN: No exits, no rebalance due, and no clean setups. Let VM_OUTLOOK_TOP3 + SGOV compound."
         status_grade = "DO_NOTHING_DAY"
 
+    term_suffix = f" ({macro.vix_term_label})" if macro.vix_term_label and macro.vix_term_label != "UNKNOWN" else ""
     steps = [
         {
             "step": 1,
             "title": "Market Mood & Macro Plumbing",
             "status": snap.regime_posture,
             "headline": headline,
-            "detail": f"{advice} · VIX Curve: {vix_curve_str or 'cached'} ({macro.vix_term_label}) · {fed_str}",
+            "detail": f"{advice} · VIX Curve: {vix_curve_str or 'cached'}{term_suffix} · {fed_str}",
         },
         {
             "step": 2,
@@ -141,7 +155,7 @@ def build_morning_ritual(
         {
             "step": 3,
             "title": "Wealthsimple TFSA Core & CRA Guard",
-            "status": "DUE" if rebal_due else "ON_TARGET",
+            "status": "STALE" if rebal_stale_days is not None else ("DUE" if rebal_due else "ON_TARGET"),
             "headline": rebal_msg,
             "detail": (
                 ("Orders: " + ", ".join(orders_summary) + " · ") if orders_summary else ""
@@ -183,7 +197,7 @@ def format_morning_ritual_markup(ritual: Dict[str, Any]) -> str:
     ]
     for st in ritual.get("steps") or []:
         badge = str(st.get("status") or "")
-        col = "#e06c75" if badge in ("ALERT", "RISK_OFF", "ACTION_REQUIRED") else (
+        col = "#e06c75" if badge in ("ALERT", "RISK_OFF", "ACTION_REQUIRED", "STALE", "STALE_DATA") else (
             "#d6a452" if badge in ("DUE", "REBALANCE_DUE", "NEUTRAL") else "#5ec98d"
         )
         lines.append(f"[bold]{st['step']}. {st['title']}[/]  [{col}][{badge}][/]")
@@ -205,6 +219,9 @@ def morning_ritual_cmd(ctx: click.Context, refresh: bool, as_json: bool) -> None
     if use_json:
         click.echo(json.dumps(ritual, indent=2))
         return
+    from rich.panel import Panel
+    from src.cli.render import accent_color, make_console
+
     console = make_console(no_color=no_color)
     console.print(
         Panel(
