@@ -70,10 +70,11 @@ SHELL_BODY = """</style>
         <button class="btn go" onclick="runCmd()">Go</button>
       </div>
       <div class="tool-group">
+        <span id="tb-fresh" class="pill info" title="Data freshness vs latest completed NYSE session">Checking freshness…</span>
         <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">Live ETFs</button>
         <button class="btn" onclick="openQuickFillModal()">Log Fill</button>
-        <button class="btn" onclick="updatePricesLive(false)">Upd Prices</button>
-        <button class="btn" onclick="refreshAlphaLive()">Upd Alpha</button>
+        <button class="btn" id="btn-upd-prices" onclick="updatePricesLive(false)">Upd Prices</button>
+        <button class="btn" id="btn-upd-alpha" onclick="refreshAlphaLive()">Upd Alpha</button>
         <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">Live Tape: OFF</button>
         <a class="btn" href="/desk/reports" target="_blank">Reports</a>
       </div>

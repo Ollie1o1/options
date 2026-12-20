@@ -19,13 +19,23 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
     crTxt = `${mins < 1 ? 'live' : mins + 'm ago'} (${cr.universe_count || 0} coins)`;
   }
   const dis = S.refreshingData ? 'disabled' : '';
+  const needEq = eq.status !== 'fresh';
+  const needCh = ch.status !== 'fresh';
+  const needCr = cr.status !== 'fresh' && cr.status !== 'refreshing';
+  const allFresh = !needEq && !needCh && !needCr;
+  const fBadge = allFresh
+    ? '<span class="badge b-green" title="All local prices, chains, and crypto are current">UP TO DATE — No refresh needed</span>'
+    : (eq.status === 'empty' || eq.status === 'stale'
+        ? '<span class="badge b-red" title="Click Refresh All to pull latest prices &amp; chains">OUT OF DATE — Update recommended</span>'
+        : '<span class="badge b-amber" title="Some feeds are behind; refresh recommended">UPDATE RECOMMENDED</span>');
   el.innerHTML = `
+    ${fBadge}
     <span>${dot(eq.status)}<b>OHLCV:</b> ${esc(eqTxt)}</span>
     <span>${dot(ch.status)}<b>Chains:</b> ${esc(chTxt)}</span>
     <span>${dot(cr.status)}<b>Crypto:</b> ${esc(crTxt)}</span>
     <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-      <button type="button" class="btn" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : 'Refresh Crypto'}</button>
-      <button type="button" class="btn" data-dref="all" ${dis}>Refresh All</button>
+      <button type="button" class="btn ${needCr ? 'go' : ''}" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : (needCr ? 'Refresh Crypto' : 'Crypto Fresh')}</button>
+      <button type="button" class="btn ${(needEq || needCh) ? 'go' : ''}" data-dref="all" ${dis}>${(needEq || needCh) ? 'Refresh All' : 'All Fresh'}</button>
     </span>`;
 }
 

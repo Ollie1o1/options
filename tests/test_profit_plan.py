@@ -261,7 +261,27 @@ class TestTrack5ProfitLoopAndUiSyntax(unittest.TestCase):
             self.assertEqual(ids, ["tfsa_core", "o1_spy", "crypto_trend", "next_unlock_server"])
 
     def test_desk_and_decide_ui_markers_and_node_syntax(self) -> None:
+        from src.web_desk.builders import build_freshness_banner
+
+        fresh = build_freshness_banner(
+            ohlcv_last="2026-12-18",
+            chain_last="2026-12-18",
+            now_utc=dt.datetime(2026, 12, 20, 18, 0, tzinfo=dt.timezone.utc),  # Sunday -> Fri 12-18 is latest!
+        )
+        self.assertEqual(fresh["level"], "FRESH")
+        self.assertFalse(fresh["prices_need_update"])
+        self.assertFalse(fresh["alpha_need_update"])
+
+        stale = build_freshness_banner(
+            ohlcv_last="2026-12-10",
+            chain_last="2026-12-10",
+            now_utc=dt.datetime(2026, 12, 20, 18, 0, tzinfo=dt.timezone.utc),
+        )
+        self.assertEqual(stale["level"], "STALE")
+        self.assertTrue(stale["prices_need_update"])
+
         self.assertIn('id="t-profit-loop"', TERMINAL_HTML)
+        self.assertIn('id="tb-fresh"', TERMINAL_HTML)
         self.assertIn("empty-toggle", TERMINAL_HTML)
         self.assertIn("profitLoopStripHtml", DECIDE_HTML)
         self.assertIn("executionGuardsHtml", DECIDE_HTML)

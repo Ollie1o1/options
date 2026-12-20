@@ -587,10 +587,22 @@ class DeskDataProvider:
                         ohlcv_syms = int(r_cnt[0] or 0) if r_cnt else 0
                         ohlcv_last = str(r_dt[0] or "") if r_dt and r_dt[0] else ""
                     if ohlcv_syms == 0:
-                        row = con.execute("SELECT COUNT(DISTINCT ticker), MAX(date) FROM ohlcv").fetchone()
-                        if row:
-                            ohlcv_syms = int(row[0] or 0)
-                            ohlcv_last = str(row[1] or "")
+                        from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
+
+                        r_cnt = con.execute(
+                            OHLCV_TICKERS_CTE + "SELECT COUNT(tk) FROM t WHERE tk IS NOT NULL"
+                        ).fetchone()
+                        ohlcv_syms = int(r_cnt[0] or 0) if r_cnt else 0
+                        r_dt = con.execute("SELECT MAX(date) FROM ohlcv WHERE ticker = 'SPY'").fetchone()
+                        if r_dt and r_dt[0]:
+                            ohlcv_last = str(r_dt[0])
+                        elif ohlcv_syms > 0:
+                            r_any = con.execute(
+                                OHLCV_TICKERS_CTE
+                                + "SELECT MAX((SELECT MAX(date) FROM ohlcv WHERE ticker = t.tk)) "
+                                "FROM t WHERE tk IS NOT NULL"
+                            ).fetchone()
+                            ohlcv_last = str(r_any[0] or "") if r_any and r_any[0] else ""
                 finally:
                     con.close()
             except Exception:

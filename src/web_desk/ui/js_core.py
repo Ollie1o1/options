@@ -303,6 +303,26 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
   document.getElementById('tb-macro').textContent = 'Next: ' + (s.next_macro_event || '—');
   document.getElementById('t-asof').textContent = (s.generated_at || '').slice(0, 16);
 
+  // Obvious Freshness / Update-Needed Indicator in topbar
+  const fb = STATE.freshness_banner || {};
+  const tbFresh = document.getElementById('tb-fresh');
+  if (tbFresh && fb.level) {
+    const fCls = fb.level === 'FRESH' ? 'good' : (fb.level === 'STALE' ? 'bad' : 'warn');
+    tbFresh.textContent = fb.badge || fb.level;
+    tbFresh.className = 'pill ' + fCls;
+    tbFresh.title = fb.detail || '';
+  }
+  const btnPx = document.getElementById('btn-upd-prices');
+  if (btnPx) {
+    btnPx.classList.toggle('good-btn', !!fb.prices_need_update);
+    btnPx.title = fb.prices_need_update ? 'Recommended: equity prices are behind latest NYSE session' : 'Up to date — no refresh needed';
+  }
+  const btnAl = document.getElementById('btn-upd-alpha');
+  if (btnAl) {
+    btnAl.classList.toggle('good-btn', !!fb.alpha_need_update);
+    btnAl.title = fb.alpha_need_update ? 'Recommended: option chains/alpha behind latest session' : 'Up to date — no refresh needed';
+  }
+
   // [0] Morning Ritual
   const mr = STATE.morning_ritual || {};
   document.getElementById('r-grade').textContent = mr.status_grade || 'READY';
@@ -485,8 +505,8 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
     ['a-edgar', (alpha.edgar_events || []).length, '0 SEC EDGAR events cached — click UPD ALPHA to refresh.'],
   ].forEach(([tid, cnt, hint]) => {
     const tbl = document.getElementById(tid);
-    const wrap = tbl?.closest('.scroll');
-    if (!wrap) return;
+    const wrap = (tbl && typeof tbl.closest === 'function') ? tbl.closest('.scroll') : null;
+    if (!wrap || !wrap.parentElement || typeof wrap.parentElement.querySelector !== 'function') return;
     let note = wrap.parentElement?.querySelector(`.empty-toggle[data-for="${tid}"]`);
     if (cnt === 0) {
       wrap.style.display = 'none';
