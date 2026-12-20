@@ -8,129 +8,15 @@ import datetime as dt
 import math
 import os
 import sqlite3
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-
-_OVERVIEW_TTL_S = 60.0
-_overview_lock = threading.Lock()
-_overview_inflight: Optional[threading.Event] = None
-_overview_cache_ts: float = 0.0
-_overview_cache_data: Optional[Dict[str, Any]] = None
-
-
-def invalidate_desk_overview_cache() -> None:
-    """Drop the in-memory `/desk/api/overview` cache after any price/alpha/profile mutation."""
-    global _overview_cache_ts, _overview_cache_data
-    with _overview_lock:
-        _overview_cache_ts = 0.0
-        _overview_cache_data = None
-
-
-def build_freshness_banner(
-    *,
-    ohlcv_last: Optional[str] = None,
-    chain_last: Optional[str] = None,
-    now_utc: Optional[dt.datetime] = None,
-) -> Dict[str, Any]:
-    """Build an unmistakable 3-tier freshness verdict: FRESH / RECOMMENDED / STALE.
-
-    Compares local OHLCV & chain archive dates against the latest completed NYSE session so
-    weekends and market holidays never falsely tell the user to refresh.
-    """
-    from src.breakout.refresh import completed_session
-    from src.data_quality import is_trading_day
-
-    now = now_utc or dt.datetime.now(dt.timezone.utc)
-    expected = completed_session(now) or now.date().isoformat()
-
-    def _sessions_behind(actual: Optional[str]) -> Optional[int]:
-        if not actual or len(str(actual)) < 10:
-            return None
-        try:
-            a_d = dt.date.fromisoformat(str(actual)[:10])
-            e_d = dt.date.fromisoformat(expected[:10])
-        except ValueError:
-            return None
-        if a_d >= e_d:
-            return 0
-        gap = 0
-        cur = a_d + dt.timedelta(days=1)
-        while cur <= e_d and gap < 30:
-            if is_trading_day(cur):
-                gap += 1
-            cur += dt.timedelta(days=1)
-        return gap
-
-    eq_gap = _sessions_behind(ohlcv_last)
-    ch_gap = _sessions_behind(chain_last)
-    prices_need = eq_gap is None or eq_gap >= 1
-    alpha_need = ch_gap is None or ch_gap >= 2
-
-    # Check live crypto snapshot freshness (non-blocking read of in-memory singleton)
-    crypto_status = "warming"
-    crypto_refreshing = False
-    crypto_age_sec: Optional[int] = None
-    try:
-        from src.crypto_desk.web import get_app as _get_crypto_app
-
-        capp = _get_crypto_app()
-        crypto_refreshing = bool(getattr(capp, "_refreshing", False))
-        snap = getattr(capp.desk, "last", None)
-        if snap is not None:
-            crypto_age_sec = max(0, int(capp.desk.clock() - snap.asof_ms / 1000.0))
-            crypto_status = "fresh" if crypto_age_sec <= 300 else "stale"
-        elif crypto_refreshing:
-            crypto_status = "refreshing"
-        else:
-            crypto_status = "empty"
-    except Exception:
-        pass
-
-    reasons: List[str] = []
-    if eq_gap is None:
-        reasons.append("OHLCV cache empty — click Upd Prices")
-    elif eq_gap >= 1:
-        reasons.append(f"Prices {eq_gap} session(s) behind {expected} (last {ohlcv_last}) — click Upd Prices")
-    if ch_gap is None:
-        reasons.append("Option chains empty — click Upd Alpha")
-    elif ch_gap >= 2:
-        reasons.append(f"Chains {ch_gap} sessions behind {expected} (last {chain_last}) — click Upd Alpha")
-
-    max_gap = max((g for g in (eq_gap, ch_gap) if g is not None), default=99)
-    if eq_gap is None or max_gap >= 4:
-        level = "STALE"
-        badge = "OUT OF DATE — Update Needed"
-    elif prices_need or alpha_need:
-        level = "RECOMMENDED"
-        badge = "UPDATE RECOMMENDED"
-    else:
-        level = "FRESH"
-        badge = "UP TO DATE — No Refresh Needed"
-
-    detail = (
-        f"Aligned with latest NYSE session ({expected}). No need to click Upd Prices or Upd Alpha."
-        if level == "FRESH"
-        else " · ".join(reasons)
-    )
-    return {
-        "level": level,
-        "badge": badge,
-        "detail": detail,
-        "expected_session": expected,
-        "ohlcv_last": ohlcv_last,
-        "ohlcv_sessions_behind": eq_gap,
-        "chain_last": chain_last,
-        "chain_sessions_behind": ch_gap,
-        "prices_need_update": prices_need,
-        "alpha_need_update": alpha_need,
-        "crypto_status": crypto_status,
-        "crypto_refreshing": crypto_refreshing,
-        "crypto_age_sec": crypto_age_sec,
-    }
+from src.web_desk.freshness import (
+    build_freshness_banner,
+    cached_overview_call,
+    invalidate_desk_overview_cache,
+)
 
 
 def _clean_json(v: Any) -> Any:
@@ -163,44 +49,13 @@ def build_desk_overview(
     refresh: bool = False,
     provider: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Assemble full local cockpit JSON payload for `/desk` (100% offline-safe).
-
-    Uses a 60s single-flight in-memory cache for default calls (`provider is None, refresh=False`)
-    so concurrent startup warmers and browser tab switches share one build and return in <5ms.
-    """
-    global _overview_inflight, _overview_cache_ts, _overview_cache_data
-
+    """Assemble full local cockpit JSON payload for `/desk` (100% offline-safe)."""
     if provider is not None:
         return _build_desk_overview_uncached(refresh=refresh, provider=provider)
-
-    while True:
-        with _overview_lock:
-            now_m = time.monotonic()
-            if (
-                not refresh
-                and _overview_cache_data is not None
-                and (now_m - _overview_cache_ts) < _OVERVIEW_TTL_S
-            ):
-                return dict(_overview_cache_data)
-            wait_ev = _overview_inflight
-            if wait_ev is None:
-                my_ev = threading.Event()
-                _overview_inflight = my_ev
-                break
-        wait_ev.wait(timeout=30.0)
-
-    try:
-        data = _build_desk_overview_uncached(refresh=refresh, provider=None)
-        with _overview_lock:
-            _overview_cache_data = data
-            _overview_cache_ts = time.monotonic()
-        return dict(data)
-    finally:
-        with _overview_lock:
-            ev = _overview_inflight
-            _overview_inflight = None
-            if ev is not None:
-                ev.set()
+    return cached_overview_call(
+        lambda: _build_desk_overview_uncached(refresh=refresh, provider=None),
+        refresh=refresh,
+    )
 
 
 def _build_desk_overview_uncached(
