@@ -11,10 +11,11 @@ from src.web_desk.ui.js_core import JS_CORE, JS_LOAD_ALL, JS_BOOT
 from src.web_desk.ui.js_mission_lab import JS_MISSION_LAB
 from src.web_desk.ui.js_options_hub import JS_OPTIONS_HUB
 from src.web_desk.ui.js_radar import JS_LIVE_SANDBOX, JS_CARD_RRG_RADAR, JS_DISCOVER
+from src.web_desk.ui.js_today import JS_TODAY
 from src.web_desk.ui.shell import SHELL_HEAD, SHELL_BODY, SHELL_TAIL
 from src.web_desk.ui.styles import STYLES
 
-PAGE_PARTS = (SHELL_HEAD, STYLES, SHELL_BODY, JS_CORE, JS_LIVE_SANDBOX, JS_BOOK_ENTRY, JS_CARD_RRG_RADAR, JS_LOAD_ALL, JS_MISSION_LAB, JS_BOOK_EXEC_FORENSICS, JS_OPTIONS_HUB, JS_DISCOVER, JS_BOOT, SHELL_TAIL)
+PAGE_PARTS = (SHELL_HEAD, STYLES, SHELL_BODY, JS_CORE, JS_TODAY, JS_LIVE_SANDBOX, JS_BOOK_ENTRY, JS_CARD_RRG_RADAR, JS_LOAD_ALL, JS_MISSION_LAB, JS_BOOK_EXEC_FORENSICS, JS_OPTIONS_HUB, JS_DISCOVER, JS_BOOT, SHELL_TAIL)
 
 
 def build_terminal_html() -> str:

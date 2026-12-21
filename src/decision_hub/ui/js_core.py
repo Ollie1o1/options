@@ -232,7 +232,7 @@ document.addEventListener('submit', async e => {
     try {
       await api('journal/log', {
         asset_class:d.asset_class, symbol:d.symbol, direction:d.direction, vehicle:d.selected_vehicle_id,
-        source:v.source, thesis_tag:v.thesis_tag, thesis_type:v.thesis_type || tctx.thesis_type || null,
+        source:v.source, signal_id:S.evalReq.signal_id || null, thesis_tag:v.thesis_tag, thesis_type:v.thesis_type || tctx.thesis_type || null,
         conviction:+v.conviction, thesis:v.thesis,
         invalidation_note:v.invalidation_note || tctx.invalidation_note || null,
         counter_thesis:v.counter_thesis || tctx.counter_thesis || null,

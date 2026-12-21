@@ -70,9 +70,8 @@ def _build_desk_overview_uncached(
     from src.alpha.options_for_shares import scan_option_signals_for_shares
     from src.cli.guide import plain_english_action_plan
     from src.cli.morning_ritual import build_morning_ritual
-    from src.equity_playbooks.rebalance import compute_tfsa_rebalance
     from src.occ_archive import scan_occ_uoa
-    from src.profile import estimate_cash_yield_annual, load_profile, rebalance_due_status
+    from src.profile import estimate_cash_yield_annual, load_profile
     from src.radar.calendar_spreads import scan_etf_calendar_spreads
     from src.tfsa_tax import compute_tfsa_safety_report
     from src.tui.state import DeskDataProvider
@@ -194,29 +193,9 @@ def _build_desk_overview_uncached(
 
     rebalance: Dict[str, Any] = {}
     try:
-        plan = compute_tfsa_rebalance(
-            snap.core_allocation,
-            account_usd=prof.tfsa_usd,
-            current_shares=prof.core_holdings,
-            spot_lookup=spot_lookup,
-            fractional=prof.fractional_shares,
-            drift_threshold_pct=prof.drift_threshold_pct,
-            ws_usd_account=prof.ws_usd_account,
-            ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
-            account_type=prof.account_type,
-        )
-        due, due_msg = rebalance_due_status(
-            prof,
-            max_drift_pct=plan.max_drift_pct,
-            rebalance_recommended=plan.rebalance_recommended,
-        )
-        rebalance = {
-            **plan.to_dict(),
-            "due": due,
-            "due_message": due_msg,
-            "cash_etf": prof.cash_etf,
-            "sleeve_guard": sleeve_guard,
-        }
+        from src.core_sleeve import build_rebalance
+
+        rebalance = build_rebalance(snap.core_allocation, prof, spot_lookup=spot_lookup, sleeve_guard=sleeve_guard)
     except Exception:
         pass
 
@@ -254,6 +233,16 @@ def _build_desk_overview_uncached(
     except Exception:
         pass
 
+    today_answer: Dict[str, Any] = {}
+    try:
+        from src.core_sleeve import build_today_answer, o1_status
+
+        today_answer = build_today_answer(rebalance, sleeve_guard, prof)
+        o1_row: Dict[str, Any] = next((r for r in best_action_data.get("dte_rows") or [] if r.get("bucket_key") == "60_120D"), {})
+        today_answer["o1"] = o1_status(prof, o1_row.get("max_risk_usd"))
+    except Exception:
+        pass
+
     chain_last = None
     try:
         pipes = health_info.get("pipes") or {}
@@ -269,6 +258,7 @@ def _build_desk_overview_uncached(
         {
             "snapshot": snap.to_dict(),
             "profit_loop": profit_loop,
+            "today_answer": today_answer,
             "freshness_banner": freshness_banner,
             "action_plan": plain_english_action_plan(snap),
             "best_action": best_action_data,

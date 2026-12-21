@@ -112,6 +112,10 @@ SHELL_BODY = """</style>
   <!-- [1] TODAY -->
   <div id="tab-today" class="tab active">
     <div class="grid">
+      <div class="card c12" id="t-answer-card">
+        <h3><span>What to do today</span><span id="t-answer-tags"></span></h3>
+        <div id="t-answer"><div class="skel" style="height:72px"></div></div>
+      </div>
       <div class="card c12" id="t-profit-loop-card" style="padding:10px 14px">
         <div id="t-profit-loop" class="kpi-grid"></div>
       </div>
@@ -124,12 +128,12 @@ SHELL_BODY = """</style>
       </div>
       <div class="card c12">
         <h3>
-          <span>Best Action Today &amp; Calibrated 0DTE→240D Evidence Strip</span>
+          <span>Other Ideas and How They Tested, by Days to Expiry</span>
           <span id="t-o1-meter" class="muted" style="font-weight:400;text-transform:none"></span>
         </h3>
         <div id="t-best-actions" class="kpi-grid" style="margin-bottom:10px"></div>
         <div style="overflow-x:auto">
-          <table id="t-dte-strip"><thead><tr><th>Bucket</th><th>Evidence</th><th>Example</th><th class="num">Mid / Limit(k≤.35)</th><th class="num">Fric%</th><th class="num">Cal P(Win)</th><th class="num">PF / Tail</th><th>Action</th></tr></thead><tbody></tbody></table>
+          <table id="t-dte-strip"><thead><tr><th>Bucket</th><th>Evidence</th><th>Example</th><th class="num">Mid / Limit(k≤.35)</th><th class="num">Fric%</th><th class="num" title="Share of past trades that made money, before comparing with simply holding SPY. A high win rate can still lose to SPY.">Past wins, before comparing with SPY</th><th class="num">PF / Tail</th><th>Action</th></tr></thead><tbody></tbody></table>
         </div>
       </div>
       <div class="card c7">

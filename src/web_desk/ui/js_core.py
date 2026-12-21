@@ -608,6 +608,8 @@ async function loadAll(refresh = false) {
   // [0] Morning Ritual
   renderMorningRitual();
 
+  renderTodayAnswer(STATE.today_answer);
+
   // [1] Profit Loop Summary Strip (Core TFSA, O1 SPY, Crypto Trend, Next Unlock & Server)
   const plEl = document.getElementById('t-profit-loop');
   const plCards = STATE.profit_loop?.cards || [];
@@ -672,16 +674,18 @@ async function loadAll(refresh = false) {
       </div>`;
   }
 
-  // [1] Best Action Today & Calibrated 0DTE->240D Strip
+  // [1] Other ideas and the 0 to 240 day evidence strip
   const ba = STATE.best_action || {};
   document.getElementById('t-o1-meter').textContent = ba.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
+  const o1Paper = !!STATE.today_answer?.o1?.paper_only, o1Why = STATE.today_answer?.o1?.text || '';
   document.getElementById('t-best-actions').innerHTML = (ba.actions || []).map(a => {
+    const paper = o1Paper && a.slot === 'TAXABLE_OPTIONS' ? `<span class="pill warn" title="${esc(o1Why)}">PAPER ONLY</span> ` : '';
     const cls = ['PROVEN','PROMISING'].includes(a.evidence_label) ? 'good' : (a.evidence_label === 'WAIT' ? 'info' : 'warn');
     const tk0 = (a.tickers || [])[0] || '';
     const stageBtn = tk0 ? `<button class="btn" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
     const chips = typeof metricChipsHtml === 'function' ? metricChipsHtml(`${a.prob_text || ''} ${a.why || ''}`) : '';
     return `<div class="subcard">
-      <div class="subcard-head"><span><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
+      <div class="subcard-head"><span>${paper}<span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
       <div style="font-weight:700;color:var(--ink-strong)">${esc(a.headline)}</div>
       ${chips}
       <div style="font-size:12px;margin-top:4px" class="good">${esc(a.prob_text)}</div>
@@ -708,7 +712,7 @@ async function loadAll(refresh = false) {
       <td class="num ${fricVal!=null?'cbar':''}" style="--p:${fricPct}%;--cbar-c:${fricCol}">${fricTxt}</td>
       <td class="num">${esc(pwin)}</td>
       <td class="num">${esc(pfTail)}</td>
-      <td>${r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>'}</td></tr>`;
+      <td>${r.evidence_label === 'CLOSED' ? '<span class="muted">Failed its test</span>' : (o1Paper && r.ticker ? `<span class="pill warn" title="${esc(o1Why)}">Paper only</span>` : r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>')}</td></tr>`;
   }).join('') || '<tr><td colspan="8" class="muted">No DTE calibration buckets loaded.</td></tr>';
 
   // [1] Today plan, Core & Radar

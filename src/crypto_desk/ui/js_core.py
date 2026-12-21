@@ -220,11 +220,14 @@ async function stage() {
 const CALL_COINS = ['BTC','ETH','SOL'];
 function callHtml(k) {
   const o = k.odds, li = (xs, cls) => xs.map(x=>`<li class="${cls}">${esc(x)}</li>`).join('');
-  return `<p><b class="${k.evidence==='supported'?'good':k.evidence==='weak'?'warn':'muted'}">${esc(k.headline)}</b></p><p class="muted">${esc(k.evidence_text)}</p><dl>${k.side?`
+  // Shorts did not pass a test, so a short lean is shown as "stay in cash", with no size and nothing to stage
+  const noTrade = k.side==='short';
+  return `<p><b class="${k.evidence==='supported'?'good':k.evidence==='weak'?'warn':'muted'}">${noTrade?`${esc(k.coin)}: no tested trade, stay in cash`:esc(k.headline)}</b></p><p class="muted">${noTrade?'The trend is down. ':''}${esc(k.evidence_text)}</p><dl>${noTrade?`
+    <dt>Downtrend ends if</dt><dd>a daily close above ${px(k.flip_px)}</dd>`:k.side?`
     <dt>Size</dt><dd>${esc(k.side)} ${num(k.qty,4)} ${esc(k.coin)}, about ${usd(k.notional_usd)}</dd><dt>Risk at the stop</dt><dd>${usd(k.risk_usd,2)} (${num(k.risk_pct,2)}%)</dd>
     <dt>Exit</dt><dd>stop ${px(k.stop_px)} (${pct(k.stop_frac,1)} away), or after ${k.hold_days} days</dd><dt>Lean ends if</dt><dd>a daily close ${k.side==='long'?'below':'above'} ${px(k.flip_px)}</dd>`:''}
     <dt>Options, one week</dt><dd>${o?`${pct(o.p_below,0)} finish lower, normal move ${pct(o.sd_frac,1)}${ok(o.p_touch_stop)?`, ${pct(o.p_touch_stop,0)} touch the stop`:''}<br/><span class="muted">A price, not a checked forecast; Deribit's ranges ran too wide in the 2021 to 2026 check. Use 7 Odds for checked odds.</span>`:'unavailable'}</dd></dl>
-    ${k.side?`<div class="two"><div><h3>For</h3><ul>${li(k.reasons_for,'')}</ul></div><div><h3>Against</h3><ul>${li(k.reasons_against,'')}</ul></div></div><button class="btn go" data-call="${esc(k.coin)}|${k.risk_pct}">Size this on paper</button>`:''}
+    ${k.side&&!noTrade?`<div class="two"><div><h3>For</h3><ul>${li(k.reasons_for,'')}</ul></div><div><h3>Against</h3><ul>${li(k.reasons_against,'')}</ul></div></div><button class="btn go" data-call="${esc(k.coin)}|${k.risk_pct}">Size this on paper</button>`:''}
     <p class="muted">${k.logged} weekly calls logged. Their results stay unread until ${esc(k.read_date)}.</p>`;
 }
 async function loadCall(c) {

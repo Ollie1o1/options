@@ -291,10 +291,14 @@ def high_risk_table(s: Mapping[str, Any]) -> RenderableType:
 def call_panel(c: Mapping[str, Any]) -> RenderableType:
     """One coin: lean, evidence, size, exit, and the case each way."""
     style = {"supported": GOOD, "weak": WARN}.get(str(c["evidence"]), MUTED)
-    parts: List[RenderableType] = [Text.assemble((f"{c['headline']}", f"bold {style}"), (f"   {px(c['price'])}", MUTED)),
-                                   Text(c["evidence_text"], style=MUTED)]
+    no_trade = c["side"] == "short"           # shorts did not pass a test, so there is no size to show
+    head = f"{c['coin']}: no tested trade, stay in cash" if no_trade else str(c["headline"])
+    parts: List[RenderableType] = [Text.assemble((head, f"bold {style}"), (f"   {px(c['price'])}", MUTED)),
+                                   Text(("The trend is down. " if no_trade else "") + str(c["evidence_text"]), style=MUTED)]
     rows: List[Tuple[str, str]] = []
-    if c["side"]:
+    if no_trade:
+        rows.append(("Ends if", f"a daily close above {px(c['flip_px'])}"))
+    elif c["side"]:
         rows += [
             ("Size", f"{c['side']} {num(c['qty'], 4)} {c['coin']}, about {usd(c['notional_usd'])}"),
             ("Risk", f"{usd(c['risk_usd'], 2)} at the stop ({num(c['risk_pct'], 2)}% of bankroll)"),
@@ -306,7 +310,8 @@ def call_panel(c: Mapping[str, Any]) -> RenderableType:
                  f"{pct(o['p_below'], 0)} chance of finishing lower in a week, normal move {pct(o['sd_frac'], 1)} either way"
                  + (f", {pct(o['p_touch_stop'], 0)} chance of touching the stop" if o["p_touch_stop"] is not None else "")
                  + " (a price, not a checked forecast; see opt crypto odds)"))
-    rows += [("For", x) for x in c["reasons_for"]] + [("Against", x) for x in c["reasons_against"]]
+    if not no_trade:
+        rows += [("For", x) for x in c["reasons_for"]] + [("Against", x) for x in c["reasons_against"]]
     t = Table(show_header=False, box=None, padding=(0, 1), expand=False)
     t.add_column(style=MUTED, no_wrap=True)
     t.add_column()

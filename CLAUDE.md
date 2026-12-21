@@ -19,6 +19,9 @@
   (keep it in step with the RESULT docs). Binance 15m/OI history: `opt crypto intraday-history download` into
   `data/crypto_intraday/` (set `CRYPTO_INTRADAY_DIR` to the main folder's copy when working in a worktree).
   Labels live in `configs/probability_labels.json`; a new probability on any screen gets an entry there.
+- One answer per desk: `src/core_sleeve.py` feeds both Today and Decide, `coin_call.trend_call` leads the crypto Desk tab, and
+  `src/crypto_desk/research_gate.py` stops closed playbooks being staged (a new playbook gets its study id there). Evaluate's
+  1 to 3 day cost check is `src/decision_hub/cost_check.py`.
 - Data health: `opt lab capture-health`. Rebuild the historical weekly replay quotes after new OPRA downloads:
   `opt lab replay-archive`.
 - Always-on server (owner's direction 2026-12-18: no PC or laptop needs to be on): `docs/SERVER.md`, schedule in
@@ -45,7 +48,7 @@
   final read within months, never past a year. Say plainly when something cannot be sped up, and why.
 - Forward studies have final read dates (selector 2027-03-01, Discover lenses 2027-05-25, sector-relative 2027-06-01,
   crypto shadow book 2027-06-01, crypto pullbacks 2027-06-01, crypto coin calls 2027-06-01, O1 paper 2027-06-01,
-  crypto trend paper 2027-06-01, revisions 2027-01-15) and are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
+  crypto trend paper 2027-06-01, crypto trend through ETFs 2027-06-01, revisions 2027-01-15) and are read early only through `src/interim_reads.py` (`opt lab interim`; `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`):
   one look every two weeks against a bar fixed in advance. Never print or summarize a running study's returns,
   interval or statistic, and never look outside that schedule; a study that stopped shows its registered read.
 - What a stopped study leads to is fixed in advance: bull puts and O1 `docs/DECISION_RULE_20261015.md`, the BTC/ETH

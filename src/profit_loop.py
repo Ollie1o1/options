@@ -26,7 +26,7 @@ def build_profit_loop(
     from src.profile import load_profile
     from src.radar.live_options import options_execution_window_guidance
     from src.server_check import build_server_check
-    from src.tfsa_tax import estimate_wealthsimple_fx_economics
+    from src.tfsa_tax import SLEEVE_ANNUAL_TURNOVER, estimate_wealthsimple_fx_economics
 
     now = now_utc or dt.datetime.now(dt.timezone.utc)
     now_et = now.astimezone(ET) if now.tzinfo else now.replace(tzinfo=dt.timezone.utc).astimezone(ET)
@@ -41,25 +41,36 @@ def build_profit_loop(
     h4_label = "OPEN" if h4_open else str(win.get("window") or "CLOSED").replace("_", " ")
 
     # 1. Core TFSA Sleeve
+    # Decide passes nothing, so it reads the same state the desk does. A state that could not be read is "not
+    # checked", never "on target".
+    if rebalance is None:
+        try:
+            from src.core_sleeve import core_sleeve_state
+
+            rebalance = core_sleeve_state(prof)
+        except Exception:
+            rebalance = {}
     reb = rebalance or {}
     fx = reb.get("fx_economics") or estimate_wealthsimple_fx_economics(
         account_usd=prof.tfsa_usd,
-        rebalance_turnover_usd=float(reb.get("turnover_usd") or prof.tfsa_usd * 0.35),
+        rebalance_turnover_usd=float(reb.get("turnover_usd") or 0.0),
+        annual_turnover_usd=prof.tfsa_usd * SLEEVE_ANNUAL_TURNOVER,
         ws_usd_account=prof.ws_usd_account,
         ws_usd_monthly_fee_usd=prof.ws_usd_monthly_fee_usd,
     )
     sg = sleeve_guard or reb.get("sleeve_guard") or {}
-    sg_state = str(sg.get("state") or "WAITING").upper()
+    sg_state = str(sg.get("state") or "NOT CHECKED").upper()
+    checked = "due" in reb
     due_flag = bool(reb.get("due"))
     ex_div_n = len(reb.get("ex_div_warnings") or [])
     fx_tag = str(fx.get("mode") or ("Wealthsimple USD ($10/mo)" if fx.get("ws_usd_account") else "CAD FX 1.5%/leg"))
     annual_sav = float(fx.get("annual_savings_usd") or 0.0)
     sav_note = f"saves ~${annual_sav:,.0f}/yr" if annual_sav >= 0 else f"breakeven ${float(fx.get('breakeven_monthly_turnover_usd') or 667):,.0f}/mo"
-    tfsa_status = "WARN" if (sg_state in ("REVIEW", "PAUSE") or due_flag) else "OK"
+    tfsa_status = "WARN" if (sg_state in ("REVIEW", "PAUSE") or due_flag) else ("OK" if checked else "INFO")
     tfsa_card = {
         "id": "tfsa_core",
         "title": "1. Core TFSA (VM_OUTLOOK_TOP3)",
-        "headline": f"${prof.tfsa_usd:,.0f} · Guard {sg_state}" + (" · REBAL DUE" if due_flag else " · On Target"),
+        "headline": f"${prof.tfsa_usd:,.0f} · Guard {sg_state}" + (" · REBAL DUE" if due_flag else (" · On Target" if checked else " · Drift not checked")),
         "subline": (
             f"{fx_tag} ({sav_note})"
             + (f" · {ex_div_n} ex-div WHT note" if ex_div_n else "")

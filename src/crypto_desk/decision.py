@@ -9,7 +9,7 @@ is a WATCH, because nothing measured says it earns anything.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import pandas as pd
@@ -24,6 +24,7 @@ from src.crypto_desk.scanners import (
     drop_incomplete_bars,
     regime_action,
 )
+from src.crypto_desk.research_gate import GATE
 from src.crypto_desk.staging import HARD_GATES, OpenExposure
 
 ACTIONABLE, WATCH, PASS = "ACTIONABLE", "WATCH", "PASS"
@@ -255,9 +256,10 @@ def _rank(d: Decision) -> Tuple[Any, ...]:
 def build_board(
     bundle: DeskScanBundle, assets: Mapping[str, PerpAssetContext], *, scoreboard: Sequence[Mapping[str, Any]],
     correlations: Mapping[str, Optional[float]], exposures: Sequence[OpenExposure], gate_text: Mapping[str, str],
-    books: Mapping[str, L2BookSnapshot],
+    books: Mapping[str, L2BookSnapshot], closed_research: Optional[Mapping[str, str]] = None,
 ) -> List[Decision]:
-    """Every candidate, ranked. Slippage is measured for the size each one would actually trade."""
+    """Every candidate, ranked. Slippage is measured for the size each one would actually trade. A playbook whose
+    test is closed stays on the board as a pass."""
     tested = {str(r["strategy_id"]) for r in scoreboard}
     out: List[Decision] = []
     candidates: List[Union[LeverageShout, CarryOpportunity]] = [*bundle.directional, *bundle.carry]
@@ -272,6 +274,10 @@ def build_board(
             ))
         else:
             out.append(decide_carry(c, assets[c.coin], book=book, gate=bundle.btc_gate, tested=ok, gate_text=gate_text))
+    for i, d in enumerate(out):
+        if d.playbook_id in (closed_research or {}):
+            flag = Flag(GATE, "fail", gate_text.get(GATE, "Its test is closed."))
+            out[i] = replace(d, verdict=PASS, flags=(flag, *d.flags))
     return sorted(out, key=_rank)
 
 

@@ -490,7 +490,8 @@ function renderGhostSVG(race) {
   const sx = i => pL + (i / Math.max(spy.length - 1, 1)) * (W - pL - pR);
   const sy = v => pT + ((hi - v) / Math.max(hi - lo, 1e-6)) * (H - pT - pB);
   const poly = arr => arr.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
-  const vmArea = `${sx(0).toFixed(1)},${(H-pB).toFixed(1)} ${poly(vm)} ${sx(vm.length-1).toFixed(1)},${(H-pB).toFixed(1)}`;
+  const vmTo = String(race.vm_through || '').slice(0, 10);
+  const vmArea = vm.length < 2 ? '' : `${sx(0).toFixed(1)},${(H-pB).toFixed(1)} ${poly(vm)} ${sx(vm.length-1).toFixed(1)},${(H-pB).toFixed(1)}`;
   const y100 = sy(100);
   const yTicks = [hi, 100, lo].filter((v, i, a) => i === 0 || Math.abs(v - a[i-1]) > (hi - lo) * 0.14);
   const d0 = String(dates[0] || '').slice(0, 10);
@@ -498,10 +499,10 @@ function renderGhostSVG(race) {
   const d1 = String(dates[dates.length - 1] || '').slice(0, 10);
   window._GHOST_RACE = { spy, vm, real, dates, W, H, pL, pR, pT, pB, lo, hi };
   return `<div class="svg-legend">
-      <span style="color:var(--primary);font-weight:700"><i style="background:var(--primary)"></i>VM_OUTLOOK+SGOV ${race.vm_ret_pct >= 0 ? '+' : ''}${race.vm_ret_pct}% (+${race.vm_cash_only_boost_pct}% T-bill)</span>
+      <span style="color:var(--primary);font-weight:700"><i style="background:var(--primary)"></i>VM_OUTLOOK+SGOV ${race.vm_ret_pct == null ? 'locked' : `${race.vm_ret_pct >= 0 ? '+' : ''}${race.vm_ret_pct}% (+${race.vm_cash_only_boost_pct}% T-bill)`}${vmTo ? ` to ${esc(vmTo)}, SPY ${race.spy_ret_at_vm_end_pct >= 0 ? '+' : ''}${race.spy_ret_at_vm_end_pct}% by then` : ''}</span>
       <span style="color:var(--muted)"><i style="background:var(--muted)"></i>SPY ${race.spy_ret_pct >= 0 ? '+' : ''}${race.spy_ret_pct}%</span>
       <span style="color:var(--good)"><i style="background:var(--good)"></i>Real Book ${race.real_ret_pct == null ? '— (log picks to race)' : (race.real_ret_pct >= 0 ? '+' : '') + race.real_ret_pct + '%'}</span>
-      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+      <span class="muted" style="margin-left:auto;font-size:11px" title="The sleeve's returns after this date are a locked forward read (docs/CORE_SLEEVE_STOP_RULES.md).">Sleeve line stops where its locked read starts. Hover to scrub</span>
     </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="ghostHover(event,this)" onmouseleave="ghostLeave(this)">
     <defs><linearGradient id="ghVmGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01"/></linearGradient></defs>
     ${yTicks.map(v => {
@@ -511,9 +512,9 @@ function renderGhostSVG(race) {
       return `<line x1="${pL}" y1="${yy}" x2="${W-pR}" y2="${yy}" stroke="var(--line)" stroke-opacity="${Math.abs(v-100)<0.1?'.8':'.35'}" stroke-dasharray="4,4"/><text x="${pL-6}" y="${(sy(v)+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">${lbl}</text>`;
     }).join('')}
     <line x1="${pL}" y1="${y100.toFixed(1)}" x2="${W-pR}" y2="${y100.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4,4"/>
-    <polygon points="${vmArea}" fill="url(#ghVmGrad)"/>
+    ${vmArea ? `<polygon points="${vmArea}" fill="url(#ghVmGrad)"/>` : ''}
     <polyline points="${poly(spy)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4,3"/>
-    <polyline points="${poly(vm)}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
+    ${vmArea ? `<polyline points="${poly(vm)}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>` : ''}
     ${real.length >= 2 ? `<polyline points="${poly(real)}" fill="none" stroke="var(--good)" stroke-width="2.2" stroke-linejoin="round"/>` : ''}
     <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">${esc(d0)}</text>
     <text x="${((pL+W-pR)/2).toFixed(1)}" y="${H-8}" text-anchor="middle" fill="var(--muted)" font-size="9.5">${esc(dMid)}</text>
@@ -535,12 +536,12 @@ function ghostHover(e, svg) {
   const vVm = g.vm[i], vSpy = g.spy[i], vReal = g.real[i];
   const lx = svg.querySelector('.gh-x'), dv = svg.querySelector('.gh-dv'), ds = svg.querySelector('.gh-ds');
   if (lx) { lx.setAttribute('x1', sx.toFixed(1)); lx.setAttribute('x2', sx.toFixed(1)); lx.style.display = ''; }
-  if (dv && vVm != null) { dv.setAttribute('cx', sx.toFixed(1)); dv.setAttribute('cy', sy(vVm).toFixed(1)); dv.style.display = ''; }
+  if (dv) { if (vVm != null) { dv.setAttribute('cx', sx.toFixed(1)); dv.setAttribute('cy', sy(vVm).toFixed(1)); dv.style.display = ''; } else dv.style.display = 'none'; }
   if (ds && vSpy != null) { ds.setAttribute('cx', sx.toFixed(1)); ds.setAttribute('cy', sy(vSpy).toFixed(1)); ds.style.display = ''; }
   const fmtR = v => v == null ? '—' : ((v - 100 >= 0 ? '+' : '') + (v - 100).toFixed(1) + '%');
   const alpha = (vVm != null && vSpy != null) ? (vVm - vSpy) : null;
   hudTip(e, `<div class="ht-h"><span>${esc(String(g.dates[i] || 'Day ' + (i+1)).slice(0, 10))}</span><span class="muted">Base = 100</span></div>` +
-    `<div class="ht-r"><span>VM+SGOV</span><b style="color:var(--primary)">${fmtR(vVm)}</b></div>` +
+    `<div class="ht-r"><span>VM+SGOV</span><b style="color:var(--primary)">${vVm == null ? 'locked read' : fmtR(vVm)}</b></div>` +
     `<div class="ht-r"><span>SPY</span><b>${fmtR(vSpy)}</b></div>` +
     (alpha != null ? `<div class="ht-r"><span>Alpha vs SPY</span><b style="color:${alpha>=0?'var(--good)':'var(--bad)'}">${alpha>=0?'+':''}${alpha.toFixed(1)}%</b></div>` : '') +
     (vReal != null ? `<div class="ht-r"><span>Real Book</span><b style="color:var(--good)">${fmtR(vReal)}</b></div>` : ''));

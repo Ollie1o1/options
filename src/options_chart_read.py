@@ -1260,7 +1260,7 @@ def build_ghost_race_read(
     """Synthesize Tab 4 Ghost Race equity curve, portfolio heat, and Core Sleeve drawdown guard."""
     rc = race or {}
     vm_ret = _f(rc.get("vm_ret_pct"))
-    spy_ret = _f(rc.get("spy_ret_pct"))
+    spy_ret = _f(rc.get("spy_ret_at_vm_end_pct"), _f(rc.get("spy_ret_pct")))    # SPY over the sleeve's own dates
     real_ret = _f(rc.get("real_ret_pct"))
     cash_boost = _f(rc.get("vm_cash_only_boost_pct"), 0.0) or 0.0
     ht = heat or {}
@@ -1280,7 +1280,9 @@ def build_ghost_race_read(
             "context_label": "EQUITY CURVE",
             "stance": "NO RACE HISTORY",
             "stance_tone": "muted",
-            "headline": "Ghost Race curve needs local OHLCV history to compare VM_OUTLOOK+SGOV against SPY.",
+            "headline": ("The sleeve's returns in this window are a locked forward read, so there is nothing to compare."
+                         if (spy_ret is not None and rc.get("dates")) else
+                         "Ghost Race curve needs local OHLCV history to compare VM_OUTLOOK+SGOV against SPY."),
             "what_you_see": [],
             "course_of_action": {"primary": "Run Upd Prices to generate the benchmark comparison."},
             "factors": [],
@@ -1288,6 +1290,8 @@ def build_ghost_race_read(
         }
 
     spread = vm_ret - spy_ret
+    # The sleeve's line stops before its locked forward read; both returns run to that same date
+    through = f" to {str(rc['vm_through'])[:10]}" if rc.get("vm_through") else ""
     factors = [
         _factor(
             "Core Sleeve vs SPY Spread",
@@ -1327,7 +1331,7 @@ def build_ghost_race_read(
         ),
     ]
     if real_ret is not None:
-        real_vs_spy = real_ret - spy_ret
+        real_vs_spy = real_ret - (_f(rc.get("spy_ret_pct"), spy_ret) or 0.0)      # your book runs to the last session
         factors.append(_factor(
             "Your Real Book vs Benchmark",
             f"Real {_spct(real_ret)} ({_spct(real_vs_spy)} vs SPY)",
@@ -1357,7 +1361,7 @@ def build_ghost_race_read(
         "context_label": "EQUITY CURVE",
         "stance": stance,
         "stance_tone": tone,
-        "headline": f"VM_OUTLOOK+SGOV ({_spct(vm_ret)}) vs SPY ({_spct(spy_ret)}) = {_spct(spread)} spread · Open heat {_usd(used_heat)}/{_usd(cap_heat)} · Guard {guard_state}.",
+        "headline": f"VM_OUTLOOK+SGOV ({_spct(vm_ret)}) vs SPY ({_spct(spy_ret)}) = {_spct(spread)} spread{through} · Open heat {_usd(used_heat)}/{_usd(cap_heat)} · Guard {guard_state}.",
         "what_you_see": [
             f"Gold line (VM+SGOV) includes +{cash_boost:.1f}% T-bill yield cushion when defensive cash is held.",
             f"Your Real Book: {'not logged yet — log picks below to race the benchmark' if real_ret is None else _spct(real_ret) + ' over the same window'}.",

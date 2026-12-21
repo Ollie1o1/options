@@ -29,7 +29,7 @@ from src.decision_hub.chain_loader import (
     option_commission_per_contract,
 )
 from src.decision_hub.chain_ranker import rank_crypto_structures, rank_equity_chain
-from src.decision_hub.evidence import check_idea
+from src.decision_hub.evidence import check_idea, signal_status
 from src.decision_hub.finder import SLOT_SIGNAL, build_opportunity_finder
 from src.decision_hub.market_odds import (
     analyze_equity_market_odds,
@@ -74,7 +74,7 @@ def _probability_labels(asset_class: str = "equity") -> List[Dict[str, Any]]:
             ("crypto_odds", "book_bad_week", "trade_lab_fat_tail", "analogues")
             if asset_class == "crypto"
             else (
-                "equity_odds_etf", "equity_odds_stock", "book_bad_week", "market_odds", "decision_hub_rv20", "analogues",
+                "equity_odds_etf", "equity_odds_stock", "equity_odds_short", "book_bad_week", "market_odds", "decision_hub_rv20", "analogues",
                 "screener_short_interest_bonus", "screener_macro_penalty_48h", "screener_vix_multipliers",
                 "screener_gex_score",
             )
@@ -690,6 +690,12 @@ class DecisionHub:
             target_pct=target_pct, vehicle=chosen_v, market_odds=market_odds, risk_budget_usd=rk,
             ohlcv_db=self.ohlcv_db,
         )
+        from src.decision_hub.cost_check import build_cost_check
+
+        cost_check = build_cost_check(
+            ticker, direction=direction, vehicles=scenarios["vehicles"], selected_id=str(chosen_v["id"]),
+            commission=comm, ohlcv_db=self.ohlcv_db,
+        )
         chosen_iv = (
             chosen_v.get("iv")
             or (market_odds.get("iv_surface") or {}).get("atm_iv")
@@ -812,6 +818,7 @@ class DecisionHub:
             "selected_vehicle_id": chosen_v["id"],
             "market_odds": market_odds,
             "history_odds": history_odds,
+            "cost_check": cost_check,
             "market_vs_model": market_vs_model,
             "book_impact": book_impact,
             "execution_guards": exec_guards,
@@ -1182,25 +1189,7 @@ class DecisionHub:
             snap = desk.last if desk is not None else None
             if snap is not None:
                 macro_posture = str(snap.macro.posture)
-                snap_iso = dt.datetime.fromtimestamp(snap.asof_ms / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-                for sym in cr_syms:
-                    asset = snap.assets.get(sym)
-                    if asset is not None and asset.mark_px > 0.0:
-                        cr_marks[sym] = (float(asset.mark_px), snap_iso, "crypto_live")
-            if desk is not None:
-                for sym in cr_syms:
-                    if sym in cr_marks:
-                        continue
-                    try:
-                        df = load_perp_candles(sym, "1d", limit=2, db_path=desk.market_db)
-                        if not df.empty:
-                            last_c = float(df["close"].iloc[-1])
-                            last_t = int(df["open_time_ms"].iloc[-1])
-                            iso = dt.datetime.fromtimestamp(last_t / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
-                            if math.isfinite(last_c) and last_c > 0.0:
-                                cr_marks[sym] = (last_c, iso, "crypto_cached")
-                    except Exception:
-                        continue
+            cr_marks = jmod.crypto_marks_from_desk(desk, cr_syms)
 
         return eq_marks, cr_marks, earn_map, macro_posture
 
@@ -1340,6 +1329,11 @@ class DecisionHub:
         return send_open_position_alerts(alerts, dry_run=bool(dry_run), chans=chans)
 
     def log_entry(self, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        source = signal_status(str(payload.get("signal_id") or "my_idea"))
+        if source["status"] in ("CLOSED", "NULL"):
+            raise DecisionHubError(
+                f"{source['title']}: its test is closed without a pass, so it cannot be logged as a trade. {source['finding']}"
+            )
         try:
             row = jmod.log_decision(
                 asset_class=str(payload.get("asset_class") or ""),

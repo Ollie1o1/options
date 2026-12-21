@@ -87,6 +87,7 @@ from src.crypto_desk.staging import (
     build_leverage_ticket,
 )
 from src.crypto_desk import coin_call as cc
+from src.crypto_desk import research_gate
 from src.crypto_desk.odds_study import download_daily
 from src.crypto_desk import trade_lab as tl
 from src.crypto_desk.high_risk import HighRiskBet, build_bet, find_bets
@@ -218,6 +219,7 @@ class DeskSnapshot:
     high_risk_daily: Dict[str, pd.DataFrame] = field(default_factory=dict)
     btc_correlation: Dict[str, Optional[float]] = field(default_factory=dict)
     books: Dict[str, L2BookSnapshot] = field(default_factory=dict)
+    closed_research: Dict[str, str] = field(default_factory=dict)      # playbook -> its closed study
 
 
 # ── Small pure helpers ────────────────────────────────────────────────────
@@ -327,7 +329,9 @@ class CryptoDesk:
         record_shadow: bool = True,
         evidence_path: Optional[str] = DEFAULT_EVIDENCE_PATH,
         crowding_db: Optional[str] = None,
+        closed_research: Callable[[], Dict[str, str]] = research_gate.closed_playbooks,
     ) -> None:
+        self.closed_research = closed_research
         self.feeds = feeds if feeds is not None else DeskFeeds.production(market_db)
         self.market_db, self.paper_db, self.profile_path = market_db, paper_db, profile_path
         self.clock = clock
@@ -731,6 +735,7 @@ class CryptoDesk:
             },
             books=books,
             pipes=tuple(pipes),
+            closed_research=self.closed_research(),
         )
 
     def _bridge_and_vehicles(
@@ -913,14 +918,24 @@ class CryptoDesk:
                 raise DeskError(f"No current {PLAYBOOK_LABELS[playbook_id].lower()} signal for {coin}.")
             asset = self._fresh_asset(coin)
             spot = match_spot_for_perp(coin, snap.spots, perp_px=asset.mark_px)
-            return self._remember(build_carry_ticket(
+            return self._remember(self._research_gated(build_carry_ticket(
                 opp, asset, spot, profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms
-            ))
+            )))
         shout = self.find_shout(playbook_id, coin, side)
-        return self._remember(build_leverage_ticket(
+        return self._remember(self._research_gated(build_leverage_ticket(
             shout, self._fresh_asset(coin), profile, book_state=self._book_state(profile, now_ms), now_ms=now_ms,
             l2_book=self._book(coin), risk_pct=risk_pct, leverage=leverage, order_mode=order_mode,
-        ))
+        )))
+
+    def _research_gated(self, ticket: Any) -> Any:
+        """The ticket can still be read, but not opened, when its playbook's test is closed. The shadow book, which
+        builds its own tickets, is not affected."""
+        if ticket.playbook_id not in self.closed_research():
+            return ticket
+        gate = research_gate.GATE
+        return dataclasses.replace(
+            ticket, gates=(gate, *ticket.gates), hard_gates=(gate, *ticket.hard_gates), stageable=False,
+        )
 
     def stage_manual(
         self,

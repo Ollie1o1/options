@@ -231,7 +231,7 @@ def test_other_coins_and_no_lean_are_refused(btc: Dict[str, Any]) -> None:
 
 
 def test_the_terminal_card_shows_the_answer_and_both_cases() -> None:
-    for coin, drift in (("BTC", 0.01), ("SOL", -0.01)):
+    for coin, drift in (("BTC", 0.01), ("SOL", 0.01)):
         d = call_payload(_call(coin, drift, surface=_surface()), logged=3)
         for width in (80, 160):
             con = Console(width=width, record=True, file=io.StringIO())
@@ -244,6 +244,16 @@ def test_the_terminal_card_shows_the_answer_and_both_cases() -> None:
     con.print(call_panel(none))
     text = con.export_text()
     assert "no lean" in text and "Size" not in text and "unavailable" in text
+
+
+def test_a_short_lean_is_shown_as_cash_with_no_size() -> None:
+    d = call_payload(_call("BTC", -0.01, surface=_surface()), logged=3)
+    assert d["side"] == "short"                                   # the logged call itself is unchanged
+    con = Console(width=160, record=True, file=io.StringIO())
+    con.print(call_panel(d))
+    text = " ".join(con.export_text().split())
+    assert "no tested trade, stay in cash" in text and "a daily close above" in text
+    assert "Size" not in text and "at the stop" not in text
 
 
 def test_the_web_serves_the_call_and_stages_it_only_with_the_desk_header(btc: Dict[str, Any]) -> None:

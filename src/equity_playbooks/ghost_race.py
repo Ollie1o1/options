@@ -9,6 +9,9 @@ local SQLite data (`data/equity_ohlcv.db` + `data/own_picks.db` + 3m T-bill cash
 
 Also computes Override Attribution (`real_book` vs `vm_outlook_sgov` & `spy`) so you see
 honestly whether manual picks add or subtract alpha relative to the mechanical Core sleeve.
+
+The sleeve's line ends at the last session before `sleeve_guard.START`. Its forward returns are a locked read
+(docs/CORE_SLEEVE_STOP_RULES.md), so every comparison with it is made on that same last date.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ class GhostRaceResult:
     vm_outlook_sgov: List[float] = field(default_factory=list)
     real_book: List[float] = field(default_factory=list)
     spy_ret_pct: float = 0.0
-    vm_ret_pct: float = 0.0
+    vm_ret_pct: Optional[float] = 0.0            # None once no unlocked session is left in the window
     vm_cash_only_boost_pct: float = 0.0
     real_ret_pct: Optional[float] = None
     override_vs_core_pct: Optional[float] = None
@@ -39,6 +42,8 @@ class GhostRaceResult:
     n_picks_closed: int = 0
     n_picks_open: int = 0
     win_rate_pct: Optional[float] = None
+    vm_through: Optional[str] = None             # last date of the sleeve's line
+    spy_ret_at_vm_end_pct: Optional[float] = None  # SPY over the sleeve's own dates
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -53,6 +58,7 @@ def compute_ghost_race(
     account_usd: float = 5000.0,
 ) -> GhostRaceResult:
     """Compute aligned Ghost Benchmark Race curves from local archives (exact VM_OUTLOOK_TOP3 parity)."""
+    from src.outlook.sleeve_guard import START as SLEEVE_FORWARD_START
     from src.outlook.vm_rotation import UNIVERSE as VM_UNIVERSE, align_closes, target_weights
 
     if cash_yield_ann is None:
@@ -94,7 +100,8 @@ def compute_ghost_race(
     cash_w = 1.0
     last_month = ""
 
-    for i in range(n_race):
+    n_vm = sum(1 for d in race_dates if d < SLEEVE_FORWARD_START)
+    for i in range(n_vm):
         t = start_idx + i
         d = dates[t]
         ym = d[:7]
@@ -166,8 +173,11 @@ def compute_ghost_race(
         win_rate = round(100.0 * wins / len(closed), 1)
 
     spy_ret = round(spy_curve[-1] - 100.0, 2)
-    vm_ret = round(vm_curve[-1] - 100.0, 2)
-    boost = round(vm_val - vm_val_no_rf, 2)
+    if n_vm < 2:
+        vm_curve = []
+    vm_ret = round(vm_curve[-1] - 100.0, 2) if vm_curve else None
+    boost = round(vm_val - vm_val_no_rf, 2) if vm_curve else 0.0
+    real_at_vm = real_curve[n_vm - 1] - 100.0 if (real_curve and vm_curve) else None
 
     return GhostRaceResult(
         dates=race_dates,
@@ -178,11 +188,13 @@ def compute_ghost_race(
         vm_ret_pct=vm_ret,
         vm_cash_only_boost_pct=boost,
         real_ret_pct=real_ret_pct,
-        override_vs_core_pct=round(real_ret_pct - vm_ret, 2) if real_ret_pct is not None else None,
+        override_vs_core_pct=round(real_at_vm - vm_ret, 2) if (real_at_vm is not None and vm_ret is not None) else None,
         override_vs_spy_pct=round(real_ret_pct - spy_ret, 2) if real_ret_pct is not None else None,
         cash_yield_ann=round(y_ann, 4),
         n_picks_total=len(picks),
         n_picks_closed=len(closed),
         n_picks_open=len(open_p),
         win_rate_pct=win_rate,
+        vm_through=race_dates[n_vm - 1] if vm_curve else None,
+        spy_ret_at_vm_end_pct=round(spy_curve[n_vm - 1] - 100.0, 2) if vm_curve else None,
     )

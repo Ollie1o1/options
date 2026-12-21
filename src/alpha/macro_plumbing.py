@@ -446,7 +446,7 @@ def _read_local_vix_csv(name: str, *, max_age_days: Optional[int] = 7) -> Option
 
 
 def _read_fresh_rates_vix(*, max_age_days: int = 7) -> Optional[Tuple[str, float]]:
-    """Read fresh VIX close from `data/macro_rates_cache.json` or `data/odds_cache/vix_latest.json`."""
+    """The newest dated VIX in `data/macro_rates_cache.json` and `data/odds_cache/vix_latest.json`."""
     today = dt.date.today()
     sources: Tuple[Tuple[str, Callable[[Dict[str, Any]], Any], Callable[[Dict[str, Any]], Any]], ...] = (
         (
@@ -460,6 +460,7 @@ def _read_fresh_rates_vix(*, max_age_days: int = 7) -> Optional[Tuple[str, float
             lambda d: d.get("vix"),
         ),
     )
+    best: Optional[Tuple[str, float]] = None
     for rel_path, date_fn, val_fn in sources:
         fp = Path(repo_path(rel_path))
         if not fp.is_file():
@@ -476,11 +477,11 @@ def _read_fresh_rates_vix(*, max_age_days: int = 7) -> Optional[Tuple[str, float
             if d is None or (today - d).days > max_age_days:
                 continue
             v = float(v_raw)
-            if v > 0:
-                return d.isoformat(), round(v, 2)
+            if v > 0 and (best is None or d.isoformat() > best[0]):
+                best = (d.isoformat(), round(v, 2))
         except (OSError, ValueError, TypeError):
             continue
-    return None
+    return best
 
 
 def load_macro_plumbing(cache_path: str = DEFAULT_PLUMBING_CACHE) -> MacroPlumbingSnapshot:

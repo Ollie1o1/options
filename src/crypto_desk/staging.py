@@ -53,6 +53,7 @@ HARD_GATES: frozenset[str] = frozenset(
         "GROSS_EXPOSURE_CAP",
         "UNOBSERVED_SPOT_PRICE",
         "IMMEDIATELY_LIQUIDATABLE",
+        "RESEARCH_CLOSED",                 # not an account limit: the idea's own test is closed (research_gate.py)
     }
 )
 # Signal gates that describe the strategy or venue rather than this account's current size
