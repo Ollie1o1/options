@@ -37,7 +37,7 @@ machine's schedule first, so the books are never written in two places:
   `scripts\install_crypto_task.ps1 -Uninstall`, then
   `powershell -ExecutionPolicy Bypass -File scripts\server\push_data.ps1 -Target user@server`
 - **Mac:** stop the LaunchAgents
-  (`for a in maintenance auto-log-equity enforce-exits crypto-auto-log crypto-enforce-exits predmarkets; do launchctl bootout gui/$(id -u)/com.ollie.options.$a; done`),
+  (`for a in maintenance auto-log-equity enforce-exits crypto-auto-log crypto-enforce-exits predmarkets o1-paper; do launchctl bootout gui/$(id -u)/com.ollie.options.$a; done`),
   then `bash scripts/server/push_data.sh user@server`
 
 Each copies `data/`, the paper ledgers, `.env` (keys and the Discord webhook) and the small state files. A file
