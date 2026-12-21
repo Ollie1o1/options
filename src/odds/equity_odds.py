@@ -33,6 +33,10 @@ ETFS = frozenset((
 # The registered check's verdict per universe, filled from its one run (A: ETFs, B: single stocks)
 VERDICTS: Dict[str, Optional[str]] = {"A": "PASS", "B": "FAIL"}
 CHECKED_HORIZONS = (5, 21)
+SHORT_HORIZONS = (1, 2, 3)            # checked on ETFs only, and failed: docs/RESULT_ODDS_SHORT_HORIZON_20261221.md
+SHORT_RESULT_DOC = "docs/RESULT_ODDS_SHORT_HORIZON_20261221.md"
+SHORT_FAILED = ("At 1 to 3 sessions these odds failed their check on 16 ETFs: the ranges held, but chances of reaching a "
+                "level of about 45% and up came true 7 to 19 points less often than stated.")
 NOISE_TOUCH = 0.20
 BAD_WEEK_Q = 0.05
 NOISY_STOP = 0.40
@@ -89,6 +93,10 @@ def evidence(ticker: str, sessions: int, ledger: Optional[Mapping[str, Any]] = N
     else:
         label = "unchecked"
         text = "These odds have not been through their registered check yet. Treat them as rough."
+    if sessions in SHORT_HORIZONS:
+        note = SHORT_FAILED + ("" if universe == "A" else " Single stocks were not checked at 1 to 3 sessions.")
+        return {"label": "failed" if universe == "A" else label, "ledger_status": status or "UNTESTED", "universe": universe,
+                "text": note if universe == "A" else f"{text} {note}", "result_doc": SHORT_RESULT_DOC}
     if sessions not in CHECKED_HORIZONS and label == "checked":
         text += f" Only 5 and 21 sessions were checked; {sessions} sessions uses the same model, unchecked."
     return {"label": label, "ledger_status": status or "UNTESTED", "universe": universe, "text": text,
