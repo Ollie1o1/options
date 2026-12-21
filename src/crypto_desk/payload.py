@@ -18,6 +18,8 @@ from src.crypto_desk.ideas import decide
 from src.crypto_desk.live import PLAYBOOK_LABELS, PLAYBOOK_ORDER, DeskSnapshot
 from src.crypto_desk.profile import CryptoProfile
 from src.crypto_desk.scanners import CarryOpportunity, LeverageShout
+from src.crypto_desk.coin_call import trend_call
+from src.crypto_desk.research_gate import GATE
 from src.crypto_desk.staging import HARD_GATES, MAX_GROSS_LEVERAGE, CarryTicket, LeverageTicket
 
 FORWARD_READ_DATE = "2027-06-01"
@@ -30,6 +32,7 @@ GATE_TEXT: Dict[str, str] = {
     "PORTFOLIO_HEAT": "Open risk already uses the heat budget.",
     "DAILY_LOSS_LIMIT": "Today's loss limit has been reached.",
     "STRATEGY_DEAD": "This playbook failed its walk-forward test.",
+    "RESEARCH_CLOSED": "Its test is closed without a pass, so it cannot be opened, even on paper. It stays listed for the forward record.",
     "MACRO_HEDGED_ONLY": "A macro event is too close for directional risk.",
     "NEGATIVE_NET_EV": "Expected value after fees, slippage and funding is not positive.",
     "BELOW_MIN_NOTIONAL": "Below Hyperliquid's $10 minimum order.",
@@ -276,6 +279,13 @@ def profile_payload(p: CryptoProfile) -> Dict[str, Any]:
     return dict(clean(p.to_dict()))
 
 
+def _with_closed(row: Dict[str, Any], closed_research: Mapping[str, str]) -> Dict[str, Any]:
+    """A signal whose test is closed is shown as blocked, with that reason first."""
+    if row.get("playbook_id") not in closed_research:
+        return row
+    return {**row, "actionable": False, "gates": [*gate_rows((GATE,)), *(row.get("gates") or [])]}
+
+
 def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     b = snap.bundle
     p = snap.profile
@@ -289,7 +299,8 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
     ]
     ctx = {k: ({a: c for a, c in v.items() if a not in ("history", "raw")} if isinstance(v, Mapping) else v)
            for k, v in snap.context.items()}
-    signals = [shout_row(s) for s in b.directional]
+    closed_ids = snap.closed_research
+    signals = [_with_closed(shout_row(s), closed_ids) for s in b.directional]
     tested = {str(r["strategy_id"]) for r in snap.scoreboard}
     for row in signals:
         row["tested"] = row["playbook_id"] in tested
@@ -353,11 +364,17 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
             b, snap.assets, scoreboard=snap.scoreboard, correlations=snap.btc_correlation, exposures=st.exposures,
             books=snap.books,
             gate_text=GATE_TEXT,
+            closed_research=closed_ids,
         ), PLAYBOOK_LABELS),
+        "trend_calls": [
+            trend_call(c, (snap.high_risk_daily or {}).get(c), now_ms=snap.asof_ms,
+                       price=float(snap.assets[c].mark_px) if c in snap.assets else 0.0) for c in ("BTC", "ETH")
+        ],
+        "closed_research": dict(closed_ids),
         "ideas": decide(signals, order_mode=p.default_order_mode),
         "high_risk": section(snap.high_risk, [_paper_row(r) for r in snap.high_risk_rows], snap.high_risk_summary),
-        "carry": [carry_row(o) for o in b.funding_carry],
-        "persistent_carry": [carry_row(o) for o in b.persistent_carry],
+        "carry": [_with_closed(carry_row(o), closed_ids) for o in b.funding_carry],
+        "persistent_carry": [_with_closed(carry_row(o), closed_ids) for o in b.persistent_carry],
         "vehicles": [_vehicle_row(v) for v in snap.vehicles],
         "divergence": _divergence(snap),
         "paper": {

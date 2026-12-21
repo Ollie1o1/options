@@ -44,8 +44,14 @@ well under half the assumed rate.
 |---|---|---|
 | `com.ollie.options.auto-log-equity` | Mon–Fri 10:30, 12:30, 14:15 | `scripts/auto_log_equity.sh` — trade alerts + earnings-calendar refresh only since 2026-11-18; entry scans belong to `com.ollie.options.maintenance` |
 | `com.ollie.options.enforce-exits` | Mon–Fri 14:07 | `scripts/enforce_exits.sh` |
+| `com.ollie.options.o1-paper` | Mon–Fri 12:45, 15:45 | `python -m src.o1_paper record`, stopped after 15 minutes. Paper only, until the server takes over |
 
-**`RunAtLoad` is `false` on both, deliberately.** The auto-logger writes real
+**`o1-paper` acts only in the 20 minutes before the close** and the Mac must be awake then: a run that starts later
+records nothing, and a missed week is never back-filled. Outside that window it is safe to start by hand:
+`launchctl kickstart gui/$(id -u)/com.ollie.options.o1-paper`, then read `logs/o1_paper.log`. Only one computer may run
+it; remove it here (`launchctl bootout gui/$(id -u)/com.ollie.options.o1-paper`) before the server's schedule starts.
+
+**`RunAtLoad` is `false` on all of them, deliberately.** The auto-logger writes real
 paper trades; loading or reloading an agent must never fire an entry window as a
 side effect.
 
@@ -60,7 +66,8 @@ days once already.
 cp scripts/launchd/*.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ollie.options.auto-log-equity.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ollie.options.enforce-exits.plist
-launchctl list | grep ollie.options        # expect 5 agents, exit 0
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ollie.options.o1-paper.plist
+launchctl list | grep ollie.options        # expect 7 agents, exit 0
 ```
 
 macOS may ask for a one-time background-item approval: **System Settings >

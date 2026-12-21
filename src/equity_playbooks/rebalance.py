@@ -281,11 +281,12 @@ def compute_tfsa_rebalance(
     fx_econ: Dict[str, Any] = {}
     ex_div_warns: List[Dict[str, Any]] = []
     try:
-        from src.tfsa_tax import check_ex_div_wht_warnings, estimate_wealthsimple_fx_economics
+        from src.tfsa_tax import SLEEVE_ANNUAL_TURNOVER, check_ex_div_wht_warnings, estimate_wealthsimple_fx_economics
 
         fx_econ = estimate_wealthsimple_fx_economics(
             account_usd=eff_account_usd,
             rebalance_turnover_usd=turnover_usd,
+            annual_turnover_usd=eff_account_usd * SLEEVE_ANNUAL_TURNOVER,
             ws_usd_account=ws_usd_account,
             ws_usd_monthly_fee_usd=ws_usd_monthly_fee_usd,
         )

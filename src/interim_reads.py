@@ -312,6 +312,17 @@ def _trend_paper(today: dt.date) -> Reading:
     return Reading(True, float(r["t"]), float(r["mean_weekly_2x"]) > 0.0, counts, full=r)
 
 
+def _trend_etf(today: dt.date) -> Reading:
+    from src.crypto_desk import trend_etf_paper as m
+    r = m.read(today, interim=True)
+    c = r["counts"]
+    counts = {"completed_weeks": c["completed_weeks"], "weeks_needed": m.MIN_WEEKS, "long_weeks": c["long_weeks"],
+              "long_weeks_needed": m.MIN_ACTIVE_WEEKS, "missing": c["missing"]}
+    if r.get("verdict") == "WAITING_SAMPLE":
+        return Reading(False, counts=counts, full=r)
+    return Reading(True, float(r["t"]), float(r["mean_weekly_2x"]) > 0.0, counts, full=r)
+
+
 def _liq_map(today: dt.date) -> Reading:
     from src.crypto_desk import liq_map_forward as m
     r = m.read(today, interim=True)
@@ -381,6 +392,8 @@ STUDIES: List[Study] = [
           "PREREG_O1_PAPER_FORWARD_20261218.md", _o1_paper),
     Study("crypto-trend-paper-forward", dt.date(2026, 12, 18), dt.date(2027, 6, 1),
           "PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md", _trend_paper),
+    Study("crypto-trend-etf-paper-forward", dt.date(2026, 12, 21), dt.date(2027, 6, 1),
+          "PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md", _trend_etf),
     Study("crypto-liq-map-forward", dt.date(2026, 12, 8), dt.date(2027, 6, 1),
           "PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md", _liq_map),
     Study("predmarket-options-gap-forward", dt.date(2026, 12, 20), dt.date(2027, 5, 15),

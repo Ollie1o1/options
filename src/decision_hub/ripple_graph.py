@@ -42,7 +42,7 @@ RIPPLE_GRAPH: Dict[str, Tuple[RippleNode, ...]] = {
         ("GLD", "equity", "2nd_order", "tailwind", "Lower real yields reduce gold carry cost"),
         ("XLF", "equity", "2nd_order", "headwind", "Net interest margins compress on rapid rate cuts"),
         ("BTC", "crypto", "2nd_order", "tailwind", "Global liquidity expansion & lower real rates"),
-        ("IBIT", "equity", "2nd_order", "tailwind", "TFSA-eligible spot Bitcoin proxy for dovish liquidity"),
+        ("IBIT", "equity", "2nd_order", "tailwind", "Spot Bitcoin ETF, a proxy for dovish liquidity; not covered by the trend test"),
     ),
     "inflation": (
         ("TLT", "equity", "1st_order", "headwind", "Hot inflation directly sells off long-end Treasuries"),
@@ -56,7 +56,7 @@ RIPPLE_GRAPH: Dict[str, Tuple[RippleNode, ...]] = {
         ("BTC", "crypto", "1st_order", "tailwind", "Flagship regulated institutional crypto benchmark"),
         ("ETH", "crypto", "1st_order", "tailwind", "Smart-contract & staking ETF regulatory beneficiary"),
         ("SOL", "crypto", "1st_order", "tailwind", "High-beta alt-L1 ETF & regulatory catalyst"),
-        ("IBIT", "equity", "2nd_order", "tailwind", "TFSA-eligible spot BTC ETF without perp funding drag"),
+        ("IBIT", "equity", "2nd_order", "tailwind", "Spot Bitcoin ETF without perp funding; not covered by the trend test"),
         ("COIN", "equity", "2nd_order", "tailwind", "Regulated US exchange & ETF custodian revenue leverage"),
         ("MSTR", "equity", "2nd_order", "tailwind", "High-beta corporate BTC treasury equity proxy"),
     ),
@@ -110,7 +110,7 @@ SYMBOL_RIPPLES: Dict[str, Tuple[RippleNode, ...]] = {
         ("XLU", "equity", "2nd_order", "tailwind", "Data-center power grid demand ripple"),
     ),
     "BTC": (
-        ("IBIT", "equity", "2nd_order", "tailwind", "TFSA-eligible spot BTC ETF (zero funding drag)"),
+        ("IBIT", "equity", "2nd_order", "tailwind", "Spot Bitcoin ETF without perp funding; not covered by the trend test"),
         ("ETH", "crypto", "2nd_order", "tailwind", "High-beta L1 lag when BTC breaks out"),
         ("COIN", "equity", "2nd_order", "tailwind", "Spot volume & custody equity beta"),
         ("MSTR", "equity", "2nd_order", "tailwind", "Leveraged equity BTC proxy (high vol — size down)"),

@@ -244,9 +244,9 @@ def _load_crypto_state(
         "crowding_state": "UNAVAILABLE",
         "crowding_note": "No local crypto perp history loaded.",
         "etf_execution_note": (
-            "BTC/ETH slow-trend longs (28d > 0 & close > 100d SMA) can be expressed via spot ETFs "
-            "(IBIT / FBTC / ETHX) in Wealthsimple TFSA/taxable to avoid perp funding drag, liquidation risk, "
-            "and Ontario Hyperliquid venue restrictions."
+            "Not covered by the test: the BTC/ETH trend rule was tested on coin prices, with stops checked every day "
+            "including weekends. Spot ETFs (IBIT, FBTC, ETHX) trade only in market hours. A paper-only ETF version is "
+            "being recorded."
         ),
     }
     db_path = Path(repo_path(crypto_market_db))
@@ -550,7 +550,7 @@ def classify_regime_posture(
             "bias": "STAND DOWN / SPOT ONLY",
             "do": [
                 "No leveraged perps — wick liquidations spike during macro vol shocks.",
-                "Wait for funding/OI flush before staging spot BTC/ETH or TFSA spot ETF (IBIT/ETHX).",
+                "Wait for a funding/OI flush before staging spot BTC/ETH on paper. Spot ETFs (IBIT/ETHX) are not covered by the test.",
             ],
             "avoid": [
                 "Chasing political-headline spikes on Hyperliquid leverage.",
@@ -610,9 +610,9 @@ def classify_regime_posture(
             "size_multiplier": 0.75,
         }
         crypto_playbook = {
-            "bias": "LONG-ONLY SPOT / ETF ON FLUSHES" if btc_lean == "long" else "WAIT FOR BTC ALIGNMENT",
+            "bias": "LONG-ONLY SPOT ON FLUSHES" if btc_lean == "long" else "WAIT FOR BTC ALIGNMENT",
             "do": [
-                "Express BTC/ETH long lean via spot or TFSA spot ETF (IBIT/ETHX) rather than high-funding perps.",
+                "Express a BTC/ETH long lean in spot, on paper, rather than high-funding perps. Spot ETFs (IBIT/ETHX) are not covered by the test.",
                 "Enter on funding/OI flushes; trim if funding exceeds +35% APR.",
             ],
             "avoid": [
@@ -644,7 +644,7 @@ def classify_regime_posture(
         crypto_playbook = {
             "bias": "ACTIVE LONG-ONLY TREND" if btc_lean == "long" else "SELECTIVE / WAIT FOR BTC TREND",
             "do": [
-                "Follow BTC/ETH tested long lean via spot or TFSA spot ETF (IBIT/ETHX) when 28d > 0 & > 100d SMA.",
+                "Follow the tested BTC/ETH long lean on paper when 28d > 0 & > 100d SMA. Spot ETFs (IBIT/ETHX) are not covered by the test.",
                 "Use funding flushes inside the uptrend for cleaner entries; scan Kalshi/Polymarket vs Deribit gaps.",
             ],
             "avoid": [

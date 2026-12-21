@@ -130,6 +130,43 @@ def _flip_price(closes: np.ndarray, side: str) -> float:
     return max(a, b) if side == "long" else min(a, b)
 
 
+_NAMES = {"BTC": "Bitcoin", "ETH": "ETH"}
+_NO_SHORT = {"BTC": "Shorting is not the tested answer: short calls lost slightly in the 2014 to 2019 test.",
+             "ETH": "Shorting is not the tested answer: short calls earned almost nothing in the 2016 to 2019 test."}
+
+
+def trend_call(coin: str, daily: Optional[pd.DataFrame], *, now_ms: int, price: float) -> Dict[str, Any]:
+    """The registered long-only answer for BTC or ETH in plain words: hold on paper or stay in cash, and what changes it.
+
+    The same lean as `rule_lean` and the paper record. The rule decides on Sunday's completed daily bar (UTC), so a
+    change during the week is only a preview.
+    """
+    name = _NAMES.get(coin, coin)
+    base: Dict[str, Any] = {"coin": coin, "name": name, "price": price, "change_px": None, "ret28": None, "vs_sma100": None}
+    bars = _completed(daily, now_ms) if daily is not None else None
+    if bars is None:
+        return {**base, "state": "UNAVAILABLE", "headline": f"{name}: no reading",
+                "why": "A daily bar is missing or late, so the rule cannot be read.", "change": ""}
+    got, _stop = rule_lean(bars, now_ms, price)
+    r, v = float(got.ret28 or 0.0), float(got.vs_sma100 or 0.0)
+    flip = _flip_price(bars["close"].to_numpy(dtype=float), "long")
+    why = (f"{abs(r) * 100:.0f}% {'up' if r >= 0 else 'down'} over 28 days and {abs(v) * 100:.0f}% "
+           f"{'above' if v >= 0 else 'below'} its 100-day average.")
+    out = {**base, "change_px": flip, "ret28": got.ret28, "vs_sma100": got.vs_sma100}
+    if got.side == "long":
+        return {**out, "state": "LONG", "headline": f"{name}: trend is up, paper long",
+                "why": f"{why} Both must be up for the tested rule to hold it.",
+                "change": f"Back to cash if Sunday's close (UTC) is below about {flip:,.0f}."}
+    if r > 0.0 and v > 0.0:
+        return {**out, "state": "UNAVAILABLE", "headline": f"{name}: no reading", "change": "",
+                "why": f"{why} Both are up, but the stop distance cannot be measured, so there is nothing to size."}
+    gap = f", {flip / price - 1.0:+.0%} from here" if price > 0 else ""
+    return {**out, "state": "CASH", "headline": f"{name}: stay in cash",
+            "why": f"{why} The tested rule buys only when both are up."
+                   + (f" {_NO_SHORT[coin]}" if (r < 0 and v < 0 and coin in _NO_SHORT) else ""),
+            "change": f"Turns to a paper long if Sunday's close (UTC) is above about {flip:,.0f}{gap}. The level moves a little each day."}
+
+
 def _odds(surface: Optional[DeribitSurface], price: float, stop_px: Optional[float]) -> Optional[Odds]:
     if surface is None:
         return None
@@ -235,5 +272,5 @@ def build_call(
 
 __all__ = [
     "COINS", "CoinCall", "HOLD_DAYS", "Lean", "Odds", "READ_DATE", "STOP_ATR", "build_call", "lean", "log_week",
-    "rule_lean",
+    "rule_lean", "trend_call",
 ]

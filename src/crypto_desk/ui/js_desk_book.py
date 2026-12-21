@@ -42,9 +42,23 @@ function positionBlock(p, live, full) {
     ${!live&&p.status==='open'?`<span class="muted">funding ${susd(p.funding_usd,2)}</span>`:''}${live&&ok(p.hourly_carry_usd)?`<span class="muted">funding ${susd(p.hourly_carry_usd*24,2)}/day</span>`:''}
     ${p.mark_stale?'<span class="warn">no live price</span>':''}${flags}${t}</div>${rail(p.rail,true,full)}</div>`;
 }
+/* A playbook whose registered test is closed stays listed but cannot be staged (src/crypto_desk/research_gate.py) */
+function stageBtn(pb, coin, side) {
+  const shut = ((S.data.snapshot || {}).closed_research || {})[pb];
+  return shut ? `<span class="muted" title="Its test (${esc(shut)}) is closed without a pass. It stays listed for the forward record.">Test closed</span>`
+    : `<button class="btn" data-stage="${esc(pb)}|${esc(coin)}|${esc(side || '')}">Stage</button>`;
+}
+function trendCallHtml(calls) {
+  const cls = {LONG:'b-green', CASH:'b-amber', UNAVAILABLE:'b-muted'}, word = {LONG:'PAPER LONG', CASH:'CASH', UNAVAILABLE:'NO READING'};
+  return `<div class="c12 box"><h2>Bitcoin and ETH: hold or stay in cash</h2><div class="cardset">${(calls || []).map(k => `<div class="subpanel">
+    <div class="top" style="display:flex;gap:8px;align-items:center"><span class="badge ${cls[k.state] || 'b-muted'}">${esc(word[k.state] || k.state)}</span><b style="font-size:16px;color:var(--strong)">${esc(k.headline)}</b></div>
+    <p style="margin:6px 0">${esc(k.why)}</p>${k.change ? `<p style="margin:6px 0"><b>What would change it:</b> ${esc(k.change)}</p>` : ''}
+    <p style="margin:6px 0 0"><button class="btn" data-coin="${esc(k.coin)}">Details</button></p></div>`).join('')}</div>
+    <p class="muted" style="margin-top:8px">The only crypto rule here that passed a test, on prices before 2020 and on the long side only. It is being checked forward on paper; no real money until that passes.</p></div>`;
+}
 function signalCard(s) {
   return `<div class="pos"><div class="top"><span class="name">${coinBtn(s.coin)} ${esc(s.side)} ${num(s.leverage,2)}x</span><span class="muted">${esc(s.playbook)}</span>${tier(s.tier)}
-    <span>risk ${usd(s.risk_usd)}</span><span class="${sgn(s.maker_ev_usd)}" title="Expected value after costs">${susd(s.maker_ev_usd,2)} EV</span><button class="btn" data-sim="${esc(s.coin)}|${esc(s.side)}|${ok(s.stop_dist_frac)?(s.stop_dist_frac*100).toFixed(2):''}">Simulate</button><button class="btn" data-stage="${esc(s.playbook_id)}|${esc(s.coin)}|${esc(s.side)}">Stage</button></div>${rail(s.rail,true)}${gates(s.gates)}</div>`;
+    <span>risk ${usd(s.risk_usd)}</span><span class="${sgn(s.maker_ev_usd)}" title="Expected value after costs">${susd(s.maker_ev_usd,2)} EV</span><button class="btn" data-sim="${esc(s.coin)}|${esc(s.side)}|${ok(s.stop_dist_frac)?(s.stop_dist_frac*100).toFixed(2):''}">Simulate</button>${stageBtn(s.playbook_id, s.coin, s.side)}</div>${rail(s.rail,true)}${gates(s.gates)}</div>`;
 }
 function renderDesk(s) {
   const b = s.book, m = s.market, cx = m.context||{};
@@ -61,7 +75,8 @@ function renderDesk(s) {
     <p>${esc(x.thesis)}</p><p><span class="muted">Edge</span> ${esc(x.edge)} <span class="muted">· Out if</span> ${esc(x.invalidation)}</p>
     ${x.flags.map(f=>`<p class="${f.level==='fail'?'liq':'warn'}">${f.level==='fail'?'✗':'!'} ${esc(f.text)}</p>`).join('')}</div>`;
   const decOn = dec.rows.filter(x=>x.verdict!=='PASS'), decOff = dec.rows.filter(x=>x.verdict==='PASS');
-  const al = s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
+  const jr = (S.data.journal_alerts || []).map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.symbol)} ${a.direction === 'bear' ? 'short' : 'long'} (your journal): ${esc(a.label)}</b><br/>${esc(a.detail)} <a href="/decide">Close it in Decide</a></div>`).join('');
+  const al = jr + s.alerts.map(a => `<div class="alert ${esc(a.severity)}"><b>${esc(a.title)}</b><br/>${esc(a.body)}</div>`).join('');
   const dv = cx.dvol_btc, fg = cx.fear_greed, st = cx.stablecoins;
   const majors = ['BTC','ETH','SOL'].map(sym => {
     const row = (s.coins || []).find(q => q.coin === sym);
@@ -75,14 +90,17 @@ function renderDesk(s) {
   const swDeskBadge = swCnt > 0
     ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
     : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
+  const bets = [...hr.longs, ...hr.shorts], span = f => { const v = bets.map(f).filter(ok); if (!v.length) return null; const a = pct(Math.min(...v),0), z = pct(Math.max(...v),0); return a === z ? a : `${a} to ${z}`; };
+  const hrOdds = bets.length ? `in 72 hours ${span(b=>b.p_target_72h)} reach the target and ${span(b=>b.p_liq_72h)} are liquidated` : 'none listed';
   $('tab-desk').innerHTML = `<div class="grid">
+  ${trendCallHtml(s.trend_calls)}
   <div class="c8 box"><h2>Your risk right now</h2>
     ${meter('Open risk against the heat budget', b.open_risk_usd, b.heat_limit_usd, `${usd(b.open_risk_usd)} of ${usd(b.heat_limit_usd)}`)}
     ${meter('Total exposure', b.gross_usd, b.equity_usd*b.max_gross_leverage, `${num(b.gross_leverage,2)}x of ${num(b.max_gross_leverage,0)}x equity`)}
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
-    ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model a leveraged idea, or stage one of the signals below.</p>`}</div>
+    ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model an idea of your own.</p>`}</div>
   <div class="c4 box"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
-  <div class="c12 box"><div class="lv-head"><h2>Majors — Coin call &amp; Trade Lab</h2>${swDeskBadge}</div><p class="muted">Open Coin call for the registered trend lean and evidence-scaled size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
+  <div class="c12 box"><div class="lv-head"><h2>Majors — Coin call &amp; Trade Lab</h2>${swDeskBadge}</div><p class="muted">Open Coin call for the trend lean and its size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
   <div class="c8 box"><h2>Decision board</h2>
     <p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>
     ${decOn.map(decRow).join('')}
@@ -101,11 +119,6 @@ function renderDesk(s) {
     <dt>Weekend window</dt><dd>${m.weekend_window?'open':'closed'}</dd>
     <dt>Coins scanned</dt><dd>${m.universe_size}</dd></dl>
     <p class="muted" style="margin-top:10px">${s.macro.reasons.map(esc).join(' ')}</p></div>
-  <div class="c12 box"><h2>High risk, paper only</h2><p class="warn">${esc(hr.note)}</p>
-    <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
-    <div class="cardset"><div class="subpanel"><h3 style="margin-top:0">Longs</h3>${hrList(hr.longs)}</div><div class="subpanel"><h3 style="margin-top:0">Shorts</h3>${hrList(hr.shorts)}</div>
-    <div class="subpanel"><h3 style="margin-top:0">Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
-    ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></div>
   <div class="c12 box"><h2>Market</h2><div class="scroll"><table><thead><tr><th>Coin</th><th>21d</th><th class="n">Price</th><th class="n">24h</th><th class="n">Funding, yearly</th><th class="n">24h volume</th><th class="n">Open interest</th><th class="n">Max leverage</th><th>Spot hedge</th><th></th></tr></thead><tbody>
     ${s.coins.map(c=>{
       const sp = Array.isArray(c.spark) && c.spark.length >= 2 ? sparkSvg(c.spark, {w: 62, h: 18}) : '<span class="muted">—</span>';
@@ -116,7 +129,12 @@ function renderDesk(s) {
       return `<tr class="row"><td>${coinBtn(c.coin)}</td><td class="spark-box">${sp}</td><td class="n">${px(c.px)}</td><td class="n ${ok(c.ret)?'cbar ':''}${sgn(c.ret)}" style="--p:${rP}%;--cbar-c:${rC}">${spct(c.ret)}</td><td class="n ${ok(c.funding_apr)?'cbar':''}" style="--p:${fP}%;--cbar-c:${fC}">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade Lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`;
     }).join('')}
     </tbody></table></div></div>
-  <div class="c12 box"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div></div>`;
+  <div class="c12 box"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div>
+  <div class="c12 box"><details id="hr-drawer" ${$('hr-drawer')&&$('hr-drawer').open?'open':''}><summary style="cursor:pointer"><b>High risk, paper only</b> <span class="muted">${bets.length} bets: ${hrOdds}. ${hr.open.length} open.</span></summary><p class="warn" style="margin-top:8px">${esc(hr.note)}</p>
+    <p class="muted">${usd(hr.stake_usd)} per bet, ${hr.open.length} of ${hr.max_open} open. Each bet closes itself after ${hr.hold_hours} hours.</p>
+    <div class="cardset"><div class="subpanel"><h3 style="margin-top:0">Longs</h3>${hrList(hr.longs)}</div><div class="subpanel"><h3 style="margin-top:0">Shorts</h3>${hrList(hr.shorts)}</div>
+    <div class="subpanel"><h3 style="margin-top:0">Open bets</h3>${hr.open.map(p=>positionBlock(p,false,440)).join('') || '<p class="muted">None open.</p>'}
+    ${hr.summary.closed_trades ? `<p class="muted">${hr.summary.closed_trades} closed, ${susd(hr.summary.realized_pnl_usd,2)} on ${usd(hr.summary.staked_usd)} staked.</p>` : ''}</div></div></details></div></div>`;
 }
 const PB = [['xsect_momentum','Momentum','Buys the strongest and sells the weakest coins for their volatility, for five days.'],
   ['oi_washout_reversal','Washout reversal','Buys after forced sellers are flushed out, open interest collapses and price closes back above the break.'],
@@ -131,7 +149,7 @@ function renderSignals(s) {
     const rows = s.signals.filter(x=>x.playbook_id===id), bd = s.scoreboard.find(x=>x.playbook_id===id);
     return `<div class="c12 box"><h2>${name} ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>${what} <span class="muted">${boardLine(bd)}</span></p>
     ${!rows.length?'<p class="muted">No signal in this scan.</p>':`<div class="scroll"><table><thead><tr><th>Coin</th><th>Liquidation rail</th><th class="n">Entry</th><th class="n">Stop</th><th class="n">Leverage</th><th class="n">Liquidation</th><th class="n">Size</th><th class="n">Risk</th><th class="n">EV resting / crossing</th><th class="n">Funding</th><th class="n">Slippage</th><th>Blocked by</th><th></th></tr></thead><tbody>
-    ${rows.map(x=>`<tr class="row"><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td style="width:250px">${rail(x.rail)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.stop_px)}<br/><span class="muted">${pct(x.stop_dist_frac)}</span></td><td class="n">${num(x.leverage)}x<br/><span class="muted">safe ${num(x.max_safe_leverage)}x</span></td><td class="n liq">${px(x.liq_px)}<br/>${pct(x.liq_dist_frac,0)} away</td><td class="n">${usd(x.notional_usd)}</td><td class="n">${usd(x.risk_usd)}</td><td class="n"><span class="${sgn(x.maker_ev_usd)}">${susd(x.maker_ev_usd,2)}</span> / <span class="${sgn(x.taker_ev_usd)}">${susd(x.taker_ev_usd,2)}</span><br/><span class="muted">${esc(EV[x.ev_source]||'')}</span></td><td class="n">${spct(x.funding_apr,0)}</td><td class="n">${num(x.entry_slippage_bps,1)} / ${num(x.exit_slippage_bps,1)}<br/><span class="muted">${x.slippage_source==='l2_book'?'live book':'estimate'}</span></td><td>${gates(x.gates)||'<span class="good">clear</span>'}</td><td class="n"><button class="btn" data-stage="${esc(id)}|${esc(x.coin)}|${esc(x.side)}">Stage</button></td></tr>`).join('')}
+    ${rows.map(x=>`<tr class="row"><td>${coinBtn(x.coin)} ${esc(x.side)}</td><td style="width:250px">${rail(x.rail)}</td><td class="n">${px(x.entry_px)}</td><td class="n">${px(x.stop_px)}<br/><span class="muted">${pct(x.stop_dist_frac)}</span></td><td class="n">${num(x.leverage)}x<br/><span class="muted">safe ${num(x.max_safe_leverage)}x</span></td><td class="n liq">${px(x.liq_px)}<br/>${pct(x.liq_dist_frac,0)} away</td><td class="n">${usd(x.notional_usd)}</td><td class="n">${usd(x.risk_usd)}</td><td class="n"><span class="${sgn(x.maker_ev_usd)}">${susd(x.maker_ev_usd,2)}</span> / <span class="${sgn(x.taker_ev_usd)}">${susd(x.taker_ev_usd,2)}</span><br/><span class="muted">${esc(EV[x.ev_source]||'')}</span></td><td class="n">${spct(x.funding_apr,0)}</td><td class="n">${num(x.entry_slippage_bps,1)} / ${num(x.exit_slippage_bps,1)}<br/><span class="muted">${x.slippage_source==='l2_book'?'live book':'estimate'}</span></td><td>${gates(x.gates)||'<span class="good">clear</span>'}</td><td class="n">${stageBtn(id, x.coin, x.side)}</td></tr>`).join('')}
     </tbody></table></div>`}</div>`; }).join('')}</div>`;
 }
 const VERD = {HYPERLIQUID_PERP:'Use the perp', DERIBIT_OPTION:'Use the option', PERP_IF_TIGHT_STOP:'Perp, if the stop is tight', TOSS_UP:'No clear winner'};
@@ -140,7 +158,7 @@ function renderCarry(s) {
   $('tab-carry').innerHTML = `<div class="grid">
   <div class="c12 box"><h2>Funding carry ${bd&&bd.tested?tier(bd.status):tier('')}</h2><p>Hold the coin, short the same amount of perp, and collect the funding. Basis moves and the short's margin are the risks that remain. <span class="muted">${boardLine(bd)}</span></p>
   ${!s.carry.length?'<p class="muted">No coin pays at least 25% a year right now.</p>':`<div class="scroll"><table><thead><tr><th>Coin</th><th>Hedge</th><th class="n">Funding now</th><th class="n">Predicted</th><th class="n">7-day average</th><th class="n">Net on capital</th><th class="n">Above other venues</th><th class="n">Basis</th><th class="n">Breakeven</th><th class="n">Cost</th><th class="n">Perp liquidation</th><th>Blocked by</th><th></th></tr></thead><tbody>
-  ${s.carry.map(o=>`<tr class="row"><td>${coinBtn(o.coin)}</td><td>${o.native_spot?esc(o.spot_pair):'<span class="muted">DEX swap</span>'}</td><td class="n">${spct(o.current_apr,0)}</td><td class="n">${spct(o.predicted_apr,0)}</td><td class="n">${spct(o.avg_7d_apr,0)}</td><td class="n ${sgn(o.net_capital_apr)}">${spct(o.net_capital_apr)}</td><td class="n">${spct(o.cex_spread_apr,0)}</td><td class="n">${ok(o.basis_bps)?num(o.basis_bps,1)+' bps':na}</td><td class="n">${hrs(o.breakeven_hours)}</td><td class="n">${num(o.cost_bps,0)} bps</td><td class="n liq">${pct(o.perp_liq_dist_frac,0)} up</td><td>${gates(o.gates)||'<span class="good">clear</span>'}</td><td class="n"><button class="btn" data-stage="funding_carry|${esc(o.coin)}|">Stage</button></td></tr>`).join('')}</tbody></table></div>`}</div>
+  ${s.carry.map(o=>`<tr class="row"><td>${coinBtn(o.coin)}</td><td>${o.native_spot?esc(o.spot_pair):'<span class="muted">DEX swap</span>'}</td><td class="n">${spct(o.current_apr,0)}</td><td class="n">${spct(o.predicted_apr,0)}</td><td class="n">${spct(o.avg_7d_apr,0)}</td><td class="n ${sgn(o.net_capital_apr)}">${spct(o.net_capital_apr)}</td><td class="n">${spct(o.cex_spread_apr,0)}</td><td class="n">${ok(o.basis_bps)?num(o.basis_bps,1)+' bps':na}</td><td class="n">${hrs(o.breakeven_hours)}</td><td class="n">${num(o.cost_bps,0)} bps</td><td class="n liq">${pct(o.perp_liq_dist_frac,0)} up</td><td>${gates(o.gates)||'<span class="good">clear</span>'}</td><td class="n">${stageBtn('funding_carry', o.coin, '')}</td></tr>`).join('')}</tbody></table></div>`}</div>
   <div class="c12 box"><h2>Perp or option</h2><p class="muted">The same dollars at risk, held five days, in a Hyperliquid perp and a Deribit option.</p><div class="cardset">
   ${s.vehicles.map(v=>`<div class="subpanel"><div class="verdict">${esc(v.coin)} ${esc(v.direction)}: ${esc(VERD[v.verdict]||v.verdict)}</div><p>${esc(v.reason)}</p><dl><dt>Option</dt><dd>${px(v.strike)} strike, ${num(v.dte,0)} days, ${usd(v.premium_usd)}</dd><dt>Implied / realized vol</dt><dd>${pct(v.iv,0)} / ${pct(v.rv,0)}</dd><dt>Option breakeven</dt><dd>${spct(v.option_be_frac)}</dd><dt>Perp breakeven</dt><dd>${spct(v.perp_be_frac,2)}</dd><dt>Perp at equal risk</dt><dd>${usd(v.perp_notional_usd)} at ${num(v.perp_leverage,1)}x</dd><dt>Safe perp leverage</dt><dd>${ok(v.safe_leverage)?num(v.safe_leverage,1)+'x on '+usd(v.safe_margin_usd):'none'}</dd><dt>Perp liquidation</dt><dd class="liq">${px(v.liq_px)}</dd></dl>${v.liq_trap?'<p class="liq" style="margin-top:6px">Equal-risk leverage puts liquidation too close to the stop.</p>':''}</div>`).join('') || '<p class="muted">Deribit data is unavailable.</p>'}</div></div>
   <div class="c5 box"><h2>Prediction markets against Deribit</h2><p class="muted">${d?`${d.compared} contracts compared, ${d.actionable} outside their threshold. Average gap ${num(d.mean_abs_pts,1)} points. Dots on the line agree.`:'Unavailable.'} Unchecked: a gap between two prices, not a tested signal.</p><div id="ch-div"></div></div>

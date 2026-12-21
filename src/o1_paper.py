@@ -142,6 +142,26 @@ def entry_day(week: dt.date) -> Optional[dt.date]:
     return None
 
 
+def next_entry_window(now: Optional[dt.datetime] = None) -> Optional[Tuple[dt.datetime, dt.datetime]]:
+    """The next weekly entry window as (opens, closes) in ET: the 20 minutes before the week's last close."""
+    now_et = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ET)
+    week = week_of(max(now_et.date(), START))
+    for _ in range(3):
+        day = entry_day(week)
+        if day is not None and day >= START and now_et < close_time(day):
+            return close_time(day) - WINDOW, close_time(day)
+        week += dt.timedelta(days=7)
+    return None
+
+
+def entry_window_text(now: Optional[dt.datetime] = None) -> str:
+    """Plain words for `next_entry_window`, e.g. "Thu 24 Dec, 12:40-13:00 ET"."""
+    win = next_entry_window(now)
+    if win is None:
+        return "no session found"
+    return f"{win[0]:%a} {win[0].day} {win[0]:%b}, {win[0]:%H:%M}-{win[1]:%H:%M} ET"
+
+
 # ---- fills ------------------------------------------------------------------------------------------------------
 
 def entry_credit(s_bid: float, s_ask: float, l_bid: float, l_ask: float, k: float = K) -> float:

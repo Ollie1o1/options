@@ -37,6 +37,8 @@ J=@REPO@/scripts/server/run_job.sh
 # O1 acts only in the 20 minutes before the close (12:45 covers 13:00 early closes); trend after 00:00 UTC.
 45 12,15 * * 1-5  $J o1_paper 15 -m src.o1_paper record
 30 20 * * *       $J trend_paper 15 -m src.crypto_desk.trend_paper record
+# The same trend signal held through IBIT and ETHA (docs/PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md).
+40 20 * * *       $J trend_etf_paper 15 -m src.crypto_desk.trend_etf_paper record
 
 # Registered final reads, each once on or after its date, posted to Discord with the output kept in data/read_days/;
 # also announces a sequential-read decision that ends a study (src/read_days.py). After the 22:30 research run.

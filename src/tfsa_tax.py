@@ -24,6 +24,9 @@ from src.paths import repo_path
 US_DIVIDEND_WITHHOLDING_RATE = 0.15
 WS_CAD_FX_FEE_RATE = 0.015
 WS_PREMIUM_FREE_USD_THRESHOLD = 100_000.0
+# Dollars traded a year per dollar held, buys plus sells: VM_OUTLOOK_TOP3 over 2006-2026
+# (reports/backtest_vol_managed_outlook_20261124.json, extended_2006_2026.stats.VM_OUTLOOK_TOP3.ann_turnover).
+SLEEVE_ANNUAL_TURNOVER = 7.2266
 # SPDR Select Sector ETFs (XL*) go ex-dividend quarterly near the 3rd Monday of Mar/Jun/Sep/Dec.
 _SPDR_QUARTERLY_ETFS = frozenset({"XLE", "XLP", "XLU", "XLRE", "XLV", "XLF", "XLI", "XLB", "XLK", "XLY", "XLC"})
 
@@ -36,12 +39,19 @@ def estimate_wealthsimple_fx_economics(
     ws_usd_monthly_fee_usd: float = 10.0,
     fx_fee_rate: float = WS_CAD_FX_FEE_RATE,
     rebalances_per_year: int = 12,
+    annual_turnover_usd: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Compare Wealthsimple USD account ($10/mo, $0 at $100k+) vs 1.5% CAD FX fee on monthly turnover."""
+    """Compare Wealthsimple USD account ($10/mo, $0 at $100k+) vs 1.5% CAD FX fee on a year's turnover.
+
+    Pass `annual_turnover_usd` when it is known. Without it one rebalance is multiplied out to a year, which
+    overstates the year when that rebalance is the first deployment and understates it in a quiet month.
+    """
     acct = max(0.0, float(account_usd))
-    turn = max(0.0, float(rebalance_turnover_usd))
-    annual_turnover = turn * max(1, int(rebalances_per_year))
-    cad_fx_this_rebal = round(turn * fx_fee_rate, 2)
+    this_rebal = max(0.0, float(rebalance_turnover_usd))
+    per_year = max(1, int(rebalances_per_year))
+    annual_turnover = max(0.0, float(annual_turnover_usd)) if annual_turnover_usd is not None else this_rebal * per_year
+    turn = annual_turnover / per_year
+    cad_fx_this_rebal = round(this_rebal * fx_fee_rate, 2)
     cad_fx_annual = round(annual_turnover * fx_fee_rate, 2)
     premium_free = acct >= WS_PREMIUM_FREE_USD_THRESHOLD
     usd_sub_monthly = 0.0 if premium_free else max(0.0, float(ws_usd_monthly_fee_usd))

@@ -409,10 +409,10 @@ function renderThesisTab() {
           ${(optPb.avoid || []).length ? `<div class="bad" style="margin-top:5px;font-size:11.5px"><b>Avoid:</b> ${esc((optPb.avoid || []).join(' · '))}</div>` : ''}
         </div>
         <div class="regime-col">
-          <div style="display:flex;align-items:center;gap:6px"><b>Crypto Playbook (Option B / Spot ETF)</b><span class="badge b-blue">${esc(crPb.bias || '')}</span><span class="muted mono" style="margin-left:auto">${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x size' : ''}</span></div>
+          <div style="display:flex;align-items:center;gap:6px"><b>Crypto Playbook (Option B)</b><span class="badge b-blue">${esc(crPb.bias || '')}</span><span class="muted mono" style="margin-left:auto">${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x size' : ''}</span></div>
           <ul>${(crPb.do || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
           ${cr.crowding_note ? `<div class="muted" style="margin-top:5px;font-size:11.5px"><b>Crowding:</b> ${esc(cr.crowding_note)}</div>` : ''}
-          ${cr.etf_execution_note ? `<div class="good" style="margin-top:4px;font-size:11.5px"><b>TFSA Spot ETF route:</b> ${esc(cr.etf_execution_note)}</div>` : ''}
+          ${cr.etf_execution_note ? `<div class="warn" style="margin-top:4px;font-size:11.5px"><b>Spot ETFs:</b> ${esc(cr.etf_execution_note)}</div>` : ''}
         </div>
       </div>
     </div>

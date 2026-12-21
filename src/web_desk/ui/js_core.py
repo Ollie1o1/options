@@ -226,7 +226,289 @@ async function runCmdText(input) {
 
 """
 
-JS_LOAD_ALL = """async function loadAll(refresh = false) {
+JS_LOAD_ALL = """function _ritualStoreKey() {
+  const d = new Date();
+  return 'ritual-done-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function _getRitualChecks() {
+  try { return new Set(JSON.parse(sessionStorage.getItem(_ritualStoreKey()) || '[]')); } catch { return new Set(); }
+}
+function _saveRitualChecks(set) {
+  try { sessionStorage.setItem(_ritualStoreKey(), JSON.stringify(Array.from(set))); } catch {}
+}
+function toggleRitualStep(stepNum) {
+  const s = _getRitualChecks();
+  if (s.has(stepNum)) s.delete(stepNum); else s.add(stepNum);
+  _saveRitualChecks(s);
+  renderMorningRitual();
+}
+function resetRitualChecklist() {
+  _saveRitualChecks(new Set());
+  renderMorningRitual();
+  setToast('Morning checklist reset');
+}
+function _ritualTone(st) {
+  const u = String(st || '').toUpperCase();
+  if (['ALERT', 'RISK_OFF', 'ACTION_REQUIRED', 'STALE', 'STALE_DATA', 'OVER_CAP', 'PAUSE'].includes(u)) return 'bad';
+  if (['DUE', 'REBALANCE_DUE', 'NEUTRAL', 'ELEVATED', 'REVIEW', 'NONE'].includes(u)) return 'warn';
+  if (['CLEAR', 'ON_TARGET', 'RISK_ON', 'OPPORTUNITY', 'DO_NOTHING_DAY', 'OK', 'READY', 'FRESH'].includes(u) || u.includes('CLEAN')) return 'good';
+  return 'info';
+}
+
+function renderMorningRitual() {
+  if (!STATE) return;
+  const mr = STATE.morning_ritual || {};
+  const s = STATE.snapshot || {};
+  const mp = STATE.alpha?.macro_plumbing || {};
+  const vc = mp.vix_curve || {};
+  const ht = STATE.portfolio_heat || {};
+  const ew = STATE.execution_window || {};
+  const fb = STATE.freshness_banner || {};
+  const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};
+  const sf = mr.tfsa_safety || STATE.tfsa_safety || {};
+  const reb = STATE.rebalance || {};
+  const xr = STATE.cross_asset_regime || {};
+  const steps = mr.steps || [];
+  const checked = _getRitualChecks();
+  const doneCnt = steps.filter(st => checked.has(st.step)).length;
+  const totalSteps = Math.max(1, steps.length || 5);
+  const progPct = Math.round((doneCnt / totalSteps) * 100);
+  const grade = mr.status_grade || 'READY';
+  const heroTone = _ritualTone(grade);
+
+  // Hero Verdict Banner
+  const heroEl = document.getElementById('r-hero');
+  if (heroEl) {
+    const clean0 = (mr.clean_setups || [])[0];
+    const quickCtas = [
+      (fb.prices_need_update || grade === 'STALE_DATA') ? `<button class="btn go" onclick="updatePricesLive(false)">Upd Prices Now</button>` : '',
+      grade === 'ACTION_REQUIRED' ? `<button class="btn go" onclick="showTab('book')">Handle Open Exits →</button>` : '',
+      grade === 'REBALANCE_DUE' ? `<button class="btn go" onclick="showTab('book')">Review TFSA Rebalance →</button>` : '',
+      clean0 ? `<button class="btn good-btn" onclick="openCard('${esc(clean0.ticker)}')">Inspect ${esc(clean0.ticker)}</button>` : '',
+      `<button class="btn" onclick="scanLiveEtfs('bull_put')">Scan Live ETFs</button>`,
+      `<button class="btn" onclick="showTab('discover');loadDiscover(false)">Discovery 800+</button>`,
+    ].filter(Boolean).join('');
+    heroEl.innerHTML = `<div class="ritual-hero tone-${heroTone}">
+      <div class="ritual-hero-top">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em">60-Second Morning Ritual</span>
+          <span id="r-grade" class="pill ${heroTone}">${esc(grade.replace(/_/g, ' '))}</span>
+          ${s.next_macro_event ? `<span class="mtag info">Next Macro: ${esc(s.next_macro_event)}</span>` : ''}
+        </div>
+        <div class="btn-pair">${quickCtas}</div>
+      </div>
+      <div class="ritual-verdict">${esc(mr.next_action || 'Review the 5 pre-flight checks below before placing any order.')}</div>
+      <div class="ritual-prog-wrap">
+        <span class="muted" style="font-size:11.5px;white-space:nowrap"><b>${doneCnt} / ${totalSteps}</b> steps checked (${progPct}%)</span>
+        <div class="ritual-prog-bar"><div class="ritual-prog-fill" style="width:${progPct}%"></div></div>
+        <span class="muted" style="font-size:11px">${doneCnt === totalSteps ? '✓ Pre-flight complete' : 'Click step circles as you review'}</span>
+      </div>
+    </div>`;
+  }
+  const progTxt = document.getElementById('r-prog-txt');
+  if (progTxt) progTxt.textContent = `${doneCnt} / ${totalSteps} reviewed`;
+  const asofEl = document.getElementById('r-asof');
+  if (asofEl) asofEl.textContent = mr.generated_at ? `Snapshot ${String(mr.generated_at).slice(0, 16)}` : '';
+
+  // 4-Tile Pre-Flight Telemetry Strip
+  const kpiEl = document.getElementById('r-kpis');
+  if (kpiEl) {
+    const spyChg = Number(s.spy_chg_1d_pct || 0);
+    const spyCol = spyChg >= 0 ? 'var(--good)' : 'var(--bad)';
+    const spySpark = typeof sparkSvg === 'function' ? sparkSvg(STATE.spy_spark || [], {w: 108, h: 30}) : '';
+    const vixSvg = typeof vixCurveSvg === 'function' ? vixCurveSvg(vc, mp.vix_term_label || s.vix_term) : '';
+    const vixTermLbl = mp.vix_term_label || s.vix_term || '—';
+    const vixCls = String(vixTermLbl).toUpperCase().includes('BACKWARD') ? 'bad' : (String(vixTermLbl).toUpperCase().includes('CONTANGO') ? 'good' : 'warn');
+    const liqB = mp.fed_net_liquidity_b != null ? `$${(Number(mp.fed_net_liquidity_b)/1000).toFixed(2)}T` : '—';
+    const liq4w = mp.fed_liq_chg_4w_b != null ? `${Number(mp.fed_liq_chg_4w_b)>=0?'+':''}${Number(mp.fed_liq_chg_4w_b).toFixed(0)}B` : '';
+    const hPct = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
+    const openEqCnt = (STATE.book?.equity_picks || []).filter(p => String(p.status||'').toUpperCase() === 'OPEN').length;
+    const openOptCnt = (ht.open_options || []).length;
+    const fCls = fb.level === 'FRESH' ? 'good' : (fb.level === 'STALE' ? 'bad' : 'warn');
+    const sgSt = String(sg.state || 'WAITING').toUpperCase();
+    const sgCls = _ritualTone(sgSt);
+    const o1Line = STATE.best_action?.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
+    kpiEl.innerHTML = `<div class="ritual-kpis">
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>SPY · 30d Tape</span><span class="pill ${_ritualTone(s.regime_posture)}">${esc(s.regime_posture || '—')}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.spy_last != null ? '$' + Number(s.spy_last).toFixed(2) : '—'}</div>
+            <div class="pulse-sub"><span style="color:${spyCol};font-weight:700">${spyChg>=0?'+':''}${spyChg.toFixed(2)}% 1d</span><span>${esc(s.ohlcv_as_of || '')}</span></div>
+          </div>
+          <div>${spySpark}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>VIX Curve &amp; Liquidity</span><span class="pill ${vixCls}">${esc(vixTermLbl)}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
+            <div class="pulse-sub"><span>Fed Liq ${esc(liqB)}</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">${esc(liq4w)}</span>` : ''}</div>
+          </div>
+          <div style="flex:1;max-width:160px">${vixSvg || '<span class="muted" style="font-size:10.5px">No curve</span>'}</div>
+        </div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>Book Heat &amp; Exec Clock</span><span class="pill ${ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info')}">${esc(ew.flag || ew.window || 'OK')}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div class="pulse-val">${Number(ht.heat_pct||0).toFixed(1)}% <span class="muted" style="font-size:12px">/ ${Number(ht.heat_cap_pct||10)}%</span></div>
+            <div class="pulse-sub"><span>${openEqCnt} eq · ${openOptCnt} opt open</span><span>$${Number(ht.remaining_heat_usd||0).toFixed(0)} room</span></div>
+          </div>
+        </div>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${hPct}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
+      </div>
+      <div class="pulse-tile">
+        <div class="pulse-head"><span>Guards &amp; Freshness</span><span class="pill ${fCls}">${esc(fb.level || 'CHECK')}</span></div>
+        <div class="pulse-main">
+          <div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px">
+              <span class="pill ${sgCls}">SLEEVE: ${esc(sgSt)}</span>
+              <span class="pill ${_ritualTone(sf.cra_status === 'SAFE_INVESTOR' ? 'OK' : 'WARN')}">${esc(sf.cra_status || 'SAFE')}</span>
+            </div>
+            <div class="pulse-sub"><span>${esc(o1Line || fb.badge || 'All systems nominal')}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // Enriched Step Payloads
+  const sectors = STATE.sector_board || [];
+  const favorSecs = sectors.filter(r => r.posture === 'FAVOR').slice(0, 4);
+  const avoidSecs = sectors.filter(r => r.posture === 'AVOID').slice(0, 3);
+  const openPicks = (STATE.book?.equity_picks || []).filter(p => String(p.status || '').toUpperCase() === 'OPEN');
+  const openOpts = ht.open_options || [];
+  const coreAlloc = s.core_allocation || [];
+  const allocPalette = ['var(--good)', 'var(--blue)', 'var(--amber)', 'var(--muted)'];
+
+  function _stepExtraHtml(st) {
+    if (st.step === 1) {
+      const favHtml = favorSecs.map(r => `<span class="mtag good" style="cursor:pointer" onclick="openCard('${esc(r.etf)}')">${esc(r.etf)} ${r.rs_63d_pct!=null?(r.rs_63d_pct>=0?'+':'')+Number(r.rs_63d_pct).toFixed(1)+'%':''}</span>`).join('');
+      const avHtml = avoidSecs.map(r => `<span class="mtag bad" style="cursor:pointer" onclick="openCard('${esc(r.etf)}')">${esc(r.etf)} ${r.rs_63d_pct!=null?Number(r.rs_63d_pct).toFixed(1)+'%':''}</span>`).join('');
+      return `<div class="ritual-step-body">
+        <div class="mchips">
+          ${xr.posture ? `<span class="mchip"><span>Posture</span><b>${esc(String(xr.posture).replace(/_/g,' '))}</b></span>` : ''}
+          ${vc.vix9d != null ? `<span class="mchip"><span>VIX9D</span><b>${Number(vc.vix9d).toFixed(1)}</b></span>` : ''}
+          ${vc.vix3m != null ? `<span class="mchip"><span>VIX3M</span><b>${Number(vc.vix3m).toFixed(1)}</b></span>` : ''}
+          ${s.next_macro_event ? `<span class="mchip warn"><span>Next Event</span><b>${esc(s.next_macro_event)}</b></span>` : ''}
+        </div>
+        ${(favHtml || avHtml) ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">
+          ${favHtml ? `<span class="muted">FAVOR:</span><span class="tag-wrap">${favHtml}</span>` : ''}
+          ${avHtml ? `<span class="muted" style="margin-left:4px">AVOID:</span><span class="tag-wrap">${avHtml}</span>` : ''}
+          <button class="btn" style="margin-left:auto" onclick="showTab('sectors')">Open Sectors &amp; RRG →</button>
+        </div>` : ''}
+      </div>`;
+    }
+    if (st.step === 2) {
+      const alertsHtml = (mr.exit_alerts || []).length
+        ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">${(mr.exit_alerts || []).map(a => `<span class="pill bad">${esc(a)}</span>`).join('')}</div>`
+        : '';
+      const rowsHtml = [
+        ...openPicks.slice(0, 5).map(p => `<tr class="clickable" onclick="openCard('${esc(p.ticker)}')">
+          <td><span class="tk-sym">${esc(p.ticker)}</span> <span class="mtag info">EQ</span></td>
+          <td>${esc(p.playbook_id || '')}</td>
+          <td class="num">$${Number(p.entry_price||0).toFixed(2)} → ${p.current_price!=null?'$'+Number(p.current_price).toFixed(2):'—'}</td>
+          <td class="num ${(p.unrealized_pct||0)>=0?'good':'bad'}">${p.unrealized_pct!=null?(p.unrealized_pct>=0?'+':'')+Number(p.unrealized_pct).toFixed(1)+'%':'—'}</td>
+          <td class="${p.exit_signal?'bad':'muted'}">${esc(p.exit_signal || 'OK')}</td></tr>`),
+        ...openOpts.slice(0, 5).map(o => `<tr>
+          <td><span class="tk-sym">${esc(o.ticker)}</span> <span class="mtag">OPT</span></td>
+          <td>${esc(o.strategy_name || '')} (${o.dte!=null?o.dte+'d':'—'})</td>
+          <td class="num">$${Number(o.net_credit||o.entry_price||0).toFixed(2)} · Risk $${Number(o.risk_usd||0).toLocaleString()}</td>
+          <td class="num muted">Qty ${o.quantity ?? 1}</td>
+          <td class="${o.exit_alert?'bad':'muted'}">${esc(o.exit_alert || 'HOLD')}</td></tr>`),
+      ].join('');
+      return `<div class="ritual-step-body">
+        ${alertsHtml}
+        ${rowsHtml ? `<div class="scroll"><table class="no-sort"><thead><tr><th>Position</th><th>Playbook</th><th class="num">Entry / Risk</th><th class="num">P&amp;L / Qty</th><th>Status</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : ''}
+        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn" onclick="showTab('book')">Open Full Book &amp; Exits →</button></div>
+      </div>`;
+    }
+    if (st.step === 3) {
+      const segs = coreAlloc.map((c, idx) => {
+        const w = Math.max(0, Number(c.target_weight || 0) * 100);
+        const tk = c.ticker === 'CASH' ? (STATE.profile?.cash_etf || 'SGOV') : c.ticker;
+        return `<div style="width:${w.toFixed(1)}%;background:${allocPalette[idx % allocPalette.length]}" title="${esc(tk)}: ${w.toFixed(1)}%"></div>`;
+      }).join('');
+      const leg = coreAlloc.map((c, idx) => {
+        const w = (Number(c.target_weight || 0) * 100).toFixed(1);
+        const tk = c.ticker === 'CASH' ? (STATE.profile?.cash_etf || 'SGOV') + ' (Cash)' : c.ticker;
+        return `<span class="mchip"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${allocPalette[idx % allocPalette.length]}"></i><span>${esc(tk)}</span><b>${w}%</b></span>`;
+      }).join('');
+      const actOrders = (reb.orders || []).filter(o => o.action === 'BUY' || o.action === 'SELL');
+      const ordHtml = actOrders.length
+        ? `<div class="tag-wrap" style="margin-top:6px"><span class="muted" style="font-size:11px">Pending orders:</span>${actOrders.map(o => `<span class="mtag ${o.action==='BUY'?'good':'bad'}">${esc(o.action)} ${o.delta_shares} ${esc(o.ticker)} ($${Math.abs(Number(o.delta_usd||0)).toFixed(0)})</span>`).join('')}</div>`
+        : '';
+      return `<div class="ritual-step-body">
+        ${segs ? `<div class="ritual-alloc-bar">${segs}</div><div class="mchips">${leg}</div>` : ''}
+        ${ordHtml}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">
+          <span class="mchip"><span>YTD Trades</span><b>${sf.trades_ytd ?? 0}</b></span>
+          <span class="mchip"><span>15% Div Drag</span><b>$${Number(sf.total_tax_drag_usd_yr||0).toFixed(0)}/yr</b></span>
+          ${sf.room_remaining_cad != null ? `<span class="mchip good"><span>TFSA Room</span><b>$${Number(sf.room_remaining_cad).toLocaleString()} CAD</b></span>` : ''}
+          <button class="btn" style="margin-left:auto" onclick="showTab('book')">Open Rebalance &amp; TFSA →</button>
+        </div>
+      </div>`;
+    }
+    if (st.step === 4) {
+      const setups = mr.clean_setups || [];
+      if (!setups.length) {
+        return `<div class="ritual-step-body" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="muted" style="font-size:12px">No zero-flag PROVEN/LEAD setups right now — patience is an edge.</span>
+          <span class="btn-pair">
+            <button class="btn" onclick="showTab('discover');loadDiscover(false)">Browse Discovery 800+</button>
+            <button class="btn" onclick="showTab('options');loadOptionsScan(false)">Options Hub</button>
+          </span>
+        </div>`;
+      }
+      return `<div class="ritual-step-body"><div class="ritual-setup-grid">${setups.map(x => `<div class="ritual-setup-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <span><span class="tk-sym">${esc(x.ticker)}</span> <span class="mtag ${x.direction==='LONG'?'good':'bad'}">${esc(x.direction)}</span></span>
+          <span class="pill ${x.tier==='VALIDATED'?'good':'info'}">${esc(x.tier)}</span>
+        </div>
+        <div style="font-size:12px;font-weight:600;color:var(--ink)">${esc(x.playbook)}</div>
+        <div class="muted" style="font-size:11.5px;flex:1">${esc(x.summary || '')}</div>
+        <div class="btn-pair" style="margin-top:4px">
+          <button class="btn good-btn" onclick="openCard('${esc(x.ticker)}')">Evidence Card</button>
+          <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(x.ticker)}';showTab('sandbox');runSandbox()">Sandbox</button>
+        </div>
+      </div>`).join('')}</div></div>`;
+    }
+    if (st.step === 5) {
+      const defTk = (mr.clean_setups && mr.clean_setups[0]?.ticker) || 'SPY';
+      return `<div class="ritual-step-body" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <input id="r-pm-tk" class="inp" style="width:110px" value="${esc(defTk)}" placeholder="Ticker" onkeydown="if(event.key==='Enter')openCard(this.value.trim().toUpperCase())"/>
+        <button class="btn good-btn" onclick="openCard((document.getElementById('r-pm-tk')?.value||'SPY').trim().toUpperCase())">Run Evidence &amp; Pre-Mortem →</button>
+        <button class="btn" onclick="openQuickFillModal()">Log Real Fill</button>
+        <button class="btn" style="margin-left:auto" onclick="showTab('lab')">Check Mission Lab</button>
+      </div>`;
+    }
+    return '';
+  }
+
+  const stepsEl = document.getElementById('r-steps');
+  if (stepsEl) {
+    stepsEl.innerHTML = steps.map(st => {
+      const tone = _ritualTone(st.status);
+      const isDone = checked.has(st.step);
+      return `<div class="ritual-step tone-${tone}${isDone ? ' done' : ''}">
+        <div class="ritual-step-head">
+          <div class="ritual-step-left">
+            <button type="button" class="ritual-check" onclick="toggleRitualStep(${st.step})" title="${isDone ? 'Mark unchecked' : 'Mark step reviewed'}">${isDone ? '✓' : st.step}</button>
+            <span class="ritual-step-title">${esc(st.title)}</span>
+          </div>
+          <span class="pill ${tone}">${esc(st.status)}</span>
+        </div>
+        <div class="ritual-step-hl">${esc(st.headline)}</div>
+        <div class="muted" style="font-size:12px">${esc(st.detail)}</div>
+        ${_stepExtraHtml(st)}
+      </div>`;
+    }).join('') || '<div class="muted">No morning ritual steps returned.</div>';
+  }
+}
+
+async function loadAll(refresh = false) {
   const url = '/desk/api/overview' + (refresh ? '?refresh=1' : '');
   try {
     STATE = await apiFetch(url);
@@ -324,11 +606,9 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
   }
 
   // [0] Morning Ritual
-  const mr = STATE.morning_ritual || {};
-  document.getElementById('r-grade').textContent = mr.status_grade || 'READY';
-  document.getElementById('r-steps').innerHTML = (mr.steps || []).map(st =>
-    `<div class="ritual-step"><b>${st.step}. ${esc(st.title)}</b> <span class="pill info">${esc(st.status)}</span><div>${esc(st.headline)}</div><div class="muted">${esc(st.detail)}</div></div>`
-  ).join('');
+  renderMorningRitual();
+
+  renderTodayAnswer(STATE.today_answer);
 
   // [1] Profit Loop Summary Strip (Core TFSA, O1 SPY, Crypto Trend, Next Unlock & Server)
   const plEl = document.getElementById('t-profit-loop');
@@ -394,16 +674,18 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
       </div>`;
   }
 
-  // [1] Best Action Today & Calibrated 0DTE->240D Strip
+  // [1] Other ideas and the 0 to 240 day evidence strip
   const ba = STATE.best_action || {};
   document.getElementById('t-o1-meter').textContent = ba.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
+  const o1Paper = !!STATE.today_answer?.o1?.paper_only, o1Why = STATE.today_answer?.o1?.text || '';
   document.getElementById('t-best-actions').innerHTML = (ba.actions || []).map(a => {
+    const paper = o1Paper && a.slot === 'TAXABLE_OPTIONS' ? `<span class="pill warn" title="${esc(o1Why)}">PAPER ONLY</span> ` : '';
     const cls = ['PROVEN','PROMISING'].includes(a.evidence_label) ? 'good' : (a.evidence_label === 'WAIT' ? 'info' : 'warn');
     const tk0 = (a.tickers || [])[0] || '';
     const stageBtn = tk0 ? `<button class="btn" onclick="openCard('${esc(tk0)}')">Inspect ${esc(tk0)}</button>` : '';
     const chips = typeof metricChipsHtml === 'function' ? metricChipsHtml(`${a.prob_text || ''} ${a.why || ''}`) : '';
     return `<div class="subcard">
-      <div class="subcard-head"><span><span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
+      <div class="subcard-head"><span>${paper}<span class="pill ${cls}">${esc(a.evidence_label)}</span> <span class="pill info">${esc(a.account)}</span></span>${stageBtn}</div>
       <div style="font-weight:700;color:var(--ink-strong)">${esc(a.headline)}</div>
       ${chips}
       <div style="font-size:12px;margin-top:4px" class="good">${esc(a.prob_text)}</div>
@@ -430,7 +712,7 @@ JS_LOAD_ALL = """async function loadAll(refresh = false) {
       <td class="num ${fricVal!=null?'cbar':''}" style="--p:${fricPct}%;--cbar-c:${fricCol}">${fricTxt}</td>
       <td class="num">${esc(pwin)}</td>
       <td class="num">${esc(pfTail)}</td>
-      <td>${r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>'}</td></tr>`;
+      <td>${r.evidence_label === 'CLOSED' ? '<span class="muted">Failed its test</span>' : (o1Paper && r.ticker ? `<span class="pill warn" title="${esc(o1Why)}">Paper only</span>` : r.ticker ? `<button class="btn good-btn" onclick="stageBestActionDte(${idx})">Stage</button>` : '<span class="muted">—</span>')}</td></tr>`;
   }).join('') || '<tr><td colspan="8" class="muted">No DTE calibration buckets loaded.</td></tr>';
 
   // [1] Today plan, Core & Radar

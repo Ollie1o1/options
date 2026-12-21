@@ -37,7 +37,7 @@ machine's schedule first, so the books are never written in two places:
   `scripts\install_crypto_task.ps1 -Uninstall`, then
   `powershell -ExecutionPolicy Bypass -File scripts\server\push_data.ps1 -Target user@server`
 - **Mac:** stop the LaunchAgents
-  (`for a in maintenance auto-log-equity enforce-exits crypto-auto-log crypto-enforce-exits predmarkets; do launchctl bootout gui/$(id -u)/com.ollie.options.$a; done`),
+  (`for a in maintenance auto-log-equity enforce-exits crypto-auto-log crypto-enforce-exits predmarkets o1-paper; do launchctl bootout gui/$(id -u)/com.ollie.options.$a; done`),
   then `bash scripts/server/push_data.sh user@server`
 
 Each copies `data/`, the paper ledgers, `.env` (keys and the Discord webhook) and the small state files. A file
@@ -94,9 +94,11 @@ into place before installing the schedule.
   switch). Silence on Discord with no alert means the night was recorded.
 - `ssh user@server 'cd options && .venv/bin/python -m src.cli.main lab capture-health'` shows every study's last
   capture.
-- Paper studies, counts only: `.venv/bin/python -m src.o1_paper status` and
-  `.venv/bin/python -m src.crypto_desk.trend_paper status` (`docs/PREREG_O1_PAPER_FORWARD_20261218.md`,
-  `docs/PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md`). Their decisions appear in `opt lab interim` every two weeks.
+- Paper studies, counts only: `.venv/bin/python -m src.o1_paper status`,
+  `.venv/bin/python -m src.crypto_desk.trend_paper status` and `.venv/bin/python -m src.crypto_desk.trend_etf_paper status`
+  (`docs/PREREG_O1_PAPER_FORWARD_20261218.md`, `docs/PREREG_CRYPTO_TREND_PAPER_FORWARD_20261218.md`,
+  `docs/PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md`). Both trend books catch up late weeks from completed bars; an O1 week
+  that is missed is never back-filled. Their decisions appear in `opt lab interim` every two weeks.
 - Pause everything: `touch ~/options/state/server_paused`; resume: remove that file.
 
 ## Known risk

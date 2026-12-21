@@ -121,8 +121,10 @@ class CryptoWebApp:
         *,
         run_async: Optional[Callable[[Callable[[], None]], None]] = None,
         allowed_hosts: frozenset[str] = _LOCAL_HOSTS,
+        journal_alerts: Optional[Callable[[CryptoDesk], List[Dict[str, Any]]]] = None,
     ) -> None:
         self.desk = desk if desk is not None else CryptoDesk()
+        self._journal_alerts = journal_alerts
         self._run_async = run_async or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._flag = threading.Lock()
         self._refreshing = False
@@ -165,7 +167,14 @@ class CryptoWebApp:
         closed: List[Dict[str, Any]] = (
             pb.list_positions(status=("closed",), db_path=self.desk.paper_db)[:100] if snap is not None else []
         )
+        journal: List[Dict[str, Any]] = []
+        if self._journal_alerts is not None:
+            try:
+                journal = self._journal_alerts(self.desk)
+            except Exception:
+                logger.exception("decision journal alerts failed")
         return {
+            "journal_alerts": journal,
             "refreshing": self._refreshing,
             "refresh_started_ms": int(self._started_at * 1000) if self._started_at and self._refreshing else None,
             "error": self._error,
@@ -453,7 +462,10 @@ def get_app() -> CryptoWebApp:
             from src.paths import load_project_env
 
             load_project_env()
-            _APP = CryptoWebApp()
+            # The journal belongs to /decide; the served desk shows the same stop alerts, tests never read the real file
+            from src.decision_hub.journal import crypto_position_alerts
+
+            _APP = CryptoWebApp(journal_alerts=crypto_position_alerts)
         return _APP
 
 

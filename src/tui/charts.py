@@ -138,13 +138,15 @@ class _BrailleGrid:
         *,
         color: Optional[str] = None,
         dotted: bool = False,
+        slots: Optional[int] = None,
     ) -> None:
+        """Plot `ys` across the grid. `slots` is the x-axis length when a series stops before the others."""
         vals = [float(v) for v in ys if v is not None and math.isfinite(float(v))]
         if len(vals) < 2:
             return
         span = max(hi - lo, 1e-9)
         pts: List[Tuple[int, int]] = []
-        n = len(vals)
+        n = max(len(vals), int(slots or 0))
         for i, v in enumerate(vals):
             px = int(round(i * (self.pw - 1) / max(n - 1, 1)))
             py = int(round((1.0 - (v - lo) / span) * (self.ph - 1)))
@@ -446,7 +448,7 @@ def braille_ghost_race(
     spy = list(getattr(race, "spy", None) or [])
     vm = list(getattr(race, "vm_outlook_sgov", None) or [])
     real = list(getattr(race, "real_book", None) or [])
-    if len(spy) < 3 or len(vm) < 3:
+    if len(spy) < 3:
         return "[dim]Ghost Benchmark Race unavailable (insufficient local OHLCV history).[/]" if rich else "Ghost Race unavailable."
 
     pal = theme_palette()
@@ -460,13 +462,16 @@ def braille_ghost_race(
     y100 = max(0, min(grid.ph - 1, int(round((1.0 - (100.0 - lo) / max(hi - lo, 1e-6)) * (grid.ph - 1)))))
     grid.draw_hline(y100, step=3, color=pal["muted"])
     grid.plot_series(spy, lo, hi, color=pal["muted"], dotted=True)
-    grid.plot_series(vm, lo, hi, color=pal["primary"])
+    grid.plot_series(vm, lo, hi, color=pal["primary"], slots=len(spy))
     if len(real) >= 2:
         r_col = pal["good"] if (real[-1] >= 100.0) else pal["bad"]
         grid.plot_series(real, lo, hi, color=r_col)
 
     rows = grid.render_lines(rich=rich)
-    vm_ret = float(getattr(race, "vm_ret_pct", 0.0))
+    vm_raw = getattr(race, "vm_ret_pct", None)
+    vm_through = getattr(race, "vm_through", None)
+    vm_s = "locked" if vm_raw is None else f"{float(vm_raw):+.1f}%"
+    vm_s += f" to {vm_through}" if (vm_through and vm_raw is not None) else ""
     spy_ret = float(getattr(race, "spy_ret_pct", 0.0))
     boost = float(getattr(race, "vm_cash_only_boost_pct", 0.0))
     real_ret = getattr(race, "real_ret_pct", None)
@@ -475,17 +480,17 @@ def braille_ghost_race(
     d1 = (getattr(race, "dates", None) or [""])[-1]
 
     if real_ret is not None:
-        r_str = f"Real Book {real_ret:+.1f}% (vs Core {ov_core:+.1f}%)"
+        r_str = f"Real Book {real_ret:+.1f}%" + (f" (vs Core {ov_core:+.1f}%)" if ov_core is not None else "")
     else:
         r_str = "Real Book — (log picks with [l] to race)"
 
     hdr = (
         f"[bold]GHOST BENCHMARK RACE[/] [dim]({d0}..{d1})[/]  "
-        f"[{pal['primary']}]━ VM+SGOV {vm_ret:+.1f}% (+{boost:.1f}% T-bill)[/]  "
+        f"[{pal['primary']}]━ VM+SGOV {vm_s} (+{boost:.1f}% T-bill)[/]  "
         f"[{pal['muted']}]┄ SPY {spy_ret:+.1f}%[/]  "
         f"[{pal['good'] if (real_ret or 0) >= 0 else pal['bad']}]━ {r_str}[/]"
         if rich
-        else f"GHOST RACE ({d0}..{d1}) VM+SGOV {vm_ret:+.1f}% | SPY {spy_ret:+.1f}% | {r_str}"
+        else f"GHOST RACE ({d0}..{d1}) VM+SGOV {vm_s} | SPY {spy_ret:+.1f}% | {r_str}"
     )
     out = [hdr]
     for i, ln in enumerate(rows):

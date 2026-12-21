@@ -52,7 +52,9 @@
     {"grid": "data/equity_ohlcv.db pre-2016 weekly windows: SPY (1993-2015), QQQ (1999-2015), IWM (2000-2015) with 1994-2015 FOMC/CPI/NFP calendar",
      "read_by": ["macro-days-odds-equity"], "status": "Spent for macro-day move-size calibration. Non-index ETFs (TLT/GLD/XLE) pre-2016 remain unread."},
     {"grid": "data/equity_ohlcv.db pre-2016 weekly windows through 2015-12-31: 10 non-index ETFs (TLT, GLD, XLE, XLF, XLK, XLV, EEM, VNQ, SMH, XBI)",
-     "read_by": ["odds-v2-wicks-gjr-equity"], "status": "Spent for v2 GJR-GARCH and OHLC-wick move-size comparison. 16 other pre-2016 ETFs and Bitstamp BTC 2014-2019 remain unread for move-size tests."},
+     "read_by": ["odds-v2-wicks-gjr-equity"], "status": "Spent for v2 GJR-GARCH and OHLC-wick move-size comparison. Bitstamp BTC 2014-2019 remains unread for move-size tests."},
+    {"grid": "data/equity_ohlcv.db pre-2016 weekly windows of 1, 2 and 3 sessions through 2015-12-31: 16 ETFs (DIA, MDY, XLB, XLI, XLP, XLU, XLY, SLV, IEF, HYG, LQD, EFA, KRE, XOP, USO, UNG)",
+     "read_by": ["odds-short-horizon-etf"], "status": "Spent for move-size tests. No ETF history before 2016 in the store is left unread for them."},
     {"grid": "data/equity_ohlcv.db monthly rotation 2016-01-04..2026-12-03 on 10 macro/global ETFs (EFA, EEM, IEF, SHY, DBC, HYG, LQD, UUP, SLV, VNQ)",
      "read_by": ["cross-asset-diversifier-tfsa"], "status": "Spent for momentum and vol-managed cross-asset diversifier sleeve rules."},
     {"grid": "data/dolt_options.db 2020-03..2026-05 monthly call chains on 15 zero-split liquid symbols (XLV, XLI, MSFT, META, AMD, UNH, QCOM, TMO, WM, LMT, DUK, T, CF, WELL, IDXX)",
@@ -363,6 +365,20 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-05-15",
-     "finding": "Forward log comparing data/predmarkets.db Kalshi macro series against SPY/TLT 5-session 80% bands (src/odds/predmarket_gap_forward.py). Two-week sequential looks; counts only until 2027-05-15 or sequential stop (>=12 weeks, >=15 flagged and >=15 unflagged)."}
+     "finding": "Forward log comparing data/predmarkets.db Kalshi macro series against SPY/TLT 5-session 80% bands (src/odds/predmarket_gap_forward.py). Two-week sequential looks; counts only until 2027-05-15 or sequential stop (>=12 weeks, >=15 flagged and >=15 unflagged)."},
+    {"id": "odds-short-horizon-etf",
+     "question": "Do the live ETF Odds' range and touch probabilities come true at 1, 2 and 3 sessions, on 16 unread pre-2016 ETFs?",
+     "prereg": "PREREG_ODDS_SHORT_HORIZON_20261221.md",
+     "results": ["RESULT_ODDS_SHORT_HORIZON_20261221.md"],
+     "status": "CLOSED",
+     "finding": "FAILED at all three horizons on 9,837 windows (972 dates, 1997-2015). Ranges held (1 session 51/80/95%, 3 sessions 51/82/96%) and touch odds beat counting history, but touch chances of about 45% and up came true 7 to 19 points less often than stated (1 session: 65% said, 53% happened). Chances below 40% were within 5 points. The live 1-3 session odds say FAILED CHECK.",
+     "interval": {"mean": 6.64, "low": 5.38, "high": 7.95, "unit": "% touch Brier skill vs counting history, 1 session"}},
+    {"id": "crypto-trend-etf-paper-forward",
+     "question": "Does the long-only BTC/ETH weekly trend rule earn after costs when it is held through US-listed ETFs (IBIT, ETHA)?",
+     "prereg": "PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Forward paper book on the coin study's own Sunday signal (src/crypto_desk/trend_etf_paper.py). First signal 2026-12-27. Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. Opens no real-money path."}
   ]
 }

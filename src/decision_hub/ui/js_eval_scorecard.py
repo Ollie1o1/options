@@ -569,7 +569,7 @@ function paintEvalResult() {
   const ctxBar = (tctx && tctx.catalyst_trigger)
     ? `<div class="c12 thesis-ctx-bar"><span class="badge b-blue">CATALYST THESIS</span><b>${esc(tctx.catalyst_trigger)}</b>${tctx.invalidation_note ? `<span class="muted">Kill switch pre-loaded for Journal</span>` : ''}<button type="button" class="btn" id="b-clear-tctx" style="margin-left:auto">Clear</button></div>`
     : '';
-  el.innerHTML = `<div class="grid">${ctxBar}${stripHtml}${gateHtml}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
+  el.innerHTML = `<div class="grid">${ctxBar}${stripHtml}${gateHtml}${costCheckHtml(d.cost_check)}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
 }
 
 function renderEvaluate() {
@@ -876,7 +876,8 @@ function _defaultThesisTag(d) {
   if (sig.includes('pullback')) return 'pullback';
   if (sig.includes('bull_put') || vid.includes('bull_put') || vid.includes('credit')) return 'skew_vol';
   if (sig.includes('core_sleeve') || sig.includes('trend')) return 'trend';
-  if (d.asset_class === 'crypto') return 'carry';
+  if (sig.includes('carry')) return 'carry';
+  if (d.asset_class === 'crypto') return 'other';
   return 'trend';
 }
 

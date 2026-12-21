@@ -19,6 +19,21 @@ PAPER ONLY (see `docs/PICK_TRUST.md`).
 
 The first scan downloads price history and takes about a minute. Later scans take seconds.
 
+## What the Desk tab shows first
+
+1. **Bitcoin and ETH: hold or stay in cash.** The tested trend rule in plain words: the answer, why, and the Sunday close
+   (UTC) that would change it. Long only; when both readings are down the answer is cash, not a short. It is being
+   checked forward on paper in the coins and, from 2026-12-27, through the ETFs IBIT and ETHA
+   (`docs/PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md`). The ETF route is not covered by the original test.
+2. **Needs attention.** Stop, target and exit-date alerts, including open crypto rows of the Decision Hub journal, so a
+   stop hit shows on both pages.
+3. Risk, the majors, the decision board and the market. **High risk** bets are in a closed drawer at the bottom whose
+   title gives the chance of the target and of liquidation.
+
+**Ideas whose test is closed cannot be staged** (`src/crypto_desk/research_gate.py`, read from the research ledger; today
+that is every playbook on the board, funding carry included). They stay listed as "Test closed" because the running
+shadow study records them. Your own ideas can still be opened on paper from Trade Lab.
+
 ## The liquidation rail
 
 Every signal, ticket and position is drawn on one price line, to scale. **Crimson** is past liquidation, **amber** is
@@ -277,7 +292,8 @@ own panels), or `opt crypto call BTC` (`opt crypto call` shows all three).
   negative; otherwise **no lean**, which is a normal answer. Only completed daily bars count.
 - **Size follows evidence.** A BTC or ETH long risks 1% of bankroll at the stop: the rule passed registered tests on Bitcoin
   2014 to 2019 and ETH 2016 to 2019. The two moved together then, so ETH's pass is partly the same evidence. Shorts lost
-  slightly on Bitcoin and earned almost nothing on ETH, so they risk 0.5%, as does every SOL call. Nothing shows the edge
+  slightly on Bitcoin and earned almost nothing on ETH, so a BTC or ETH short lean is shown as "no tested trade, stay in
+  cash" with no size. SOL calls risk 0.5%. Nothing shows the edge
   survives today (`docs/RESULT_CRYPTO_BTC_TREND_20261130.md`, `docs/RESULT_CRYPTO_ETH_TREND_20261130.md`). You can lower the
   size, never raise it. It is halved when you already hold the same side in another of the three.
 - **Exit.** A stop 2 ATR away, or 7 days. The card also gives the daily close that ends the lean.

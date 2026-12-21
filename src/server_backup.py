@@ -35,6 +35,7 @@ FILES: Tuple[str, ...] = (
     "paper_trades.db", "paper_trades_crypto.db", "paper_trades.db.calibration_marker.json", "longterm_plan.json",
     "settings.json",
     "data/crypto_paper.db", "data/selector_study.db", "data/o1_paper.db", "data/trend_paper.db",
+    "data/trend_etf_paper.db",
     "data/sector_relative_forward.db", "data/lens_forward.db", "data/pick_log.db", "data/own_picks.db",
     "data/fills.db", "data/decision_journal.db", "data/thesis_forward_log.db", "data/longterm.db",
     "data/squeeze_sleeve.db", "data/predmarkets.db",

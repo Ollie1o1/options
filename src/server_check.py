@@ -104,6 +104,14 @@ def build_server_check(
 ) -> Dict[str, Any]:
     """Build complete zero-leak readiness report for the server, paper clocks, and Jan 15 read."""
     cur_d = today or dt.date.today()
+    now_utc = (dt.datetime.now(dt.timezone.utc) if today is None
+               else dt.datetime.combine(today, dt.time(17, 0), tzinfo=dt.timezone.utc))
+    try:
+        from src.o1_paper import entry_window_text
+
+        o1_next = entry_window_text(now_utc)
+    except Exception:
+        o1_next = "the 20 minutes before the week's last close"
     srv = _check_server_logs(server_log_dir)
     est = _check_estimates_spacing(estimates_db)
     crontab_exists = Path(repo_path("scripts/server/crontab.txt")).is_file()
@@ -145,7 +153,10 @@ def build_server_check(
     next_steps: List[str] = []
     if not srv["deployed"]:
         next_steps.append(
-            "Always-on server not running on this host yet (docs/SERVER.md). Until deployed, run `python -m src.crypto_desk.trend_paper record` after Sunday 19:00 ET and `python -m src.o1_paper record` on Mondays 15:40–15:59 ET so week 1 isn't missed."
+            "Always-on server not running on this host yet (docs/SERVER.md). Until it is, one computer has to run the paper studies. "
+            f"O1: `python -m src.o1_paper record`, next window {o1_next}; a missed week is never back-filled. "
+            "BTC/ETH trend: `python -m src.crypto_desk.trend_paper record` and `python -m src.crypto_desk.trend_etf_paper record`, "
+            "any time after Sunday 19:00 ET; both catch up late weeks themselves."
         )
     if est["ready_for_jan15"]:
         next_steps.append(

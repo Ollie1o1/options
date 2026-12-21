@@ -703,7 +703,7 @@ def dte_strip_panel(bundle: Any, *, sort_by: str = "dte") -> Panel:
     tbl.add_column("Quote example", no_wrap=True)
     tbl.add_column("Quote context", overflow="fold")
     tbl.add_column("Fric", justify="right", no_wrap=True)
-    tbl.add_column("Hist. wins [CI, n]", justify="right", no_wrap=True)
+    tbl.add_column("Wins before SPY [CI, n]", justify="right", no_wrap=True)
     tbl.add_column("Avg net", justify="right", no_wrap=True)
     tbl.add_column("Avg loss", justify="right", no_wrap=True)
     tbl.add_column("PF", justify="right", no_wrap=True)

@@ -523,7 +523,10 @@ def build_if_then_tree(
     defensive_etf = next((b for b in bene if b in ("GLD", "TLT", "XLP", "XLV")), "GLD")
 
     is_crypto_ev = sym in KNOWN_CRYPTO_COINS or theme == "crypto_policy"
-    tfsa_relief = "IBIT/ETHX spot ETF" if is_crypto_ev else f"{cheapest_ripple} shares"
+    tfsa_relief_action = (
+        "No tested TFSA trade: spot crypto ETFs (IBIT/ETHX) are not covered by the BTC/ETH trend test."
+        if is_crypto_ev else f"Stage {cheapest_ripple} shares with stop outside calibrated 1-in-5 noise floor."
+    )
     opt_neg_sym = "IBIT/COIN" if is_crypto_ev else (pres[0] if pres else sym)
     opt_pos_sym = "IBIT/COIN" if is_crypto_ev else cheapest_ripple
     pre_rule = (
@@ -553,15 +556,16 @@ def build_if_then_tree(
                 "trigger": "Outcome matches consensus; front-month IV collapses within 1-2 sessions.",
                 "tfsa_action": f"Wait 1-2 sessions for Post-Catalyst Drift confirmation in leading sectors ({', '.join(bene[:2])}).",
                 "taxable_options_action": "Resume SPY O1 60-120 DTE bull put spread ONLY if IV/GARCH >= 1.15x (limit k <= 0.35 at 12:00/15:45 ET).",
-                "crypto_action": "Stick to BTC/ETH tested slow-trend long via spot or TFSA ETF (IBIT/ETHX) if 28d > 0 & > 100d SMA.",
+                "crypto_action": "Stick to the tested BTC/ETH slow-trend long, on paper, if 28d > 0 & > 100d SMA. Spot ETFs (IBIT/ETHX) are not covered by the test.",
             },
             {
                 "id": "relief_positive",
                 "label": "Branch C — Relief / Bullish Surprise",
                 "trigger": f"Favorable surprise breaks {sym} higher on expanding breadth while vol compresses.",
-                "tfsa_action": f"Stage {tfsa_relief} with stop outside calibrated 1-in-5 noise floor.",
-                "taxable_options_action": f"Use 60-90 DTE call debit vertical on {opt_pos_sym} (or 0.60-delta call if IV/GARCH <= 1.0x).",
-                "crypto_action": "Enter BTC/ETH spot (or IBIT/ETHX) on funding flush; avoid adding leverage if perp funding > +35% APR.",
+                "tfsa_action": tfsa_relief_action,
+                "taxable_options_action": f"Use 60-90 DTE call debit vertical on {opt_pos_sym} (or 0.60-delta call if IV/GARCH <= 1.0x)."
+                                          + (" Not covered by the trend test." if is_crypto_ev else ""),
+                "crypto_action": "Enter BTC/ETH spot on a funding flush, on paper (IBIT/ETHX are not covered by the test); avoid adding leverage if perp funding > +35% APR.",
             },
         ],
     }
@@ -941,11 +945,11 @@ def _build_course_of_action(
             rec_veh = "spot_1x"
         else:
             tfsa_action = (
-                f"TFSA-friendly expression: express {sym} slow-trend long via spot ETF (IBIT/FBTC for BTC, ETHX for ETH) "
-                "to avoid perp funding drag, liquidation risk, and Ontario Hyperliquid restrictions."
+                f"No tested TFSA trade for {sym}: spot ETFs (IBIT/FBTC for BTC, ETHX for ETH) fit the account but are not "
+                "covered by the trend test, which used coin prices with stops checked every day including weekends."
             )
             taxable_action = (
-                "Optional taxable proxy: 60-90 DTE call debit vertical on IBIT/COIN (caps IV crush)."
+                "No tested options trade: a call spread on IBIT or COIN is not covered by the trend test."
             )
             if posture == "EVENT_SHOCK_BACKWARDATION" or vol_stance == "CROWDED_PRICED_IN":
                 crypto_action = (
@@ -1654,7 +1658,7 @@ def build_catalyst_theses(
             crypto_market_db=crypto_market_db,
             steelman_extra=[
                 "BTC slow-trend long is the ONLY crypto directional rule at LEAD status in the research ledger (pre-2020).",
-                "Expressing via spot ETF (IBIT/FBTC) in TFSA avoids perp funding drag and liquidation risk.",
+                "Spot ETFs (IBIT/FBTC) avoid perp funding and liquidation, but they are not covered by the test.",
             ],
             devil_extra=[
                 "Pre-2020 LEAD evidence has not yet cleared the 2027-06-01 forward read; keep size disciplined.",

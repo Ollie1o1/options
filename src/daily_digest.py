@@ -172,9 +172,9 @@ def build(now: Optional[dt.datetime] = None) -> Dict[str, Any]:
 
     def paper() -> Dict[str, Any]:
         from src import o1_paper
-        from src.crypto_desk import trend_paper
+        from src.crypto_desk import trend_etf_paper, trend_paper
 
-        return {"o1": o1_paper.counts(), "trend": trend_paper.counts()}
+        return {"o1": o1_paper.counts(), "trend": trend_paper.counts(), "trend_etf": trend_etf_paper.counts()}
 
     def reads() -> Dict[str, Any]:
         from src import read_days
@@ -269,7 +269,9 @@ def to_embed(d: Dict[str, Any]) -> Dict[str, Any]:
             f"O1: {o['entered']} entered, {o['refused']} refused, {o['missed']} missed; {o['open']} open, "
             f"{o['closed']}/{o['closed_needed']} closed\n"
             f"Crypto trend: {t['completed_weeks']}/{t['weeks_needed']} weeks, {t['long_weeks']}/{t['long_weeks_needed']} "
-            f"with a long, {t['open']} open")})
+            f"with a long, {t['open']} open"
+            + (f"\nCrypto trend through ETFs: {e['completed_weeks']}/{e['weeks_needed']} weeks, "
+               f"{e['long_weeks']}/{e['long_weeks_needed']} with a position, {e['open']} open" if (e := pp.get("trend_etf")) else ""))})
     r = d.get("reads") or {}
     if "upcoming" in r:
         lines = [f"{u['date']} {u['id']} ({'in ' + str(u['days']) + 'd' if u['days'] >= 0 else 'overdue'})"

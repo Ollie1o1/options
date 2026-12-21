@@ -170,7 +170,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
-table, .kpi b, .badge, .pill, .tier, .tag, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
+td.num, td.n, .kpi b, .badge, .pill, .tier, .tag, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
 .mchip b, input, select, svg text, dd, code, kbd {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -525,13 +525,25 @@ td {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
   vertical-align: middle;
 }
+tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--panel) 26%, transparent); }
 tbody tr:last-child td { border-bottom: 0; }
 td.n, th.n, td.num, th.num { text-align: right; white-space: nowrap; }
-tr.row:hover td, tr.clickable:hover td { background: color-mix(in srgb, var(--panel) 72%, transparent); }
+tr.row:hover td, tr.clickable:hover td { background: color-mix(in srgb, var(--panel) 78%, transparent); }
 tr.clickable { cursor: pointer; }
+tr.clickable td:first-child { border-left: 2px solid transparent; padding-left: 6px; transition: border-color .12s ease; }
+tr.clickable:hover td:first-child { border-left-color: color-mix(in srgb, var(--amber) 65%, transparent); }
+tr.selected td { background: color-mix(in srgb, var(--amber) 11%, var(--panel)) !important; }
+tr.selected td:first-child { border-left-color: var(--amber) !important; }
+.sticky-tbl thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
 .cbar {
   position: relative;
-  background-image: linear-gradient(90deg, transparent calc(100% - var(--p, 0%)), color-mix(in srgb, var(--c, var(--amber)) 20%, transparent) calc(100% - var(--p, 0%)));
+  background-image: linear-gradient(90deg, transparent calc(100% - var(--p, 0%)), color-mix(in srgb, var(--cbar-c, var(--c, var(--amber))) 22%, transparent) calc(100% - var(--p, 0%)));
   background-repeat: no-repeat;
   padding-right: 6px;
   border-radius: 3px;
@@ -1479,7 +1491,7 @@ function wireSortableTables(root) {
     const ths = Array.from(thead.rows[0].cells);
     ths.forEach((th, ci) => {
       const label = (th.textContent || '').trim();
-      if (!label || /^(stage|action|liquidation rail|why)$/i.test(label)) return;
+      if (!label || /^(stage|action|liquidation rail|why|21d|trend)$/i.test(label)) return;
       th.classList.add('sortable');
       th.addEventListener('click', () => {
         const rows = Array.from(tbody.rows).filter(r => r.cells.length > ci);
@@ -1488,8 +1500,9 @@ function wireSortableTables(root) {
         ths.forEach(h => h.classList.remove('sort-asc', 'sort-desc'));
         th.classList.add(dir === 1 ? 'sort-asc' : 'sort-desc');
         rows.sort((a, b) => {
-          const va = _parseSortVal(a.cells[ci].textContent);
-          const vb = _parseSortVal(b.cells[ci].textContent);
+          const ca = a.cells[ci], cb = b.cells[ci];
+          const va = _parseSortVal(ca.dataset.sort != null ? ca.dataset.sort : ca.textContent);
+          const vb = _parseSortVal(cb.dataset.sort != null ? cb.dataset.sort : cb.textContent);
           if (va === null && vb === null) return 0;
           if (va === null) return 1;
           if (vb === null) return -1;

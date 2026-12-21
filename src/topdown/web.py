@@ -121,7 +121,7 @@ def dte_strip_frame(bundle: Any) -> pd.DataFrame:
             {
                 "DTE Bucket": r.bucket_label,
                 "Study verdict": r.evidence_label,
-                "Historical win rate [95% CI, n]": p_s,
+                "Win rate before comparing with SPY [95% CI, n]": p_s,
                 "Average net return %": round(r.mean_roc * 100.0, 2) if r.mean_roc is not None else None,
                 "Average loss %": round(r.avg_loss * 100.0, 1) if r.avg_loss is not None else None,
                 "Example contract": f"{r.ticker} {r.strikes} ({r.dte}d at snapshot)" if r.ticker else "—",

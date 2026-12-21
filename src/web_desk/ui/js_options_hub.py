@@ -231,6 +231,8 @@ async function loadOptionsScan(live = false) {
   }
 }
 
+let OH_SELECTED_IDX = 0;
+
 function renderOptScanRows() {
   const q = (document.getElementById('oh-q').value || '').trim().toLowerCase();
   const toks = q ? q.split(/\\s+/) : [];
@@ -246,35 +248,53 @@ function renderOptScanRows() {
     return `${r.ticker} ${r.strategy} ${r.strikes_label} ${r.expiration} ${(r.risk_flags||[]).join(' ')}`.toLowerCase().includes(t);
   }));
   window._OH_VIEW_ROWS = filtered;
+  OH_SELECTED_IDX = 0;
   document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 120).map((r, i) => {
     const fVal = Number(r.friction_pct || 0) * 100;
     const fCol = fVal <= 12 ? 'var(--good)' : fVal <= 22 ? 'var(--warn)' : 'var(--bad)';
-    return `<tr class="clickable" onclick="inspectOptRow(${i})">
+    const mid = Number(r.mid_price || 0);
+    const risk = Number(r.max_risk_usd || 0);
+    const ror = (r.is_credit && mid > 0 && risk > 0) ? ((mid * 100) / risk) * 100 : null;
+    const dteCls = (r.dte >= 60 && r.dte <= 120) ? 'dte-sweet' : 'muted';
+    return `<tr class="clickable ${i === OH_SELECTED_IDX ? 'selected' : ''}" data-oh-idx="${i}" onclick="inspectOptRow(${i})">
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
-    <td><b>${esc(r.ticker)}</b></td><td>${esc(r.strategy)}</td><td>${esc((r.expiration||'').slice(5))} (${r.dte}d)</td>
-    <td>${esc(r.strikes_label)}</td>
-    <td class="num ${r.is_credit?'good':''}">${r.is_credit?'+':'-'}$${Number(r.mid_price||0).toFixed(2)}</td>
+    <td><span class="tk-sym">${esc(r.ticker)}</span></td>
+    <td>${esc(r.strategy)}</td>
+    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc((r.expiration||'').slice(5))}</span> <span class="${dteCls}">(${r.dte}d)</span></td>
+    <td class="mono">${esc(r.strikes_label)}</td>
+    <td class="num ${r.is_credit?'good':''}" data-sort="${r.is_credit ? mid : -mid}">${r.is_credit?'+':'-'}$${mid.toFixed(2)}${ror != null ? `<span class="sub-num">${ror.toFixed(1)}% RoR</span>` : ''}</td>
     <td class="num">$${Number(r.walk_away_limit||0).toFixed(2)}</td>
-    <td class="num cbar ${fVal<=12?'good':fVal<=22?'warn':'bad'}" style="--p:${Math.min(100,Math.round(fVal*2.5))}%;--cbar-c:${fCol}">${fVal.toFixed(1)}%</td>
-    <td class="num">$${Number(r.max_risk_usd||0).toLocaleString()}</td>
+    <td class="num cbar ${fVal<=12?'good':fVal<=22?'warn':'bad'}" data-sort="${fVal.toFixed(2)}" style="--p:${Math.min(100,Math.round(fVal*2.5))}%;--cbar-c:${fCol}">${fVal.toFixed(1)}%</td>
+    <td class="num" data-sort="${risk}">$${risk.toLocaleString()}</td>
     <td class="${r.tfsa_legal?'good':'warn'}">${r.tfsa_legal?'OK':'TAX'}</td></tr>`;
   }).join('') || '<tr><td colspan="10" class="muted">No candidates matched.</td></tr>';
   if (filtered.length) inspectOptRow(0);
 }
 
-function renderHeatmapHTML(an) {
+function hmTip(e, pxPct, ivPct, pnl, riskUsd) {
+  const col = pnl >= 0 ? 'var(--good)' : 'var(--bad)';
+  const rPct = riskUsd > 0 ? ` (${pnl >= 0 ? '+' : ''}${((pnl / riskUsd) * 100).toFixed(1)}% of risk)` : '';
+  hudTip(e, `<div class="ht-h"><span>Spot ${pxPct >= 0 ? '+' : ''}${pxPct}% · IV ${ivPct >= 0 ? '+' : ''}${ivPct}%</span></div>` +
+    `<div class="ht-r"><span>Est. P&amp;L</span><b style="color:${col}">${pnl >= 0 ? '+' : ''}$${Math.round(pnl).toLocaleString()}${esc(rPct)}</b></div>`);
+}
+
+function renderHeatmapHTML(an, maxRiskUsd = 0) {
   const ps = an.grid_price_shocks || [], ivs = an.grid_iv_shocks || [], grid = an.grid_pnl || [];
   if (!grid.length) return '';
   const flat = grid.flat().map(Math.abs);
   const mx = Math.max(1, ...flat);
+  const risk = Number(maxRiskUsd || 0);
   let h = '<div class="scroll"><table class="no-sort"><thead><tr><th>IV\\Px</th>' + ps.map(p => `<th class="num">${p>=0?'+':''}${Math.round(p*100)}%</th>`).join('') + '</tr></thead><tbody>';
   ivs.forEach((iv, ri) => {
-    h += `<tr><td class="muted">${iv>=0?'+':''}${Math.round(iv*100)}%</td>`;
-    (grid[ri] || []).forEach(v => {
+    const ivP = Math.round(iv * 100);
+    h += `<tr><td class="muted">${ivP>=0?'+':''}${ivP}%</td>`;
+    (grid[ri] || []).forEach((v, ci) => {
+      const pxP = Math.round((ps[ci] || 0) * 100);
       const f = v / mx;
       const cls = f > 0.08 ? 'good' : (f < -0.08 ? 'bad' : 'muted');
+      const isZero = pxP === 0 && ivP === 0;
       const bg = f > 0.08 ? `color-mix(in srgb,var(--good) ${Math.round(Math.min(28, f*28))}%,transparent)` : (f < -0.08 ? `color-mix(in srgb,var(--bad) ${Math.round(Math.min(28, -f*28))}%,transparent)` : 'transparent');
-      h += `<td class="num ${cls}" style="background:${bg}">${v>=0?'+':''}${Math.round(v)}</td>`;
+      h += `<td class="num ${cls}${isZero?' hm-zero':''}" style="background:${bg}" onmousemove="hmTip(event,${pxP},${ivP},${Number(v)},${risk})" onmouseleave="hudTip(null)">${v>=0?'+':''}${Math.round(v)}</td>`;
     });
     h += '</tr>';
   });
@@ -319,6 +339,10 @@ function stageOptScanRow(idx, focusFill = false) {
 async function inspectOptRow(idx) {
   const r = (window._OH_VIEW_ROWS || [])[idx];
   if (!r) return;
+  OH_SELECTED_IDX = idx;
+  document.querySelectorAll('#oh-scan-tbl tbody tr').forEach(tr => {
+    tr.classList.toggle('selected', Number(tr.dataset.ohIdx) === idx);
+  });
   const box = document.getElementById('oh-scan-insp');
   let heatHtml = '', ladHtml = '', greekHtml = '', readHtml = '';
   LAST_SCAN_READ = null;
@@ -331,8 +355,23 @@ async function inspectOptRow(idx) {
       const d = await resp.json();
       if (d.ok && d.analysis) {
         const an = d.analysis;
-        greekHtml = `<p class="muted">Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}% · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')}</p>`;
-        heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an);
+        const dd = Number(an.delta_dollars || 0);
+        const th = Number(an.theta_per_day_usd || 0);
+        const vg = Number(an.vega_per_1pct_usd || 0);
+        const pop = Math.round(Number(an.pop_mkt || 0) * 100);
+        const spot = Number(r.spot || 0);
+        const beTxt = (an.breakevens || []).map(b => {
+          const dist = spot > 0 ? ` (${b >= spot ? '+' : ''}${(((b / spot) - 1) * 100).toFixed(1)}%)` : '';
+          return `$${b}${dist}`;
+        }).join(', ') || '—';
+        greekHtml = `<div class="mchips" style="margin:6px 0 8px">
+          <span class="mchip ${dd>=0?'good':'bad'}"><span>Δ$</span><b>${dd>=0?'+':''}$${Math.round(dd).toLocaleString()}</b></span>
+          <span class="mchip ${th>=0?'good':'bad'}"><span>Θ/d</span><b>${th>=0?'+':''}$${th.toFixed(2)}</b></span>
+          <span class="mchip"><span>Vega</span><b>${vg>=0?'+':''}$${vg.toFixed(2)}</b></span>
+          <span class="mchip ${pop>=65?'good':pop>=45?'warn':'bad'}"><span>Mkt Δ-PoP</span><b>${pop}%</b></span>
+          <span class="mchip"><span>Breakeven</span><b>${esc(beTxt)}</b></span>
+        </div>`;
+        heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an, r.max_risk_usd);
         ladHtml = `<pre class="mono-pre" style="margin-top:8px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.step2_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
         if (d.chart_read) {
           LAST_SCAN_READ = { ticker: r.ticker, read: d.chart_read };
@@ -418,22 +457,30 @@ async function loadWebChain(live = false, forceExp = null) {
     ).join('');
     document.getElementById('oh-ch-meta').textContent =
       `${OH_CHAIN.ticker} $${OH_CHAIN.spot} · ATM IV ${OH_CHAIN.atm_iv_pct ?? '—'}% · 1σ ±${OH_CHAIN.expected_move_pct ?? '—'}% · Net GEX $${OH_CHAIN.net_gex_m ?? '—'}M [${OH_CHAIN.source}]`;
-    document.querySelector('#oh-ch-tbl tbody').innerHTML = (OH_CHAIN.rows || []).map((row, ri) => {
+    const chRows = OH_CHAIN.rows || [];
+    const spotPx = Number(OH_CHAIN.spot || 0);
+    const maxOi = Math.max(1, ...chRows.flatMap(row => [Number(row.call?.open_interest || 0), Number(row.put?.open_interest || 0)]));
+    document.querySelector('#oh-ch-tbl tbody').innerHTML = chRows.map((row, ri) => {
       const c = row.call, p = row.put;
       const tags = (row.tags || []).join('·');
       const isSpot = (row.tags || []).includes('SPOT');
+      const k = Number(row.strike || 0);
+      const cItm = spotPx > 0 && k < spotPx ? ' itm-c' : '';
+      const pItm = spotPx > 0 && k > spotPx ? ' itm-p' : '';
+      const cOiP = c ? Math.min(100, Math.round((Number(c.open_interest || 0) / maxOi) * 100)) : 0;
+      const pOiP = p ? Math.min(100, Math.round((Number(p.open_interest || 0) / maxOi) * 100)) : 0;
       return `<tr style="${isSpot ? 'background:var(--panel);font-weight:700' : ''}">
-        <td>${c ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'call','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'call','SELL')">-S</button></span>` : ''}</td>
-        <td class="num">${c ? c.open_interest.toLocaleString() : '—'}</td>
-        <td class="num">${c && c.iv!=null ? Math.round(c.iv*100)+'%' : '—'}</td>
-        <td class="num">${c && c.delta!=null ? c.delta.toFixed(2) : '—'}</td>
-        <td class="num">${c ? c.bid.toFixed(2)+'/'+c.ask.toFixed(2) : '—'}</td>
-        <td style="text-align:center;color:${isSpot?'var(--primary)':'var(--ink-strong)'}"><b>${row.strike}</b> ${tags ? `<span class="muted" style="font-size:10px">${esc(tags)}</span>` : ''}</td>
-        <td class="num">${p ? p.bid.toFixed(2)+'/'+p.ask.toFixed(2) : '—'}</td>
-        <td class="num">${p && p.delta!=null ? p.delta.toFixed(2) : '—'}</td>
-        <td class="num">${p && p.iv!=null ? Math.round(p.iv*100)+'%' : '—'}</td>
-        <td class="num">${p ? p.open_interest.toLocaleString() : '—'}</td>
-        <td>${p ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'put','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'put','SELL')">-S</button></span>` : ''}</td></tr>`;
+        <td class="${cItm.trim()}">${c ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'call','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'call','SELL')">-S</button></span>` : ''}</td>
+        <td class="num oi-c${cItm}" style="--p:${cOiP}%">${c ? c.open_interest.toLocaleString() : '—'}</td>
+        <td class="num${cItm}">${c && c.iv!=null ? Math.round(c.iv*100)+'%' : '—'}</td>
+        <td class="num${cItm}">${c && c.delta!=null ? c.delta.toFixed(2) : '—'}</td>
+        <td class="num${cItm}">${c ? c.bid.toFixed(2)+'/'+c.ask.toFixed(2) : '—'}</td>
+        <td class="mono" style="text-align:center;color:${isSpot?'var(--primary)':'var(--ink-strong)'}"><b>${row.strike}</b> ${tags ? `<span class="muted" style="font-size:10px">${esc(tags)}</span>` : ''}</td>
+        <td class="num${pItm}">${p ? p.bid.toFixed(2)+'/'+p.ask.toFixed(2) : '—'}</td>
+        <td class="num${pItm}">${p && p.delta!=null ? p.delta.toFixed(2) : '—'}</td>
+        <td class="num${pItm}">${p && p.iv!=null ? Math.round(p.iv*100)+'%' : '—'}</td>
+        <td class="num oi-p${pItm}" style="--p:${pOiP}%">${p ? p.open_interest.toLocaleString() : '—'}</td>
+        <td class="${pItm.trim()}">${p ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'put','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'put','SELL')">-S</button></span>` : ''}</td></tr>`;
     }).join('');
     renderWebChainDefaultInspector();
     setToast(`Loaded ${OH_CHAIN.ticker} (${(OH_CHAIN.rows||[]).length} strikes)`);

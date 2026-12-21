@@ -642,6 +642,46 @@ def compute_proof_sprint(
     }
 
 
+def crypto_marks_from_desk(desk: Any, symbols: Sequence[str]) -> Dict[str, Tuple[float, Optional[str], str]]:
+    """Latest price per coin: the desk's last scan, else its newest stored daily close. Coins with neither are left out."""
+    from src.crypto_desk.db import load_perp_candles
+
+    marks: Dict[str, Tuple[float, Optional[str], str]] = {}
+    snap = desk.last if desk is not None else None
+    if snap is not None:
+        snap_iso = dt.datetime.fromtimestamp(snap.asof_ms / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        for sym in symbols:
+            asset = snap.assets.get(sym)
+            if asset is not None and asset.mark_px > 0.0:
+                marks[sym] = (float(asset.mark_px), snap_iso, "crypto_live")
+    if desk is None:
+        return marks
+    for sym in symbols:
+        if sym in marks:
+            continue
+        try:
+            df = load_perp_candles(sym, "1d", limit=2, db_path=desk.market_db)
+            if df.empty:
+                continue
+            last_c, last_t = float(df["close"].iloc[-1]), int(df["open_time_ms"].iloc[-1])
+            if math.isfinite(last_c) and last_c > 0.0:
+                iso = dt.datetime.fromtimestamp(last_t / 1000.0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+                marks[sym] = (last_c, iso, "crypto_cached")
+        except Exception:
+            continue
+    return marks
+
+
+def crypto_position_alerts(desk: Any, *, db_path: str = DEFAULT_JOURNAL_DB_PATH,
+                           today: Optional[dt.date] = None) -> List[Dict[str, Any]]:
+    """Stop, target and exit-date alerts for the open crypto rows of the decision journal, as `/decide` shows them."""
+    rows = [r for r in list_decisions(status="open", db_path=db_path) if str(r.get("asset_class") or "").lower() == "crypto"]
+    if not rows:
+        return []
+    marks = crypto_marks_from_desk(desk, sorted({str(r["symbol"]).upper() for r in rows}))
+    return mark_open_decisions(rows, crypto_marks=marks, today=today or dt.datetime.now(dt.timezone.utc).date())[1]
+
+
 def mark_open_decisions(
     open_rows: Sequence[Mapping[str, Any]],
     *,
@@ -1078,6 +1118,8 @@ __all__ = [
     "compute_proof_sprint",
     "compute_scorecard",
     "compute_tilt_status",
+    "crypto_marks_from_desk",
+    "crypto_position_alerts",
     "grade_thesis_vs_vehicle",
     "init_journal",
     "list_decisions",
