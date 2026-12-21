@@ -363,6 +363,19 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-05-15",
-     "finding": "Forward log comparing data/predmarkets.db Kalshi macro series against SPY/TLT 5-session 80% bands (src/odds/predmarket_gap_forward.py). Two-week sequential looks; counts only until 2027-05-15 or sequential stop (>=12 weeks, >=15 flagged and >=15 unflagged)."}
+     "finding": "Forward log comparing data/predmarkets.db Kalshi macro series against SPY/TLT 5-session 80% bands (src/odds/predmarket_gap_forward.py). Two-week sequential looks; counts only until 2027-05-15 or sequential stop (>=12 weeks, >=15 flagged and >=15 unflagged)."},
+    {"id": "odds-short-horizon-etf",
+     "question": "Do the live ETF Odds' range and touch probabilities come true at 1, 2 and 3 sessions, on 16 unread pre-2016 ETFs?",
+     "prereg": "PREREG_ODDS_SHORT_HORIZON_20261221.md",
+     "results": [],
+     "status": "RECORDED",
+     "finding": "Registered 2026-12-21; not run yet."},
+    {"id": "crypto-trend-etf-paper-forward",
+     "question": "Does the long-only BTC/ETH weekly trend rule earn after costs when it is held through US-listed ETFs (IBIT, ETHA)?",
+     "prereg": "PREREG_CRYPTO_TREND_ETF_PAPER_20261221.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Forward paper book on the coin study's own Sunday signal (src/crypto_desk/trend_etf_paper.py). First signal 2026-12-27. Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. Opens no real-money path."}
   ]
 }
