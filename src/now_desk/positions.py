@@ -156,14 +156,14 @@ def open_positions(
         sym, crypto, side = str(d["symbol"]).upper(), d["asset_class"] == "crypto", "LONG" if d["direction"] == "bull" else "SHORT"
         cm = coin_marks.get(sym)
         m = (cm[0], str(cm[1])) if cm else (None if crypto else marks.get(sym))
-        entry, stop, risk = _num(d["entry_px"]) or 0.0, _num(d.get("stop_px")), _num(d["max_risk_usd"])
+        entry, stop, planned = _num(d["entry_px"]) or 0.0, _num(d.get("stop_px")), _num(d["max_risk_usd"])
         option, vehicle = d["vehicle"] in jmod.OPTION_JOURNAL_VEHICLES, str(d["vehicle"]).replace("_", " ")
-        qty = risk / abs(entry - stop) if (risk and stop and stop != entry and not option) else None
+        qty = planned / abs(entry - stop) if (planned and stop and stop != entry and not option) else None
         lost = -min(0.0, (1 if side == "LONG" else -1) * (m[0] - entry) * qty) if (qty and m) else 0.0    # past its stop, it has cost more
         rows.append(_row("journal", d["id"], sym, side, mode="real" if d["mode"] == "live" else "paper",
                          asset="crypto" if crypto else ("option" if option else "stock"), what=vehicle, opened=_day(d["created_ms"]), entry=entry,
                          mark=m[0] if m else None, mark_as_of=m[1] if m else None, stop=stop, target=_num(d.get("target_px")),
-                         exit_by=d.get("exit_date") or None, risk_usd=max(risk or 0.0, lost) or None, value_usd=qty * m[0] if (qty and m) else None,
+                         exit_by=d.get("exit_date") or None, risk_usd=max(planned or 0.0, lost) or None, value_usd=qty * m[0] if (qty and m) else None,
                          pnl_usd=(1 if side == "LONG" else -1) * (m[0] - entry) * qty if (qty and m) else None,
                          closes_itself=bool(d.get("auto_exit")), href="/decide#tab=scorecard"))
     wallet = getattr(snap, "wallet", None)

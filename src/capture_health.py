@@ -62,13 +62,17 @@ def _read(path: str, queries: dict[str, str], sessions: list[str]) -> tuple[dict
 
 
 _EXIT_CACHE = StampedCache(max_age_s=3600.0)
+# The archive is indexed by (symbol, snap_date), not by date alone: stepping through the symbols turns each
+# "all contracts of one day" question into index seeks instead of a read of the whole file.
+_SYMBOLS = ("WITH RECURSIVE s(symbol) AS (SELECT MIN(symbol) FROM {t} UNION ALL "
+            "SELECT (SELECT MIN(symbol) FROM {t} WHERE symbol > s.symbol) FROM s WHERE s.symbol IS NOT NULL) ")
 
 
 def _exit_quotes(chain_db: str, sessions: list[str]) -> dict[str, dict[str, Any]]:
     """For each captured session, re-check contracts that were usable on the previous archived session.
 
-    A pure function of the archive file, so it is reused until the file changes (one self-join per session,
-    about 0.4 s for five sessions; the desk asks for it on every page load).
+    A pure function of the archive file, so it is reused until the file changes (one self-join per session;
+    the desk asks for it on every page load).
     """
     return copy.deepcopy(_EXIT_CACHE.get(("exit", chain_db, tuple(sessions)), (chain_db,),
                                          lambda: _exit_quotes_uncached(chain_db, sessions)))
@@ -80,16 +84,18 @@ def _exit_quotes_uncached(chain_db: str, sessions: list[str]) -> dict[str, dict[
         with closing(_connect(chain_db)) as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='chain_snapshots'").fetchone():
                 return out
-            archived = [day for day, in conn.execute("SELECT DISTINCT snap_date FROM chain_snapshots ORDER BY snap_date")]
             later = {f"later{i}": table for i, table in enumerate(quote_tables(conn))}
             for session in sessions:
-                if session not in archived:
+                archived, previous = conn.execute(
+                    _SYMBOLS.format(t="chain_snapshots")
+                    + "SELECT MAX(EXISTS (SELECT 1 FROM chain_snapshots c WHERE c.symbol=s.symbol AND c.snap_date=:session)), "
+                      "MAX((SELECT MAX(snap_date) FROM chain_snapshots c WHERE c.symbol=s.symbol AND c.snap_date<:session)) FROM s",
+                    {"session": session}).fetchone()
+                if not archived:
                     continue
-                earlier = [day for day in archived if day < session]
-                if not earlier:
+                if previous is None:
                     out[session] = {"previous": None, "checked": 0, "not_recaptured": 0, "one_sided": 0}
                     continue
-                previous = earlier[-1]
                 # A later quote counts whether the nightly selection kept the contract or a follow-up re-quoted it.
                 joins = " ".join(f"LEFT JOIN {table} {alias} ON {alias}.contract=entry.contract AND {alias}.snap_date=:session"
                                  for alias, table in later.items())
@@ -98,8 +104,9 @@ def _exit_quotes_uncached(chain_db: str, sessions: list[str]) -> dict[str, dict[
                 checked = missing = one_sided = 0
                 for table in later.values():
                     n, lost, weak = conn.execute(
-                        f"SELECT COUNT(*), COALESCE(SUM(NOT ({found})), 0), COALESCE(SUM(({found}) AND NOT ({usable})), 0) "
-                        f"FROM {table} entry {joins} WHERE entry.snap_date=:previous AND entry.expiration>:session "
+                        f"{_SYMBOLS.format(t=table)}SELECT COUNT(*), COALESCE(SUM(NOT ({found})), 0), COALESCE(SUM(({found}) AND NOT ({usable})), 0) "
+                        f"FROM s CROSS JOIN {table} entry ON entry.symbol=s.symbol AND entry.snap_date=:previous {joins} "
+                        f"WHERE entry.expiration>:session "
                         f"AND {_TWO_SIDED.format(t='entry')}", {"session": session, "previous": previous},
                     ).fetchone()
                     checked, missing, one_sided = checked + n, missing + lost, one_sided + weak
