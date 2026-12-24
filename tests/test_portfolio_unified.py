@@ -231,6 +231,7 @@ def test_unified_portfolio_four_sleeves_greeks_heat_and_crisis_shocks(tmp_path: 
         crypto_paper_db=fx["cr_paper_db"],
         crypto_market_db=fx["cr_mkt_db"],
         crypto_intraday_dir=str(tmp_path / "no_intraday"),
+        journal_db=str(tmp_path / "no_journal.db"),
         wallet_snapshot=wallet,
         include_cached_wallet=False,
         asof_date=dt.date(2026, 11, 2),
@@ -302,6 +303,7 @@ def test_decide_http_route_and_node_ui_for_both_pages(tmp_path: Path, monkeypatc
         crypto_paper_db=fx["cr_paper_db"],
         crypto_market_db=fx["cr_mkt_db"],
         crypto_intraday_dir=str(tmp_path / "no_intraday"),
+        journal_db=str(tmp_path / "no_journal.db"),
         include_cached_wallet=False,
         asof_date=dt.date(2026, 11, 2),
     )

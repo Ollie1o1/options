@@ -1533,7 +1533,7 @@ function metricChipsHtml(text) {
   const specs = [
     ['Sharpe', /Sharpe\s+([+-]?\d+(?:\.\d+)?)/i, ''],
     ['PF', /\bPF\s+(\d+(?:\.\d+)?)/i, 'good'],
-    ['Win', /\b(\d{2,3}%)\s*(?:\[|\(n=)/i, 'good'],
+    ['Win', /(?:^|[^\d.+-])(\d{2,3}%)\s*(?:\[|\(n=)/i, 'good'],
     ['Avg', /Avg\s+([+-]\d+(?:\.\d+)?%)/i, ''],
     ['DD', /(?:Drawdown|AvgLoss)\s+(-?\d+(?:\.\d+)?%)/i, 'bad'],
     ['12-1m', /12-1m\s+([+-]?\d+(?:\.\d+)?%)/i, 'good'],

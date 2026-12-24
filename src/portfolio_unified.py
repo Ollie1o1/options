@@ -1,11 +1,12 @@
 """Unified Cross-Desk Portfolio Greeks, Correlation-Adjusted Risk Heat & Joint Crisis Stress Test.
 
-Aggregates open exposure read-only across all four trading sleeves:
+Aggregates open exposure read-only across all trading sleeves:
   1. TFSA Core      — `data/tfsa_profile.json::core_holdings`
   2. Equity Picks   — `data/own_picks.db::picks` (`status='OPEN'`)
   3. Options Book   — `paper_trades.db::trades` (`status='OPEN'`)
   4. Crypto Sleeve  — `data/crypto_paper.db::positions` (`book='desk'`, `status='open'`)
                       + optional read-only Hyperliquid wallet snapshot (`WalletSnapshot`)
+  5. My journal     — `data/decision_journal.db::decisions` (`status='open'`), counted in the picks or crypto sleeve
 
 Hard guardrails:
   - Strictly read-only on all SQLite DBs (`?mode=ro`) and NEVER reads locked forward-study
@@ -97,7 +98,7 @@ def _load_equity_series(ticker: str, ohlcv_db: str) -> pd.Series:
         return pd.Series(dtype=float)
     try:
         rows = con.execute(
-            "SELECT date, close FROM ohlcv WHERE UPPER(ticker)=? AND close > 0 ORDER BY date",
+            "SELECT date, close FROM ohlcv WHERE ticker=? AND close > 0 ORDER BY date",
             (ticker.upper(),),
         ).fetchall()
     except sqlite3.Error:
@@ -491,6 +492,20 @@ def _try_cached_hl_wallet() -> Optional[Dict[str, Any]]:
     return None
 
 
+def _open_journal_rows(db_path: str) -> List[Dict[str, Any]]:
+    con = _ro_connect(db_path)
+    if con is None:
+        return []
+    try:
+        return [dict(r) for r in con.execute(
+            "SELECT id, mode, asset_class, symbol, direction, vehicle, entry_px, stop_px, max_risk_usd "
+            "FROM decisions WHERE status='open' ORDER BY id")]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
 def build_unified_portfolio(
     *,
     profile_path: str = DEFAULT_PROFILE_PATH,
@@ -505,6 +520,7 @@ def build_unified_portfolio(
     wallet_snapshot: Optional[Any] = None,
     include_cached_wallet: bool = True,
     asof_date: Optional[dt.date] = None,
+    journal_db: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the unified cross-desk portfolio Greek, correlation-heat & joint-crisis snapshot."""
     today = asof_date or dt.date.today()
@@ -855,6 +871,51 @@ def build_unified_portfolio(
             pass
         finally:
             cr_con.close()
+
+    # ── 4C. My decision journal (`data/decision_journal.db`) ────────────────
+    # It stores the money at risk and the stop, not a share count: size is worked back from those two. An option's
+    # exposure cannot be, so only its risk is counted and its delta stays out rather than being guessed.
+    held = {(str(p["symbol"]), str(p["side"])) for p in positions if p["sleeve"] != "tfsa_core"}
+    for jr in _open_journal_rows(journal_db or repo_path("data/decision_journal.db")):
+        sym = str(jr.get("symbol") or "").upper().strip()
+        side = "SHORT" if str(jr.get("direction") or "").lower() == "bear" else "LONG"
+        if not sym or (sym, side) in held:
+            continue          # the same trade is already open in the book it was placed on
+        crypto = str(jr.get("asset_class") or "").lower() == "crypto"
+        sign = -1.0 if side == "SHORT" else 1.0
+        entry, stop = _safe_float(jr.get("entry_px")) or 0.0, _safe_float(jr.get("stop_px"))
+        risk = _safe_float(jr.get("max_risk_usd")) or 0.0
+        ser = _get_cr_series(sym) if crypto else _get_eq_series(sym)
+        px = float(ser.iloc[-1]) if not ser.empty else entry
+        vehicle = str(jr.get("vehicle") or "other").lower()
+        is_option = vehicle not in ("shares", "spot_1x", "hl_perp")
+        qty = risk / abs(entry - stop) if (not is_option and stop and entry > 0 and abs(entry - stop) > 1e-12) else 0.0
+        d_usd = sign * qty * px
+        lost = max(0.0, sign * (entry - px) * qty)
+        risk_usd = risk if is_option else max(risk, lost)       # past its stop, a position has already cost more
+        b_btc = 0.0
+        if crypto:
+            beta, beta_est, b_btc, _ = _get_cr_betas(sym)
+        else:
+            beta, beta_est = _get_eq_beta(sym)
+        sleeve = "crypto" if crypto else "equity_picks"
+        positions.append({
+            "sleeve": sleeve, "symbol": sym,
+            "label": f"{sym} {side} ({jr.get('mode') or 'paper'} journal #{jr.get('id')})",
+            "side": side, "qty": round(qty, 6), "spot": round(px, 6), "notional_usd": round(abs(d_usd), 2),
+            "delta_usd": round(d_usd, 2), "beta_to_spy": beta, "beta_to_btc": b_btc, "beta_estimated": beta_est,
+            "spy_beta_delta_usd": round(d_usd * beta, 2), "theta_day_usd": 0.0, "vega_1pct_usd": 0.0,
+            "gamma_1pct_usd": 0.0, "open_risk_usd": round(risk_usd, 2), "exposure_known": not is_option,
+            "source": "decision_journal:" + ("entry_fallback" if ser.empty else "daily_close"),
+        })
+        if qty <= 0:
+            continue
+        if crypto:
+            reprice_items.append({"sleeve": sleeve, "kind": "crypto_pos", "symbol": sym, "label": f"{sym} {side} (journal)",
+                                  "delta_usd": d_usd, "spot": px, "side": side, "beta_btc": b_btc,
+                                  "margin_usd": None, "liq_px": None})
+        else:
+            reprice_items.append({"sleeve": sleeve, "kind": "linear_eq", "symbol": sym, "delta_usd": d_usd, "beta_spy": beta})
 
     # ── 4B. Read-Only Hyperliquid Wallet Snapshot (optional) ────────────────
     w_dict = _extract_wallet_dict(wallet_snapshot)

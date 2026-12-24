@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from src.alpha.macro_plumbing import classify_policy_theme
+from src.alpha.macro_plumbing import classify_policy_theme, mentions_any, unusable_policy_contract
 from src.alpha.policy_feed import DEFAULT_POLICY_CACHE, load_policy_feed
 from src.decision_hub.forced_flows import scan_crypto_unlock_catalysts, scan_equity_forced_flows
 from src.decision_hub.ripple_graph import rank_unpriced_ripples
@@ -145,14 +145,14 @@ TRANSMISSION_MAP: Dict[str, Dict[str, Any]] = {
 }
 
 _BEARISH_CLUES = (
-    "delay", "delays", "pause", "pauses", "hike", "hawkish", "hot ", "hotter", "tariff", "tariffs",
-    "ban", "reject", "rejects", "denied", "escalation", "escalates", "war", "recession", "shutdown",
+    "delay", "delays", "pause", "pauses", "hike", "hiking", "hawkish", "hot", "hotter", "tariff", "tariffs",
+    "ban", "banned", "reject", "rejects", "denied", "escalation", "escalates", "war", "recession", "shutdown",
     "miss", "misses", "downgrade", "crash", "selloff", "sanction", "sanctions", "bear", "short",
-    "put", "falls", "drop", "drops", "tighten", "tightening", "crackdown",
+    "put", "falls", "fell", "drop", "drops", "dropped", "tighten", "tightening", "crackdown",
 )
 _BULLISH_CLUES = (
     "cut", "cuts", "dovish", "cool", "cools", "cooling", "approve", "approves", "approved", "approval",
-    "deal", "truce", "ceasefire", "stimulus", "ease", "easing", "beat", "beats", "upgrade", "rally",
+    "deal", "truce", "ceasefire", "stimulus", "ease", "easing", "beat", "beats", "upgrade", "rally", "rallies",
     "bull", "long", "call", "breakout", "inflow", "inflows", "reserve", "deregulation",
 )
 
@@ -211,10 +211,35 @@ def _connect_thesis_log(db_path: str = DEFAULT_THESIS_LOG_DB) -> Iterator[sqlite
     try:
         con.execute("PRAGMA journal_mode=WAL;")
         con.executescript(_THESIS_LOG_SCHEMA)
+        if "void_reason" not in {r[1] for r in con.execute("PRAGMA table_info(thesis_log)")}:
+            con.execute("ALTER TABLE thesis_log ADD COLUMN void_reason TEXT")
         yield con
         con.commit()
     finally:
         con.close()
+
+
+def thesis_void_reason(row: Mapping[str, Any]) -> Optional[str]:
+    """Why a logged thesis is not a real one and must not be graded, from the row's own text alone.
+
+    Until 2026-12-24 themes were matched on parts of words, so "Warriors vs. Bucks" was logged as a geopolitics trade in
+    gold, and a bet on Bitcoin's price level as a crypto policy event. The rule reads the contract's wording and never
+    a price or an outcome; it was written before the first row's horizon ended (2027-01-03).
+    """
+    if str(row.get("trigger_type") or "") not in ("POLICY_ODDS_SHOCK", "ACTIVE_POLICY_EVENT"):
+        return None
+    quoted = re.search(r'prices \\?"(.+?)\\?" at ', str(row.get("summary_json") or ""))
+    question = quoted.group(1) if quoted else str(row.get("title") or "").partition(": ")[2]
+    return unusable_policy_contract(question)
+
+
+def void_unusable_theses(con: sqlite3.Connection) -> int:
+    """Flag logged rows that `thesis_void_reason` rejects. Rows are kept, never deleted or changed otherwise."""
+    rows = con.execute("SELECT id, trigger_type, title, summary_json FROM thesis_log WHERE void_reason IS NULL "
+                       "AND trigger_type IN ('POLICY_ODDS_SHOCK', 'ACTIVE_POLICY_EVENT')").fetchall()
+    bad = [(why, int(r["id"])) for r in rows if (why := thesis_void_reason(dict(r)))]
+    con.executemany("UPDATE thesis_log SET void_reason = ? WHERE id = ?", bad)
+    return len(bad)
 
 
 def record_thesis_forward(
@@ -279,6 +304,7 @@ def record_thesis_forward(
             )
             if cur.rowcount and cur.rowcount > 0:
                 inserted += 1
+        void_unusable_theses(con)
     return inserted
 
 
@@ -375,6 +401,7 @@ def grade_thesis_forward_log(
         "total_logged": 0,
         "matured_count": 0,
         "graded_count": 0,
+        "voided_count": 0,
         "pending_count": 0,
         "earliest_maturity_date": None,
         "overall_hit_rate": None,
@@ -394,6 +421,11 @@ def grade_thesis_forward_log(
     except sqlite3.Error:
         return empty
 
+    voided = [r for r in rows if r.get("void_reason") or thesis_void_reason(r)]
+    if voided:
+        gone = {int(r["id"]) for r in voided}
+        rows = [r for r in rows if int(r["id"]) not in gone]
+        empty["voided_count"] = len(voided)
     if not rows:
         return empty
 
@@ -494,6 +526,7 @@ def grade_thesis_forward_log(
         "total_logged": len(rows),
         "matured_count": matured,
         "graded_count": n_g,
+        "voided_count": len(voided),
         "pending_count": pending,
         "earliest_maturity_date": earliest,
         "overall_hit_rate": hit_rate,
@@ -1383,8 +1416,9 @@ def build_catalyst_theses(
         cards.append(card)
 
     # 1. Policy / Political Prediction-Market Shocks (real money crossing <= 5pt two-sided books)
-    policy_shocks = list(regime.get("policy_shocks") or [])
-    policy_markets = list(regime.get("policy_markets") or [])
+    # A contract that maps to no market theme says nothing about which way anything moves, so it makes no card.
+    policy_shocks, policy_markets = (
+        [m for m in regime.get(key) or [] if _policy_contract_usable(m, today)] for key in ("policy_shocks", "policy_markets"))
     pm_sources = policy_shocks[:2] if policy_shocks else [
         m for m in policy_markets
         if float(m.get("volume_24h") or 0) >= 25_000 and 10.0 <= float(m.get("prob_pct") or 0.0) <= 90.0
@@ -1784,10 +1818,15 @@ def build_catalyst_theses(
     }
 
 
+def _policy_contract_usable(m: Mapping[str, Any], today: Optional[dt.date]) -> bool:
+    q = str(m.get("question") or "")
+    return (unusable_policy_contract(q, m.get("end_date"), on=today) is None
+            and str(m.get("theme") or classify_policy_theme(q)) != "macro_other")
+
+
 def _extract_symbol_from_prompt(prompt: str, known_equities: Sequence[str]) -> Tuple[Optional[str], Optional[str]]:
     """Detect explicit crypto or equity symbol mentions inside a natural-language catalyst prompt."""
     txt = str(prompt or "")
-    low = f" {txt.lower()} "
     alias_map: Tuple[Tuple[str, str, str], ...] = (
         ("bitcoin", "BTC", "crypto"),
         ("ethereum", "ETH", "crypto"),
@@ -1806,7 +1845,7 @@ def _extract_symbol_from_prompt(prompt: str, known_equities: Sequence[str]) -> T
         ("bond", "TLT", "equity"),
     )
     for kw, sym, ac in alias_map:
-        if kw in low:
+        if mentions_any(txt, (kw,)):
             return sym, ac
 
     # Explicit uppercase ticker token like NVDA, SPY, BTC, SOL (ignoring common English words)
@@ -1827,15 +1866,15 @@ def _extract_symbol_from_prompt(prompt: str, known_equities: Sequence[str]) -> T
 
 
 def _infer_direction_from_prompt(prompt: str, theme: str, primary_symbol: str) -> str:
-    low = f" {(prompt or '').lower()} "
-    bull_hits = sum(1 for k in _BULLISH_CLUES if k in low)
-    bear_hits = sum(1 for k in _BEARISH_CLUES if k in low)
+    low = str(prompt or "").lower()
+    bull_hits = sum(1 for k in _BULLISH_CLUES if mentions_any(low, (k,)))
+    bear_hits = sum(1 for k in _BEARISH_CLUES if mentions_any(low, (k,)))
     # Theme-specific inversion: "tariff" or "war" is bullish for safe-haven GLD/XLE but bearish for FXI/SMH/QQQ
-    if primary_symbol in ("GLD", "XLE") and any(k in low for k in ("tariff", "war", "sanction", "escalation", "oil", "opec", "inflation", "shutdown")):
+    if primary_symbol in ("GLD", "XLE") and mentions_any(low, ("tariff", "war", "sanction", "escalation", "oil", "opec", "inflation", "shutdown")):
         return "bull"
-    if primary_symbol == "TLT" and any(k in low for k in ("hot ", "inflation", "delay", "pause", "hike", "hawkish")):
+    if primary_symbol == "TLT" and mentions_any(low, ("hot", "hotter", "inflation", "delay", "pause", "hike", "hiking", "hawkish")):
         return "bear"
-    if primary_symbol == "TLT" and any(k in low for k in ("cut", "recession", "dovish", "cool")):
+    if primary_symbol == "TLT" and mentions_any(low, ("cut", "recession", "dovish", "cool")):
         return "bull"
     if bear_hits > bull_hits:
         return "bear"

@@ -66,7 +66,7 @@ async function loadOptionsForensics(force=false) {
     ofEl.innerHTML = '<p class="muted">Loading closed-trade options forensics…</p>';
   }
   try {
-    const data = await api('/desk/api/options-forensics?limit=100');
+    const data = await apiFetch('/desk/api/options/forensics?limit=100');
     STATE.options_forensics = data;
     if (ofEl) ofEl.innerHTML = renderOptionsForensicsHtml(data);
     if (ofMeta && data) {

@@ -222,7 +222,7 @@ def _build_desk_overview_uncached(
         pass
 
     # Options forensics (100 reconstructed closed-trade paths, ~180 KB) is lazy-loaded
-    # via `/desk/api/options-forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
+    # via `/desk/api/options/forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
     options_forensics: Dict[str, Any] = {"lazy": True}
 
     profit_loop: Dict[str, Any] = {}
@@ -252,6 +252,7 @@ def _build_desk_overview_uncached(
     freshness_banner = build_freshness_banner(
         ohlcv_last=health_info.get("ohlcv_last") or snap.ohlcv_as_of,
         chain_last=chain_last,
+        ohlcv_db="data/equity_ohlcv.db",
     )
 
     return _clean_json(

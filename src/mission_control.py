@@ -414,7 +414,8 @@ def _evaluate_gap_alert(
     if not exists or row_count == 0:
         if spec.cadence in ("manual_fills", "event_driven"):
             return False, "WAITING_DATA", f"0 rows yet ({spec.cadence.replace('_', ' ')})"
-        return True, "MISSING", "Archive file or rows missing — scheduled capture not recording"
+        return True, "MISSING", ("No rows on this computer. The PC, the server or the cloud recorder may hold them; "
+                                 "only the machine that runs the schedule can tell")
 
     if age_hours is None:
         return False, "OK", "Rows present (no timestamp column)"

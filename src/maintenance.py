@@ -20,6 +20,8 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime
 from typing import Callable, Iterable, Optional
 
@@ -58,6 +60,53 @@ CHILD_ENV_MARKER = "OPTIONS_MAINTENANCE_CHILD"
 # Without a ceiling a hung child blocks every later window: on 2026-11-06 a
 # `run.py -ss` hung after the disk filled and held its launchd job for 12 days.
 CHILD_TIMEOUT_S = 45 * 60
+
+
+# Ceiling on one whole maintenance run, in awake time like the one above. A run was seen still going after 8h44m on
+# 2026-12-23 (mostly the Mac asleep), and launchd starts no new one while the old one lives.
+RUN_TIMEOUT_S = 3 * 60 * 60
+
+
+# The run in progress, so the watchdog can save what finished: {"path": ..., "state": ...}.
+_RUNNING: dict = {}
+
+
+def _save_running_state() -> None:
+    if _RUNNING:
+        save_state(_RUNNING["path"], dict(_RUNNING["state"]))
+
+
+class RunWatchdog:
+    """End this process once a maintenance run has been awake too long, saving which jobs already finished.
+
+    Without the save, the next run would repeat them, auto-log scans included. Every job writes per symbol or per day
+    and picks up where it left off, so stopping between two symbols loses nothing.
+    """
+
+    def __init__(self, on_expire: Callable[[], None], *, seconds: float = RUN_TIMEOUT_S, poll: float = 30.0,
+                 clock: Callable[[], float] = time.monotonic, exit_fn: Callable[[int], None] = os._exit) -> None:
+        self._on_expire, self._seconds, self._poll = on_expire, seconds, poll
+        self._clock, self._exit, self._done = clock, exit_fn, threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="maintenance-watchdog", daemon=True)
+
+    def _watch(self) -> None:
+        started = self._clock()
+        while not self._done.wait(self._poll):
+            if self._clock() - started < self._seconds:
+                continue
+            print(f"maintenance: stopped after {self._seconds / 3600:g} awake hours; the next run continues", flush=True)
+            try:
+                self._on_expire()
+            finally:
+                self._exit(124)
+            return
+
+    def __enter__(self) -> "RunWatchdog":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._done.set()
 
 
 def network_up(hosts=("cdn.cboe.com", "query2.finance.yahoo.com"),
@@ -664,6 +713,7 @@ def run_startup_maintenance(db_path: str = "paper_trades.db",
     runner = runner or _default_runner
     online_fn = online_fn or (lambda: True)
     state = load_state(state_path)
+    _RUNNING.update(path=state_path, state=state)
     ran = []
     _offline_noted = []
 
@@ -977,6 +1027,7 @@ def run_startup_maintenance(db_path: str = "paper_trades.db",
         save_state(state_path, state)
     except Exception:
         pass
+    _RUNNING.clear()
 
     # 4. Cohort progress (always; failure-safe).
     try:
@@ -1112,7 +1163,8 @@ def main() -> None:
     # The scheduled entry: stay awake until done, and defer network jobs
     # rather than burn the day when the Mac woke without a network.
     _hold_awake()
-    summary = run_headless(online_fn=network_up, exits_rth_only=True)
+    with RunWatchdog(_save_running_state):
+        summary = run_headless(online_fn=network_up, exits_rth_only=True)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     ran = ", ".join(summary.get("ran") or []) or "nothing due"
     print(f"[{stamp}] maintenance: {ran}")

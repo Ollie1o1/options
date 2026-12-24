@@ -15,11 +15,13 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.paths import repo_path
 
@@ -40,22 +42,59 @@ MACRO_KEYWORDS = (
 )
 
 
+@lru_cache(maxsize=512)
+def _term_pattern(terms: Tuple[str, ...]) -> "re.Pattern[str]":
+    body = "|".join(re.escape(t.strip()) for t in terms)
+    return re.compile(rf"(?<![a-z0-9])(?:{body})(?:s|es|ed|d|ing|ting)?(?![a-z0-9])")
+
+
+def mentions_any(text: str, terms: Sequence[str]) -> bool:
+    """True when one of `terms` appears as a whole word (plurals and simple verb endings included).
+
+    Plain substring tests read "war" in "Warriors", "oil" in "Boilers" and "eth" in "method".
+    """
+    return _term_pattern(tuple(terms)).search(str(text or "").lower()) is not None
+
+
+_VERSUS = re.compile(r"\bvs\.?\s", re.I)       # "Trump v. Slaughter" is a court case and stays
+_PRICE_LEVEL = re.compile(
+    r"\b(?:reach|hit|dip|fall|drop|rise|close|trade|above|below|between|over|under)\b[^?]*"
+    r"\$\s?\d[\d.,]*(?![\d.,])(?!\s?(?:[bmt]n?|billion|million|trillion)\b)", re.I)     # "$48,000", not "$50 billion"
+_SHIFT_MAX_AGE_DAYS = 2     # a "24h" odds move saved longer ago than this is history, not news
+
+
+def unusable_policy_contract(question: str, end_date: Optional[str] = None, *, on: Optional[dt.date] = None) -> Optional[str]:
+    """Why a prediction-market contract cannot stand for a policy or macro event, or None when it can."""
+    q = str(question or "")
+    if _VERSUS.search(q):
+        return "a match-up between two teams or players, not a policy event"
+    if _PRICE_LEVEL.search(q):
+        return "a bet on a price level, whose odds move with the price itself"
+    if end_date:
+        try:
+            if dt.date.fromisoformat(str(end_date)[:10]) < (on or dt.datetime.now(dt.timezone.utc).date()):
+                return f"already ended on {str(end_date)[:10]}"
+        except ValueError:
+            pass
+    return None
+
+
 def classify_policy_theme(question: str) -> str:
     """Map a macro/political/crypto prediction market question to a canonical transmission theme."""
-    q = f" {(question or '').lower()} "
+    q = str(question or "")
     theme_rules: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-        ("trade_tariffs", ("tariff", "trade war", "trade deal", "export control", "import dut", "china")),
-        ("crypto_policy", ("bitcoin", "btc", "ethereum", "eth", "solana", "crypto", "stablecoin", "sec ", "etf approval", "strategic reserve")),
-        ("fed_rates", ("fed ", "fomc", "powell", "rate cut", "rate hike", "interest rate", "fed funds", "central bank", "treasury")),
+        ("trade_tariffs", ("tariff", "trade war", "trade deal", "export control", "import duty", "import duties", "china", "chinese")),
+        ("crypto_policy", ("bitcoin", "btc", "ethereum", "eth", "solana", "crypto", "stablecoin", "sec", "etf approval", "strategic reserve")),
+        ("fed_rates", ("fed", "fomc", "powell", "rate cut", "rate hike", "interest rate", "fed funds", "central bank", "treasury")),
         ("inflation", ("inflation", "cpi", "pce", "ppi", "deflation")),
-        ("fiscal_policy", ("shutdown", "debt ceiling", "tax ", "congress", "senate", "supreme court", "executive order", "budget", "election")),
+        ("fiscal_policy", ("shutdown", "debt ceiling", "tax", "congress", "senate", "supreme court", "executive order", "budget", "election")),
         ("energy", ("oil", "opec", "crude", "natural gas", "energy")),
-        ("geopolitics", ("war", "ceasefire", "sanction", "missile", "invasion", "nato", "taiwan", "middle east", "ukraine", "iran", "israel")),
-        ("earnings_tech", ("semiconductor", "chip", "ai ", "nvidia", "nasdaq", "s&p")),
+        ("geopolitics", ("war", "ceasefire", "sanction", "missile", "invasion", "nato", "taiwan", "middle east", "ukraine", "russia", "iran", "israel")),
+        ("earnings_tech", ("semiconductor", "chip", "ai", "nvidia", "nasdaq", "s&p")),
         ("recession_growth", ("recession", "gdp", "unemployment", "payroll", "jobs")),
     )
     for theme, keys in theme_rules:
-        if any(k in q for k in keys):
+        if mentions_any(q, keys):
             return theme
     return "macro_other"
 
@@ -304,8 +343,11 @@ def parse_polymarket_macro(
     max_spread: float = 0.05,
     limit: int = 12,
     prior_markets: Optional[List[Dict[str, Any]]] = None,
+    today: Optional[dt.date] = None,
 ) -> List[Dict[str, Any]]:
-    """Filter Polymarket active markets to liquid macro/policy/crypto catalysts enforcing `spread <= max_spread`."""
+    """Filter Polymarket active markets to liquid macro/policy/crypto catalysts enforcing `spread <= max_spread`.
+
+    Sports match-ups, price-level bets and contracts whose end date has passed are left out."""
     prior_by_q: Dict[str, float] = {}
     for pm in prior_markets or []:
         pq = str(pm.get("question") or "").strip().lower()
@@ -322,7 +364,8 @@ def parse_polymarket_macro(
     for m in markets or []:
         q = str(m.get("question") or "").strip()
         ql = q.lower()
-        if not q or not any(kw in ql for kw in MACRO_KEYWORDS):
+        end_raw = str(m.get("endDate") or m.get("end_date") or "")[:10]
+        if not q or not mentions_any(ql, MACRO_KEYWORDS) or unusable_policy_contract(q, end_raw or None, on=today):
             continue
         try:
             bid = float(m["bestBid"]) if m.get("bestBid") is not None else None
@@ -349,7 +392,6 @@ def parse_polymarket_macro(
                 delta = round(mid_pct - prev_p, 1)
                 if abs(delta) >= 0.1:
                     shift_pts = delta
-        end_raw = str(m.get("endDate") or m.get("end_date") or "")[:10]
         out.append(
             {
                 "question": q[:110],
@@ -514,7 +556,29 @@ def load_macro_plumbing(cache_path: str = DEFAULT_PLUMBING_CACHE) -> MacroPlumbi
             if float(snap.vix_curve["vix"] or 0) > float(snap.vix_curve["vix3m"] or 0)
             else "CONTANGO"
         )
+    snap.polymarket_macro = usable_policy_markets(snap.polymarket_macro, saved=snap.updated_at)
     return snap
+
+
+def usable_policy_markets(
+    markets: Sequence[Mapping[str, Any]], *, saved: str = "", on: Optional[dt.date] = None,
+) -> List[Dict[str, Any]]:
+    """Saved contracts still fit to show: usable, not ended, themed by today's rules, and with no stale "24h" move."""
+    ref = on or dt.datetime.now(dt.timezone.utc).date()
+    try:
+        old = (ref - dt.date.fromisoformat(str(saved)[:10])).days >= _SHIFT_MAX_AGE_DAYS
+    except ValueError:
+        old = False
+    out: List[Dict[str, Any]] = []
+    for m in markets or []:
+        q = str(m.get("question") or "")
+        if unusable_policy_contract(q, m.get("end_date"), on=ref):
+            continue
+        row = {**m, "theme": classify_policy_theme(q)}
+        if old:
+            row["shift_24h_pts"] = None
+        out.append(row)
+    return out
 
 
 def refresh_macro_plumbing(

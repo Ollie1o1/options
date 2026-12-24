@@ -65,14 +65,19 @@ def build_freshness_banner(
     ohlcv_last: Optional[str] = None,
     chain_last: Optional[str] = None,
     now_utc: Optional[dt.datetime] = None,
+    ohlcv_db: Optional[str] = None,
+    coverage: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build an unmistakable 3-tier freshness verdict: FRESH / RECOMMENDED / STALE.
 
     Compares local OHLCV & chain archive dates against the latest completed NYSE session so
-    weekends and market holidays never falsely tell the user to refresh.
+    weekends and market holidays never falsely tell the user to refresh. `ohlcv_last` is SPY's date; with `ohlcv_db`
+    (or a ready `coverage` from `src.price_coverage`) the verdict also covers every other ticker, the core sleeve's and
+    held ones first. `/desk` and `/decide` both take their badge from here, so they cannot disagree.
     """
     from src.breakout.refresh import completed_session
     from src.data_quality import is_trading_day
+    from src.price_coverage import BEHIND_SHARE_WARN, coverage_notes, price_coverage
 
     now = now_utc or dt.datetime.now(dt.timezone.utc)
     expected = completed_session(now) or now.date().isoformat()
@@ -97,7 +102,12 @@ def build_freshness_banner(
 
     eq_gap = _sessions_behind(ohlcv_last)
     ch_gap = _sessions_behind(chain_last)
-    prices_need = eq_gap is None or eq_gap >= 1
+    if coverage is None and ohlcv_db:
+        coverage = price_coverage(expected[:10], ohlcv_db=ohlcv_db)
+    cov = coverage or {}
+    lead_behind = bool(cov.get("priority_behind"))
+    many_behind = float(cov.get("behind_share") or 0.0) > BEHIND_SHARE_WARN
+    prices_need = eq_gap is None or eq_gap >= 1 or lead_behind or many_behind
     alpha_need = ch_gap is None or ch_gap >= 2
 
     crypto_status = "warming"
@@ -124,6 +134,8 @@ def build_freshness_banner(
         reasons.append("OHLCV cache empty — click Upd Prices")
     elif eq_gap >= 1:
         reasons.append(f"Prices {eq_gap} session(s) behind {expected} (last {ohlcv_last}) — click Upd Prices")
+    elif lead_behind or many_behind:
+        reasons.append(f"SPY has the {expected} close, but " + "; ".join(coverage_notes(cov)[: 1 + lead_behind]) + " — click Upd Prices")
     if ch_gap is None:
         reasons.append("Option chains empty — click Upd Alpha")
     elif ch_gap >= 2:
@@ -135,7 +147,7 @@ def build_freshness_banner(
         badge = "OUT OF DATE — Update Needed"
     elif prices_need or alpha_need:
         level = "RECOMMENDED"
-        badge = "UPDATE RECOMMENDED"
+        badge = "SOME PRICES ARE OLD" if (not eq_gap and not alpha_need) else "UPDATE RECOMMENDED"
     else:
         level = "FRESH"
         badge = "UP TO DATE — No Refresh Needed"
@@ -143,8 +155,12 @@ def build_freshness_banner(
     detail = (
         f"Aligned with latest NYSE session ({expected}). No need to click Upd Prices or Upd Alpha."
         if level == "FRESH"
-        else " · ".join(reasons)
+        else " · ".join(reasons) + "."
     )
+    if level == "FRESH" and cov.get("behind"):
+        detail += f" {cov['behind']} of {cov['tickers']} tickers are still waiting for that close; none is in the core sleeve or held."
+    if cov.get("missing_sessions"):
+        detail += f" {coverage_notes({'missing_sessions': cov['missing_sessions']})[0]}."
     return {
         "level": level,
         "badge": badge,
@@ -154,6 +170,7 @@ def build_freshness_banner(
         "ohlcv_sessions_behind": eq_gap,
         "chain_last": chain_last,
         "chain_sessions_behind": ch_gap,
+        "coverage": cov or None,
         "prices_need_update": prices_need,
         "alpha_need_update": alpha_need,
         "crypto_status": crypto_status,
