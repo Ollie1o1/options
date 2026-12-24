@@ -1,6 +1,6 @@
 """Export a self-contained, sanitized interactive web demo of Options Desk for static hosting (e.g. Vercel).
 
-Generates four standalone HTML pages (`decide.html`, `desk.html`, `crypto.html`, `guide.html`, plus `index.html`),
+Generates five standalone HTML pages (`now.html`, `decide.html`, `desk.html`, `crypto.html`, `guide.html`, plus `index.html`),
 a client-side Black-Scholes & sandboxed API engine (`demo-engine.js`), four lazy-loaded real market data JSON chunks
 (`data/core.json`, `data/eval.json`, `data/options.json`, `data/crypto.json`), and `build-info.json`.
 
@@ -38,6 +38,7 @@ from src.decision_hub.engine import DecisionHub
 from src.decision_hub.guide_page import GUIDE_HTML
 from src.decision_hub.web import DecisionWebApp
 from src.decision_hub.web_page import DECIDE_HTML
+from src.now_desk.ui import NOW_HTML
 from src.web_terminal import (
     TERMINAL_HTML,
     build_desk_card,
@@ -1348,35 +1349,47 @@ def _build_demo_crypto_levels(
     return _clean_obj({"screens": screens, "candles": candles_out})
 
 
+_PAGE_LINK = re.compile(r"""(["'`])/(now|decide|desk|crypto|guide)(?=["'`#?])""")
+
+
+def demo_links(text: str) -> str:
+    """Point every quoted link to an app page at its static file: "/desk#tab=card" -> "./desk.html#tab=card"."""
+    return _PAGE_LINK.sub(r"\1./\2.html", text)
+
+
+def _build_demo_now(crypto_overview: Mapping[str, Any], finder: Mapping[str, Any]) -> Dict[str, Any]:
+    """The front page's blocks for a sample account: the default profile, no real holdings or books."""
+    from types import SimpleNamespace
+
+    from src.now_desk import service
+    from src.profile import UserProfile
+
+    snap = crypto_overview.get("snapshot") or {}
+    crypto = service.crypto_block(SimpleNamespace(last=None, market_db="data/crypto_market.db"))
+    if snap.get("trend_calls"):
+        crypto["calls"] = snap["trend_calls"]
+    rows = finder.get("tier2") or finder.get("tier2_confluence") or []
+    names = sorted({str(r.get("symbol")) for r in rows if isinstance(r, Mapping) and r.get("symbol")})
+    ideas = {"as_of": None, "tested": [], "several_lenses": names, "href": "/decide#tab=finder", "facts": []}
+    blocks = {"stocks": service.stocks_block(profile=UserProfile()), "crypto": {**crypto, "refreshing": False, "error": ""}, "ideas": ideas}
+    return dict(json.loads(demo_links(json.dumps(blocks, default=str))))
+
+
+def _build_demo_option_costs() -> Dict[str, Any]:
+    from src.decision_hub.cost_board import build_cost_board
+    from src.decision_hub.gate import trade_risk_limit
+
+    limit = trade_risk_limit(500.0, 5_000.0)
+    return {f"{d}:{b}": {**build_cost_board(sessions=d, budget_usd=limit if b == "fit" else None), "risk_limit_usd": limit, "profile_risk_usd": 500.0}
+            for d in (1, 2, 3) for b in ("fit", "any")}
+
+
 def rewrite_demo_html(html: str, *, page_name: str, snapshot_date: str) -> str:
     """Rewrite absolute desk links to relative `./*.html` links and inject the demo banner + engine script."""
     out = html
-    # Rewrite cross-desk anchor hrefs
-    replacements = [
-        ('href="/decide?tab=thesis"', 'href="./decide.html?tab=thesis"'),
-        ('href="/decide"', 'href="./decide.html"'),
-        ('href="/desk"', 'href="./desk.html"'),
-        ('href="/crypto#tab=book"', 'href="./crypto.html#tab=book"'),
-        ('href="/crypto#tab=trade"', 'href="./crypto.html#tab=trade"'),
-        ('href="/crypto"', 'href="./crypto.html"'),
-        ('href="/guide#decide"', 'href="./guide.html#decide"'),
-        ('href="/guide#stocks"', 'href="./guide.html#stocks"'),
-        ('href="/guide#crypto"', 'href="./guide.html#crypto"'),
-        ('href="/guide"', 'href="./guide.html"'),
-        ('href="/desk/reports" target="_blank"', 'href="./guide.html#stocks" title="Research ledger &amp; methodology guide"'),
-        ('href="/crypto/api/paper/export"', 'href="#export-csv" onclick="event.preventDefault();if(window.__exportDemoCsv)window.__exportDemoCsv()"'),
-        # Rewrite JS location.href navigations
-        ("location.href='/decide?tab=thesis'", "location.href='./decide.html?tab=thesis'"),
-        ("location.href = '/decide'", "location.href = './decide.html'"),
-        ("location.href = '/desk'", "location.href = './desk.html'"),
-        ("location.href = '/crypto'", "location.href = './crypto.html'"),
-        ("location.href = '/guide#decide'", "location.href = './guide.html#decide'"),
-        ("location.href = '/guide#stocks'", "location.href = './guide.html#stocks'"),
-        ("location.href = '/guide#crypto'", "location.href = './guide.html#crypto'"),
-        (LWC_URL, "./vendor/" + Path(LWC_URL).name),
-    ]
-    for old, new in replacements:
-        out = out.replace(old, new)
+    out = out.replace('href="/desk/reports" target="_blank"', 'href="./guide.html#stocks" title="Research ledger &amp; methodology guide"')
+    out = out.replace('href="/crypto/api/paper/export"', 'href="#export-csv" onclick="event.preventDefault();if(window.__exportDemoCsv)window.__exportDemoCsv()"')
+    out = demo_links(out).replace(LWC_URL, "./vendor/" + Path(LWC_URL).name)
 
     ribbon_css = (
         ".demo-ribbon{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:5px var(--page-pad-x);"
@@ -1620,6 +1633,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "weekly_review": weekly_review,
         "crypto_overview": crypto_overview,
         "crypto_weather": crypto_weather,
+        "now": _safe("now", lambda: _build_demo_now(crypto_overview, decide_finder_all), {}),
     })
     eval_payload = _clean_obj({
         "evaluations": evaluations,
@@ -1636,6 +1650,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
         "chains": chains_map,
         "forensics": options_forensics,
         "replay_pool": options_replay_pool,
+        "costs": _safe("option_costs", _build_demo_option_costs, {}),
     })
 
     print("6/6 Writing static HTML pages, vendor JS, demo-engine.js, JSON chunks & build-info.json...")
@@ -1666,6 +1681,7 @@ def export_web_demo(out_dir: Path) -> Dict[str, Any]:
     sizes["demo-engine.js"] = (out_dir / "demo-engine.js").stat().st_size
 
     pages = (
+        ("now.html", NOW_HTML, "now"),
         ("decide.html", DECIDE_HTML, "decide"),
         ("desk.html", TERMINAL_HTML, "desk"),
         ("crypto.html", CRYPTO_HTML, "crypto"),

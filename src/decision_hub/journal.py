@@ -119,7 +119,11 @@ _THESIS_MIGRATION_COLS: Tuple[Tuple[str, str], ...] = (
     ("underlying_exit_px", "REAL"),
     ("thesis_right", "INTEGER"),
     ("vehicle_grade", "TEXT"),
+    ("auto_exit", "INTEGER"),       # 1: `paper_exits.close_due` closes it at its stop or exit date; NULL on older rows
 )
+
+# What a rule can price after entry: no option, because the journal does not store the contract.
+AUTO_EXIT_VEHICLES: frozenset[str] = frozenset({"shares", "spot_1x", "hl_perp"})
 
 
 def _resolve(db_path: str) -> str:
@@ -312,6 +316,8 @@ def log_decision(
     cnt_txt = str(counter_thesis or "").strip()[:300] or None
     reg_txt = str(regime_at_entry or "").strip()[:60] or None
     cat_txt = str(catalyst_trigger or "").strip()[:160] or None
+    stop_ok = stop_px is not None and float(stop_px) > 0 and (float(stop_px) < epx if d == "bull" else float(stop_px) > epx)
+    auto = 1 if (m_norm == "paper" and veh in AUTO_EXIT_VEHICLES and stop_ok) else None
 
     with _connect(db_path) as conn:
         cur = conn.execute(
@@ -322,8 +328,8 @@ def log_decision(
                 max_risk_usd, gate_verdict, gate_pass_count, user_win_prob, market_win_prob,
                 odds_p_stop, odds_p_target_first, odds_bad_week_pct, odds_book_marginal_usd,
                 odds_market_vs_model, thesis_type, invalidation_note, counter_thesis,
-                regime_at_entry, catalyst_trigger
-            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                regime_at_entry, catalyst_trigger, auto_exit
+            ) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts, m_norm, ac, sym, d, veh, src, tag, conv, th, epx,
@@ -336,7 +342,7 @@ def log_decision(
                 _opt_finite(odds_bad_week_pct),
                 _opt_finite(odds_book_marginal_usd),
                 _opt_finite(odds_market_vs_model),
-                t_type, inv_txt, cnt_txt, reg_txt, cat_txt,
+                t_type, inv_txt, cnt_txt, reg_txt, cat_txt, auto,
             ),
         )
         new_id = int(cur.lastrowid or 0)

@@ -207,9 +207,9 @@ JS_COMMAND_PALETTE = r"""const CRYPTO_CMDS = [
   {q:'odds SOL', desc:'SOL 7-day odds & crowding flags'},
   {q:'trade BTC', desc:'Open BTC in Trade Lab simulator'},
   {q:'trade ETH', desc:'Open ETH in Trade Lab simulator'},
-  {q:'decide', desc:'Switch to [★] Unified Decision Hub'},
-  {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
-  {q:'guide', desc:'Open [?] Platform Guide'},
+  {q:'decide', desc:'Find an idea or check one'},
+  {q:'desk', desc:'Stocks today'},
+  {q:'guide', desc:'How each screen works'},
   {q:'scan', desc:'Trigger a fresh market scan'},
   {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
   {q:'density', desc:'Toggle Comfortable / Compact density'},
@@ -220,7 +220,8 @@ function paintCryptoCmd(raw) {
   const rows = [];
   if (q && !['decide','desk','guide','scan','theme','density'].includes(ql)) rows.push({q, desc:`Run "${q}"`});
   for (const c of CRYPTO_CMDS) { if (!ql || c.q.toLowerCase().includes(ql) || c.desc.toLowerCase().includes(ql)) rows.push(c); }
-  box.innerHTML = rows.slice(0, 9).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
+  navMatches(q).forEach(n => rows.push({q:n.name, desc:n.hint}));
+  box.innerHTML = rows.slice(0, 12).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
 }
 function openCryptoCmd() {
   const d = $('cmd-dlg'); if (!d) return;
@@ -231,7 +232,7 @@ function openCryptoCmd() {
 }
 function runCryptoCmd(raw) {
   const txt = String(raw || '').trim(), low = txt.toLowerCase();
-  if (!txt) return;
+  if (!txt || navOpen(txt)) return;
   if (low === 'decide') { location.href = '/decide'; return; }
   if (low === 'desk') { location.href = '/desk'; return; }
   if (low === 'guide') { location.href = '/guide#crypto'; return; }
@@ -255,10 +256,9 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCryptoCmd(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key==='/') { e.preventDefault(); openCryptoCmd(); return; }
-  if (S.tab === 'levels' && e.shiftKey && (e.key === 'S' || e.key === 'T')) { planKey(e); return; }
-  const tabs = ['desk','trade','signals','carry','book','lab','odds','levels','replay'];
-  if (tabs[+e.key-1]) show(tabs[+e.key-1]);
-  else if (e.key==='d') location.href = '/decide';
+  if (levelsOpen() && e.shiftKey && (e.key === 'S' || e.key === 'T')) { planKey(e); return; }
+  if (navKey(e)) return;
+  if (e.key==='d') location.href = '/decide';
   else if (e.key==='a') location.href = '/desk';
   else if (e.key==='g') location.href = '/guide#crypto';
   else if (e.key==='s') scan();

@@ -1459,7 +1459,7 @@ def build_coin_dialog_read(
         f"{coin} trades at {_px(price)} in a {diag['structure_label'].lower()} (daily ATR {_pct(diag['bar_atr_pct'] or 0.0, 1)}) "
         f"— your profile supports up to {pers['safe_leverage']:.1f}x safe lev on a {_pct(pers['stop_floor_frac'], 1)} stop."
         if (diag["available"] and pers["safe_leverage"] is not None) else
-        f"{coin} daily chart snapshot at {_px(price)} — open Tab 8 Levels for full DRAW/BREAKS and liquidation lines."
+        f"{coin} daily chart snapshot at {_px(price)} — open the Levels screen for full DRAW/BREAKS and liquidation lines."
     )
     return {
         "coin": coin,
@@ -1474,9 +1474,9 @@ def build_coin_dialog_read(
             f"Funding {_spct(f_apr, 0)}/yr · 20d RV {_pct(rv20, 0)}." if (f_apr is not None and rv20 is not None) else "Check Levels tab for full liquidity & GEX context.",
         ],
         "course_of_action": {
-            "primary": f"Open {coin} in Tab 8 Levels to map exact DRAW targets and PDH/PDL stop-traps before staging; keep unproven risk ≤ {_money(pers['risk_usd'])} ({pers['eff_risk_pct']:.2g}%).",
+            "primary": f"Open {coin} in the Levels screen to map exact DRAW targets and PDH/PDL stop-traps before staging; keep unproven risk ≤ {_money(pers['risk_usd'])} ({pers['eff_risk_pct']:.2g}%).",
             "stop_hygiene": f"Daily noise-safe stop floor ~{_pct(pers['stop_floor_frac'], 1)} ({_px(pers['stop_floor_usd'])}); max safe leverage {pers['safe_leverage']:.1f}x." if pers["safe_leverage"] else f"Daily stop floor ~{_pct(pers['stop_floor_frac'], 1)} — keep leverage ≤1x.",
-            "target_focus": "Anchor targets to measured equal 1h H/L or round-number DRAW levels on Tab 8.",
+            "target_focus": "Anchor targets to measured equal 1h H/L or round-number DRAW levels on the Levels screen.",
             "invalidation": f"Daily close outside {_px(diag['range_lo'])}–{_px(diag['range_hi'])} shifts the 30-day box." if diag["available"] else "",
         },
         "personal": pers,
@@ -1488,7 +1488,7 @@ def build_coin_dialog_read(
 
 
 def build_odds_cone_read(odds_result: Mapping[str, Any], *, profile: Any = None) -> Dict[str, Any]:
-    """Build a crisp Cone Read for the Tab 7 Odds fan chart (`oddsOut`)."""
+    """Build a crisp Cone Read for the Odds fan chart (`oddsOut`)."""
     coin = str(odds_result.get("coin") or "").upper()
     days = int(_f(odds_result.get("horizon_days"), 7) or 7)
     price = float(_f(odds_result.get("price"), 0.0) or 0.0)
@@ -1607,7 +1607,7 @@ def build_odds_cone_read(odds_result: Mapping[str, Any], *, profile: Any = None)
         stance, tone = f"{days}D MOVE-SIZE ENVELOPE ({ev_grade})", "info"
         primary = (
             f"Use the 80% edges ({_px(lo80)} / {_px(hi80)}) to stress-test stops and targets; "
-            "pair this move-size cone with Tab 8 Levels to anchor exact structural prices."
+            "pair this move-size cone with the Levels screen to anchor exact structural prices."
             if (lo80 and hi80) else
             "Enter a side, leverage, stop, and target above to test whether your trade survives ordinary volatility."
         )

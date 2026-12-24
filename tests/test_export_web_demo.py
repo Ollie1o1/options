@@ -27,11 +27,13 @@ from src.web_vendor import LWC_URL
 from src.crypto_desk.web_page import CRYPTO_HTML
 from src.decision_hub.guide_page import GUIDE_HTML
 from src.decision_hub.web_page import DECIDE_HTML
+from src.now_desk.ui import NOW_HTML
 from src.web_terminal import TERMINAL_HTML
 
 
 def test_rewrite_demo_html_rewrites_all_pages_cleanly() -> None:
     for name, raw in (
+        ("now", NOW_HTML),
         ("decide", DECIDE_HTML),
         ("desk", TERMINAL_HTML),
         ("crypto", CRYPTO_HTML),
@@ -45,6 +47,8 @@ def test_rewrite_demo_html_rewrites_all_pages_cleanly() -> None:
         assert 'href="/desk"' not in out
         assert 'href="/crypto"' not in out
         assert 'href="/guide' not in out
+        assert not re.findall(r"""["'`]/(?:now|decide|desk|crypto|guide)[#?"'`]""", out), f"Link to the live app in {name}"
+        assert './desk.html#tab=costs' in out and './crypto.html#tab=coin' in out
         assert "location.href = '/decide'" not in out
         assert "location.href = '/desk'" not in out
         assert "location.href = '/crypto'" not in out

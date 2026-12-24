@@ -14,6 +14,7 @@ from src.web_vendor import vendor_asset
 from src.web_desk.builders import (
     build_desk_card,
     build_desk_discover,
+    build_desk_option_costs,
     build_desk_execution_coach,
     build_desk_express,
     build_desk_live_options,
@@ -155,8 +156,18 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             self._send(reply.status, reply.body, reply.content_type, reply.headers)
             return True
 
+        def _now(self) -> bool:
+            """Serve the front page (`/` and `/now`); False when the path belongs to another desk."""
+            from src.now_desk import web as now_web
+
+            reply = now_web.get_app().handle("GET", self.path, headers=dict(self.headers.items()))
+            if reply is None:
+                return False
+            self._send(reply.status, reply.body, reply.content_type, reply.headers)
+            return True
+
         def do_GET(self) -> None:
-            if self._crypto("GET") or self._decide("GET"):
+            if self._crypto("GET") or self._decide("GET") or self._now():
                 return
             parsed = urllib.parse.urlparse(self.path)
             asset = vendor_asset(parsed.path)
@@ -165,7 +176,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             path = parsed.path.rstrip("/") or "/"
             qs = urllib.parse.parse_qs(parsed.query)
-            if path in ("/", "/desk"):
+            if path == "/desk":
                 self._send(200, TERMINAL_HTML.encode("utf-8"), "text/html; charset=utf-8")
                 return
             if path == "/favicon.ico":
@@ -224,6 +235,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                         scope=qs.get("scope", ["auto"])[0],
                         tickers=qs.get("tickers", [""])[0],
                     )
+                    self._send(200, json.dumps(data).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                return
+            if path == "/desk/api/options/costs":
+                try:
+                    data = build_desk_option_costs(days=int(qs.get("days", ["2"])[0]), budget=qs.get("budget", ["fit"])[0])
                     self._send(200, json.dumps(data).encode("utf-8"), "application/json")
                 except Exception as exc:
                     self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")

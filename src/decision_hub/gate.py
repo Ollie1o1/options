@@ -22,7 +22,24 @@ SPY_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
 OPTION_VEHICLE_IDS: frozenset[str] = frozenset({
     "long_option_90d", "debit_vertical", "bull_put_spread", "credit_spread", "deribit_option",
 })
+MAX_TRADE_RISK_FRAC = 0.04         # the most of an account one trade may lose before the risk check fails
 RANKED_OPTION_PREFIXES: Tuple[str, ...] = ("rank_long_", "rank_debit_", "rank_credit_")
+
+
+def trade_risk_limit(risk_budget_usd: Optional[float], equity_usd: float) -> float:
+    """The most one trade may risk: the profile's figure, but never more than the risk check accepts."""
+    cap = round(equity_usd * MAX_TRADE_RISK_FRAC, 2)
+    return max(50.0, min(float(risk_budget_usd), cap) if risk_budget_usd and risk_budget_usd > 0.0 else round(equity_usd * 0.02, 2))
+
+
+def _exit_day(today: dt.date, horizon_days: float, asset_class: str) -> dt.date:
+    """The planned exit: `horizon_days` from today, moved to the next trading session for stocks and options."""
+    day = today + dt.timedelta(days=max(1, int(round(horizon_days))))
+    if asset_class == "crypto":
+        return day
+    from src.odds.equity_model import sessions_between
+
+    return next(iter(sessions_between(day - dt.timedelta(days=1), day + dt.timedelta(days=10))), day)
 
 
 def is_option_vehicle_id(vehicle_id: str) -> bool:
@@ -998,7 +1015,7 @@ def evaluate_prebuy_gate(
         )
     elif risk_pct_eq > 4.0:
         r_st, r_head = "red", f"Oversized ({risk_pct_eq:.1f}% of equity at risk)"
-        r_det = f"Max loss ${max_loss:,.0f} exceeds 4% of ${eq:,.0f} account equity{shock_txt}"
+        r_det = f"Max loss ${max_loss:,.0f} exceeds {MAX_TRADE_RISK_FRAC:.0%} of ${eq:,.0f} account equity{shock_txt}"
     elif risk_pct_eq > 2.0 or heat_near or (shock_10_pct_equity is not None and shock_10_pct_equity <= -0.08):
         r_st, r_head = "amber", f"Elevated risk ({risk_pct_eq:.1f}% trade / {total_heat_pct:.1f}% heat)" if max_portfolio_heat_pct is not None else f"Elevated risk ({risk_pct_eq:.1f}% of equity)"
         r_det = f"Max loss ${max_loss:,.0f}.{heat_txt}{shock_txt}"
@@ -1068,7 +1085,7 @@ def evaluate_prebuy_gate(
             and not v.get("tfsa_blocked")
             and not v.get("liq_trap")
             and float(v.get("cost_drag_pct") or 100.0) <= 22.0
-            and float(v.get("max_loss_usd") or 0.0) / eq <= 0.04
+            and float(v.get("max_loss_usd") or 0.0) / eq <= MAX_TRADE_RISK_FRAC
             and (
                 max_portfolio_heat_pct is None
                 or (open_heat_usd + float(v.get("max_loss_usd") or 0.0)) / eq * 100.0 <= float(max_portfolio_heat_pct)
@@ -1085,7 +1102,7 @@ def evaluate_prebuy_gate(
         headline = (
             "Cooldown active — pause real-money entries and practice on paper until discipline resets."
             if (tilt_triggered and int((tilt_status or {}).get("trigger_count") or 0) >= 2)
-            else "Pass for now — risk or cost wall fails hard discipline."
+            else "Skip it for now: it risks or costs more than your limits allow."
         )
     elif ev_st != "green":
         verdict = "PAPER_ONLY"
@@ -1115,7 +1132,7 @@ def evaluate_prebuy_gate(
         )
     )
     today = asof_date or dt.date.today()
-    exit_date = (today + dt.timedelta(days=max(1, int(round(horizon_days))))).isoformat()
+    exit_date = _exit_day(today, horizon_days, asset_class).isoformat()
     limit_px = float(ladder["p_walk"]) if ladder.get("p_walk") is not None else spot_px * (1.0025 if direction == "bull" else 0.9975)
 
     ticket = build_broker_order_ticket(

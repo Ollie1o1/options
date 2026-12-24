@@ -99,3 +99,17 @@ kept.
 ## Amendment 2026-12-16: sequential reads
 
 `decision-hub-picks-forward`: joins the two-week reads before its first possible tested look; no read after 2027-06-01. See `docs/AMENDMENT_SEQUENTIAL_READS_20261216.md`. The text above is left as registered.
+
+## Amendment 2026-12-24: bearish rows no longer count toward a bull confluence (no outcome read)
+
+Written with counts only: no price, return or interval of any recorded pick has been read.
+
+- **What was wrong.** `equity_lens_confluence` counted every lens that listed a ticker, and always recorded the pick as
+  a bull view. A row that is itself a bet against the ticker (an ETF Bear Call spread) therefore counted as a vote for
+  going long. Seen on 2026-12-23 for IWM and TLT.
+- **From this date** a row whose own playbook is `etf_bear_call`, or whose filing is a guidance cut
+  (`GUIDANCE_CUT_8K`), is not a vote. A ticker still needs two lenses that point up. When one also points down, the
+  card says so. Nothing else in the finder changes, and no bear confluence pick is created.
+- **Rows already recorded stay as they are** (24 Tier 2 and 9 Tier 3 rows on 2026-12-19, 2026-12-20 and 2026-12-23) and
+  are graded as registered: the study grades what a person was shown. The outcome, units, statistic, read rule and
+  dates above are unchanged.

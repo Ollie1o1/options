@@ -141,17 +141,18 @@ const EV = {oos_scoreboard:'from its walk-forward test', conservative_prior:'an 
 
 """
 
-JS_TABS_EVENTS = r"""const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab, odds:renderOdds, levels:renderLevels, replay:renderReplay};
+JS_TABS_EVENTS = r"""const RENDER = {desk:renderDesk, trade:renderTrade, signals:renderSignals, carry:renderCarry, book:renderBook, lab:renderLab, odds:renderOdds, levels:renderLevels, coin:renderCoin, replay:renderReplay};
 function show(tab) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id==='tab-'+tab));
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab===tab));
-  try { localStorage.setItem('crypto-desk-tab', tab); } catch {}
+  syncNav(tab); rememberTab(tab);
   paint();
   if (tab === 'odds') requestAnimationFrame(fitFans);
   if (tab === 'book') {
     if (!S.plans.loading && (!S.plans.data || (Date.now() - (S.plans.at || 0)) > 30000)) loadPlans(false);
   }
+  if (tab === 'coin' && !S.levels.loading && (!S.levels.result || S.levels.result.coin !== S.levels.coin)) runLevels();
   if (tab === 'levels') {
     if (!S.levels.result && !S.levels.loading) runLevels();
     if (!S.levels.sweeps.autoRan && !S.levels.sweeps.loading) { S.levels.sweeps.autoRan = true; runSweeps(false); }
@@ -167,6 +168,7 @@ function paint(force) {
   if (!force && pane.contains(document.activeElement) && ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (S.tab==='odds') { renderOdds(); return; }     /* needs no market scan */
   if (S.tab==='levels') { renderLevels(); return; }
+  if (S.tab==='coin') { renderCoin(); return; }
   if (S.tab==='replay') { renderReplay(); return; }
   const s = S.data.snapshot; if (!s) return;
   RENDER[S.tab](s);
@@ -330,6 +332,7 @@ document.addEventListener('click', async e => {
     if (rad) { rad.innerHTML = sweepsRadar(S.levels); if (rad.scrollIntoView) rad.scrollIntoView({behavior:'smooth', block:'nearest'}); }
   }
   else if (ds.tab) show(ds.tab);
+  else if (ds.coinpage) openCoin(ds.coinpage);
   else if (ds.sim) { const [c, sd, sp] = ds.sim.split('|'); openTradeLab(c, sd, sp); }
   else if (ds.odds) { Object.assign(S.odds, {coin:ds.odds, side:'', stop_px:'', target_px:'', result:null}); show('odds'); runOdds(); }
   else if (ds.lvcoin || ds.levels) { if ($('dlg') && $('dlg').open) $('dlg').close(); S.levels.coin = ds.lvcoin || ds.levels; S.levels.result = null; S.levels.pick = null; show('levels'); syncLevelsHeader(); runLevels(); }
@@ -412,6 +415,7 @@ document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target;
   if (f.id==='tl-form') { runSim(); return; }
   if (f.id==='f-replay') { const v = Object.fromEntries(new FormData(f)); ['entry','stop','target','hold','mode'].forEach(k => { S.replay.form[k] = String(v[k] ?? '').trim(); }); commitReplay(); return; }
+  if (f.id==='f-coin') { const c = (new FormData(f).get('coin') || '').trim(); if (c) { document.activeElement.blur(); openCoin(/^k[A-Z]/.test(c) ? c : c.toUpperCase()); } return; }
   if (f.id==='f-levels') { const c = (new FormData(f).get('coin') || '').trim(); if (c) { S.levels.coin = c; S.levels.result = null; S.levels.pick = null; document.activeElement.blur(); syncLevelsHeader(); runLevels(); } return; }
   if (f.id==='f-odds') { Object.assign(S.odds, Object.fromEntries(new FormData(f))); document.activeElement.blur(); runOdds(); return; }
   if (f.id==='f-plan') { const v = Object.fromEntries(new FormData(f)); ['entry','stop','target','hold','risk'].forEach(k => { S.levels.plan[k] = String(v[k] ?? '').trim(); }); document.activeElement.blur(); runPlanCard(); return; }
@@ -425,11 +429,14 @@ $('b-scan').onclick = scan; $('b-theme').onclick = theme; $('b-density').onclick
 if ($('cmd-dlg')) $('cmd-dlg').addEventListener('click', e => { if (e.target === $('cmd-dlg')) $('cmd-dlg').close(); });
 addEventListener('resize', () => paint());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-let first = 'desk'; try { first = localStorage.getItem('crypto-desk-tab') || 'desk'; } catch {}
-const hash = new URLSearchParams(location.hash.slice(1)); if (hash.get('tab')) first = hash.get('tab');
-show(RENDER[first] ? first : 'desk'); load();
+function routeHash() {
+  const p = navParams(), tab = RENDER[p.get('tab')] ? p.get('tab') : 'desk', coin = (p.get('coin') || '').replace(/[^A-Za-z0-9]/g, '');
+  if (tab === 'odds') { if (['BTC','ETH','SOL'].includes(coin.toUpperCase())) S.odds.coin = coin.toUpperCase(); show(tab); runOdds(); }
+  else if (tab === 'coin') openCoin(coin || S.levels.coin);
+  else if (tab === 'levels' && coin) { S.levels.coin = coin; S.levels.result = null; show(tab); }
+  else { show(tab); if (coin) coinPanel(coin); }
+}
+window.addEventListener('hashchange', routeHash);
+routeHash(); load();
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) { $('weather-bar').textContent = w.lines.join('  ·  '); const ctxDeck = $('crypto-ctx'); if (ctxDeck) ctxDeck.style.display = ''; } } catch {} })();
-if (S.tab==='odds') { const c = (hash.get('coin')||'').toUpperCase(); if (['BTC','ETH','SOL'].includes(c)) S.odds.coin = c; runOdds(); }
-else if (S.tab==='levels' && hash.get('coin')) { S.levels.coin = hash.get('coin'); S.levels.result = null; runLevels(); }
-else if (hash.get('coin')) coinPanel(hash.get('coin'));
 """

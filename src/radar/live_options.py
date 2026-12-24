@@ -144,7 +144,10 @@ def refresh_local_prices(
     already_current = [
         s for s in syms if eff_through and existing_max.get(s, "") >= eff_through
     ]
-    to_fetch = [s for s in syms if s not in set(already_current)]
+    from src.price_coverage import clear_cache as _clear_coverage, fetch_order
+
+    current_set = set(already_current)
+    to_fetch = fetch_order(s for s in syms if s not in current_set)      # core sleeve and held names first
 
     updated_n = 0
     current_n = len(already_current)
@@ -184,6 +187,7 @@ def refresh_local_prices(
         release_yfinance_caches()
     except Exception:
         pass
+    _clear_coverage()
     return {
         "symbols": len(syms),
         "updated": updated_n,

@@ -11,10 +11,17 @@
 
 ## Run
 - Dashboard: `streamlit run src/dashboard.py`. CLI: `opt ...` (see `docs/COMMANDS.md`).
+- Web app: `opt web` opens the front page `/now` (`src/now_desk/`). Every screen of every page is listed once in `src/web_nav.py`
+  under five sections (Now, Ideas, Evaluate, Book, Research); a new screen gets its entry there. The front page
+  records no picks and starts no orders; the only rows it changes are paper trades that are due to close.
+- Paper journal trades in shares or coins with a stop or exit date close themselves (`src/decision_hub/paper_exits.py`, run by
+  the front page and the maintenance job). Only rows logged with `auto_exit = 1`; never real trades, options or older rows.
+- One trade's risk limit is `gate.trade_risk_limit`: the profile's figure, at most 4% of the account. Cheapest options
+  (`src/decision_hub/cost_board.py`) ranks cost against the usual move, never direction.
 - Crypto desk (Option B, ring-fenced in `src/crypto_desk/`): `opt crypto`, `opt crypto tui`, or `/crypto` under
   `opt web`. Guide: `docs/CRYPTO_DESK.md`. Never show shadow-book results before 2027-06-01; counts only.
 - Odds (move size, never direction): `opt odds stock SPY`, `opt crypto odds BTC`, `opt odds labels`. Guide `docs/ODDS.md`.
-- Crypto trade card (target before stop vs geometry and fee break-even): tab 8 or `opt crypto card BTC --side long --stop PX
+- Crypto trade card (target before stop vs geometry and fee break-even): Levels or the Coin page, or `opt crypto card BTC --side long --stop PX
   --target PX`; journal `opt crypto plans`. What history measured per line kind lives in `src/crypto_desk/report_cards.py`
   (keep it in step with the RESULT docs). Binance 15m/OI history: `opt crypto intraday-history download` into
   `data/crypto_intraday/` (set `CRYPTO_INTRADAY_DIR` to the main folder's copy when working in a worktree).

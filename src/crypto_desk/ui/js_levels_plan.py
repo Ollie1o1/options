@@ -25,7 +25,7 @@ function planLines(r) {
 }
 function syncChartOverlays() {
   const r = S.levels.result;
-  if (S.tab !== 'levels' || !r) return;
+  if (!levelsOpen() || !r) return;
   const rib = $('lv-plan-rib'); if (rib) rib.innerHTML = lvChartPlanRibbon(r);
   const bar = $('lv-pick-bar'); if (bar) bar.innerHTML = lvChartPickBar(r);
   const leg = $('lv-chart-leg'); if (leg) leg.innerHTML = lvChartLegend(r);
@@ -164,7 +164,7 @@ function planExport(kind) {
 }
 function paintPlan() {
   const el = $('lv-plan');
-  if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = planBox(S.levels.result);
+  if (levelsOpen() && el && S.levels.result) el.innerHTML = planBox(S.levels.result);
   syncChartOverlays();
 }
 async function runPlanCard() {
@@ -209,7 +209,7 @@ async function fetchInspectOdds(coin, side, stopPx) {
   S.levels.inspect = { key, loading: true, data: null, error: '', seq };
   const upd = () => {
     const el = $('lv-inspector'); if (S.tab === 'levels' && el && S.levels.result) el.innerHTML = levelInspectorCard(S.levels.result);
-    const bar = $('lv-pick-bar'); if (S.tab === 'levels' && bar && S.levels.result) bar.innerHTML = lvChartPickBar(S.levels.result);
+    const bar = $('lv-pick-bar'); if (levelsOpen() && bar && S.levels.result) bar.innerHTML = lvChartPickBar(S.levels.result);
   };
   upd();
   try {
@@ -643,6 +643,7 @@ function syncLevelsHeader() {
 function renderLevels() {
   const o = S.levels, chips = ['BTC', 'ETH', 'SOL', 'HYPE'];
   if (!$('f-levels')) {
+    $('tab-coin').innerHTML = '';
     $('tab-levels').innerHTML = `<div class="grid"><div class="c12 box" style="padding:10px 14px">
       <div class="lv-head" style="margin-bottom:6px"><h2>Levels &amp; Trade Map</h2><span id="levels-radar-pill">${sweepRadarPill(o)}</span></div>
       <form id="f-levels" class="lv-chips">${chips.map(c => `<button type="button" class="btn${o.coin === c ? ' on' : ''}" data-lvcoin="${c}">${c}</button>`).join('')}
@@ -658,6 +659,7 @@ function renderLevels() {
   }
 }
 function paintLevels() {
+  if (S.tab === 'coin') { if (!$('coin-out')) return; const act = document.activeElement; if (!(act && act.form && act.form.id === 'f-plan')) renderCoin(); return; }
   if (S.tab !== 'levels') return;
   if (!$('f-levels')) { renderLevels(); return; }
   const act = document.activeElement;
@@ -677,7 +679,7 @@ async function runSweeps(explicit) {
 }
 async function pollLevels() {
   clearTimeout(S.levels.poll);
-  if (S.tab !== 'levels') return;
+  if (!levelsOpen()) return;
   try { S.levels.status = await api('levels-status'); } catch { S.levels.status = null; }
   const st = S.levels.status, res = S.levels.result;
   if (st && st.status === 'reading') { paintLevels(); S.levels.poll = setTimeout(pollLevels, 3000); return; }

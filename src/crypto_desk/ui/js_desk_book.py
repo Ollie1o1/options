@@ -53,7 +53,7 @@ function trendCallHtml(calls) {
   return `<div class="c12 box"><h2>Bitcoin and ETH: hold or stay in cash</h2><div class="cardset">${(calls || []).map(k => `<div class="subpanel">
     <div class="top" style="display:flex;gap:8px;align-items:center"><span class="badge ${cls[k.state] || 'b-muted'}">${esc(word[k.state] || k.state)}</span><b style="font-size:16px;color:var(--strong)">${esc(k.headline)}</b></div>
     <p style="margin:6px 0">${esc(k.why)}</p>${k.change ? `<p style="margin:6px 0"><b>What would change it:</b> ${esc(k.change)}</p>` : ''}
-    <p style="margin:6px 0 0"><button class="btn" data-coin="${esc(k.coin)}">Details</button></p></div>`).join('')}</div>
+    <p style="margin:6px 0 0"><button class="btn" data-coinpage="${esc(k.coin)}">${esc(k.coin)} page</button></p></div>`).join('')}</div>
     <p class="muted" style="margin-top:8px">The only crypto rule here that passed a test, on prices before 2020 and on the long side only. It is being checked forward on paper; no real money until that passes.</p></div>`;
 }
 function signalCard(s) {
@@ -88,8 +88,8 @@ function renderDesk(s) {
   }).join('');
   const swCnt = S.levels.sweeps && S.levels.sweeps.result && Array.isArray(S.levels.sweeps.result.setups) ? S.levels.sweeps.result.setups.length : 0;
   const swDeskBadge = swCnt > 0
-    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
-    : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Tab 8 Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
+    ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
+    : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
   const bets = [...hr.longs, ...hr.shorts], span = f => { const v = bets.map(f).filter(ok); if (!v.length) return null; const a = pct(Math.min(...v),0), z = pct(Math.max(...v),0); return a === z ? a : `${a} to ${z}`; };
   const hrOdds = bets.length ? `in 72 hours ${span(b=>b.p_target_72h)} reach the target and ${span(b=>b.p_liq_72h)} are liquidated` : 'none listed';
   $('tab-desk').innerHTML = `<div class="grid">
@@ -191,7 +191,7 @@ function planCalSvg(cal) {
     const pctDone = Math.min(100, Math.round((resN / Math.max(1, minN)) * 100));
     return `<p class="muted" style="font-size:12px;margin:4px 0">Predicted vs actual reliability unlocks at <b>${minN}</b> resolved plans (<b>${resN} / ${minN}</b> so far).</p>
       <div class="pf-prog"><i style="width:${pctDone}%"></i></div>
-      <p class="muted" style="font-size:11px;margin:6px 0 0">Log plans from Tab 8 Levels; open plans resolve automatically from 15m candles.</p>`;
+      <p class="muted" style="font-size:11px;margin:6px 0 0">Log plans from Levels; open plans resolve automatically from 15m candles.</p>`;
   }
   const buckets = Array.isArray(c.buckets) ? c.buckets : [];
   if (!buckets.length) return '<p class="muted" style="font-size:12px">No decided (target/stop) plans with no-lean probabilities yet.</p>';
@@ -293,7 +293,7 @@ function planJournalSection() {
     ? `<div class="pf-greek-bar"><span class="muted" style="font-size:11px;align-self:center">By setup tag:</span>${f.by_setup_tag.map(g => `<span class="pf-tag setup">${esc(g.setup_tag)} · n=${g.total}${ok(g.mean_r) ? ' · ' + fmtSignedR(g.mean_r) : ''}</span>`).join('')}</div>`
     : '';
   const tbl = !filtered.length
-    ? '<p class="muted">No plans match this filter yet. Check odds on a level in Tab 8 Levels and click <b>Log paper plan</b>.</p>'
+    ? '<p class="muted">No plans match this filter yet. Check odds on a level in Levels and click <b>Log paper plan</b>.</p>'
     : `<div class="scroll"><table><thead><tr><th># / Logged</th><th>Coin</th><th>Entry / Stop / Target</th><th class="n">No-Edge P(T)</th><th>Status</th><th class="n">R</th><th class="n">MAE / MFE</th><th class="n">Eff</th><th class="n">Fill / Hold</th><th>Thesis &amp; Context</th></tr></thead><tbody>${filtered.map(p => {
         const pPred = ok(p.p_target_no_lean) ? pct(p.p_target_no_lean, 0) : pct(p.p_target_geometry, 0);
         const mm = (ok(p.mae_r) || ok(p.mfe_r))
@@ -346,7 +346,7 @@ async function loadPlans(force) {
     st.loading = false; st.error = err.message;
   }
   paintPlanJournal();
-  if (S.tab === 'levels' && S.levels.result) {
+  if (levelsOpen() && S.levels.result) {
     const act = document.activeElement;
     if (!act || !['INPUT', 'SELECT', 'TEXTAREA'].includes(act.tagName)) paintPlan();
   }

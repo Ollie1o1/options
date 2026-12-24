@@ -129,7 +129,7 @@ def test_web_cmd_supports_crypto_and_decide_route_flags(monkeypatch: Any) -> Non
 
     runner = CliRunner()
     for args, expected in [
-        (["web"], "http://127.0.0.1:8000/desk"),
+        (["web"], "http://127.0.0.1:8000/now"),
         (["web", "--crypto"], "http://127.0.0.1:8000/crypto"),
         (["web", "--decide"], "http://127.0.0.1:8000/decide"),
     ]:

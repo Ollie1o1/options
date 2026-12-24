@@ -702,7 +702,9 @@ class CryptoDesk:
         pipes.append(PipeStatus(
             "wallet", {"LIVE": "ok", "NOT_CONFIGURED": "off"}.get(wallet.status, "error"), wallet.note, 0.0
         ))
-        pipes.extend(c.status(now) for c in (*self._caches.values(), *self._chain.values()))
+        # "predicted" and "spots" serve the single-coin pages; this refresh fetched both feeds itself and listed them above.
+        pipes.extend(c.status(now) for k, c in self._caches.items() if k not in ("predicted", "spots"))
+        pipes.extend(c.status(now) for c in self._chain.values())
         degraded = any(p.status == "error" for p in pipes)
         return DeskSnapshot(
             asof_ms=now_ms,

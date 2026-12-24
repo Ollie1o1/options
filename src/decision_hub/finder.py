@@ -37,6 +37,8 @@ SLOT_SIGNAL: Dict[str, str] = {
     "TAXABLE_OPTIONS": "spy_o1_bull_put",
 }
 TREND_SIGNAL: Dict[str, str] = {"BTC": "btc_trend_long", "ETH": "eth_trend_long"}
+BEARISH_PLAYBOOKS = frozenset({"etf_bear_call"})
+BEARISH_EVENTS = ("GUIDANCE_CUT_8K",)
 FRESHNESS_KEY: Dict[str, str] = {"equity": "equity_ohlcv", "crypto": "crypto_snapshot"}
 
 Ref = Tuple[Optional[float], Optional[str], str]
@@ -184,6 +186,7 @@ def _collect_equity_tiers(
     # ── Tier 2 & 3: Multi-Lens Convergence across DiscoveryHub ────────────
     if hub is not None and hub.lenses:
         pos_hits: Dict[str, List[Dict[str, Any]]] = {}
+        bear_hits: Dict[str, List[str]] = {}
         seen_lenses: Dict[str, set[str]] = {}
         avoid_hits: Dict[str, List[str]] = {}
 
@@ -197,6 +200,9 @@ def _collect_equity_tiers(
                 row_avoids = [str(f) for f in (row.flags or ()) if "AVOID" in str(f).upper()]
                 if lbl == "AVOID" or row_avoids:
                     avoid_hits.setdefault(tk, []).append(f"{res.lens.title}: {row.why}")
+                elif _is_bearish_row(row):
+                    # A Bear Call is a bet against the ticker: it is never a vote for going long.
+                    bear_hits.setdefault(tk, []).append(f"{res.lens.title}: {row.why}")
                 else:
                     # One lens emitting multiple filings/rows for the same ticker is still one lens.
                     seen_tk = seen_lenses.setdefault(tk, set())
@@ -270,6 +276,7 @@ def _collect_equity_tiers(
                     why=f"{lens_names}. {hits[0]['why']}",
                     friction_note=(
                         "Unproven combination — size small and check Cost Wall in Evaluate."
+                        + (f" One lens points the other way: {bear_hits[tk][0]}." if tk in bear_hits else "")
                         + (f" ({exec_win})" if exec_win else "")
                     ),
                     signal_id="equity_lens_confluence",
@@ -281,6 +288,13 @@ def _collect_equity_tiers(
                 ))
 
     return t1, t2, t3
+
+
+def _is_bearish_row(row: Any) -> bool:
+    """True when a lens row is itself a bearish idea (its playbook or filing type says so)."""
+    why = str(getattr(row, "why", "") or "")
+    return (str(getattr(row, "playbook_id", "") or "") in BEARISH_PLAYBOOKS or why.startswith("Bear Call")
+            or any(why.startswith(f"[{ev}]") for ev in BEARISH_EVENTS))
 
 
 def _collect_crypto_tiers(snap: Optional[DeskSnapshot]) -> TupleListDict:

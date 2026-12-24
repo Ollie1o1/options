@@ -18,7 +18,7 @@ opt lab --help      # Ops health, real-fill harness & disk cleanup
 ```bash
 opt refresh         # Update local daily prices (Yahoo) + FRED credit/rates + Radar cache
 opt                 # Launch 6-tab Bloomberg × Amber CRT Textual TUI
-opt web             # Launch zero-reload Bloomberg Web Cockpit at http://127.0.0.1:8000/desk
+opt web             # Open the web app at http://127.0.0.1:8000/now
 opt today           # 10-second Morning Action Brief in plain terminal output
 opt guide           # Zero-memorization step-by-step interactive coach
 ```
@@ -200,30 +200,44 @@ Press `:` anywhere in `opt` (or `opt web`) and enter:
 
 ---
 
-## 9. Bloomberg Web Cockpit (`opt web`)
+## 9. Web app (`opt web`)
 
-Run `opt web` (or `opt web --port 8080 --no-open`) to open `http://127.0.0.1:8000/desk`. Works out of the box with zero extra packages (uses `uvicorn`/`fastapi` when installed, or built-in stdlib `ThreadingHTTPServer`).
+Run `opt web` (or `opt web --port 8080 --no-open`) to open the front page, `http://127.0.0.1:8000/now`. Works out of the box with zero extra packages (uses `uvicorn`/`fastapi` when installed, or built-in stdlib `ThreadingHTTPServer`).
 
-- **`0` – `9`**: Switch tabs (`60s Ritual`, `TODAY & TFSA`, `SECTORS & RRG`, `ALPHA LABS`, `GHOST RACE & BOOK`, `MISSION LAB`, `EVIDENCE CARD`, `PAYOFF SANDBOX`, `OPTIONS HUB`, `DISCOVERY (800+)`)
+Five sections run across the top of every page (`src/web_nav.py` is the one list of screens):
+
+| Section | Screens |
+|---|---|
+| **Now** | Now (what needs you, today's answers, what changed), Stocks today, Morning check, Crypto today |
+| **Ideas** | Find for me, News & catalysts, Cheapest options, Option scans, Discover 800+, Sectors, Skew & filings, Signals, Carry & options |
+| **Evaluate** | Check an idea, Ticker card, Payoff, Coin page, Levels, Odds, Trade lab |
+| **Book** | All positions, Journal & score, Picks & trades, Paper & wallet |
+| **Research** | Studies, Crypto lab, Replay |
+
+- **`1` – `5`**: open a section · **`n`**: Now · **`g`**: guide. Old links such as `/desk#tab=book` keep working.
+- **Cheapest options** (`/desk#tab=costs`) ranks stored option quotes by the move that covers their cost over 1, 2 or 3 days
+  against the stock's usual move in that time. It says nothing about direction.
+- **Check an idea** (`/decide#tab=evaluate`) leads with the verdict, the cost and the move needed. **Log on paper** saves the
+  plan; paper trades in shares and coins then close themselves at the stop or on the exit date.
 - **`:` or `/`**: Focus top command bar (`NVDA`, `SKEW`, `MACRO`, `REB`, ...)
 - **`t`**: Cycle `Amber CRT` → `Quant Desk` → `Paper`
 - **`r`**: Refresh local data
-- **Tab 4 Book**: the **O1 20-Fill Sprint** bar (filled O1 orders out of 20, fills waiting for a post-fill markout,
+- **Picks & trades**: the **O1 20-Fill Sprint** bar (filled O1 orders out of 20, fills waiting for a post-fill markout,
   Quick-Log Fill) sits above the Execution Coach and in the staging ticket. The markout modal saves each fill's combo mid
   15+ minutes later, typed in or fetched live when every saved leg has a two-sided quote. The **Core Holdings** table
   next to the Wealthsimple importer edits `data/tfsa_profile.json::core_holdings` directly.
-- **Tab 5 Mission Lab**: Mission Control's **Cloud Recorder Health** strip shows the last `options-data` stock/estimates
+- **Studies**: Mission Control's **Cloud Recorder Health** strip shows the last `options-data` stock/estimates
   and crypto nights; a study with no fresh rows but a fresh zero-signal heartbeat reads `OK_QUIET`.
-- **`/decide` Tab 4**: the Weekly Review's **Mastery Flywheel** counts O1 fills (20), blind replay reps (50) and the
+- **Journal & score**: the Weekly Review's **Mastery Flywheel** counts O1 fills (20), blind replay reps (50) and the
   share of plans/picks with a thesis.
 
 ---
 
 ### Option B Crypto Cockpit (`/crypto`)
 
-The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto` (**[B] CRYPTO** in the top bar, or Shift+B; `a` returns). Guide: [CRYPTO_DESK.md](CRYPTO_DESK.md).
+The same server hosts the separate crypto desk at `http://127.0.0.1:8000/crypto` (the Crypto screens in each section, or key `b`; `a` returns). Guide: [CRYPTO_DESK.md](CRYPTO_DESK.md).
 
-- **`1` – `9`**: Desk, Trade Lab, Signals, Carry and options, Book, Lab, Odds, Levels, Replay · **`s`**: scan · **`t`**: theme · click any coin to chart it and plan a trade
+- **Coin page** (`/crypto#tab=coin&coin=BTC`): one coin's chart, levels, odds and trade card together · **`s`**: scan · **`t`**: theme · click any coin to chart it and plan a trade
 - Deep links: `/crypto#tab=signals`, `/crypto#coin=SOL`
 
 | Command | What it does |

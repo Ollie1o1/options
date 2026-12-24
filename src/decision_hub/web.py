@@ -234,13 +234,14 @@ class DecisionWebApp:
         wallet_snap = None
         try:
             desk = self.hub._get_crypto_desk()
-            snap = getattr(desk, "snapshot", None) if desk is not None else None
+            snap = getattr(desk, "last", None) if desk is not None else None
             if snap is not None and getattr(snap, "wallet", None) is not None:
                 wallet_snap = snap.wallet
         except Exception:  # noqa: BLE001
             wallet_snap = None
         return build_unified_portfolio(
             ohlcv_db=self.hub.ohlcv_db,
+            journal_db=self.hub.journal_db,
             wallet_snapshot=wallet_snap,
         )
 

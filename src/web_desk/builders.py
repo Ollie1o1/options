@@ -222,7 +222,7 @@ def _build_desk_overview_uncached(
         pass
 
     # Options forensics (100 reconstructed closed-trade paths, ~180 KB) is lazy-loaded
-    # via `/desk/api/options-forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
+    # via `/desk/api/options/forensics` when the user opens Tab 4 (Book) so `/overview` stays fast.
     options_forensics: Dict[str, Any] = {"lazy": True}
 
     profit_loop: Dict[str, Any] = {}
@@ -252,6 +252,7 @@ def _build_desk_overview_uncached(
     freshness_banner = build_freshness_banner(
         ohlcv_last=health_info.get("ohlcv_last") or snap.ohlcv_as_of,
         chain_last=chain_last,
+        ohlcv_db="data/equity_ohlcv.db",
     )
 
     return _clean_json(
@@ -856,6 +857,18 @@ def build_desk_options_scan(
             "rows": serialized,
         }
     )
+
+
+def build_desk_option_costs(*, days: int = 2, budget: str = "fit") -> Dict[str, Any]:
+    """The Cheapest options tab. `budget="fit"` keeps contracts one trade may risk (Evaluate's limit)."""
+    from src.decision_hub.cost_board import build_cost_board
+    from src.decision_hub.gate import trade_risk_limit
+    from src.profile import load_profile
+
+    prof = load_profile()
+    limit = trade_risk_limit(prof.risk_budget_usd, float(prof.tfsa_usd) if prof.tfsa_usd > 0 else 5_000.0)
+    board = build_cost_board(sessions=days, budget_usd=limit if budget == "fit" else None, broker=str(prof.broker or "wealthsimple_usd"))
+    return {**board, "risk_limit_usd": limit, "profile_risk_usd": float(prof.risk_budget_usd)}
 
 
 def build_desk_discover(*, provider: Optional[Any] = None) -> Dict[str, Any]:

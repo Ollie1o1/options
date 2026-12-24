@@ -246,8 +246,8 @@ def test_scoreboard_lists_all_four_playbooks_even_before_any_test(app: CryptoWeb
 def test_page_is_self_contained_and_carries_its_own_theme_key() -> None:
     assert "crypto-desk-theme" in CRYPTO_HTML and "desk-bloomberg-theme" not in CRYPTO_HTML
     assert not re.findall(r"""(?:src|href)=["']https?://""", CRYPTO_HTML)
-    assert 'href="/desk"' in CRYPTO_HTML
-    for tab in ("desk", "trade", "signals", "carry", "book", "lab", "odds", "levels"):
+    assert 'href="/desk#tab=' in CRYPTO_HTML
+    for tab in ("desk", "trade", "signals", "carry", "book", "lab", "odds", "levels", "coin"):
         assert f'id="tab-{tab}"' in CRYPTO_HTML
     assert "/crypto/api/simulate" in CRYPTO_HTML or "'simulate'" in CRYPTO_HTML
     assert "data-sim" in CRYPTO_HTML and "placeLadderLabels" in CRYPTO_HTML
@@ -278,7 +278,7 @@ def test_page_script_parses_when_node_is_available(tmp_path: Any) -> None:
 def test_tfsa_terminal_links_to_the_crypto_desk() -> None:
     from src.web_terminal import TERMINAL_HTML
 
-    assert 'href="/crypto"' in TERMINAL_HTML
+    assert 'href="/crypto#tab=' in TERMINAL_HTML
 
 
 def test_stdlib_server_routes_crypto_and_keeps_the_tfsa_desk(app: CryptoWebApp, monkeypatch: pytest.MonkeyPatch) -> None:

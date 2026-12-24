@@ -18,6 +18,7 @@ Single source of truth for:
 """
 from __future__ import annotations
 
+from src.web_nav import NAV_CSS, NAV_JS
 from src.web_vendor import LWC_URL
 
 SHARED_THEME_KEY = "options-desk-theme"
@@ -629,6 +630,7 @@ code {
   padding: 1px 5px;
   font-size: 0.9em;
   color: var(--strong);
+  overflow-wrap: anywhere;
 }
 kbd, .kbd {
   display: inline-block;
@@ -771,7 +773,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 .pc-read {
   position: absolute; top: 6px; left: 8px; z-index: 3; pointer-events: none;
   padding: 2px 7px; border-radius: 4px; background: var(--glass);
-  font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap;
+  font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: normal; max-width: calc(100% - 70px);
 }
 .pc-read b { color: var(--ink); font-weight: 600; }
 .pc-read .up { color: var(--good); }
@@ -1533,7 +1535,7 @@ function metricChipsHtml(text) {
   const specs = [
     ['Sharpe', /Sharpe\s+([+-]?\d+(?:\.\d+)?)/i, ''],
     ['PF', /\bPF\s+(\d+(?:\.\d+)?)/i, 'good'],
-    ['Win', /\b(\d{2,3}%)\s*(?:\[|\(n=)/i, 'good'],
+    ['Win', /(?:^|[^\d.+-])(\d{2,3}%)\s*(?:\[|\(n=)/i, 'good'],
     ['Avg', /Avg\s+([+-]\d+(?:\.\d+)?%)/i, ''],
     ['DD', /(?:Drawdown|AvgLoss)\s+(-?\d+(?:\.\d+)?%)/i, 'bad'],
     ['12-1m', /12-1m\s+([+-]?\d+(?:\.\d+)?%)/i, 'good'],
@@ -2051,7 +2053,8 @@ function renderUnifiedPortfolioHtml(u, opts) {
 }
 // ---- end shared quant UI kit ----
 """.strip()
-UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL)
+UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL) + NAV_JS
+SHARED_CSS = SHARED_CSS + NAV_CSS
 
 
 def theme_js(

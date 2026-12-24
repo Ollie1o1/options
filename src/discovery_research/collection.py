@@ -13,6 +13,7 @@ from src.breakout.data import DEFAULT_DB
 from src.breakout.refresh import OVERLAP_DAYS, completed_session, inactive_ohlcv_tickers, refresh_universe
 from src.exchange_calendar import is_toronto, last_session, sessions
 from src.paths import repo_path
+from src.price_coverage import fetch_order
 from .coverage import snapshot, write_report
 
 
@@ -78,8 +79,9 @@ def collect(*, config_path: str = repo_path("configs/discovery_research_v1.json"
             pass
     result = None
     if update:
-        # A later run the same evening asks only for what is still missing.
-        waiting = awaiting(prices_path, symbols, completed_session(now))
+        # A later run the same evening asks only for what is still missing. The core sleeve's ETFs and anything held
+        # come first, so a run that is cut short leaves out the tickers that matter least.
+        waiting = fetch_order(awaiting(prices_path, symbols, completed_session(now)))
         result = (refresh_universe(prices_path, waiting, now=now) if waiting or not symbols else
                   {"through": completed_session(now), "symbols": {}, "complete": True, "inserted": 0, "revised": 0})
         result["already_current"] = len(symbols) - len(waiting)

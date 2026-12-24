@@ -373,8 +373,8 @@ def test_decide_page_is_self_contained_xss_safe_valid_js_and_linked_from_desks(t
     assert not re.findall(r"""(?:src|href)=["']https?://""", DECIDE_HTML)
     for tab in ("finder", "evaluate", "scorecard"):
         assert f'id="tab-{tab}"' in DECIDE_HTML
-    assert 'href="/desk"' in DECIDE_HTML and 'href="/crypto"' in DECIDE_HTML
-    assert 'href="/decide"' in TERMINAL_HTML and 'href="/decide"' in CRYPTO_HTML
+    assert 'href="/desk#tab=' in DECIDE_HTML and 'href="/crypto#tab=' in DECIDE_HTML
+    assert 'href="/decide#tab=' in TERMINAL_HTML and 'href="/decide#tab=' in CRYPTO_HTML
 
     script = DECIDE_HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     raw = re.findall(r"\$\{(?:it|d|r|c|f|v|x|g|a|h)\.(?:headline|why|thesis|lesson|detail|text|symbol|note|summary)\}", script)

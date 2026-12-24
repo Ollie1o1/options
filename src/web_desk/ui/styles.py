@@ -188,4 +188,9 @@ svg { width:100%; height:auto; display:block; }
   display:flex; height:10px; border-radius:999px; overflow:hidden; background:var(--bg);
   border:1px solid var(--line); margin:6px 0;
 }
+.cb-ctl { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
+.cb-ctl .muted { font-size:12px; margin-left:8px; }
+.cb-ctl .muted:first-child { margin-left:0; }
+.cb-bar { height:5px; border-radius:99px; background:var(--bg); border:1px solid var(--line); margin-top:4px; overflow:hidden; }
+.cb-bar i { display:block; height:100%; background:var(--amber); }
 """

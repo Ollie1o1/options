@@ -253,7 +253,7 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-06-01",
-     "finding": "Counts only until 26 recorded weeks; BTC/ETH trend picks are read with the rest (moved from 2028-01-03 on 2026-12-16). Amended 2026-12-03 before the first row: the evening research job also records stock picks (flagged), graded alone for context only."},
+     "finding": "Counts only until 26 recorded weeks; BTC/ETH trend picks are read with the rest (moved from 2028-01-03 on 2026-12-16). Amended 2026-12-03 before the first row: the evening research job also records stock picks (flagged), graded alone for context only. Amended 2026-12-24 with no outcome read: a bearish lens row (Bear Call, guidance cut) no longer counts as a vote for a long pick."},
     {"id": "earnings-implied-move-forward",
      "question": "When options price less than a stock's trailing 12-report median earnings move, does the realized move exceed the priced move more often?",
      "prereg": "PREREG_EARNINGS_IMPLIED_MOVE_FORWARD_20261205.md",

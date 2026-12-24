@@ -210,7 +210,7 @@ def test_catalyst_thesis_engine_triggers_custom_planner_and_idempotent_log(tmp_p
     plumbing_file = tmp_path / "macro_plumbing.json"
     plumbing_file.write_text(
         json.dumps({
-            "updated_at": "2026-12-06T22:00:00Z",
+            "updated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # an old "24h" move is not news
             "vix_curve": {"vix9d": 15.0, "vix": 16.5, "vix3m": 19.0, "vix6m": 20.5},
             "vix_term_label": "CONTANGO",
             "fed_net_liquidity_b": 6100.0,

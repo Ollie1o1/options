@@ -518,6 +518,17 @@ async def desk_api_options_scan(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/desk/api/options/costs")
+async def desk_api_option_costs(days: int = Query(default=2, ge=1, le=3), budget: str = Query(default="fit")):
+    import asyncio
+    from .web_terminal import build_desk_option_costs
+
+    try:
+        return JSONResponse(await asyncio.to_thread(build_desk_option_costs, days=days, budget=budget))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/desk/api/discover")
 async def desk_api_discover():
     import asyncio
@@ -694,6 +705,26 @@ async def crypto_desk_route(request: Request, rest: str = ""):
         media_type=reply.content_type,
         headers={"Cache-Control": "no-store", **reply.headers},
     )
+
+
+# ── Front page (`/` and `/now`) ─────────────────────────────────────────────
+
+@app.get("/")
+@app.get("/now")
+@app.get("/now/{rest:path}")
+async def front_page_route(request: Request, rest: str = ""):
+    """Delegate the front page to the handler the stdlib server uses."""
+    import asyncio
+
+    from .now_desk.web import get_app
+
+    loop = asyncio.get_event_loop()
+    reply = await loop.run_in_executor(
+        _executor, lambda: get_app().handle("GET", request.url.path, headers=dict(request.headers)))
+    if reply is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return Response(content=reply.body, status_code=reply.status, media_type=reply.content_type,
+                    headers={"Cache-Control": "no-store", **reply.headers})
 
 
 # ── Unified Decision Hub (`/decide`) ────────────────────────────────────────

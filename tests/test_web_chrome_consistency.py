@@ -1,4 +1,4 @@
-"""Consistency & syntax guards for the unified web cockpit chrome across /decide, /desk, /crypto, and /guide."""
+"""Consistency & syntax guards for the unified web cockpit chrome across /now, /decide, /desk, /crypto, and /guide."""
 from __future__ import annotations
 
 import json
@@ -12,10 +12,12 @@ import pytest
 from src.crypto_desk.web_page import CRYPTO_HTML
 from src.decision_hub.guide_page import GUIDE_HTML
 from src.decision_hub.web_page import DECIDE_HTML
+from src.now_desk.ui import NOW_HTML
 from src.web_chrome import SHARED_DENSITY_KEY, SHARED_THEME_KEY, UI_KIT_JS, theme_js
 from src.web_terminal import TERMINAL_HTML
 
 ALL_PAGES = (
+    ("now", NOW_HTML),
     ("decide", DECIDE_HTML),
     ("desk", TERMINAL_HTML),
     ("crypto", CRYPTO_HTML),
@@ -23,7 +25,7 @@ ALL_PAGES = (
 )
 
 
-def test_all_four_pages_share_unified_chrome_theme_and_sizing() -> None:
+def test_all_pages_share_unified_chrome_theme_and_sizing() -> None:
     for name, html in ALL_PAGES:
         for placeholder in ("/*SHARED_CSS*/", "/*THEME_JS*/", "/*UI_KIT_JS*/", "/*FAN_CSS*/", "/*FAN_JS*/"):
             assert placeholder not in html, f"Unreplaced placeholder {placeholder} in {name}"
@@ -44,7 +46,7 @@ def test_all_four_pages_share_unified_chrome_theme_and_sizing() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_all_four_page_scripts_parse_cleanly_in_node(tmp_path: Path) -> None:
+def test_all_page_scripts_parse_cleanly_in_node(tmp_path: Path) -> None:
     node = shutil.which("node")
     assert node is not None
     for name, html in ALL_PAGES:

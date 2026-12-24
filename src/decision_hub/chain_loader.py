@@ -733,7 +733,7 @@ def inspect_local_freshness(
     crypto_refreshing: bool = False,
     now_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Fast (<15ms) unified freshness report across equity OHLCV, option chain archive, and crypto desk."""
+    """Fast unified freshness report across equity OHLCV, option chain archive, and crypto desk."""
     now = float(now_ts if now_ts is not None else dt.datetime.now(dt.timezone.utc).timestamp())
     today = dt.datetime.fromtimestamp(now, tz=ZoneInfo("America/New_York")).date()
 
@@ -772,7 +772,6 @@ def inspect_local_freshness(
     # 2. chain_archive.db
     ch_last: Optional[str] = None
     ch_symbols = 0
-    ch_rows = 0
     ch_mtime: Optional[int] = None
     if chain_db:
         full_ch = repo_path(chain_db)
@@ -781,13 +780,16 @@ def inspect_local_freshness(
                 ch_mtime = int(os.path.getmtime(full_ch) * 1000)
                 con = sqlite3.connect(f"file:{full_ch}?mode=ro", uri=True, timeout=5.0)
                 try:
+                    # One index seek per symbol: a plain MAX / COUNT DISTINCT reads all 1.5M index rows (2.4 s).
                     r = con.execute(
-                        "SELECT MAX(snap_date), COUNT(DISTINCT symbol), COUNT(*) FROM chain_snapshots"
+                        "WITH RECURSIVE s(sym) AS (SELECT MIN(symbol) FROM chain_snapshots UNION ALL "
+                        "SELECT (SELECT MIN(symbol) FROM chain_snapshots WHERE symbol > s.sym) FROM s WHERE s.sym IS NOT NULL) "
+                        "SELECT MAX((SELECT MAX(snap_date) FROM chain_snapshots WHERE symbol = s.sym)), COUNT(*) "
+                        "FROM s WHERE sym IS NOT NULL"
                     ).fetchone()
                     if r and r[0]:
                         ch_last = str(r[0])[:10]
                         ch_symbols = int(r[1] or 0)
-                        ch_rows = int(r[2] or 0)
                 finally:
                     con.close()
             except (OSError, sqlite3.Error):
@@ -820,8 +822,21 @@ def inspect_local_freshness(
     elif crypto_refreshing:
         cr_status = "refreshing"
 
+    # One verdict for every page: the same function the /desk badge uses, over the same dates.
+    verdict: Optional[Dict[str, Any]] = None
+    try:
+        from src.web_desk.freshness import build_freshness_banner
+
+        verdict = build_freshness_banner(
+            ohlcv_last=eq_last, chain_last=ch_last, ohlcv_db=ohlcv_db,
+            now_utc=dt.datetime.fromtimestamp(now, tz=dt.timezone.utc),
+        )
+    except Exception:  # noqa: BLE001 - the dates above still show when the verdict cannot be worked out
+        verdict = None
+
     return {
         "asof_ms": int(now * 1000),
+        "verdict": verdict,
         "equity_ohlcv": {
             "status": eq_status,
             "last_date": eq_last,
@@ -834,7 +849,6 @@ def inspect_local_freshness(
             "last_date": ch_last,
             "age_days": ch_age_days,
             "symbols": ch_symbols,
-            "rows": ch_rows,
             "mtime_ms": ch_mtime,
         },
         "crypto_snapshot": {
