@@ -66,6 +66,16 @@ def _strike_slug(k: float) -> str:
     return txt.replace(".", "p").replace("-", "m")
 
 
+def long_vehicle_id(expiration: str, strike: float, opt_type: str) -> str:
+    """The id of one exact long option, as the ranking and the cost board name it."""
+    return f"rank_long_{expiration.replace('-', '')}_{_strike_slug(float(strike))}{opt_type[0]}"
+
+
+def find_long_contract(vehicle_id: str, by_exp: Mapping[str, Sequence[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """The quoted contract a `rank_long_` id names; None when it is not quoted now."""
+    return next((c for exp, rows in by_exp.items() for c in rows if long_vehicle_id(exp, float(c["strike"]), str(c["type"])) == vehicle_id), None)
+
+
 def _fmt_px(px: Optional[float]) -> str:
     if px is None or not math.isfinite(px):
         return "n/a"
@@ -479,7 +489,7 @@ def rank_equity_chain(
             vid = (
                 "long_option_90d"
                 if _matches_legacy_long(c_with_spot)
-                else f"rank_long_{exp.replace('-', '')}_{_strike_slug(float(c['strike']))}{opt_type[0]}"
+                else long_vehicle_id(exp, float(c["strike"]), opt_type)
             )
             veh = build_long_option_vehicle(
                 symbol=symbol, direction=direction, spot=eff_spot, iv_default=rv20,

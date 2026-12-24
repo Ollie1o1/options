@@ -1095,6 +1095,15 @@ def run_headless(db_path: str = "paper_trades.db",
     except Exception:
         pass
 
+    # Paper decisions in the journal close themselves at their stop or time limit, from finished daily bars.
+    try:
+        if db_path == "paper_trades.db":
+            from src.decision_hub.paper_exits import close_due
+            for hit in close_due():
+                print(f"paper exit: {hit['symbol']} closed on its {hit['reason']} rule ({hit['date']})")
+    except Exception as exc:
+        print(f"paper exits skipped: {exc}")
+
     try:
         return run_startup_maintenance(
             db_path=db_path, phase1_start=phase1_start, state_path=state_path,

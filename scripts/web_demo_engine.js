@@ -1,5 +1,5 @@
 /* Client-side interactive quant demo engine for static Vercel hosting of Options Desk.
- * Intercepts /decide/api/*, /desk/api/*, and /crypto/api/* using real exported market snapshots
+ * Intercepts /now/api/*, /decide/api/*, /desk/api/*, and /crypto/api/* using real exported market snapshots
  * plus live in-browser Black-Scholes pricing, 2D Price x IV risk surfaces, cross-asset book risk,
  * GARCH odds leverage/stop sliders, and sessionStorage-sandboxed paper books.
  */
@@ -1448,11 +1448,33 @@
     }
 
     // Pass through non-API assets (e.g. ./data/*.json)
-    if (!path.startsWith('/decide/api') && !path.startsWith('/desk/api') && !path.startsWith('/crypto/api')) {
+    if (!path.startsWith('/decide/api') && !path.startsWith('/desk/api') && !path.startsWith('/crypto/api') && !path.startsWith('/now/api')) {
       return _origFetch(url, opts);
     }
 
     const core = await loadChunk('core');
+
+    // ── /now/api/* ── positions and to-dos come from the sandboxed paper journal of this browser session
+    if (path.startsWith('/now/api/')) {
+      const now = core.now || {}, open = (getSess('demo-decide-journal', core.decide_journal) || {}).open || [];
+      const rows = open.map(r => {
+        const near = Number(r.dist_to_stop_pct) <= 0.015;
+        return { id: 'journal:' + r.id, book: 'journal', book_label: 'Journal', symbol: r.symbol, side: r.direction === 'bear' ? 'SHORT' : 'LONG', mode: 'paper',
+          asset: r.asset_class === 'crypto' ? 'crypto' : 'stock', what: String(r.vehicle || '').replace(/_/g, ' '), opened: null, entry: r.entry_px, mark: r.mark_px,
+          mark_as_of: r.mark_as_of, stop: r.stop_px, target: r.target_px, exit_by: null, risk_usd: r.max_risk_usd, pnl_usd: r.unrealized_usd, liq: null,
+          closes_itself: r.vehicle === 'shares', href: './decide.html#tab=scorecard', needs: near ? [{ level: 'watch', code: 'NEAR_STOP', text: 'Close to its stop.' }] : [] };
+      });
+      if (path === '/now/api/positions') {
+        const risk = rows.reduce((a, r) => a + Number(r.risk_usd || 0), 0);
+        return jsonReply({ rows, count: rows.length, needs_action: 0, capital_usd: 15000, facts: [],
+          heat: { risk_usd: risk, pct: risk / 150, cap_pct: 10, status: 'NORMAL', worst_usd: null, worst_label: '' } });
+      }
+      if (path === '/now/api/attention') {
+        const items = rows.filter(r => r.needs.length).map(r => ({ level: 'watch', title: r.symbol + ' ' + r.side.toLowerCase() + ' (journal, paper)', text: r.needs[0].text, href: r.href, action: 'Open it' }));
+        return jsonReply({ items, act: 0, failed: [], facts: [] });
+      }
+      return jsonReply(now[path.slice('/now/api/'.length)] || {});
+    }
 
     // ── /decide/api/* ──
     if (path === '/decide/api/freshness') return jsonReply(core.decide_freshness || {});
@@ -1650,6 +1672,10 @@
     if (path === '/desk/api/options/intel') {
       const op = await loadChunk('options');
       return jsonReply(op.intel || {});
+    }
+    if (path === '/desk/api/options/costs') {
+      const opt = await loadChunk('options');
+      return jsonReply((opt.costs || {})[(u.searchParams.get('days') || '2') + ':' + (u.searchParams.get('budget') || 'fit')] || { available: false, reason: 'No stored quotes in this demo.', rows: [] });
     }
     if (path === '/desk/api/discover') {
       const op = await loadChunk('options');

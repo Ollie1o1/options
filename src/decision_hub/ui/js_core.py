@@ -13,7 +13,7 @@ const S = {
   freshness: null,
   actionAlerts: [],
   refreshingData: false,
-  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:14, risk_usd:150, stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', signal_id:null, refresh_live_quotes:false },
+  evalReq: { symbol:'SPY', asset_class:'auto', direction:'bull', horizon_days:3, risk_usd:'', stop_pct:5, target_pct:'', leverage:'', account_type:'tfsa', vehicle_id:null, source:'my_idea', signal_id:null, refresh_live_quotes:false },
   evalThesisCtx: null,
   evalRes: null,
   evalBusy: false,
@@ -69,7 +69,7 @@ JS_TABS_EVENTS = r"""function show(tab) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + tab));
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
-  try { localStorage.setItem('decision-hub-tab', tab); } catch {}
+  syncNav(tab); rememberTab(tab);
   if (tab === 'finder') { renderFinder(); if (!S.finder) loadFinder(); }
   else if (tab === 'thesis') { renderThesisTab(); if (!S.theses) loadTheses(false); }
   else if (tab === 'evaluate') { renderEvaluate(); requestAnimationFrame(fitFans); }
@@ -89,7 +89,7 @@ document.addEventListener('click', async e => {
   else if (ds.eval) {
     const [sym, ac, dir, hd, sp, src, sig, acct, vid] = ds.eval.split('|');
     S.evalThesisCtx = null;
-    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||14, stop_pct:+sp||5, account_type:acct||S.evalReq.account_type, vehicle_id:vid||null, source:src||'tier2_confluence', signal_id:sig||null};
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:ac||'auto', direction:dir||'bull', horizon_days:+hd||3, stop_pct:+sp||5, account_type:acct||S.evalReq.account_type, vehicle_id:vid||null, source:src||'tier2_confluence', signal_id:sig||null};
     show('evaluate'); runEvaluate();
   }
   else if (ds.teval !== undefined) {
@@ -128,6 +128,8 @@ document.addEventListener('click', async e => {
   else if (ds.qsym) { S.evalReq = {...S.evalReq, symbol:ds.qsym, asset_class:'auto', vehicle_id:null, source:'my_idea', signal_id:null}; syncEvalForm(); runEvaluate(); }
   else if (ds.veh) { S.evalReq.vehicle_id = ds.veh; runEvaluate(); }
   else if (t.id === 'b-log-decision') openLogModal();
+  else if (t.id === 'b-quick-paper') quickPaperLog();
+  else if (t.id === 'b-live-quote') { S.evalReq.refresh_live_quotes = true; syncEvalForm(); runEvaluate(); }
   else if (t.id === 'b-stage-crypto') stageCryptoFromEval();
   else if (t.id === 'b-copy-ticket') {
     const pre = $('ticket-pre');
@@ -221,32 +223,13 @@ document.addEventListener('submit', async e => {
     const fd = new FormData(f), v = Object.fromEntries(fd);
     const sym = v.symbol.trim().toUpperCase();
     const changedIdea = sym !== S.evalReq.symbol || v.asset_class !== S.evalReq.asset_class || v.direction !== S.evalReq.direction;
-    S.evalReq = {...S.evalReq, symbol:sym, asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||14, risk_usd:+v.risk_usd||150, stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null, ...(changedIdea ? {signal_id:null, source:'my_idea'} : {})};
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||3, risk_usd:+v.risk_usd||'', stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null, ...(changedIdea ? {signal_id:null, source:'my_idea'} : {})};
     runEvaluate();
   } else if (f.id === 'f-jlog') {
     const d = S.evalRes; if (!d) return;
-    const v = Object.fromEntries(new FormData(f)), wp = d.gate.walk_away_plan;
-    const os = _oddsSnapshot(d);
-    const tctx = S.evalThesisCtx || {};
-    const regPosture = tctx.regime_at_entry || (S.theses && S.theses.regime && S.theses.regime.posture) || '';
+    const v = Object.fromEntries(new FormData(f));
     try {
-      await api('journal/log', {
-        asset_class:d.asset_class, symbol:d.symbol, direction:d.direction, vehicle:d.selected_vehicle_id,
-        source:v.source, signal_id:S.evalReq.signal_id || null, thesis_tag:v.thesis_tag, thesis_type:v.thesis_type || tctx.thesis_type || null,
-        conviction:+v.conviction, thesis:v.thesis,
-        invalidation_note:v.invalidation_note || tctx.invalidation_note || null,
-        counter_thesis:v.counter_thesis || tctx.counter_thesis || null,
-        regime_at_entry:regPosture || null,
-        catalyst_trigger:tctx.catalyst_trigger || null,
-        entry_px:v.entry_px ? +v.entry_px : d.spot_px,
-        stop_px:v.stop_px ? +v.stop_px : wp.invalidation_stop_px,
-        target_px:v.target_px ? +v.target_px : wp.target_px,
-        exit_date:v.exit_date || wp.exit_date,
-        max_risk_usd:+v.max_risk_usd, mode:v.mode, gate_verdict:d.gate.verdict, gate_pass_count:d.gate.pass_count,
-        user_win_prob:v.user_win_pct ? (+v.user_win_pct / 100) : null, market_win_prob:d.market_win_prob_ref,
-        odds_p_stop:os.pStop, odds_p_target_first:os.pTgt, odds_bad_week_pct:os.bw,
-        odds_book_marginal_usd:os.mBook, odds_market_vs_model:os.mvm
-      });
+      await api('journal/log', journalBody(d, v));
       $('dlg').close(); show('scorecard'); showHudToast('Decision logged to journal', 'good');
     } catch (err) { $('dlg-err').textContent = err.message; }
   } else if (f.id === 'f-jclose') {
@@ -283,11 +266,19 @@ loadTheses(false);
 loadUnifiedPortfolio();
 loadBookRisk(null);
 (async () => { try { const w = await api('weather'); if ((w.lines || []).length) $('weather-bar').innerHTML = w.lines.map(esc).join('<br/>'); } catch {} })();
-let first = 'finder';
-try {
-  const qpTab = new URLSearchParams(location.search).get('tab');
-  const hTab = (location.hash || '').replace(/^#(?:tab=)?/, '');
-  first = qpTab || hTab || localStorage.getItem('decision-hub-tab') || 'finder';
-} catch {}
-show(['finder','thesis','evaluate','scorecard'].includes(first) ? first : 'finder');
+/* #tab=evaluate&symbol=NVDA&asset=equity&dir=bull&days=3 opens the check already filled in. */
+function routeHash() {
+  const p = navParams(), old = (location.hash || '').replace(/^#/, '');
+  const tab = p.get('tab') || new URLSearchParams(location.search).get('tab') || old;
+  const sym = (p.get('symbol') || '').toUpperCase().replace(/[^A-Z0-9.\-]/g, '');
+  if (tab === 'evaluate' && sym) {
+    S.evalReq = {...S.evalReq, symbol:sym, asset_class:p.get('asset') === 'crypto' ? 'crypto' : p.get('asset') === 'equity' ? 'equity' : 'auto',
+      direction:p.get('dir') === 'bear' ? 'bear' : 'bull', horizon_days:+p.get('days') || S.evalReq.horizon_days, vehicle_id:p.get('vehicle') || null,
+      signal_id:null, source:'my_idea'};
+    show('evaluate'); runEvaluate(); return;
+  }
+  show(['finder','thesis','evaluate','scorecard'].includes(tab) ? tab : 'finder');
+}
+window.addEventListener('hashchange', routeHash);
+routeHash();
 """

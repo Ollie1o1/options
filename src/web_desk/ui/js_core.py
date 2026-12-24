@@ -51,8 +51,27 @@ function showTab(id) {
   });
   const pane = document.getElementById('tab-' + id);
   if (pane) pane.classList.add('active');
+  syncNav(id);
+  rememberTab(id);
   if (id === 'book') loadOptionsForensics(false);
 }
+/* A tab opened from the navigation also loads what it needs; code that opens one itself loads its own. */
+function openTab(id) {
+  showTab(id);
+  if (id === 'sandbox') runSandbox();
+  else if (id === 'options') loadOptionsScan(false);
+  else if (id === 'discover') loadDiscover(false);
+  else if (id === 'costs') loadCostBoard(false);
+  else if (id === 'card' && !_CARD_DATA) openCard('SPY');
+}
+function routeHash() {
+  const p = navParams(), tab = p.get('tab') || new URLSearchParams(location.search).get('tab') || 'today';
+  const tk = (p.get('ticker') || '').toUpperCase().replace(/[^A-Z0-9.\\-]/g, '');
+  if (tab === 'card' && tk) { openCard(tk); return; }
+  if (tab === 'sandbox' && tk) document.getElementById('sb-tk').value = tk;
+  openTab(document.getElementById('tab-' + tab) ? tab : 'today');
+}
+window.addEventListener('hashchange', routeHash);
 
 let _OF_LOADING = false;
 async function loadOptionsForensics(force=false) {
@@ -91,15 +110,15 @@ document.addEventListener('click', e => {
 });
 
 const DESK_CMDS = [
-  ['TODAY', '1 Today & TFSA cockpit'],
-  ['SECTORS', '2 Sectors & 5-Week Comet RRG'],
-  ['ALPHA', '3 Alpha Labs (Skew, GEX, Macro, EDGAR)'],
-  ['BOOK', '4 Ghost Benchmark Race & TFSA Book'],
-  ['LAB', '5 Mission Lab & Pipeline Health'],
-  ['SANDBOX', '7 Interactive Payoff + SVI Sandbox'],
-  ['OPTIONS', '8 Multi-Strategy Options Hub'],
-  ['DISCOVER', '9 Broad Discovery (800+ Screener)'],
-  ['RITUAL', '0 60-Second Morning Ritual'],
+  ['TODAY', 'Stocks today: the core sleeve and its orders'],
+  ['SECTORS', 'Sectors & 5-Week Comet RRG'],
+  ['ALPHA', 'Alpha Labs (Skew, GEX, Macro, EDGAR)'],
+  ['BOOK', 'Ghost Benchmark Race & TFSA Book'],
+  ['LAB', 'Mission Lab & Pipeline Health'],
+  ['SANDBOX', 'Interactive Payoff + SVI Sandbox'],
+  ['OPTIONS', 'Multi-Strategy Options Hub'],
+  ['DISCOVER', 'Broad Discovery (800+ Screener)'],
+  ['RITUAL', '60-Second Morning Ritual'],
   ['SPY', 'Evidence Card: SPY'],
   ['QQQ', 'Evidence Card: QQQ'],
   ['NVDA', 'Evidence Card: NVDA'],
@@ -107,9 +126,9 @@ const DESK_CMDS = [
   ['SPY WB', 'Payoff + SVI Sandbox for SPY'],
   ['SCAN bull_put', 'Scan 60-120d Bull Put spreads'],
   ['SCAN covered_call', 'Scan TFSA Covered Calls'],
-  ['DECIDE', 'Go to [★] Decide Hub (/decide)'],
-  ['CRYPTO', 'Go to [B] Crypto Desk (/crypto)'],
-  ['GUIDE', 'Go to [?] Platform Guide (/guide#stocks)'],
+  ['DECIDE', 'Find an idea or check one (/decide)'],
+  ['CRYPTO', 'Crypto today (/crypto)'],
+  ['GUIDE', 'How each screen works (/guide)'],
   ['THEME', 'Cycle Dark / Slate / Paper theme'],
   ['DENSITY', 'Toggle Comfortable / Compact density'],
 ];
@@ -126,7 +145,8 @@ function renderDeskCmd(q) {
   const list = document.getElementById('cmd-dlg-list');
   if (!list) return;
   const s = String(q || '').trim().toLowerCase();
-  const hits = DESK_CMDS.filter(([k, d]) => !s || k.toLowerCase().includes(s) || d.toLowerCase().includes(s)).slice(0, 12);
+  const hits = DESK_CMDS.filter(([k, d]) => !s || k.toLowerCase().includes(s) || d.toLowerCase().includes(s))
+    .concat(navMatches(s).map(n => [n.name, n.hint])).slice(0, 12);
   let html = hits.map(([k, d]) =>
     `<button class="cmd-item" type="button" onclick="pickDeskCmd('${esc(k)}')"><b>${esc(k)}</b><span class="muted">${esc(d)}</span></button>`
   ).join('');
@@ -166,9 +186,8 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (_anyModalOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
-  const map = {'0':'ritual','1':'today','2':'sectors','3':'alpha','4':'book','5':'lab','6':'card','7':'sandbox','8':'options','9':'discover'};
-  if (map[e.key]) { showTab(map[e.key]); if (e.key === '7') runSandbox(); if (e.key === '8') loadOptionsScan(false); if (e.key === '9') loadDiscover(false); }
-  else if (e.key === '/') { e.preventDefault(); openDeskCmd(); }
+  if (navKey(e)) return;
+  if (e.key === '/') { e.preventDefault(); openDeskCmd(); }
   else if (e.key === ':') { e.preventDefault(); document.getElementById('cmd-in').focus(); }
   else if (e.key === 't' || e.key === 'T') cycleTheme();
   else if (e.key === 'r') loadAll(true);
@@ -188,6 +207,7 @@ async function runCmd() {
 async function runCmdText(input) {
   const raw = String(input || '').trim();
   if (!raw) return;
+  if (navOpen(raw)) return;
   const parts = raw.split(/\\s+/);
   const cmd = parts[0].toUpperCase();
   const arg = (parts[1] || '').toUpperCase();
@@ -948,5 +968,6 @@ async function loadAll(refresh = false) {
 
 """
 
-JS_BOOT = """loadAll(false);
+JS_BOOT = """routeHash();
+loadAll(false);
 """

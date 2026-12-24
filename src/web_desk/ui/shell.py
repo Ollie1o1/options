@@ -20,12 +20,7 @@ SHELL_BODY = """</style>
   <div class="header-inner">
     <div class="bar">
       <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
-      <span class="switch" aria-label="Desk switcher">
-        <a href="/decide" title="Unified Decision Hub: Find, Evaluate &amp; Scorecard (press d)">[★] Decide</a>
-        <span aria-current="page">[A] TFSA</span>
-        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
-        <a href="/guide#stocks" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
-      </span>
+      <!--NAV_SECTIONS-->
       <span id="h-xheat" class="up-badge tone-cool" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (TFSA + Picks + Options + Crypto)">X-HEAT —</span>
       <span class="right">
         <span id="status-toast" class="toast" role="status">Ready</span>
@@ -35,18 +30,7 @@ SHELL_BODY = """</style>
         <button class="btn" id="b-theme" onclick="cycleTheme()" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
       </span>
     </div>
-    <nav class="tabs" role="tablist" id="tabs">
-      <button role="tab" data-tab="ritual" onclick="showTab('ritual')">0 60s Ritual</button>
-      <button role="tab" class="active" aria-selected="true" data-tab="today" onclick="showTab('today')">1 Today &amp; TFSA</button>
-      <button role="tab" data-tab="sectors" onclick="showTab('sectors')">2 Sectors &amp; RRG</button>
-      <button role="tab" data-tab="alpha" onclick="showTab('alpha')">3 Alpha Labs</button>
-      <button role="tab" data-tab="book" onclick="showTab('book')">4 Ghost Race &amp; Book</button>
-      <button role="tab" data-tab="lab" onclick="showTab('lab')">5 Mission Lab</button>
-      <button role="tab" data-tab="card" onclick="showTab('card')">6 Evidence Card</button>
-      <button role="tab" data-tab="sandbox" onclick="showTab('sandbox'); runSandbox()">7 Payoff Sandbox</button>
-      <button role="tab" data-tab="options" title="OPTIONS HUB" onclick="showTab('options'); loadOptionsScan(false)">8 Options Hub</button>
-      <button role="tab" data-tab="discover" title="DISCOVERY (800+)" onclick="showTab('discover'); loadDiscover(false)">9 Discovery (800+)</button>
-    </nav>
+    <!--NAV_TABS-->
   </div>
 </header>
 
@@ -384,6 +368,7 @@ SHELL_BODY = """</style>
     </div>
   </div>
 
+<!--COSTS_PANE-->
   <!-- [8] OPTIONS HUB (Multi-Strategy Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) -->
   <div id="tab-options" class="tab">
     <div class="grid">

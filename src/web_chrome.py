@@ -18,6 +18,7 @@ Single source of truth for:
 """
 from __future__ import annotations
 
+from src.web_nav import NAV_CSS, NAV_JS
 from src.web_vendor import LWC_URL
 
 SHARED_THEME_KEY = "options-desk-theme"
@@ -2051,7 +2052,8 @@ function renderUnifiedPortfolioHtml(u, opts) {
 }
 // ---- end shared quant UI kit ----
 """.strip()
-UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL)
+UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL) + NAV_JS
+SHARED_CSS = SHARED_CSS + NAV_CSS
 
 
 def theme_js(

@@ -859,6 +859,18 @@ def build_desk_options_scan(
     )
 
 
+def build_desk_option_costs(*, days: int = 2, budget: str = "fit") -> Dict[str, Any]:
+    """The Cheapest options tab. `budget="fit"` keeps contracts one trade may risk (Evaluate's limit)."""
+    from src.decision_hub.cost_board import build_cost_board
+    from src.decision_hub.gate import trade_risk_limit
+    from src.profile import load_profile
+
+    prof = load_profile()
+    limit = trade_risk_limit(prof.risk_budget_usd, float(prof.tfsa_usd) if prof.tfsa_usd > 0 else 5_000.0)
+    board = build_cost_board(sessions=days, budget_usd=limit if budget == "fit" else None, broker=str(prof.broker or "wealthsimple_usd"))
+    return {**board, "risk_limit_usd": limit, "profile_risk_usd": float(prof.risk_budget_usd)}
+
+
 def build_desk_discover(*, provider: Optional[Any] = None) -> Dict[str, Any]:
     """Assemble all 11 Evidence-Lensed Discovery Scanners + Broad Market 600+ Stock Screener (zero network)."""
     from src.topdown.broad_screener import build_broad_stock_screen, get_universe_coverage_stats

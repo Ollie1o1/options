@@ -8,6 +8,7 @@ Three tabbed guides accessible as the 4th option in the top switcher bar:
 from __future__ import annotations
 
 from src.web_chrome import SHARED_CSS, UI_KIT_JS, theme_js
+from src.web_nav import with_nav
 
 GUIDE_HTML = r"""<!doctype html>
 <html lang="en" data-theme="dark">
@@ -34,13 +35,8 @@ td { vertical-align:top; }
   <div class="header-inner">
     <div class="bar">
       <span class="brand"><span class="brand-mark">◆</span>Platform Guide</span>
-      <span class="switch" aria-label="Desk switcher">
-        <a href="/decide" title="Unified Decision Hub (press d)">[★] Decide</a>
-        <a href="/desk" title="Stocks &amp; Options TFSA desk (press a)">[A] TFSA</a>
-        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
-        <span aria-current="page">[?] Guide</span>
-      </span>
-      <span class="muted" style="font-size:12px">Keys: <kbd>1</kbd> Decide · <kbd>2</kbd> Stocks · <kbd>3</kbd> Crypto · <kbd>t</kbd> Theme</span>
+      <!--NAV_SECTIONS-->
+      <span class="muted" style="font-size:12px"><span class="hide-phone">Keys: <kbd>1</kbd> to <kbd>5</kbd> sections · <kbd>t</kbd> theme</span></span>
       <span class="right">
         <button class="btn" id="b-cmd" title="Quick jump palette (Ctrl+K or /)">⌘K Jump</button>
         <button class="btn" id="b-density" title="Toggle Comfortable / Compact density">☰ Cozy</button>
@@ -48,9 +44,9 @@ td { vertical-align:top; }
       </span>
     </div>
     <nav class="tabs" role="tablist" id="tabs">
-      <button role="tab" data-tab="decide">1 Decide Guide</button>
-      <button role="tab" data-tab="stocks">2 Stocks &amp; Options Guide</button>
-      <button role="tab" data-tab="crypto">3 Crypto &amp; Leverage Guide</button>
+      <button role="tab" data-tab="decide">Now, Ideas &amp; Evaluate</button>
+      <button role="tab" data-tab="stocks">Stocks &amp; options</button>
+      <button role="tab" data-tab="crypto">Crypto</button>
     </nav>
   </div>
 </header>
@@ -304,6 +300,7 @@ function paintGuideCmd(raw) {
   const box = $('cmd-list'); if (!box) return;
   const ql = String(raw || '').trim().toLowerCase();
   const hits = GUIDE_CMDS.filter(c => !ql || c.q.includes(ql) || c.desc.toLowerCase().includes(ql));
+  navMatches(ql).forEach(n => hits.push({q:n.name, desc:n.hint}));
   box.innerHTML = hits.map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
 }
 function openGuideCmd() {
@@ -320,7 +317,7 @@ function openGuideCmd() {
 }
 function runGuideCmd(raw) {
   const low = String(raw || '').trim().toLowerCase();
-  if (!low) return;
+  if (!low || navOpen(low)) return;
   if (low === 'decide') { location.href = '/decide'; return; }
   if (low === 'desk') { location.href = '/desk'; return; }
   if (low === 'crypto') { location.href = '/crypto'; return; }
@@ -341,8 +338,8 @@ document.addEventListener('keydown', e => {
   if ($('cmd-dlg') && $('cmd-dlg').open) return;
   if (e.ctrlKey || e.metaKey || e.altKey || ['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.key === '/') { e.preventDefault(); openGuideCmd(); return; }
-  if (TABS[+e.key - 1]) show(TABS[+e.key - 1]);
-  else if (e.key === 'd') location.href = '/decide';
+  if (navKey(e)) return;
+  if (e.key === 'd') location.href = '/decide';
   else if (e.key === 'a') location.href = '/desk';
   else if (e.key === 'b') location.href = '/crypto';
   else if (e.key === 't') theme();
@@ -360,5 +357,6 @@ show(first);
 </body>
 </html>
 """.replace("/*SHARED_CSS*/", SHARED_CSS).replace("/*THEME_JS*/", theme_js("decision-hub-theme")).replace("/*UI_KIT_JS*/", UI_KIT_JS)
+GUIDE_HTML = with_nav(GUIDE_HTML, "guide")
 
 __all__ = ["GUIDE_HTML"]

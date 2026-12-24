@@ -197,4 +197,7 @@ button.lv-pill:hover { border-color:var(--amber); color:var(--strong); }
 .slider-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; padding:8px 11px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; }
 .slider-row input[type=range] { flex:1 1 140px; }
 @media (prefers-reduced-motion:no-preference){ .scanning { animation:pulse 1.4s ease-in-out infinite; } @keyframes pulse { 50% { opacity:.45 } } }
+.coin-answer { font-size: 19px; line-height: 1.3; font-weight: 700; color: var(--strong); margin: 0 0 6px; }
+.coin-now td { background: var(--bg); color: var(--amber); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--strong); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 """

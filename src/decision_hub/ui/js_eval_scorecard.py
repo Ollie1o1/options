@@ -355,7 +355,7 @@ function paintEvalResult() {
   const el = $('ev-out'); if (!el) return;
   if (S.evalErr) { el.innerHTML = `<div class="notice bad">${esc(S.evalErr)}</div>`; return; }
   const d = S.evalRes;
-  if (!d) { el.innerHTML = `<p class="muted ${S.evalBusy?'busy':''}">${S.evalBusy ? 'Building Steelman/Red-Team, 5x3 Payoff Matrix, Historical Analogues and Pre-Buy Gate…' : 'Enter any stock ticker or crypto coin above and press Evaluate.'}</p>`; return; }
+  if (!d) { el.innerHTML = `<p class="muted ${S.evalBusy?'busy':''}">${S.evalBusy ? 'Working out the cost, the move needed and the checks…' : 'Type a stock or coin above and press Check.'}</p>`; return; }
 
   const g = d.gate, wp = g.walk_away_plan, sr = d.steelman_redteam, an = d.analogues;
   const lad = g.walk_away_ladder || null, tkt = g.order_ticket || null, heat = g.portfolio_heat || null, tilt = g.tilt_status || null;
@@ -457,7 +457,6 @@ function paintEvalResult() {
       <span class="vbanner-acts">
         <a class="btn" href="${esc(d.deep_link)}">Open deep desk</a>
         ${stageBtn}
-        <button class="btn go" id="b-log-decision">Log decision to journal</button>
       </span>
     </div>
     ${tiltHtml}
@@ -569,7 +568,15 @@ function paintEvalResult() {
   const ctxBar = (tctx && tctx.catalyst_trigger)
     ? `<div class="c12 thesis-ctx-bar"><span class="badge b-blue">CATALYST THESIS</span><b>${esc(tctx.catalyst_trigger)}</b>${tctx.invalidation_note ? `<span class="muted">Kill switch pre-loaded for Journal</span>` : ''}<button type="button" class="btn" id="b-clear-tctx" style="margin-left:auto">Clear</button></div>`
     : '';
-  el.innerHTML = `<div class="grid">${ctxBar}${stripHtml}${gateHtml}${costCheckHtml(d.cost_check)}${moHtml}${rkHtml}${srHtml}${scHtml}${anHtml}${crHtml}</div>`;
+  el.innerHTML = `<div class="grid">${ctxBar}${evalAnswerHtml(d)}
+    ${evalFold('cost', 'Cost, day by day', 'spread, time decay and the same trade in shares', d.asset_class === 'equity' ? costCheckHtml(d.cost_check) : '')}
+    ${evalFold('gate', 'Checks, size and order ticket', `${g.pass_count} of ${g.total_checks} checks passed`, stripHtml + gateHtml)}
+    ${evalFold('odds', 'How far it could move', 'past prices, option prices, and how far to trust them', moHtml)}
+    ${evalFold('rank', d.asset_class === 'equity' ? 'Other contracts' : 'Other ways to trade it', 'ranked by cost and fit, not by direction', rkHtml)}
+    ${evalFold('sides', 'For and against', 'the strongest case each way', srHtml)}
+    ${evalFold('payoff', 'Profit and loss at each price', 'five outcomes at three dates', scHtml)}
+    ${evalFold('past', 'Similar days in the past', an && an.available ? `${an.n_found} closest matches` : 'not available', anHtml)}
+    ${evalFold('crypto', 'Order book and trade lab', 'crypto only', crHtml)}</div>`;
 }
 
 function renderEvaluate() {
@@ -578,7 +585,7 @@ function renderEvaluate() {
     $('tab-evaluate').innerHTML = `<div id="ev-shell">
       <div class="box" style="margin-bottom:18px">
         <div style="display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:10px">
-          <b style="color:var(--strong)">Evaluate My Idea</b>
+          <b style="color:var(--strong)">Check an idea</b>
           ${['SPY','QQQ','NVDA','AMD','BTC','ETH','SOL','HYPE'].map(s => `<button type="button" class="btn" data-qsym="${s}">${s}</button>`).join('')}
           <span id="ev-status" class="muted" style="margin-left:auto" role="status"></span>
         </div>
@@ -586,13 +593,13 @@ function renderEvaluate() {
           <label class="f">Symbol<input name="symbol" value="${esc(r.symbol)}" required placeholder="SPY, NVDA, BTC…"/></label>
           <label class="f">Asset<select name="asset_class"><option value="auto">Auto</option><option value="equity">Stock / Opt</option><option value="crypto">Crypto</option></select></label>
           <label class="f">Direction<select name="direction"><option value="bull">Bull / Long</option><option value="bear">Bear / Short</option></select></label>
-          <label class="f">Horizon (days)<input name="horizon_days" type="number" min="1" max="365" step="1" value="${r.horizon_days}"/></label>
-          <label class="f">Max Risk ($)<input name="risk_usd" type="number" min="25" step="25" value="${r.risk_usd}"/></label>
+          <label class="f">Hold (days)<input name="horizon_days" type="number" min="1" max="365" step="1" value="${r.horizon_days}"/></label>
+          <label class="f">Max Risk ($)<input name="risk_usd" type="number" min="25" step="25" placeholder="from your profile" value="${r.risk_usd}"/></label>
           <label class="f">Stop (%)<input name="stop_pct" type="number" min="0.5" max="50" step="0.5" value="${r.stop_pct}"/></label>
           <label class="f">Target (%, opt)<input name="target_pct" type="number" min="1" max="200" step="1" placeholder="auto" value="${esc(r.target_pct)}"/></label>
           <label class="f">Account<select name="account_type" title="TFSA blocks spreads &amp; shorting"><option value="tfsa">TFSA</option><option value="taxable">Taxable</option></select></label>
           <label class="chk-inline"><input type="checkbox" name="refresh_live_quotes" ${r.refresh_live_quotes ? 'checked' : ''}/> Live CBOE</label>
-          <button class="btn go" style="min-height:var(--ctrl-h)">Evaluate</button>
+          <button class="btn go" style="min-height:var(--ctrl-h)">Check</button>
         </form>
       </div>
       <div id="ev-out"></div>
@@ -620,7 +627,7 @@ async function runEvaluate() {
   try {
     const res = await api('evaluate', {
       symbol: r.symbol, asset_class: r.asset_class, direction: r.direction,
-      horizon_days: +r.horizon_days || 14, risk_usd: +r.risk_usd || 150,
+      horizon_days: +r.horizon_days || 3, risk_usd: +r.risk_usd || null,
       stop_pct: (+r.stop_pct || 5) / 100,
       target_pct: r.target_pct ? (+r.target_pct / 100) : null,
       leverage: r.leverage ? +r.leverage : null,
@@ -631,6 +638,7 @@ async function runEvaluate() {
     });
     if (seq !== S.evalSeq) return;
     S.evalRes = res; S.evalBusy = false; S.evalErr = '';
+    if (!r.risk_usd && ok(res.risk_usd)) { r.risk_usd = Math.round(res.risk_usd); syncEvalForm(); }
     if (st) { st.textContent = `${res.symbol} @ ${px(res.spot_px)}`; st.className = 'muted'; }
     paintEvalResult();
   } catch (err) {
@@ -1042,8 +1050,8 @@ JS_COMMAND_PALETTE = r"""const CMD_DEFAULTS = [
   {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
   {q:'stress', desc:'Jump to Unified Cross-Desk Portfolio Greeks & Joint Crisis Stress Test'},
   {q:'thesis', desc:'Jump to Macro Regime Router & Catalyst Thesis Planner'},
-  {q:'desk', desc:'Switch to [A] Wealthsimple TFSA Desk'},
-  {q:'crypto', desc:'Switch to [B] Crypto & Leverage Desk'},
+  {q:'desk', desc:'Stocks today'},
+  {q:'crypto', desc:'Crypto today'},
   {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
   {q:'density', desc:'Toggle Comfortable / Compact density'},
 ];
@@ -1059,7 +1067,8 @@ function paintCmdList(raw) {
   for (const item of CMD_DEFAULTS) {
     if (!ql || item.q.toLowerCase().includes(ql) || item.desc.toLowerCase().includes(ql)) rows.push(item);
   }
-  box.innerHTML = rows.slice(0, 9).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
+  navMatches(q).forEach(n => rows.push({q:n.name, desc:n.hint}));
+  box.innerHTML = rows.slice(0, 12).map(r => `<button type="button" class="cmd-item" data-cmdrun="${esc(r.q)}"><b class="mono">${esc(r.q)}</b><span class="muted" style="font-size:12px">${esc(r.desc)}</span></button>`).join('');
 }
 
 function openCmdPalette() {
@@ -1082,7 +1091,7 @@ function openCmdPalette() {
 
 function executeCommand(raw) {
   const txt = String(raw || '').trim();
-  if (!txt) return;
+  if (!txt || navOpen(txt)) return;
   const low = txt.toLowerCase();
   if (low === 'desk') { location.href = '/desk'; return; }
   if (low === 'crypto') { location.href = '/crypto'; return; }
@@ -1122,9 +1131,8 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdPalette(); return; }
   if (e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||$('dlg').open||($('cmd-dlg')&&$('cmd-dlg').open)) return;
   if (e.key === '/') { e.preventDefault(); openCmdPalette(); return; }
-  const tabs = ['finder','thesis','evaluate','scorecard'];
-  if (tabs[+e.key-1]) show(tabs[+e.key-1]);
-  else if (e.key === 'a') location.href = '/desk';
+  if (navKey(e)) return;
+  if (e.key === 'a') location.href = '/desk';
   else if (e.key === 'b') location.href = '/crypto';
   else if (e.key === 'g') location.href = '/guide#decide';
   else if (e.key === 't') theme();

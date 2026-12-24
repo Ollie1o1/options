@@ -28,7 +28,7 @@ from src.decision_hub.chain_loader import (
     load_upcoming_earnings_days,
     option_commission_per_contract,
 )
-from src.decision_hub.chain_ranker import rank_crypto_structures, rank_equity_chain
+from src.decision_hub.chain_ranker import find_long_contract, rank_crypto_structures, rank_equity_chain
 from src.decision_hub.evidence import check_idea, signal_status
 from src.decision_hub.finder import SLOT_SIGNAL, build_opportunity_finder
 from src.decision_hub.market_odds import (
@@ -39,13 +39,14 @@ from src.decision_hub.market_odds import (
 from src.decision_hub.pick_log import record_picks
 from src.decision_hub.gate import (
     OPTION_VEHICLE_IDS,
+    trade_risk_limit,
     build_steelman_redteam_crypto,
     build_steelman_redteam_equity,
     compute_equity_spy_stress,
     evaluate_prebuy_gate,
     is_option_vehicle_id,
 )
-from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix
+from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix, build_long_option_vehicle
 from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_line
 from src.paths import repo_path
 from src.profile import UserProfile, load_profile
@@ -468,8 +469,8 @@ class DecisionHub:
         tax_eq = float(prof.taxable_usd) if prof.taxable_usd > 0 else 0.0
         equity_usd = tax_eq if (acct == "taxable" and tax_eq > 0.0) else tfsa_eq
         total_equity_usd = max(equity_usd, tfsa_eq + tax_eq)
-        # Respect operator's broker profile risk_budget_usd instead of hardcoding tfsa_usd * 0.02
-        default_rk = float(prof.risk_budget_usd) if (prof.risk_budget_usd and prof.risk_budget_usd > 0.0) else max(50.0, round(equity_usd * 0.02, 2))
+        # The profile's risk per trade, held to the share of the account the risk check accepts
+        default_rk = trade_risk_limit(prof.risk_budget_usd, equity_usd)
         rk = float(risk_usd) if (risk_usd is not None and risk_usd > 0.0) else default_rk
         broker = str(prof.broker or "wealthsimple_usd")
         comm = option_commission_per_contract(broker, ticker)
@@ -595,13 +596,27 @@ class DecisionHub:
             legacy_bull_put_quote=chain_bundle.get("bull_put_spread"),
             limit_k=float(scenarios.get("calibrated_limit_k") or 0.35),
         )
+        seen_vids = {str(v["id"]) for v in scenarios["vehicles"]}
         if shortlist_vehicles:
-            seen_vids = {str(v["id"]) for v in scenarios["vehicles"]}
             for sv in shortlist_vehicles:
                 sv_id = str(sv.get("id") or "")
                 if sv_id and sv_id not in seen_vids:
                     scenarios["vehicles"].append(sv)
                     seen_vids.add(sv_id)
+
+        if vehicle_id and str(vehicle_id).startswith("rank_long_") and vehicle_id not in seen_vids:
+            # One exact contract was asked for (the cost board links to it), whether or not the ranking kept it.
+            asked = find_long_contract(str(vehicle_id), by_exp_calls if direction == "bull" else by_exp_puts)
+            legacy = chain_bundle.get("long_option") or {}
+            if asked is not None and asked.get("contract") and asked.get("contract") == legacy.get("contract"):
+                vehicle_id = "long_option_90d"
+            elif asked is not None:
+                up = direction == "bull"
+                scenarios["vehicles"].append(build_long_option_vehicle(
+                    symbol=ticker, direction=direction, spot=svi_spot, iv_default=rv20, horizon_days=horizon_days, risk_usd=rk,
+                    comm=comm, k_val=float(scenarios.get("calibrated_limit_k") or 0.35), cols=scenarios["columns"],
+                    ckpts=scenarios["checkpoints"], fav_idx=3 if up else 1, adv_idx=1 if up else 3,
+                    option_quote_long={**asked, "chain_spot": svi_spot}, vehicle_id=str(vehicle_id)))
 
         sid_norm = str(signal_id or "").strip().lower()
         has_bp = any(v["id"] == "bull_put_spread" for v in scenarios["vehicles"])

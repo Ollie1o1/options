@@ -53,7 +53,7 @@ function trendCallHtml(calls) {
   return `<div class="c12 box"><h2>Bitcoin and ETH: hold or stay in cash</h2><div class="cardset">${(calls || []).map(k => `<div class="subpanel">
     <div class="top" style="display:flex;gap:8px;align-items:center"><span class="badge ${cls[k.state] || 'b-muted'}">${esc(word[k.state] || k.state)}</span><b style="font-size:16px;color:var(--strong)">${esc(k.headline)}</b></div>
     <p style="margin:6px 0">${esc(k.why)}</p>${k.change ? `<p style="margin:6px 0"><b>What would change it:</b> ${esc(k.change)}</p>` : ''}
-    <p style="margin:6px 0 0"><button class="btn" data-coin="${esc(k.coin)}">Details</button></p></div>`).join('')}</div>
+    <p style="margin:6px 0 0"><button class="btn" data-coinpage="${esc(k.coin)}">${esc(k.coin)} page</button></p></div>`).join('')}</div>
     <p class="muted" style="margin-top:8px">The only crypto rule here that passed a test, on prices before 2020 and on the long side only. It is being checked forward on paper; no real money until that passes.</p></div>`;
 }
 function signalCard(s) {
@@ -346,7 +346,7 @@ async function loadPlans(force) {
     st.loading = false; st.error = err.message;
   }
   paintPlanJournal();
-  if (S.tab === 'levels' && S.levels.result) {
+  if (levelsOpen() && S.levels.result) {
     const act = document.activeElement;
     if (!act || !['INPUT', 'SELECT', 'TEXTAREA'].includes(act.tagName)) paintPlan();
   }

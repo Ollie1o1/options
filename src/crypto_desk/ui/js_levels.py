@@ -124,7 +124,7 @@ async function loadLevelsCandles(coin, iv) {
   } catch (err) {
     o.candles[key] = { bars: c ? c.bars : [], chart_read: c ? c.chart_read : null, at: Date.now(), loading: false, error: err.message };
   }
-  if (S.tab === 'levels' && o.result && o.result.coin === coin && o.iv === iv) {
+  if (levelsOpen() && o.result && o.result.coin === coin && o.iv === iv) {
     mountLevelsChart();
     const cr = $('lv-chart-read'); if (cr) cr.innerHTML = lvChartReadHtml(o);
   }
@@ -453,7 +453,7 @@ function lvPlanScalePrices(r, bars, iv) {
 }
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
-  if (S.tab !== 'levels' || o.view !== 'chart' || !r || !$('lv-pc')) return;
+  if (!levelsOpen() || o.view !== 'chart' || !r || !$('lv-pc')) return;
   const iv = LV_IV_WORD[o.iv] ? o.iv : '1d', fetched = iv === '15m' || iv === '5m';
   if (fetched) loadLevelsCandles(r.coin, iv);
   const bars = lvChartBars(o).filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));

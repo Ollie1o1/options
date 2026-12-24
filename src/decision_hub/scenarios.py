@@ -11,8 +11,6 @@ import dataclasses
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from scipy.stats import norm
-
 from src.crypto_desk.vehicle import black76_greeks, deribit_option_fee_usd
 from src.decision_hub.chain_loader import option_commission_per_contract
 from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
@@ -28,6 +26,11 @@ SHOCK_SIGMAS: Tuple[Tuple[str, float], ...] = (
     ("Mild up (+1σ)", 1.0),
     ("Big up (+2σ)", 2.0),
 )
+
+
+def _ncdf(x: float) -> float:
+    """Normal distribution function; the same value as scipy's to the last digit or so, many times faster."""
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
 
 
 def bs_option_price(
@@ -53,9 +56,9 @@ def bs_option_price(
     d2 = d1 - vol_t
     disc = math.exp(-r * t)
     if ot == "call":
-        val = s * float(norm.cdf(d1)) - k * disc * float(norm.cdf(d2))
+        val = s * _ncdf(d1) - k * disc * _ncdf(d2)
     else:
-        val = k * disc * float(norm.cdf(-d2)) - s * float(norm.cdf(-d1))
+        val = k * disc * _ncdf(-d2) - s * _ncdf(-d1)
     return max(intrinsic, float(val))
 
 

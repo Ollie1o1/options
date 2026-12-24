@@ -19,13 +19,8 @@ SHELL_BODY = r"""</style>
 <header class="app-header">
   <div class="header-inner">
     <div class="bar">
-      <span class="brand"><span class="brand-mark">◆</span>Decision Hub</span>
-      <span class="switch" aria-label="Desk switcher">
-        <span aria-current="page">[★] Decide</span>
-        <a href="/desk" title="Stocks &amp; Options TFSA desk (press a)">[A] TFSA</a>
-        <a href="/crypto" title="Crypto &amp; Leverage desk (press b)">[B] Crypto</a>
-        <a href="/guide#decide" title="Platform Guide for Decide, Stocks &amp; Crypto (press g)">[?] Guide</a>
-      </span>
+      <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
+      <!--NAV_SECTIONS-->
       <span id="h-win" class="muted" style="font-size:12px"></span>
       <span id="h-xheat" class="up-badge tone-cool" title="Combined Cross-Desk Risk Heat (click to jump to Unified Portfolio)">X-HEAT —</span>
       <span class="right">
@@ -35,12 +30,7 @@ SHELL_BODY = r"""</style>
         <button class="btn" id="b-theme" title="Cycle theme: Dark / Slate / Paper (press t)">◐ Dark</button>
       </span>
     </div>
-    <nav class="tabs" role="tablist" id="tabs">
-      <button role="tab" data-tab="finder">1 Find for Me</button>
-      <button role="tab" data-tab="thesis">2 Catalyst &amp; Thesis</button>
-      <button role="tab" data-tab="evaluate">3 Evaluate My Idea</button>
-      <button role="tab" data-tab="scorecard">4 My Scorecard</button>
-    </nav>
+    <!--NAV_TABS-->
   </div>
 </header>
 <main>

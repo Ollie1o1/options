@@ -16,7 +16,7 @@ import pytest
 from src.paths import repo_path
 
 LINE_BUDGET = 1200
-UI_DIRS = ("src/web_desk", "src/crypto_desk/ui", "src/decision_hub/ui")
+UI_DIRS = ("src/web_desk", "src/crypto_desk/ui", "src/decision_hub/ui", "src/now_desk")
 FACADES = ("src/web_terminal.py", "src/crypto_desk/web_page.py", "src/decision_hub/web_page.py")
 
 
@@ -30,11 +30,13 @@ def _budgeted_files() -> list:
 def _pages() -> dict:
     from src.crypto_desk import ui as crypto_ui
     from src.decision_hub import ui as decide_ui
+    from src.now_desk import ui as now_ui
     from src.web_desk import ui as desk_ui
 
     return {"desk": (desk_ui, desk_ui.TERMINAL_HTML, desk_ui.build_terminal_html),
             "crypto": (crypto_ui, crypto_ui.CRYPTO_HTML, crypto_ui.build_crypto_html),
-            "decide": (decide_ui, decide_ui.DECIDE_HTML, decide_ui.build_decide_html)}
+            "decide": (decide_ui, decide_ui.DECIDE_HTML, decide_ui.build_decide_html),
+            "now": (now_ui, now_ui.NOW_HTML, now_ui.build_now_html)}
 
 
 def test_every_ui_module_stays_under_the_line_budget() -> None:

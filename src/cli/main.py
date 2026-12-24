@@ -130,15 +130,15 @@ def _wait_for_health(host: str, port: int, *, timeout_sec: float = 30.0, poll_se
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind host for the local web cockpit.")
 @click.option("--port", type=int, default=8000, show_default=True, help="Bind port for the local web cockpit.")
 @click.option("--no-open", is_flag=True, help="Start server without opening a browser tab.")
-@click.option("--crypto", "open_crypto", is_flag=True, help="Open the Crypto Desk (`/crypto`) instead of `/desk`.")
-@click.option("--decide", "open_decide", is_flag=True, help="Open the Decision Hub (`/decide`) instead of `/desk`.")
+@click.option("--crypto", "open_crypto", is_flag=True, help="Open the crypto page (`/crypto`) instead of the front page.")
+@click.option("--decide", "open_decide", is_flag=True, help="Open the ideas page (`/decide`) instead of the front page.")
 def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide: bool) -> None:
-    """Launch the zero-reload Bloomberg × Amber CRT local Web Cockpit (`/desk`, `/crypto`, `/decide`)."""
+    """Launch the local web app: the front page (`/now`), `/decide`, `/desk` and `/crypto`."""
     import threading
 
     chosen_port, already_running = _resolve_web_port(host, port)
     open_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
-    route = "/crypto" if open_crypto else ("/decide" if open_decide else "/desk")
+    route = "/crypto" if open_crypto else ("/decide" if open_decide else "/now")
     url = f"http://{open_host}:{chosen_port}{route}"
     if already_running:
         click.echo(f"Options Desk is already running at {url} — opening browser.")
@@ -153,7 +153,7 @@ def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide:
 
     if chosen_port != port:
         click.echo(f"Port {port} is busy — automatically bound to free port {chosen_port}.")
-    click.echo(f"Launching Bloomberg CRT Web Cockpit at {url}  (Ctrl+C to stop)")
+    click.echo(f"Launching the web app at {url}  (Ctrl+C to stop)")
     if not no_open:
         import webbrowser
 
@@ -217,7 +217,7 @@ def commands_cmd(ctx: click.Context) -> None:
                 "opt desk --tab options",
                 "Jump straight into [7] OPTIONS (Scanner · Chain Matrix · Flow/Vol Intel)",
             ),
-                ("opt web", "Launch zero-reload Live Web Cockpit at http://127.0.0.1:8000/desk"),
+                ("opt web", "Launch the web app at http://127.0.0.1:8000 (front page: Now)"),
                 ("opt morning-ritual", "60-second linear 5-step Morning Checklist (or press `m` in TUI)"),
                 ("opt refresh", "Update local prices + FRED credit/rates + Radar cache"),
                 ("opt today", "10-second Morning Action Brief (regime, TFSA Core, top setups)"),
