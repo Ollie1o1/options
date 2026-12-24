@@ -698,7 +698,7 @@ def plans_panel(o: Mapping[str, Any]) -> RenderableType:
     """Logged paper plans (`opt crypto plans`)."""
     rows = o.get("plans") or []
     if not rows:
-        return Text("No plans logged yet. Log one from the trade card on tab 8.", style=MUTED)
+        return Text("No plans logged yet. Log one from the trade card on the Levels screen (opt web).", style=MUTED)
     t = _table(
         "Paper plans",
         [("#", "r"), ("Coin", "l"), ("Side", "l"), ("Entry", "r"), ("Stop", "r"), ("Target", "r"),

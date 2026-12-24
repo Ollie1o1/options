@@ -12,7 +12,7 @@ You only need to remember **two** commands — `opt` (the interactive cockpit) a
 pip install -e . --no-deps            # installs the `opt` console script
 opt commands                          # FULL CHEATSHEET: every CLI command, TUI key & `:` mnemonic
 opt                                   # 6-tab Bloomberg × Amber CRT TUI (`:` Cmd Bar, `?` Guide, `t` Theme)
-opt web                               # Zero-reload local Bloomberg Web Cockpit (http://127.0.0.1:8000/desk)
+opt web                               # Local web app: front page at http://127.0.0.1:8000/now
 opt guide                             # Step-by-step plain-English coach (zero flags to memorize)
 opt refresh                           # 1-command daily price + FRED update + Radar refresh
 opt today                             # 10-second Morning Action Brief (Market Mood + Core TFSA + top setups)

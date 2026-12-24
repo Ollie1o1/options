@@ -56,9 +56,24 @@ td { vertical-align:top; }
 <section id="tab-decide" class="tab" role="tabpanel">
   <div class="grid">
     <div class="c12 box">
-      <h2>How to use [★] Decide (<a href="/decide">/decide</a>)</h2>
+      <h2>Where things are</h2>
+      <p>Every page has the same five sections at the top. Keys <kbd>1</kbd> to <kbd>5</kbd> open them.</p>
+      <div class="scroll"><table class="no-sort">
+        <thead><tr><th>Section</th><th>Use it for</th></tr></thead>
+        <tbody>
+          <tr><td><a href="/now"><b>Now</b></a></td><td>What needs you, today's answer for stocks and for crypto, and what changed since your last visit. Start here.</td></tr>
+          <tr><td><a href="/decide#tab=finder"><b>Ideas</b></a></td><td>Find something to look at. <a href="/desk#tab=costs">Cheapest options</a> ranks contracts by the move that covers their cost over 1 to 3 days. It ranks cost, never direction.</td></tr>
+          <tr><td><a href="/decide#tab=evaluate"><b>Evaluate</b></a></td><td>Check one idea before buying it. For a coin, the <a href="/crypto#tab=coin">Coin page</a> has its chart, levels, odds and trade card in one place.</td></tr>
+          <tr><td><a href="/now#tab=positions"><b>Book</b></a></td><td>Every open trade in one list with its risk, and the journal of past decisions.</td></tr>
+          <tr><td><a href="/desk#tab=lab"><b>Research</b></a></td><td>Running studies, their read dates, and practice on past charts.</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+
+    <div class="c12 box">
+      <h2>How to use Decide (<a href="/decide">/decide</a>)</h2>
       <p><b>Decide</b> is your daily cross-asset cockpit combining Stocks, Options, and Crypto into one disciplined loop: <b>Find → Evaluate → Execute → Manage → Grade</b>. It never fabricates "buy scores" or boosts probabilities—every number is either a real quote, a historical measurement, or explicitly labeled as a fallback model.</p>
-      <div class="callout good"><b>5-Minute Daily Routine:</b> (1) Check the top <b>Freshness Bar</b> and <b>Action Banner</b> → (2) Handle any urgent open-position alerts in Tab 3 → (3) Pick an idea from Tab 1 or type your own in Tab 2 → (4) Respect all 4 Pre-Buy Gate checks → (5) Copy the Broker Order Ticket &amp; log the trade before entering.</div>
+      <div class="callout good"><b>5-Minute Daily Routine:</b> (1) Read <b>Needs you</b> on the <a href="/now">Now</a> page → (2) Handle anything marked there, such as a trade past its stop → (3) Pick an idea from <b>Find for me</b> or type your own in <b>Check an idea</b> → (4) Respect all 4 Pre-Buy Gate checks → (5) Copy the Broker Order Ticket &amp; log the trade before entering.</div>
     </div>
 
     <div class="c6 box">
@@ -82,7 +97,7 @@ td { vertical-align:top; }
     </div>
 
     <div class="c6 box">
-      <h2>Tab 1: Find for Me (3 Evidence Tiers)</h2>
+      <h2>Find for me (3 evidence tiers)</h2>
       <p>Filter by <b>All assets</b>, <b>Stocks &amp; Options</b>, or <b>Crypto</b>. Every card is placed into one of three strict buckets:</p>
       <div class="scroll"><table class="no-sort">
         <thead><tr><th>Tier</th><th>What it means</th></tr></thead>
@@ -92,12 +107,15 @@ td { vertical-align:top; }
           <tr><td><span class="badge b-blue">Tier 3 — On Deck</span></td><td>One trigger away (e.g., near 100d SMA flip, timing window, or liquidity threshold). Wait instead of forcing entry.</td></tr>
         </tbody>
       </table></div>
-      <p class="muted" style="margin-top:8px">Click <b>Evaluate →</b> on any card to pre-fill Tab 2 with that setup's direction, horizon, stop and source.</p>
+      <p class="muted" style="margin-top:8px">Click <b>Evaluate →</b> on any card to pre-fill <b>Check an idea</b> with that setup's direction, horizon, stop and source.</p>
       <p class="muted">Every pick shown is recorded to <code>data/pick_log.db</code>, and the stock picks are also recorded each weekday evening the computer is on, for a locked forward read (<code>docs/PREREG_DECISION_HUB_PICKS_FORWARD_20261202.md</code>; counts only until 2027-06-01). What each pick does and does not prove: <code>docs/PICK_TRUST.md</code>.</p>
     </div>
 
     <div class="c12 box">
-      <h2>Tab 2: Evaluate My Idea — What Every Section Means</h2>
+      <h2>Check an idea: what every part means</h2>
+      <p>The top card is the answer: the verdict and its reason, what the trade costs, and how far the price must move to pay for it, next to how far it usually moves in that time. The parts below are folded; open one to see the working.</p>
+      <p><b>Log on paper</b> saves the plan in one click. A paper trade in shares, ETFs or a coin <b>closes itself</b> at its stop or on its exit date. Paper options stay open until you close them, because no later price is stored for them. Real trades and trades logged before 2026-12-24 are never closed for you.</p>
+      <p class="muted">The risk box starts at your profile's risk per trade, up to 4% of the account, because the checks stop anything larger.</p>
       <div class="scroll"><table class="no-sort">
         <thead><tr><th>Component</th><th>How to read the numbers</th></tr></thead>
         <tbody>
@@ -114,7 +132,7 @@ td { vertical-align:top; }
     </div>
 
     <div class="c12 box">
-      <h2>Tab 3: My Scorecard, Manage What I Own &amp; Proof Sprint</h2>
+      <h2>Journal &amp; score</h2>
       <div class="scroll"><table class="no-sort">
         <thead><tr><th>Metric</th><th>What it measures</th></tr></thead>
         <tbody>
@@ -133,7 +151,7 @@ td { vertical-align:top; }
 <section id="tab-stocks" class="tab" role="tabpanel">
   <div class="grid">
     <div class="c12 box">
-      <h2>How to use [A] TFSA — Stocks &amp; Options Desk (<a href="/desk">/desk</a>)</h2>
+      <h2>How to use the stocks &amp; options desk (<a href="/desk">/desk</a>)</h2>
       <p>The <b>Stocks &amp; Options Desk</b> is built around Canadian account rules (Wealthsimple USD TFSA vs. Taxable / IBKR), empirically tested option execution windows, and a strict research ledger so closed ideas never sneak back in as "signals."</p>
     </div>
 
@@ -201,13 +219,13 @@ td { vertical-align:top; }
 <section id="tab-crypto" class="tab" role="tabpanel">
   <div class="grid">
     <div class="c12 box">
-      <h2>How to use [B] Crypto — Hyperliquid &amp; Deribit Desk (<a href="/crypto">/crypto</a>)</h2>
+      <h2>How to use the crypto desk: Hyperliquid and Deribit (<a href="/crypto">/crypto</a>)</h2>
       <p>The <b>Crypto Desk</b> is a read-only research &amp; paper-execution cockpit for Hyperliquid perpetuals and Deribit options. It cannot place live orders or accept private keys—it exists to stop you from stepping into liquidation traps, funding drains, thin books, or spoofed walls.</p>
       <p class="muted"><b>Access:</b> Hyperliquid's terms are reported to exclude residents of Ontario and the United States. Check its current terms before using any real account; this desk stays paper only.</p>
     </div>
 
     <div class="c6 box">
-      <h2>Tab 1: Desk &amp; Decision Board</h2>
+      <h2>Crypto today: the desk and decision board</h2>
       <ul>
         <li><b>Risk Meters:</b> Track Open Risk vs. Heat Budget, Gross Leverage vs. cap, and Today's P&amp;L vs. Daily Loss Limit.</li>
         <li><b>Macro Throttle:</b>
@@ -223,7 +241,7 @@ td { vertical-align:top; }
     </div>
 
     <div class="c6 box">
-      <h2>Tab 2: Trade Lab — 3 Models &amp; Mirror</h2>
+      <h2>Trade lab: 3 models and the long/short mirror</h2>
       <ul>
         <li><b>Directional Evidence Compass:</b> Summarizes funding, trend, vol, and L2 book context side-by-side—never merged into a fake composite score.</li>
         <li><b>Long vs. Short Mirror:</b> Compares both sides at the <i>exact same</i> dollar risk, stop %, and hold time so you can see immediately which side pays vs. earns funding.</li>
@@ -265,7 +283,7 @@ td { vertical-align:top; }
           <tr><td><b>Stop × Hold-Time Heatmap</b></td><td>Shows the probability of surviving normal price noise without getting wicked out across different stops and hold horizons. <b>Click any cell</b> to apply its stop and hold time instantly.</td></tr>
           <tr><td><b>Kelly Compound Growth</b></td><td>Shows mathematically optimal risk % per trade under the model. Warns in red if your current risk % is overbetting Kelly (increases 20% drawdown risk).</td></tr>
           <tr><td><b>BTC Correlated Shock Table</b></td><td>Simulates -10% / -20% / +15% BTC moves using each coin's 30-day BTC beta across your open book + proposed trade, flagging which positions stop out or liquidate.</td></tr>
-          <tr><td><b>Paper Book vs. Shadow Books</b></td><td>Your <b>Desk Paper Book</b> (Tab 5, exportable to tax CSV) is completely ring-fenced from the locked forward shadow/call research books in Tab 6 (Lab), which show counts only until their read dates.</td></tr>
+          <tr><td><b>Paper Book vs. Shadow Books</b></td><td>Your <b>Desk Paper Book</b> (Paper &amp; wallet, exportable to tax CSV) is completely ring-fenced from the locked forward shadow/call research books in the Crypto lab, which show counts only until their read dates.</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -290,9 +308,9 @@ const GUIDE_CMDS = [
   {q:'guide decide', desc:'1 Decide Guide (Finder, Gate, Scorecard)'},
   {q:'guide stocks', desc:'2 Stocks & Options Guide (TFSA, O1, Greeks)'},
   {q:'guide crypto', desc:'3 Crypto & Leverage Guide (L2 Book, Trade Lab)'},
-  {q:'decide', desc:'Open [★] Unified Decision Hub (/decide)'},
-  {q:'desk', desc:'Open [A] Wealthsimple TFSA Desk (/desk)'},
-  {q:'crypto', desc:'Open [B] Crypto & Leverage Desk (/crypto)'},
+  {q:'decide', desc:'Open Find for me (/decide)'},
+  {q:'desk', desc:'Open Stocks today (/desk)'},
+  {q:'crypto', desc:'Open Crypto today (/crypto)'},
   {q:'theme', desc:'Cycle Dark / Slate / Paper theme'},
   {q:'density', desc:'Toggle Comfortable / Compact density'},
 ];

@@ -630,6 +630,7 @@ code {
   padding: 1px 5px;
   font-size: 0.9em;
   color: var(--strong);
+  overflow-wrap: anywhere;
 }
 kbd, .kbd {
   display: inline-block;
@@ -772,7 +773,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 .pc-read {
   position: absolute; top: 6px; left: 8px; z-index: 3; pointer-events: none;
   padding: 2px 7px; border-radius: 4px; background: var(--glass);
-  font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap;
+  font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: normal; max-width: calc(100% - 70px);
 }
 .pc-read b { color: var(--ink); font-weight: 600; }
 .pc-read .up { color: var(--good); }

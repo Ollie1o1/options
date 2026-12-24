@@ -12,7 +12,8 @@ PAPER ONLY (see `docs/PICK_TRUST.md`).
 
 | Where | How |
 |---|---|
-| Web | `opt web`, then http://127.0.0.1:8000/crypto (or **[B] CRYPTO** in the TFSA top bar, or Shift+B) |
+| Web | `opt web`, then http://127.0.0.1:8000/crypto, or any screen marked Crypto in the five sections |
+| One coin | http://127.0.0.1:8000/crypto#tab=coin&coin=BTC: chart, levels, odds and trade card on one page |
 | Terminal app | `opt crypto tui` or `opt desk --crypto` |
 | Command line | `opt crypto` (see `docs/COMMANDS.md`) |
 | Alerts | `opt notify --crypto` (`--dry-run` to preview) |
@@ -89,7 +90,7 @@ Four simpler long/short rules were then tested on unspent 2020 to 2023 Binance h
 
 ## Trade Lab (directional & leverage simulator)
 
-Open **2 Trade Lab** in the `/crypto` web cockpit (press `2`, or click **Trade Lab** on any coin, major, or signal) to test a leveraged idea before staging it. It is read-only and never touches the paper book, shadow book, or weekly call log.
+Open **Trade lab** under Evaluate (or click **Trade Lab** on any coin, major, or signal) to test a leveraged idea before staging it. It is read-only and never touches the paper book, shadow book, or weekly call log.
 
 - **Long vs. Short mirror.** Compares Long and Short at the same dollar risk, stop distance, R-multiple target, and holding period, showing asymmetric Hyperliquid liquidation room, funding carry flip (paying vs. earning), L2 slippage, and break-even drift side-by-side.
 - **Three transparent probability models.** None is a forecast:
@@ -168,7 +169,7 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
   coin-denominated `oi_base` flushes, structural book shelves, and daily lean alignment. Tight stops sit beyond the sweep wick
   (max 8% stop, sized with exact Hyperliquid tiered liquidation safety and capped at 0.5% risk because intraday sweeps are untested).
   When active, the sweep entry, tight wick stop, and target bracket overlay directly onto the price ladder. Scan the majors quickly
-  with `opt crypto sweeps` or **Scan majors for sweeps** on tab 8.
+  with `opt crypto sweeps` or **Scan majors for sweeps** on Levels.
 - **Short-horizon session Odds (`4h`–`48h`, UNCHECKED).** Fits empirical UTC hour-of-day and weekend volatility seasonality
   plus an hourly EWMA filter on 30 days of `1h` candles (`src/crypto_desk/intraday_odds.py`, `opt crypto intraday-odds BTC`).
   Visualized with a 5-block 24h UTC Session Clock (`Asia · London · US Open · US PM · Late`), horizontal `4h`/`12h`/`24h`/`48h`
@@ -182,7 +183,7 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
   directly onto the unified price ladder.
 - **Intraday funding & basis trap radar (UNCHECKED).** Flags Hyperliquid funding acceleration vs. 24h baseline, cross-venue
   dislocation vs. Binance/Bybit, stretched spot-vs-perp basis, and late-leverage crowding while price stalls or pushes into a
-  resting structural book shelf (`src/crypto_desk/micro_flow.py`), shown on both **8 Levels** and **2 Trade Lab**.
+  resting structural book shelf (`src/crypto_desk/micro_flow.py`), shown on both **Levels** and **Trade lab**.
 - **The daily pullback plan.** Under the coin call's lean, the latest momentum leg (its 20-day extreme, set in the last 10 days,
   at least 3 ATR tall): a limit at the leg's midpoint, a stop a quarter ATR beyond where it started, the leg's extreme as
   the target, and a 7-day hold. Sits in the right-hand Action Stack alongside live sweeps and the Stop & Level Inspector, while
@@ -203,7 +204,7 @@ zone, or liquidation cluster populates the **Stop & Level Inspector** with dista
 - **Liquidation clusters are unchecked.** The day's first map per coin is stored for a forward check that reads on
   2027-06-01 (`docs/PREREG_CRYPTO_LIQ_MAP_FORWARD_20261208.md`); until then only counts are shown.
 
-## Trade card: target before stop (tab 8, `opt crypto card`)
+## Trade card: target before stop (Levels or the Coin page, `opt crypto card`)
 
 The honest form of "which way" for a leveraged swing trade is **the chance the target is reached before the stop**.
 With no lean, geometry alone sets it: stop / (stop + target) of trades that finish, so a 3R trade wins about 25% of the
@@ -218,7 +219,7 @@ Hyperliquid liquidation clusters — and collision-pruned so axis labels never s
 custom entry, and safe-leverage liquidation draw live on the chart (with an **Active Plan** ribbon above and a
 **click-to-set** action bar directly underneath). The daily pullback plan stays off the chart unless toggled on.
 
-**Flow on tab 8 (Levels):** the chart and the trade card sit side by side.
+**Flow on the Levels screen:** the chart and the trade card sit side by side.
 
 1. **Lines by evidence** lists nearby measured lines (`DRAW` first, then `BREAKS`, `NO DIFFERENCE`, and `UNTESTED`
    liquidation clusters), ranked by distance. Click **Stop** or **Target** on any line, or click any line or candle

@@ -10,7 +10,7 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
   if (!f) { el.innerHTML = '<span class="muted">Checking data freshness…</span>'; return; }
   const eq = f.equity_ohlcv || {}, ch = f.chain_archive || {}, cr = f.crypto_snapshot || {};
   const dot = st => `<span class="fdot f-${esc(st || 'empty')}"></span>`;
-  const eqTxt = eq.last_date ? `${eq.last_date} (${eq.symbols || 0} sym)` : 'empty';
+  const eqTxt = eq.last_date ? `${eq.last_date} (${eq.symbols || (f.coverage && f.coverage.tickers) || '?'} sym)` : 'empty';
   const chTxt = ch.last_date ? `${ch.last_date} (${ch.symbols || 0} sym)` : 'empty';
   let crTxt = 'not scanned yet';
   if (cr.status === 'refreshing') crTxt = 'refreshing…';
