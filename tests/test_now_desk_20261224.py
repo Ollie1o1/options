@@ -122,6 +122,26 @@ def test_a_stock_paper_trade_closes_itself_and_everything_else_is_left_alone(tmp
     assert close_due(now=now, journal_db=journal, ohlcv_db=prices, market_db=str(tmp_path / "none.db")) == []
 
 
+def test_a_coin_paper_trade_closes_at_the_open_that_gapped_past_its_stop_and_only_on_finished_days(tmp_path: Path) -> None:
+    from src.crypto_desk.db import init_db, upsert_perp_candles
+
+    journal, market = str(tmp_path / "journal.db"), str(tmp_path / "market.db")
+    init_db(market)
+
+    def bar(day: int, o: float, h: float, lo: float, c: float) -> Dict[str, Any]:
+        ms = int(dt.datetime(2026, 12, day, tzinfo=UTC).timestamp() * 1000)
+        return {"coin": "BTC", "interval": "1d", "open_time_ms": ms, "close_time_ms": ms + 86_399_999, "open": o, "high": h, "low": lo, "close": c}
+
+    upsert_perp_candles([bar(14, 100, 102, 98, 100), bar(15, 106, 108, 104, 107)], db_path=market)
+    row = _log(journal, asset_class="crypto", symbol="BTC", vehicle="hl_perp", direction="bear", stop_px=105.0)
+    during = dt.datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    after = dt.datetime(2026, 12, 16, 0, 30, tzinfo=UTC)
+    assert close_due(now=during, journal_db=journal, ohlcv_db=str(tmp_path / "none.db"), market_db=market) == []
+    done = close_due(now=after, journal_db=journal, ohlcv_db=str(tmp_path / "none.db"), market_db=market)
+    assert [(d["id"], d["price"], d["reason"]) for d in done] == [(row["id"], 106.0, "stop")]
+    assert done[0]["pnl_usd"] == pytest.approx(-60.0 - 10 * 100 * 11e-4)
+
+
 def test_a_trade_stays_open_when_prices_are_missing_or_do_not_match(tmp_path: Path) -> None:
     journal = str(tmp_path / "journal.db")
     _log(journal)
