@@ -485,7 +485,7 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
         self.assertEqual(len(disc["lenses"]), 11)
         self.assertIsInstance(disc["screener_count"], int)
         self.assertIn("universe_stats", disc)
-        for marker in ("/desk/api/discover", "tab-discover", "oh-scope", "oh-tickers", "DISCOVERY (800+)", "apiFetch", "BUSY_OPS"):
+        for marker in ("/desk/api/discover", "tab-discover", "oh-scope", "oh-tickers", "Discover 800+", "apiFetch", "BUSY_OPS"):
             self.assertIn(marker, TERMINAL_HTML)
 
     def test_refresh_upcoming_earnings_yf_populates_future_dates_and_skips_etfs(self) -> None:

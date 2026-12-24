@@ -571,7 +571,7 @@ async function loadAll(refresh = false) {
   const ht = STATE.portfolio_heat || {};
   const tbHeat = document.getElementById('tb-heat');
   if (tbHeat && ht.heat_cap_usd != null) {
-    tbHeat.textContent = `HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
+    tbHeat.textContent = `STOCK HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
     tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
   }
   const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};

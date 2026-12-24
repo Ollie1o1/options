@@ -68,7 +68,7 @@ function journalBody(d, v) {
 async function quickPaperLog() {
   const d = S.evalRes; if (!d || S.evalLogBusy) return;
   const wp = d.gate.walk_away_plan, ctx = (S.evalThesisCtx || {}).catalyst_trigger;
-  const thesis = `${ctx ? ctx + '. ' : ''}${d.symbol} ${d.direction === 'bear' ? 'falls' : 'rises'} within ${d.horizon_days} days, held as ${evalVehicle(d).name || words(d.selected_vehicle_id)}; out at ${px(wp.invalidation_stop_px)} or on ${wp.exit_date}.`;
+  const thesis = (ctx ? ctx + '. ' : '') + d.symbol + ` ${d.direction === 'bear' ? 'falls' : 'rises'} within ${d.horizon_days} days, held as ${evalVehicle(d).name || words(d.selected_vehicle_id)}; out at ${px(wp.invalidation_stop_px)} or on ${wp.exit_date}.`;
   S.evalLogBusy = true; $('b-quick-paper').disabled = true;
   try {
     const r = await api('journal/log', journalBody(d, {mode: 'paper', thesis}));

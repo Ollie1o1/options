@@ -21,7 +21,7 @@ SHELL_BODY = """</style>
     <div class="bar">
       <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
       <!--NAV_SECTIONS-->
-      <span id="h-xheat" class="up-badge tone-cool" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (TFSA + Picks + Options + Crypto)">X-HEAT —</span>
+      <span id="h-xheat" class="up-badge tone-cool" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Risk in every open position, all books together, against your limit">X-HEAT —</span>
       <span class="right">
         <span id="status-toast" class="toast" role="status">Ready</span>
         <button class="btn" id="b-cmd" onclick="openDeskCmd()" title="Command palette (Ctrl+K or /)">⌘K Jump</button>
@@ -46,8 +46,8 @@ SHELL_BODY = """</style>
       <span class="ctx-group">
         <span id="tb-regime" class="pill">—</span>
         <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
-        <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Open portfolio heat vs cap">HEAT —</span>
-        <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Combined Cross-Desk Risk Heat (BTC-SPY correlation adjusted)">X-HEAT —</span>
+        <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Risk in the stock desk's own picks against its cap. X-HEAT counts every book.">STOCK HEAT —</span>
+        <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Risk in every open position, all books together, against your limit">X-HEAT —</span>
         <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
         <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
       </span>
