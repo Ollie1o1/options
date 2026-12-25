@@ -1180,6 +1180,8 @@ def rank_crypto_structures(
         if liq_trap:
             opt_score += 8.0
         opt_score -= min(20.0, max(0.0, opt_drag - 15.0) * 0.5)
+        if v_opt.get("over_budget"):
+            opt_score -= 40.0
         opt_score = round(_clamp(opt_score, 0.0, 100.0), 1)
         entries.append({
             "vehicle_id": "deribit_option",

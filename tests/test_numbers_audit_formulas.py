@@ -257,3 +257,105 @@ def test_a_one_day_change_needs_the_day_before(tmp_path: Any) -> None:
 def test_put_call_parity_still_holds() -> None:
     c, p = float(bs_call(100, 95, 0.5, 0.04, 0.3)), float(bs_put(100, 95, 0.5, 0.04, 0.3))
     assert c - p == pytest.approx(100 - 95 * math.exp(-0.02), abs=1e-9)
+
+
+# ── Orders: sizes, prices and break-evens a person would act on ─────────────
+
+def _coin_scenarios(side: str = "long", *, risk: float = 200.0, bid: float = 990.0, ask: float = 1010.0, coin: str = "BTC") -> Any:
+    """A made-up coin at $50,000 with one at-the-money option quoted in US$ per coin."""
+    from src.crypto_desk.vehicle import black76_greeks
+    from src.decision_hub.scenarios import build_crypto_scenario_matrix
+
+    kind = "call" if side == "long" else "put"
+    sign = 1.0 if side == "long" else -1.0
+    delta = black76_greeks(kind, 50_000.0, 50_000.0, 7 / 365, 0.40)["delta"]
+    plan = {"side": side, "entry_px": 50_000.0, "stop_px": 50_000.0 * (1 - sign * 0.05), "stop_dist_frac": 0.05, "hold_hours": 72.0,
+            "risk_usd": risk, "notional_usd": 4_000.0, "qty": 0.08, "leverage": 2.0, "margin_usd": 2_000.0, "liq_px": None,
+            "liq_trap": False, "order_mode": "maker_alo", "side_sign": sign}
+    edge = {"funding_cost_usd": 0.0, "funding_is_tailwind": False, "loss_at_stop_usd": risk, "total_friction_usd": 2.0,
+            "round_trip_fee_usd": 2.0, "round_trip_slip_usd": 0.0,
+            "breakeven_px": 50_010.0, "breakeven_move_frac": 0.0002}
+    option = {"label": f"50000 {kind} (7d)", "strike": 50_000.0, "dte_days": 7.0, "iv": 0.40, "contracts": risk / 1_000.0,
+              "instrument": "TEST-7D-50000", "option_type": kind, "delta": delta, "forward_px": 50_000.0,
+              "premium_usd": ask or 1_000.0, "bid_usd": bid or None, "ask_usd": ask or None, "max_loss_usd": risk,
+              "theta_drag_hold_usd": 30.0, "breakeven_px": 51_000.0, "breakeven_move_frac": 0.02}
+    sim = {"coin": coin, "rv20": 0.40, "primary": {"plan": plan, "required_edge": edge, "models": {"monte_carlo": {"sigma_view": 0.40}}},
+           "vehicles": {"available": True, "verdict": "DERIBIT_OPTION", "long_option": option}}
+    m = build_crypto_scenario_matrix(sim_result=sim)
+    return m, next(v for v in m["vehicles"] if v["id"] == "deribit_option")
+
+
+def test_a_coin_option_costs_its_spread_and_a_fee_each_way() -> None:
+    _, v = _coin_scenarios()
+    assert v["qty"] == pytest.approx(0.1)                                            # sizes step by 0.1 BTC
+    assert v["max_loss_usd"] == pytest.approx(0.1 * (1_010.0 + 15.0))                # the ask and one fee of 0.03%
+    assert v["cost_usd"] == pytest.approx(0.1 * (20.0 + 15.0 + 15.0))
+    assert v["spread_bps"] == pytest.approx(200.0)
+    assert min(min(row) for row in v["grid"]) >= -v["max_loss_usd"] - 1e-9
+
+
+def test_a_coin_option_smaller_than_one_order_is_over_budget_and_not_recommended() -> None:
+    m, v = _coin_scenarios(risk=40.0)
+    assert v["qty"] == pytest.approx(0.1) and v["over_budget"] is True
+    assert m["recommended_id"] != "deribit_option"
+
+
+def test_the_exit_day_break_even_is_nearer_than_the_one_at_expiry() -> None:
+    _, v = _coin_scenarios()
+    assert 0.0 < v["breakeven_hold_move_frac"] < v["breakeven_move_frac"]
+
+
+def _coin_gate(v: Any, direction: str) -> Any:
+    from src.decision_hub.gate import evaluate_prebuy_gate
+
+    return evaluate_prebuy_gate(
+        asset_class="crypto", symbol="BTC", direction=direction, spot_px=50_000.0, stop_px=47_500.0 if direction == "bull" else 52_500.0,
+        target_px=None, horizon_days=3, risk_usd=200.0, equity_usd=10_000.0, selected_vehicle=v, all_vehicles=[v],
+        spread_or_slip_bps=v.get("spread_bps"), execution_window_note="", broker="hyperliquid", asof_date=dt.date(2026, 3, 2),
+    )
+
+
+@pytest.mark.parametrize("side,direction", [("long", "bull"), ("short", "bear")])
+def test_a_coin_option_is_bought_at_the_option_price_not_the_coin_price(side: str, direction: str) -> None:
+    _, v = _coin_scenarios(side)
+    g = _coin_gate(v, direction)
+    assert 1_000.0 <= g["walk_away_plan"]["walk_away_limit_px"] <= 1_010.0
+    text = g["order_ticket"]["plain_text"]
+    assert "Deribit" in text and "BUY TO OPEN 0.1 BTC" in text and "SELL LIMIT" not in text
+
+
+def test_a_coin_option_without_two_sides_has_no_spread_and_no_limit_price() -> None:
+    _, v = _coin_scenarios(bid=0.0)
+    assert v["spread_bps"] is None and v["is_real_quote"] is False
+    g = _coin_gate(v, "bull")
+    assert g["walk_away_plan"]["walk_away_limit_px"] is None
+    assert "unavailable" in next(c["headline"] for c in g["checks"] if c["id"] == "execution_liquidity")
+
+
+def test_shares_at_the_stop_lose_what_was_asked_for() -> None:
+    from src.decision_hub.scenarios import build_equity_scenario_matrix
+
+    m = build_equity_scenario_matrix(symbol="AAA", direction="bull", spot_px=100.0, sigma_annual=0.2, horizon_days=5,
+                                     stop_dist_frac=0.05, risk_budget_usd=200.0, max_capital_usd=50_000.0)
+    assert next(v for v in m["vehicles"] if v["id"] == "shares")["max_loss_usd"] == pytest.approx(200.0)
+
+
+def test_an_option_is_exposed_by_its_delta_but_never_past_its_price() -> None:
+    from src.decision_hub.cost_check import delta_notional_usd
+    from src.decision_hub.engine import _cap_book_impact
+
+    v = {"strike": 100.0, "opt_type": "call", "chain_spot": 100.0, "iv": 0.20, "dte": 90, "contracts": 2}
+    assert 100.0 * 200 * 0.5 < delta_notional_usd(v) < 100.0 * 200 * 0.65               # half to two thirds of 200 shares
+    capped = _cap_book_impact({"available": True, "before_bad_week_usd": 50.0, "after_bad_week_usd": 950.0, "after_total_usd": 10_000.0,
+                               "marginal_bad_week_usd": 900.0, "before_bad_week_pct": 0.01}, 300.0)
+    assert (capped["marginal_bad_week_usd"], capped["after_bad_week_usd"]) == (300.0, 350.0)
+
+
+def test_the_exit_day_break_even_runs_from_the_quote_and_counts_every_contract() -> None:
+    from src.decision_hub.cost_check import break_even_move, hold_break_even
+
+    v = {"is_real_quote": True, "strike": 100.0, "opt_type": "put", "chain_spot": 100.0, "iv": 0.20, "dte": 30, "contracts": 3, "mid": 2.2,
+         "half_spread": 0.05, "quote_as_of": "2026-03-05"}
+    got = hold_break_even(v, direction="bear", today=dt.date(2026, 3, 6), exit_day=dt.date(2026, 3, 12), sessions=4, commission=0.0)
+    move, flat = break_even_move(v, sign=-1.0, elapsed_days=7, commission=0.0)
+    assert got is not None and got["move_frac"] == pytest.approx(-move) and got["flat_usd"] == pytest.approx(3 * flat, abs=0.01)

@@ -7,6 +7,7 @@ import os
 import sqlite3
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,7 @@ from src.decision_hub.gate import (
     is_option_vehicle_id,
 )
 from src.decision_hub.scenarios import build_crypto_scenario_matrix, build_equity_scenario_matrix, build_long_option_vehicle
+from src.odds.equity_model import sessions_between
 from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_line
 from src.paths import repo_path
 from src.profile import UserProfile, load_profile
@@ -61,6 +63,28 @@ KNOWN_CRYPTO_PREFIXES: frozenset[str] = frozenset({
     "UNI", "PEPE", "kPEPE", "kBONK", "WIF", "TIA", "SEI", "APT", "NEAR", "ATOM", "DOT", "FET", "RENDER", "ONDO",
     "ENA", "PENGU", "PUMP", "TRUMP",
 })
+
+
+def _cap_book_impact(impact: Mapping[str, Any], max_loss_usd: float) -> Dict[str, Any]:
+    """An option adds at most the most it can lose: a week's move times its delta overstates it past that point."""
+    out = dict(impact)
+    if not out.get("available"):
+        return out
+    for before, after, marginal in (("before_bad_week_usd", "after_bad_week_usd", "marginal_bad_week_usd"),
+                                    ("before_stress_usd", "after_stress_usd", "marginal_stress_usd")):
+        added = out.get(marginal)
+        if added is None or float(added) <= max_loss_usd:
+            continue
+        base = float(out.get(before) or 0.0)
+        out[marginal], out[after] = round(max_loss_usd, 2), round(base + max_loss_usd, 2)
+        if marginal == "marginal_bad_week_usd":
+            total = float(out.get("after_total_usd") or 0.0)
+            pct = round((base + max_loss_usd) / total, 4) if total > 0 else out.get("after_bad_week_pct")
+            out["after_bad_week_pct"] = pct
+            out["marginal_bad_week_pct"] = round(float(pct or 0.0) - float(out.get("before_bad_week_pct") or 0.0), 4)
+            out["summary"] = (f"Whole-book 1-in-20 bad week: -${base:,.0f} -> -${base + max_loss_usd:,.0f} "
+                              f"({max_loss_usd:+,.0f} marginal, the most this option can lose).")
+    return out
 
 
 class DecisionHubError(RuntimeError):
@@ -497,7 +521,7 @@ class DecisionHub:
 
         now_ts = self.clock()
         now_ms = int(now_ts * 1000)
-        asof_date = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc).date()
+        asof_date = dt.datetime.fromtimestamp(now_ts, tz=ZoneInfo("America/New_York")).date()   # an evening check is still today's
 
         card_dict: Optional[Dict[str, Any]] = None
         earnings_days: Optional[int] = None
@@ -716,7 +740,7 @@ class DecisionHub:
             target_pct=target_pct, vehicle=chosen_v, market_odds=market_odds, risk_budget_usd=rk,
             ohlcv_db=self.ohlcv_db,
         )
-        from src.decision_hub.cost_check import build_cost_check
+        from src.decision_hub.cost_check import build_cost_check, delta_notional_usd, hold_break_even
 
         cost_check = build_cost_check(
             ticker, direction=direction, vehicles=scenarios["vehicles"], selected_id=str(chosen_v["id"]),
@@ -738,6 +762,7 @@ class DecisionHub:
             real_holdings = []
 
         cand_notional = float(chosen_v.get("capital_required_usd") or rk / max(stop_pct, 0.01))
+        delta_usd = delta_notional_usd(chosen_v) if is_opt_vehicle else None
         cand_max_loss = float(chosen_v.get("max_loss_usd") or rk)
         spy_stress = compute_equity_spy_stress(
             candidate_symbol=ticker,
@@ -750,11 +775,12 @@ class DecisionHub:
             core_holdings=prof.core_holdings,
             open_journal_equity=open_eq_entries,
             equity_usd=total_equity_usd,
+            candidate_delta_usd=delta_usd,
         )
         base_holdings = self._base_book_holdings(
             hub=hub, prof=prof, open_entries=open_entries, crypto_desk=self._get_crypto_desk(),
         )
-        cand_book_usd = max(cand_max_loss, cand_notional * 0.55) if is_opt_vehicle else cand_notional
+        cand_book_usd = (delta_usd or max(cand_max_loss, cand_notional * 0.55)) if is_opt_vehicle else cand_notional
         book_impact = marginal_book_bad_week(
             base_holdings,
             candidate_ticker=ticker,
@@ -763,6 +789,8 @@ class DecisionHub:
             ohlcv_db=self.ohlcv_db,
             n_paths=6_000,
         )
+        if is_opt_vehicle:
+            book_impact = _cap_book_impact(book_impact, cand_max_loss)
         tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
 
         cat_block = earnings_days is not None and 0 <= earnings_days <= 5
@@ -806,6 +834,12 @@ class DecisionHub:
             book_impact=book_impact,
         )
 
+        exit_day = dt.date.fromisoformat(gate["walk_away_plan"]["exit_date"])
+        hold_sessions = len(sessions_between(asof_date, exit_day))
+        hold_be = hold_break_even(
+            chosen_v, direction=direction, today=asof_date, exit_day=exit_day, sessions=hold_sessions, commission=comm,
+        ) if is_opt_vehicle else None
+
         mkt_prob = analogues["summary"]["favorable_hit_rate"] if analogues.get("available") else None
         exec_guards: Dict[str, Any] = {}
         try:
@@ -828,6 +862,8 @@ class DecisionHub:
             "commission_per_contract": comm,
             "spot_px": ref_spot,
             "ohlcv_spot_px": float(closes[-1]),
+            "hold_sessions": hold_sessions,
+            "hold_break_even": hold_be,
             "spot_as_of": chain_day if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_as_of,
             "spot_source": "option chain" if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_source,
             "chain_spot_px": chain_spot,
@@ -1027,7 +1063,11 @@ class DecisionHub:
             cand_frames[coin] = pd.DataFrame({"date": c_dates, "close": coin_bars["close"].to_numpy(dtype=float)}).drop_duplicates(
                 subset=["date"], keep="last"
             )
-        cand_book_usd = float(chosen_v.get("notional_usd") or pl.get("notional_usd") or pl.get("risk_usd") or 0.0)
+        is_coin_option = chosen_v["id"] == "deribit_option"
+        cand_book_usd = float(
+            (chosen_v.get("delta_notional_usd") if is_coin_option else chosen_v.get("notional_usd"))
+            or pl.get("notional_usd") or pl.get("risk_usd") or 0.0
+        )
         book_impact = marginal_book_bad_week(
             base_holdings,
             candidate_ticker=coin,
@@ -1038,14 +1078,20 @@ class DecisionHub:
             crypto_frames=cand_frames or None,
             n_paths=6_000,
         )
+        if is_coin_option:
+            book_impact = _cap_book_impact(book_impact, float(chosen_v["max_loss_usd"]))
 
         gate = evaluate_prebuy_gate(
             asset_class="crypto", symbol=coin, direction=direction,
             spot_px=float(pl["entry_px"]), stop_px=float(pl["stop_px"]), target_px=pl.get("target_px"),
             horizon_days=horizon_days, risk_usd=float(pl["risk_usd"]), equity_usd=equity_usd,
             selected_vehicle=chosen_v, all_vehicles=scenarios["vehicles"],
-            spread_or_slip_bps=slip_bps,
-            execution_window_note=f"24/7 Hyperliquid book ({pl['slippage_source']}); use post-only Maker ALO limits.",
+            spread_or_slip_bps=chosen_v.get("spread_bps") if is_coin_option else slip_bps,
+            execution_window_note=(
+                "Deribit's own bid and ask; open 24/7."
+                if is_coin_option
+                else f"24/7 Hyperliquid book ({pl['slippage_source']}); use post-only Maker ALO limits."
+            ),
             execution_window_bad=False,
             catalyst_block=macro_block, catalyst_warn=macro_warn, catalyst_note=macro_note,
             liq_trap=bool(pl.get("liq_trap")) and chosen_v["id"] == "hl_perp",
@@ -1054,7 +1100,7 @@ class DecisionHub:
             open_heat_usd=open_heat,
             max_portfolio_heat_pct=float(prof.max_portfolio_heat_pct),
             tilt_status=tilt,
-            orderbook_analysis=orderbook,
+            orderbook_analysis=None if is_coin_option else orderbook,      # the perp's book says nothing of the option's
             broker="hyperliquid",
             evidence=evidence,
             history_odds=history_odds,

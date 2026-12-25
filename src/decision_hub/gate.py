@@ -119,6 +119,7 @@ def compute_equity_spy_stress(
     core_holdings: Optional[Mapping[str, float]] = None,
     open_journal_equity: Sequence[Mapping[str, Any]] = (),
     equity_usd: float = 5_000.0,
+    candidate_delta_usd: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute SPY-beta shock stress across existing holdings + open equity journal + proposed trade."""
     eq = max(1.0, float(equity_usd))
@@ -204,8 +205,9 @@ def compute_equity_spy_stress(
         if cand_beta is not None:
             c_move = max(-0.95, cand_beta * sh)
             if is_opt:
-                # Approximate delta-equivalent exposure (~0.55 ATM delta on underlying notional) capped at premium
-                eff_ntl = max(cand_ntl, cand_cap * 3.0) * 0.55
+                # The option's delta in dollars of the share, its loss capped below at the most it can lose. Without a
+                # delta: about 0.55 of a notional guessed from the premium, which understates it.
+                eff_ntl = float(candidate_delta_usd) if candidate_delta_usd else max(cand_ntl, cand_cap * 3.0) * 0.55
                 cand_pnl = cand_sign * eff_ntl * c_move
             else:
                 cand_pnl = cand_sign * cand_ntl * c_move
@@ -457,6 +459,15 @@ def _build_gate_ladder(
     veh_id = str(selected_vehicle.get("id") or "")
     k_val = calibrated_limit_k()
 
+    if veh_id == "deribit_option":
+        return {
+            "available": False, "structure": f"{symbol} {selected_vehicle.get('name') or veh_id}", "is_credit": False,
+            "calibrated_k": round(k_val, 3), "quote_source": "deribit", "p_mid": None, "p_step25": None, "p_walk": None,
+            "p_cross": None, "half_spread": None, "step1_label": "No bid and ask on Deribit right now",
+            "step2_label": "Wait for a two-sided quote", "abort_label": "No limit price without a two-sided quote",
+            "never_chase_warning": False,
+        }
+
     if asset_class == "crypto":
         alo = (orderbook_analysis or {}).get("maker_alo_suggestion") if orderbook_analysis else None
         alo_px = float(alo["suggested_px"]) if isinstance(alo, Mapping) and alo.get("suggested_px") else spot_px
@@ -544,7 +555,7 @@ def build_broker_order_ticket(
     veh_id = str(selected_vehicle.get("id") or "")
     is_bull = direction == "bull"
     venue = (
-        "Hyperliquid"
+        ("Deribit" if veh_id == "deribit_option" else "Hyperliquid")
         if asset_class == "crypto"
         else ("Wealthsimple USD" if "wealthsimple" in str(broker or "").lower() else "IBKR Canada")
     )
@@ -574,7 +585,27 @@ def build_broker_order_ticket(
         "max_loss_usd": max_loss_usd,
     }
 
-    if asset_class == "crypto":
+    if veh_id == "deribit_option":
+        # A coin option is always bought here, for a call and for a put, and priced as the option, never as the coin.
+        strike, qty = selected_vehicle.get("strike"), selected_vehicle.get("qty")
+        ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
+        occ = selected_vehicle.get("contract")
+        ref, fwd = selected_vehicle.get("mid"), selected_vehicle.get("forward_px")
+        if isinstance(ref, (int, float)) and float(ref) > 0:
+            gtc_tp50_limit_px = round(float(ref) * 1.50, 2)
+        fields.update({"contract": occ, "strike": strike, "opt_type": ot, "contracts": qty, "quote_source": "deribit"})
+        lines.append(f"Contract:   BUY TO OPEN {float(qty or 0.0):g} {symbol} of {occ or f'{strike} {ot}'}")
+        b_v, a_v = selected_vehicle.get("bid"), selected_vehicle.get("ask")
+        if isinstance(b_v, (int, float)) and isinstance(a_v, (int, float)):
+            lines.append(f"Quote:      Bid ${float(b_v):,.2f} / Ask ${float(a_v):,.2f} per 1 {symbol}")
+            if isinstance(fwd, (int, float)) and float(fwd) > 0:
+                lines.append(
+                    f"In {symbol}:     Bid {float(b_v) / float(fwd):.4f} / Ask {float(a_v) / float(fwd):.4f} "
+                    f"(Deribit takes the order in {symbol}: divide a US$ price by {_fmt_px(float(fwd))})"
+                )
+        else:
+            lines.append("Quote:      No bid and ask right now. Read the price on Deribit before ordering.")
+    elif asset_class == "crypto":
         side_word = "LONG" if is_bull else "SHORT"
         ntl = float(selected_vehicle.get("notional_usd") or selected_vehicle.get("capital_required_usd") or 0.0)
         lev = float(selected_vehicle.get("leverage") or 1.0)
@@ -885,9 +916,12 @@ def evaluate_prebuy_gate(
         c_st, c_head = "amber", f"Cost drag {drag:.1f}% of 1σ gain (moderate)"
     else:
         c_st, c_head = "red", f"Cost wall breached ({drag:.0f}% eaten by friction/decay)"
+    trading = float(selected_vehicle.get("cost_usd") or 0.0)
+    given_up = max(trading, -float(selected_vehicle.get("chop_loss_usd") or 0.0), 0.0)      # what `cost_drag` divides
     c_detail = (
-        f"Estimated cost/bleed ${float(selected_vehicle.get('cost_usd') or 0.0):,.2f} vs "
-        f"+1σ payoff ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
+        f"If the price stands still this gives up ${given_up:,.2f}"
+        + (f" (${trading:,.2f} of it to trade, the rest time decay)" if given_up > trading + 0.005 else "")
+        + f"; a 1σ move in its favour makes ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
     )
     if cheap_vol_short_level == "red":
         c_st = "red"
@@ -1138,7 +1172,11 @@ def evaluate_prebuy_gate(
     )
     today = asof_date or dt.date.today()
     exit_date = _exit_day(today, horizon_days, asset_class).isoformat()
-    limit_px = float(ladder["p_walk"]) if ladder.get("p_walk") is not None else spot_px * (1.0025 if direction == "bull" else 0.9975)
+    limit_px: Optional[float] = (
+        float(ladder["p_walk"]) if ladder.get("p_walk") is not None
+        else None if str(selected_vehicle.get("id")) == "deribit_option"
+        else spot_px * (1.0025 if direction == "bull" else 0.9975)
+    )
 
     ticket = build_broker_order_ticket(
         asset_class=asset_class,

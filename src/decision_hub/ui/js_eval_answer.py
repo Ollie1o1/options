@@ -13,14 +13,18 @@ function answerFacts(d) {
   const v = evalVehicle(d), wp = d.gate.walk_away_plan, cc = d.cost_check || {}, up = d.direction !== 'bear';
   const own = cc.available && !cc.is_comparison && (cc.rows || []).length;
   const row = own ? ([...cc.rows].reverse().find(r => r.date <= wp.exit_date) || cc.rows[0]) : null;
-  const cost = own ? cc.trade_cost_usd : v.cost_usd, atRisk = ok(wp.max_loss_usd) ? wp.max_loss_usd : v.max_loss_usd;
-  const need = row ? row.move_frac : ok(v.breakeven_move_frac) ? (up ? 1 : -1) * Math.abs(v.breakeven_move_frac) : null;
-  const flat = row ? row.flat_usd : v.chop_loss_usd, n = row ? row.sessions : Math.max(1, Math.round(d.horizon_days * (d.asset_class === 'crypto' ? 1 : 5 / 7)));
+  const hb = d.hold_break_even || null, coinOpt = d.asset_class === 'crypto' && v.opt_type;
+  const cost = own ? cc.trade_cost_usd * (v.contracts || 1) : v.cost_usd, atRisk = ok(wp.max_loss_usd) ? wp.max_loss_usd : v.max_loss_usd;
+  /* An option's break-even is the one on the exit day. Without a quote to work that out, it is the one at expiry. */
+  const holdMove = coinOpt && v.breakeven_hold_move_frac != null ? (up ? 1 : -1) * v.breakeven_hold_move_frac : null;
+  const atExpiry = !!v.opt_type && !row && !hb && !coinOpt;
+  const need = hb ? hb.move_frac : row ? row.move_frac : coinOpt ? holdMove : ok(v.breakeven_move_frac) ? (up ? 1 : -1) * Math.abs(v.breakeven_move_frac) : null;
+  const flat = hb ? hb.flat_usd : row ? row.flat_usd * (v.contracts || 1) : v.chop_loss_usd, n = hb ? Math.max(1, hb.sessions) : row ? row.sessions : ok(d.hold_sessions) ? Math.max(1, d.hold_sessions) : Math.max(1, Math.round(d.horizon_days * (d.asset_class === 'crypto' ? 1 : 5 / 7)));
   const usual = ok(d.rv20) ? 0.6745 * d.rv20 * Math.sqrt(n / (d.asset_class === 'crypto' ? 365 : 252)) : null;
   const span = `${n} ${d.asset_class === 'crypto' ? '' : 'trading '}day${n === 1 ? '' : 's'}`;
   return {v, need, flat, usual, span, cells: [
     ['It costs', usd(cost, ok(cost) && cost < 10 ? 2 : 0), ok(cost) && atRisk > 0 ? `to get in and out: ${pct(cost / atRisk, 1)} of what you risk` : 'to get in and out'],
-    ['You need', ok(need) ? `${need >= 0 ? 'up' : 'down'} ${pct(Math.abs(need), 2)}` : 'more time', ok(need) ? `in ${span} to break even${ok(usual) ? `. A usual move is ${pct(usual, 1)}` : ''}` : `no move up to 60% pays in ${span}`],
+    ['You need', ok(need) ? `${need >= 0 ? 'up' : 'down'} ${pct(Math.abs(need), 2)}` : 'more time', ok(need) ? `${atExpiry ? 'by expiry' : `in ${span}`} to break even${ok(usual) && !atExpiry ? `. A usual move is ${pct(usual, 1)}` : ''}` : `no move up to 60% pays in ${span}`],
     ['If nothing happens', susd(flat, 0), `after ${span}`],
     ['You can lose', usd(atRisk, 0), v.opt_type || /option/.test(v.vehicle_kind || v.id || '') ? 'the whole price paid' : `at the stop, ${px(wp.invalidation_stop_px)}`],
     ['Get out by', esc(dayText(wp.exit_date)), `or at ${px(wp.invalidation_stop_px)}, whichever is first`],
@@ -35,7 +39,7 @@ function evalAnswerHtml(d) {
   const log = done ? `<span class="good">Logged on paper as #${done.id}. ${done.auto ? 'It closes itself at the stop or on the exit date.' : 'You close this one: options have no stored exit price to use.'}</span> <a class="btn" href="/now#tab=positions">See it in the book</a>`
     : `<button class="btn go" id="b-quick-paper" ${S.evalLogBusy ? 'disabled' : ''}>Log on paper</button><button class="btn" id="b-log-decision">Log with details</button>`;
   return `<div class="c12 box ans">
-    <div class="ans-top"><span class="badge ${cls}">${esc(word)}</span><h2>${esc(d.symbol)} ${d.direction === 'bear' ? 'down' : 'up'}, ${esc(String(d.horizon_days))} day${d.horizon_days === 1 ? '' : 's'}: ${esc(f.v.name || d.selected_vehicle_id)}</h2><span class="muted">${px(d.spot_px)} now</span></div>
+    <div class="ans-top"><span class="badge ${cls}">${esc(word)}</span><h2>${esc(d.symbol)} ${d.direction === 'bear' ? 'down' : 'up'}, ${esc(String(d.horizon_days))} day${d.horizon_days === 1 ? '' : 's'}: ${esc(f.v.name || d.selected_vehicle_id)}</h2><span class="muted">${px(d.spot_px)}${d.asset_class === 'crypto' ? ' now' : d.spot_as_of ? `, ${d.spot_source === 'option chain' ? 'with the option quotes of' : 'the close of'} ${esc(d.spot_as_of)}` : ''}</span></div>
     <p class="ans-head">${esc(g.headline)}</p>
     <div class="ans-facts">${f.cells.map(([k, v, t]) => `<div><span>${k}</span><b>${v}</b><small>${t}</small></div>`).join('')}</div>
     ${against.length ? `<ul class="ans-against">${against.map(c => `<li><b class="${c.status === 'red' ? 'bad' : 'warn'}">${esc(c.headline)}</b><span class="muted">${esc(c.detail)}</span></li>`).join('')}</ul>` : '<p class="good">Every check passed.</p>'}

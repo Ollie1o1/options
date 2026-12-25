@@ -14,6 +14,9 @@
 - Web app: `opt web` opens the front page `/now` (`src/now_desk/`). Every screen of every page is listed once in `src/web_nav.py`
   under five sections (Now, Ideas, Evaluate, Book, Research); a new screen gets its entry there. The front page
   records no picks and starts no orders; the only rows it changes are paper trades that are due to close.
+- What needs a refresh before a page is used is decided in one place, `src/data_status.py`, and shown under the tabs of every
+  page (`/now/api/data`, drawn by `src/web_nav.py`). A new data source a screen depends on gets an item there. Long updates run
+  inside `data_status.refreshing(...)`, which refuses a second run.
 - Paper journal trades in shares or coins with a stop or exit date close themselves (`src/decision_hub/paper_exits.py`, run by
   the front page and the maintenance job). Only rows logged with `auto_exit = 1`; never real trades, options or older rows.
 - One trade's risk limit is `gate.trade_risk_limit`: the profile's figure, at most 4% of the account. Cheapest options

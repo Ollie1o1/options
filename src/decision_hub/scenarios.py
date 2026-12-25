@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.crypto_desk.vehicle import black76_greeks, deribit_option_fee_usd
 from src.decision_hub.chain_loader import option_commission_per_contract
 from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
+
+DERIBIT_ORDER_STEP: Dict[str, float] = {"BTC": 0.1, "ETH": 1.0}     # smallest option order, and the step above it
 
 RISK_FREE_RATE: float = 0.045
 EQUITY_MULT: float = 100.0
@@ -693,7 +695,8 @@ def build_equity_scenario_matrix(
     vehicles: List[Dict[str, Any]] = []
 
     # ── 1. Shares ─────────────────────────────────────────────────────────
-    raw_notional = risk_usd / stop_d
+    # The round trip is part of what the stop loses, so it comes out of the same budget.
+    raw_notional = risk_usd / (stop_d + share_rt_slip_bps / 10_000.0)
     sh_notional = min(raw_notional, max_cap)
     sh_qty = sh_notional / spot
     sh_cost = sh_notional * (share_rt_slip_bps / 10_000.0)
@@ -825,6 +828,103 @@ def build_equity_scenario_matrix(
         "checkpoints": ckpts,
         "vehicles": vehicles,
         "recommended_id": recommended,
+    }
+
+
+def _hold_break_even(net: Callable[[float], float], *, limit: float = 0.60) -> Optional[float]:
+    """The smallest favourable move at which `net(move)` is not a loss; None when no move up to `limit` is enough."""
+    lo, hi = -0.30, limit
+    if net(hi) < 0.0:
+        return None
+    if net(lo) >= 0.0:
+        return lo
+    for _ in range(60):
+        m = 0.5 * (lo + hi)
+        lo, hi = (lo, m) if net(m) >= 0.0 else (m, hi)
+    return hi
+
+
+def _deribit_option_vehicle(
+    *, coin: str, lo: Mapping[str, Any], is_bull: bool, spot: float, risk_usd: float,
+    cols: Sequence[Mapping[str, Any]], ckpts: Sequence[Mapping[str, Any]], fav_idx: int, adv_idx: int,
+) -> Dict[str, Any]:
+    """A long Deribit call or put: bought at the ask, sold at the bid, a fee each way, in sizes Deribit accepts.
+
+    Without both a bid and an ask the spread is unavailable (`spread_bps` None) and only the fees are counted."""
+    sign = 1.0 if is_bull else -1.0
+    opt_type = "call" if is_bull else "put"
+    k, dte, iv = float(lo["strike"]), float(lo["dte_days"]), float(lo["iv"])
+    bid, ask = float(lo.get("bid_usd") or 0.0), float(lo.get("ask_usd") or 0.0)
+    quoted = 0.0 < bid <= ask
+    paid = ask if quoted else float(lo["premium_usd"])
+    mid = 0.5 * (bid + ask) if quoted else paid
+    half = paid - mid
+    fee_in = deribit_option_fee_usd(spot, paid)
+    unit_in = paid + fee_in
+    step = DERIBIT_ORDER_STEP.get(coin, 0.0)
+    qty = risk_usd / unit_in
+    if step > 0.0:
+        qty = round(max(step, math.floor(qty / step + 1e-9) * step), 6)
+    max_loss = qty * unit_in
+    bias = mid - black76_greeks(opt_type, spot, k, dte / 365.0, iv)["price"]
+
+    def pnl(move: float, days: float) -> float:
+        left = max(0.0, dte - days)
+        px = spot * (1.0 + move)
+        worth = black76_greeks(opt_type, px, k, left / 365.0, iv)["price"] + (bias * left / dte if dte > 0.0 else 0.0)
+        out = max(0.0, worth - half)
+        return qty * (out - deribit_option_fee_usd(px, out) - unit_in)
+
+    grid = [[max(-max_loss, pnl(float(c["price"]) / spot - 1.0, float(ck["elapsed_days"]))) for c in cols] for ck in ckpts]
+    hold = float(ckpts[-1]["elapsed_days"])
+    cost = qty * (2.0 * half + fee_in + deribit_option_fee_usd(spot, max(0.0, mid - half)))
+    gain = grid[-1][fav_idx]
+    over = max_loss > risk_usd * 1.35
+    be_px = k + sign * unit_in
+    qty_txt = f"{qty:g} {coin}"
+    ladder = _ladder_dict(
+        structure=f"Long {coin} {k:g} {opt_type} on Deribit, US$ per 1 {coin}", is_credit=False, p_mid=mid, p_cross=ask,
+        k_val=calibrated_limit_k(), quote_source="deribit",
+    ) if quoted else None
+    return {
+        "id": "deribit_option",
+        "vehicle_kind": "long_option",
+        "name": f"Deribit {lo['label']}, {qty_txt}",
+        "available": True,
+        "tfsa_blocked": False,
+        "tfsa_note": "",
+        "over_budget": over,
+        "is_credit": False,
+        "is_real_quote": quoted,
+        "quote_source": "deribit",
+        "contract": str(lo.get("instrument") or "") or None,
+        "strike": k,
+        "opt_type": opt_type,
+        "option_dte_days": dte,
+        "qty": qty,
+        "bid": bid if quoted else None,
+        "ask": ask if quoted else None,
+        "mid": mid,
+        "forward_px": lo.get("forward_px"),
+        "spread_bps": (ask - bid) / mid * 10_000.0 if quoted else None,
+        "iv": iv,
+        "walk_away_ladder": ladder,
+        "delta_notional_usd": abs(float(lo.get("delta") or 0.0)) * qty * spot,
+        "capital_required_usd": max_loss,
+        "max_loss_usd": max_loss,
+        "cost_usd": cost,
+        "cost_drag_pct": cost_drag(cost, grid[-1][2], gain),
+        "breakeven_px": be_px,
+        "breakeven_move_frac": sign * (be_px - spot) / spot,
+        "breakeven_hold_move_frac": _hold_break_even(lambda m: pnl(sign * m, hold)),
+        "chop_loss_usd": grid[-1][2],
+        "right_1sd_usd": gain,
+        "wrong_1sd_usd": grid[-1][adv_idx],
+        "grid": grid,
+        "summary": (
+            "Zero liquidation and cannot be wicked out on intraday spikes; pays theta if price chops."
+            + (f" The smallest order ({qty_txt}) costs ${max_loss:,.0f}, above your ${risk_usd:,.0f} risk budget." if over else "")
+        ),
     }
 
 
@@ -972,49 +1072,14 @@ def build_crypto_scenario_matrix(
 
     # ── 3. Deribit Long Option (when chain available) ─────────────────────
     if veh_data.get("available") and veh_data.get("long_option"):
-        lo = veh_data["long_option"]
-        opt_type = "call" if is_bull else "put"
-        k_opt = float(lo["strike"])
-        dte_opt = float(lo["dte_days"])
-        iv_opt = float(lo["iv"])
-        qty_opt = float(lo["contracts"])
-        max_loss_opt = float(lo["max_loss_usd"])
-        entry_val = black76_greeks(opt_type, spot, k_opt, dte_opt / 365.0, iv_opt)["price"]
-        fee_unit = deribit_option_fee_usd(spot, entry_val)
-
-        opt_grid: List[List[float]] = []
-        for ck in ckpts:
-            t_rem = max(0.0, (dte_opt - float(ck["elapsed_days"])) / 365.0)
-            row = []
-            for col in cols:
-                pr = float(col["price"])
-                val = black76_greeks(opt_type, pr, k_opt, t_rem, iv_opt)["price"]
-                pnl = qty_opt * (val - entry_val - fee_unit)
-                row.append(max(-max_loss_opt, float(pnl)))
-            opt_grid.append(row)
-
-        opt_gain_1sd = opt_grid[-1][fav_idx]
-        vehicles.append({
-            "id": "deribit_option",
-            "name": f"Deribit {lo['label']}",
-            "available": True,
-            "tfsa_blocked": False,
-            "tfsa_note": "",
-            "capital_required_usd": max_loss_opt,
-            "max_loss_usd": max_loss_opt,
-            "cost_usd": float(lo["theta_drag_hold_usd"]),
-            "cost_drag_pct": cost_drag(0.0, opt_grid[-1][2], opt_gain_1sd),
-            "breakeven_px": float(lo["breakeven_px"]),
-            "breakeven_move_frac": float(lo["breakeven_move_frac"]),
-            "chop_loss_usd": opt_grid[-1][2],
-            "right_1sd_usd": opt_gain_1sd,
-            "wrong_1sd_usd": opt_grid[-1][adv_idx],
-            "grid": opt_grid,
-            "summary": "Zero liquidation and cannot be wicked out on intraday spikes; pays theta if price chops.",
-        })
+        vehicles.append(_deribit_option_vehicle(
+            coin=coin, lo=veh_data["long_option"], is_bull=is_bull, spot=spot, risk_usd=risk_usd,
+            cols=cols, ckpts=ckpts, fav_idx=fav_idx, adv_idx=adv_idx,
+        ))
+    deribit_v = next((v for v in vehicles if v["id"] == "deribit_option"), None)
 
     # Recommended vehicle
-    if veh_data.get("available") and veh_data.get("verdict") == "DERIBIT_OPTION":
+    if deribit_v is not None and not deribit_v["over_budget"] and veh_data.get("verdict") == "DERIBIT_OPTION":
         rec = "deribit_option"
     elif pl.get("liq_trap") and any(v["id"] == "spot_1x" for v in vehicles):
         rec = "spot_1x"
