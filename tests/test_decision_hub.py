@@ -661,7 +661,7 @@ def test_proof_sprint_freshness_and_crypto_staging_ringfence(env: Dict[str, Any]
         equity_hub_loader=lambda: None,
         equity_best_loader=lambda _h: None,
         crypto_desk_loader=lambda: desk,
-        ohlcv_db=None,
+        ohlcv_db=str(tmp_path / "no_prices.db"),          # never the real price file
         chain_db=None,
         journal_db=str(tmp_path / "dec2.db"),
         clock=lambda: NOW_MS / 1000.0,
