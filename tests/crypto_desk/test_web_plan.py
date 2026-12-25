@@ -20,7 +20,7 @@ HOUR = 3_600_000
 
 
 def test_default_layers_are_the_quiet_set():
-    assert "layers:{ levels:true, liqs:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false }" in CRYPTO_HTML
+    assert "layers:{ levels:true, liqs:true, avg:true, ahead:true, gex:false, pain:false, range24h:false, sweeps:true, walls:false }" in CRYPTO_HTML
 
 
 def test_page_calls_the_plan_card_and_journal_routes():

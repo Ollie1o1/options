@@ -101,6 +101,30 @@ def test_missing_or_invalid_bar_stays_a_gap_and_is_never_filled(tmp_path: Path) 
     assert desk_price_history("BAD", all_bad) is None
 
 
+def test_highs_lows_and_volume_come_with_the_closes_and_bad_ones_stay_missing(tmp_path: Path) -> None:
+    ds = _dates(260)
+    db = _make_ohlcv_db(tmp_path / "eq.db", [("RNG", d, 100.0 + i) for i, d in enumerate(ds)])
+    con = sqlite3.connect(db)
+    con.execute("UPDATE ohlcv SET high = close + 2, low = close - 3")
+    con.execute("UPDATE ohlcv SET high = 5, low = 9 WHERE date = ?", (ds[258],))
+    con.execute("UPDATE ohlcv SET volume = 0 WHERE date = ?", (ds[257],))
+    con.commit()
+    con.close()
+
+    got = desk_price_history("RNG", db, days=100)
+    assert got is not None
+    assert len(got["high"]) == len(got["low"]) == len(got["volume"]) == len(got["dates"]) == 100
+    assert (got["high"][-1], got["low"][-1], got["volume"][-1]) == (361.0, 356.0, 1000.0)
+    assert got["high"][-2] is None and got["low"][-2] is None, "a high under its low is not a range"
+    assert got["volume"][-3] is None
+    # the last 252 sessions, not just the 100 shown and not all 260
+    assert got["high_52w"] == 361.0 and got["low_52w"] == 105.0
+
+    young = _make_ohlcv_db(tmp_path / "young.db", [("NEW", d, 10.0) for d in ds[:90]])
+    fresh = desk_price_history("NEW", young)
+    assert fresh is not None and fresh["high_52w"] is None and fresh["low_52w"] is None
+
+
 def test_missing_ticker_or_missing_database_returns_none(tmp_path: Path) -> None:
     missing_db = tmp_path / "does_not_exist.db"
     assert desk_price_history("SPY", str(missing_db)) is None
@@ -241,7 +265,7 @@ ctx.pcMount = (hostId, key, spec) => calls.push({ hostId, key, spec });
     assert "adjusted" in c1["spec"]["label"].lower()
     assert not c1["spec"].get("lines"), "no option strike lines on adjusted stock closes"
     assert len(c1["spec"]["data"]) == 3
-    assert [ov["name"] for ov in c1["spec"]["overlays"]] == ["SMA 50", "SMA 200"]
+    assert [ov["name"] for ov in c1["spec"]["overlays"]] == ["50-day average", "200-day average"]
     assert c1["spec"]["overlays"][0]["data"][0]["value"] is None
     assert "adjusted" in out["html1"].lower() and 'id="c-px"' in out["html1"]
 

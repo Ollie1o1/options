@@ -16,7 +16,6 @@ from typing import Any, Optional
 from src.web_desk.builders import (
     _clean_json,
     _get_options_replay_gym,
-    _rolling_sma,
     build_desk_card,
     build_desk_discover,
     build_desk_option_costs,
@@ -32,7 +31,6 @@ from src.web_desk.builders import (
     build_desk_overview,
     build_desk_pending_markouts,
     build_desk_unified_portfolio,
-    desk_price_history,
     run_desk_alpha_refresh,
     run_desk_apply_rebalance,
     run_desk_close_option,
@@ -51,6 +49,7 @@ from src.web_desk.builders import (
     run_desk_stage_ticket,
     run_desk_update_profile,
 )
+from src.web_desk.price_history import _rolling_sma, desk_price_history
 from src.web_desk.sides import build_desk_sides
 from src.web_desk.freshness import (
     build_freshness_banner,

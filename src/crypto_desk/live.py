@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import pandas as pd
 
 from src.crypto_desk import feeds as feeds_mod
@@ -249,18 +250,41 @@ def overlay_mark(df: pd.DataFrame, mark_px: float, now_ms: int, bar_ms: int = DA
 
 
 def _bars_payload(df: Optional[pd.DataFrame], limit: int) -> List[Dict[str, float]]:
-    """The last `limit` candles for a chart, as {t: open time in UTC seconds, o, h, l, c}, oldest first.
+    """The last `limit` candles for a chart, as {t: open time in UTC seconds, o, h, l, c, v}, oldest first.
 
-    A candle with any missing or non-finite price is left out, so the chart shows a gap; nothing is filled.
+    A candle with any missing or non-finite price is left out, so the chart shows a gap; nothing is filled. `v` is the
+    volume in coins and is there only when the source gave a positive number.
     """
     if df is None or df.empty or limit <= 0:
         return []
     out: List[Dict[str, float]] = []
-    for t, o, h, low, c in zip(df["open_time_ms"], df["open"], df["high"], df["low"], df["close"]):
+    vols = df["volume"].tolist() if "volume" in df.columns else [None] * len(df)
+    for t, o, h, low, c, v in zip(df["open_time_ms"], df["open"], df["high"], df["low"], df["close"], vols):
         vals = (float(o), float(h), float(low), float(c))
-        if all(math.isfinite(v) for v in vals):
-            out.append({"t": int(t) // 1000, "o": vals[0], "h": vals[1], "l": vals[2], "c": vals[3]})
+        if all(math.isfinite(x) for x in vals):
+            bar = {"t": int(t) // 1000, "o": vals[0], "h": vals[1], "l": vals[2], "c": vals[3]}
+            vol = float(v) if v is not None else math.nan
+            if math.isfinite(vol) and vol > 0:
+                bar["v"] = vol
+            out.append(bar)
     return out[-limit:]
+
+
+def range_ahead(paths: Any, price: float) -> List[Dict[str, float]]:
+    """Where the Odds model ends each of the next days: half the time (50) and 4 times in 5 (80), as prices.
+
+    The same simulated paths as the touch chances on the Levels screen and the same quantiles as the Odds screen.
+    """
+    if paths is None or not (math.isfinite(price) and price > 0):
+        return []
+    out: List[Dict[str, float]] = []
+    for i in range(int(paths.close.shape[1])):
+        q10, q25, q75, q90 = (float(x) for x in np.quantile(paths.close[:, i], (0.10, 0.25, 0.75, 0.90)))
+        if not all(math.isfinite(x) for x in (q10, q25, q75, q90)):
+            return []
+        out.append({"days": i + 1, "lo80": price * math.exp(q10), "lo50": price * math.exp(q25),
+                    "hi50": price * math.exp(q75), "hi80": price * math.exp(q90)})
+    return out
 
 
 def leverage_curve(asset: PerpAssetContext, *, buffer: float, notional_usd: float = 10_000.0) -> List[Dict[str, float]]:
@@ -1318,10 +1342,8 @@ class CryptoDesk:
             "atr14": atr,
             "atr_pct": atr / asset.mark_px if atr and asset.mark_px > 0 else None,
             "candles": [
-                {"t": int(t), "o": float(o), "h": float(h), "l": float(low), "c": float(c)}
-                for t, o, h, low, c in zip(
-                    daily["open_time_ms"], daily["open"], daily["high"], daily["low"], daily["close"])
-            ][-180:],
+                {**b, "t": int(b["t"]) * 1000} for b in _bars_payload(daily, 180)
+            ],
             "oi_points": [{"t": int(t), "oi": float(v)} for t, v in zip(oi_df["ts_ms"], oi_df["oi_base"])][-400:]
             if not oi_df.empty else [],
             "leverage_curve": leverage_curve(asset, buffer=profile.liq_safety_buffer),
@@ -1632,6 +1654,7 @@ class CryptoDesk:
         except lsc.ScreenError as exc:
             raise DeskError(str(exc)) from exc
         out["chart"] = {"daily": _bars_payload(daily, 180), "hourly": _bars_payload(c1h, 168)}
+        out["range_ahead"] = range_ahead(paths, price)
         try:
             from src.crypto_desk.chart_read import build_screen_chart_reads
 
@@ -1864,6 +1887,22 @@ class CryptoDesk:
                                   context_key=s.stop_key, target_context_key=s.target_key)
             out[side] = {"suggestion": s.to_dict(), "card": card}
         return out
+
+    def stored_candles(self, coin: str, interval: str) -> Dict[str, Any]:
+        """Daily or hourly candles already saved here, without asking the exchange, so a chart can draw at once.
+
+        They may be old; `last_t` says how far they go and the page labels them until the live ones arrive.
+        """
+        limits = {"1d": (float(DAILY_LOOKBACK_DAYS), 180), "1h": (8.0, 168)}
+        if interval not in limits:
+            raise DeskError("Stored candles are daily (1d) or hourly (1h).")
+        from src.crypto_desk.db import canonical_coin_key
+
+        days, limit = limits[interval]
+        name = canonical_coin_key(str(coin).strip())
+        df = load_perp_candles(name, interval, start_ms=int(self.clock() * 1000 - days * DAY_MS), db_path=self.market_db)
+        bars = _bars_payload(df, limit)
+        return {"coin": name, "interval": interval, "bars": bars, "stored": True, "last_t": bars[-1]["t"] if bars else None}
 
     def chart_candles(self, coin: str, interval: str) -> Dict[str, Any]:
         """Recent 5m or 15m candles for the Levels chart, fetched only when the chart asks for them."""

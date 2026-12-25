@@ -15,11 +15,12 @@ from src.crypto_desk.ui.js_desk_book import JS_DESK_BOOK
 from src.crypto_desk.ui.js_levels import JS_LEVELS_CHART
 from src.crypto_desk.ui.js_levels_plan import JS_LEVELS_PLAN
 from src.crypto_desk.ui.js_odds import JS_ODDS
+from src.crypto_desk.ui.js_price_map import JS_PRICE_MAP
 from src.crypto_desk.ui.js_replay import JS_REPLAY, JS_COMMAND_PALETTE
 from src.crypto_desk.ui.shell import SHELL_HEAD, SHELL_BODY, SHELL_TAIL
 from src.crypto_desk.ui.styles import STYLES
 
-PAGE_PARTS = (SHELL_HEAD, STYLES, SHELL_BODY, JS_CORE, JS_DESK_BOOK, JS_ODDS, JS_LEVELS_CHART, JS_LEVELS_PLAN, JS_COIN, JS_REPLAY, JS_TABS_EVENTS, JS_COMMAND_PALETTE, JS_BOOT, SHELL_TAIL)
+PAGE_PARTS = (SHELL_HEAD, STYLES, SHELL_BODY, JS_CORE, JS_DESK_BOOK, JS_ODDS, JS_LEVELS_CHART, JS_PRICE_MAP, JS_LEVELS_PLAN, JS_COIN, JS_REPLAY, JS_TABS_EVENTS, JS_COMMAND_PALETTE, JS_BOOT, SHELL_TAIL)
 
 
 def build_crypto_html() -> str:

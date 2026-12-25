@@ -219,6 +219,20 @@ Hyperliquid liquidation clusters — and collision-pruned so axis labels never s
 custom entry, and safe-leverage liquidation draw live on the chart (with an **Active Plan** ribbon above and a
 **click-to-set** action bar directly underneath). The daily pullback plan stays off the chart unless toggled on.
 
+**What the coin chart shows** (Levels, Coin page and the quick coin window; `src/price_chart_ui.py`, words in
+`src/crypto_desk/ui/js_price_map.py`):
+
+- Each marked price has its name, price and distance in a list at the right edge. The shape says what past tests found:
+  a dot was reached more often than chance, a diamond gave way more often once touched, a ring made no measured
+  difference, a square is where Hyperliquid positions are closed by force (that test is still running). An arrow is a
+  price outside the view, at most two each way.
+- The blue area after the last candle is the Odds model's range: half the time, and 4 times in 5. On 1D it covers 7 days,
+  the length that passed its test for BTC and ETH; SOL's is labelled not tested. On 1H it covers 24 hours and is labelled
+  not tested. 15M and 5M show none. It never says which way.
+- The strong line is the 100-day average of finished days, the one the BTC and ETH trend rule uses. Volume sits in its own
+  strip; a bright bar is at least twice the average of the 20 before it. The largest rise and fall are named.
+- Candles already saved on the computer are drawn first, marked as saved prices, until the live ones arrive.
+
 **Flow on the Levels screen:** the chart and the trade card sit side by side.
 
 1. **Lines by evidence** lists nearby measured lines (`DRAW` first, then `BREAKS`, `NO DIFFERENCE`, and `UNTESTED`

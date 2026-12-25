@@ -2,7 +2,7 @@
   "note": "Every probability the system shows, and whether it has been checked against what happened. A status with a ledger_id is read from configs/research_ledger.json each time; the rest are fixed here with the evidence for them. Read by src/odds/labels.py; listed by `opt odds labels`.",
   "labels": [
     {"id": "crypto_odds", "name": "Crypto Odds (range, stop, liquidation, target first)",
-     "where": "Crypto Odds and Coin page; opt crypto odds; /decide Evaluate", "ledger_id": "crypto-odds-calibration",
+     "where": "Crypto Odds, the charts on Levels and the Coin page; opt crypto odds; /decide Evaluate", "ledger_id": "crypto-odds-calibration",
      "checked_text": "Checked on 312 weeks of BTC and ETH (2020-2026): came true at the rates stated, beat counting history narrowly. SOL not checked.",
      "doc": "docs/RESULT_CRYPTO_ODDS_CALIBRATION_20261204.md"},
     {"id": "crypto_levels_touch", "name": "Crypto Levels touch chances (key highs and lows, liquidation clusters, walls, pullback target or stop first)",
@@ -59,7 +59,7 @@
      "status": "unchecked", "ledger_forward_id": "screener-pop-forward",
      "text": "Market-implied (from option prices), unchecked as a forecast. Option prices ran about 1.1x (BTC) to 1.3x (SPY) the moves that happened. A forward check reads on 2027-06-01.",
      "doc": "docs/PREREG_SCREENER_POP_FORWARD_20261204.md"},
-    {"id": "market_odds", "name": "Decision Hub market odds (SVI)", "where": "Decision Hub Evaluate",
+    {"id": "market_odds", "name": "Decision Hub market odds (SVI)", "where": "Decision Hub Evaluate; the Ticker card chart",
      "status": "unchecked",
      "text": "A price, not a forecast: what options charge. In the 2016-2026 check SPY's options priced a week about 1.3x as wide as what happened.",
      "doc": "docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md"},

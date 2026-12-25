@@ -254,8 +254,8 @@ class CryptoWebApp:
                                                        hold_hours=72.0 if hold is None else hold)))
         if path.startswith("/crypto/api/candles/"):
             qs = urllib.parse.parse_qs(query)
-            return _json(clean(self.desk.chart_candles(urllib.parse.unquote(path.rsplit("/", 1)[1]),
-                                                       (qs.get("interval", [""])[0] or "").strip())))
+            read = self.desk.stored_candles if qs.get("stored", [""])[0] == "1" else self.desk.chart_candles
+            return _json(clean(read(urllib.parse.unquote(path.rsplit("/", 1)[1]), (qs.get("interval", [""])[0] or "").strip())))
         if path == "/crypto/api/plans":
             return _json(clean(self.desk.plans()))
         if path == "/crypto/api/replay/stats":
