@@ -158,7 +158,7 @@ def _check_bars(bars: Any, limit: int) -> None:
     import math
 
     assert isinstance(bars, list) and 0 < len(bars) <= limit
-    assert all(set(b) == {"t", "o", "h", "l", "c"} for b in bars)
+    assert all(set(b) - {"v"} == {"t", "o", "h", "l", "c"} and b.get("v", 1.0) > 0 for b in bars)
     ts = [b["t"] for b in bars]
     assert ts == sorted(ts) and len(set(ts)) == len(ts) and ts[-1] < 10_000_000_000, "UTC seconds, oldest first"
     assert all(math.isfinite(b[k]) for b in bars for k in ("o", "h", "l", "c"))
@@ -260,3 +260,52 @@ def test_every_map_read_is_logged_once_for_the_intraday_forward_record(env: Dict
     env["desk"].coin_levels("AAA")
     env["desk"].coin_levels("AAA")                       # same read, same sweep_ms: stored once
     assert liq_map_intraday_count(db_path=env["desk"].market_db) == 1
+
+
+def test_stored_candles_draw_at_once_without_asking_the_exchange(env: Dict[str, Any]) -> None:  # noqa: F811
+    from src.crypto_desk.web import CryptoWebApp
+
+    wire(env)
+    desk = env["desk"]
+    empty = desk.stored_candles("AAA", "1d")
+    assert empty["bars"] == [] and empty["last_t"] is None, "nothing saved yet: say so, draw nothing"
+    desk.coin_levels("AAA", with_map=False)
+
+    def refuse(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("stored candles must not use the network")
+
+    desk._candles = refuse
+    env["client"].candles = refuse
+    got = desk.stored_candles("aaa", "1d")
+    assert got["coin"] == "AAA" and got["stored"] is True
+    _check_bars(got["bars"], 180)
+    assert got["last_t"] == got["bars"][-1]["t"]
+    _check_bars(desk.stored_candles("AAA", "1h")["bars"], 168)
+    with pytest.raises(DeskError):
+        desk.stored_candles("AAA", "5m")
+
+    app = CryptoWebApp(desk=desk)
+    r = app.handle("GET", "/crypto/api/candles/AAA?interval=1d&stored=1", headers={"Host": "127.0.0.1:8512"})
+    assert r.status == 200 and b'"stored": true' in r.body.replace(b'"stored":true', b'"stored": true')
+
+
+def test_the_range_ahead_is_the_odds_model_in_prices() -> None:
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.crypto_desk.live import range_ahead
+
+    close = np.column_stack([np.linspace(-0.1, 0.1, 101), np.linspace(-0.2, 0.2, 101)])
+    one, two = range_ahead(SimpleNamespace(close=close), 200.0)
+    assert (one["days"], two["days"]) == (1, 2)
+    assert one["lo80"] == pytest.approx(200 * np.exp(-0.08)) and one["hi80"] == pytest.approx(200 * np.exp(0.08))
+    assert two["lo50"] == pytest.approx(200 * np.exp(-0.1)) and two["hi50"] == pytest.approx(200 * np.exp(0.1))
+    assert range_ahead(None, 200.0) == [] and range_ahead(SimpleNamespace(close=close), float("nan")) == []
+    close[0, 1] = np.nan
+    assert range_ahead(SimpleNamespace(close=close), 200.0) == [], "a broken day leaves no range at all"
+
+
+def test_a_coin_without_odds_gets_no_range_ahead(env: Dict[str, Any]) -> None:  # noqa: F811
+    wire(env)
+    assert env["desk"].coin_levels("AAA", with_map=False)["range_ahead"] == []

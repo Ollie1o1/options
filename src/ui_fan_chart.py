@@ -26,12 +26,12 @@ function fanChart(spec) {
   requestAnimationFrame(fitFans);
   const tapeN = Array.isArray(spec.tape) ? spec.tape.length : 0;
   const legend = [
-    `<span><i style="background:${spec.lineColor};height:2px"></i>${esc(spec.lineLabel || `Last ${tapeN}d close`)}</span>`,
-    '<span><i style="background:color-mix(in srgb,var(--good) 45%,transparent)"></i>50% core</span>',
-    '<span><i style="background:color-mix(in srgb,var(--amber) 40%,transparent)"></i>80% range</span>',
-    '<span><i style="background:color-mix(in srgb,var(--amber) 22%,transparent)"></i>95% outer tail</span>',
+    `<span><i style="background:${spec.lineColor};height:2px"></i>${esc(spec.lineLabel || `Close, last ${tapeN} days`)}</span>`,
+    '<span><i style="background:color-mix(in srgb,var(--blue) 62%,transparent)"></i>Half the time (50%)</span>',
+    '<span><i style="background:color-mix(in srgb,var(--blue) 38%,transparent)"></i>4 times in 5 (80%)</span>',
+    '<span><i style="background:color-mix(in srgb,var(--blue) 18%,transparent)"></i>19 times in 20 (95%)</span>',
     spec.zone ? `<span><i style="background:${spec.zone.color};opacity:.45"></i>${esc(spec.zone.label)}</span>` : '',
-    '<span class="muted" style="margin-left:auto">Hover to inspect bands</span>',
+    '<span class="muted" style="margin-left:auto">Point at the chart to read any day</span>',
   ].join('');
   return `<div class="fan-wrap"><div class="fan-svg" id="${id}">${fanSvg(spec, 640)}</div><div class="fan-leg">${legend}</div></div>`;
 }
@@ -73,9 +73,9 @@ function wireFanHover(el, spec, W) {
       showTip(ev,
         `<b>${esc(fp.date || '')}</b>${fi > 0 ? ` <span class="muted">(step +${fi})</span>` : ' <span class="muted">(now)</span>'}<br/>` +
         `Median: <b>${fpx(fp.p50)}</b><br/>` +
-        `<span style="color:var(--good)">50% core:</span> ${fpx(fp.p25)} – ${fpx(fp.p75)}<br/>` +
-        `<span style="color:var(--amber)">80% range:</span> ${fpx(fp.p10)} – ${fpx(fp.p90)}<br/>` +
-        `<span class="muted">95% tail:</span> ${fpx(fp.p025)} – ${fpx(fp.p975)}`
+        `<span class="muted">Half the time:</span> ${fpx(fp.p25)} – ${fpx(fp.p75)}<br/>` +
+        `<span class="muted">4 times in 5:</span> ${fpx(fp.p10)} – ${fpx(fp.p90)}<br/>` +
+        `<span class="muted">19 times in 20:</span> ${fpx(fp.p025)} – ${fpx(fp.p975)}`
       );
     }
   };
@@ -136,8 +136,8 @@ function fanSvg(spec, W) {
 
   const lastFan = fan[fan.length - 1];
   const right = [
-    {val: lastFan.p90, text: `80% ${fpx(lastFan.p90)}`, color: 'var(--amber)'},
-    {val: lastFan.p10, text: `80% ${fpx(lastFan.p10)}`, color: 'var(--amber)'},
+    {val: lastFan.p90, text: `80% ${fpx(lastFan.p90)}`, color: 'var(--ink)'},
+    {val: lastFan.p10, text: `80% ${fpx(lastFan.p10)}`, color: 'var(--ink)'},
     ...levels.map(l => ({val: l.val, text: `${l.label} ${fpx(l.val)}`, color: l.color})),
   ];
   if (zone) right.push({val: zone.val, text: `${zone.tag || 'LIQ'} ${fpx(zone.val)}`, color: zone.color});
@@ -170,7 +170,7 @@ function fanSvg(spec, W) {
 
   const grid = ticks.map(v => {
     const y = yOf(v).toFixed(1);
-    return `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="var(--line)" stroke-opacity="0.4" stroke-dasharray="2,3"/>` +
+    return `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="var(--line)" stroke-opacity="0.55"/>` +
            `<text x="${x0 - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end">${esc(tpx(v))}</text>`;
   }).join('');
 
@@ -225,9 +225,9 @@ function fanSvg(spec, W) {
       <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${spec.lineColor}" stop-opacity="0.22"/><stop offset="100%" stop-color="${spec.lineColor}" stop-opacity="0.01"/></linearGradient></defs>
       ${grid}
       ${histArea ? `<path d="${histArea}" fill="url(#${gid})"/>` : ''}
-      <polygon points="${poly('p025', 'p975')}" fill="var(--amber)" fill-opacity="0.12"/>
-      <polygon points="${poly('p10', 'p90')}" fill="var(--amber)" fill-opacity="0.22"/>
-      <polygon points="${poly('p25', 'p75')}" fill="var(--good)" fill-opacity="0.24"/>
+      <polygon points="${poly('p025', 'p975')}" fill="var(--blue)" fill-opacity="0.10"/>
+      <polygon points="${poly('p10', 'p90')}" fill="var(--blue)" fill-opacity="0.15"/>
+      <polygon points="${poly('p25', 'p75')}" fill="var(--blue)" fill-opacity="0.22"/>
       ${zoneSvg}
       ${evLines}
       <line x1="${splitX.toFixed(1)}" y1="${yTop}" x2="${splitX.toFixed(1)}" y2="${yBot}" stroke="var(--line-strong)" stroke-width="1.2"/>
@@ -247,10 +247,10 @@ function fanSvg(spec, W) {
 """
 
 FAN_CSS = (
-    ".fan-wrap { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px 10px 6px; "
+    ".fan-wrap { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:10px 10px 6px; "
     "margin:10px 0; }\n"
     ".fan-wrap .fan-svg { width:100%; overflow:hidden; }\n"
     ".fan-wrap svg { display:block; max-width:none; }\n"
-    ".fan-wrap svg text { font-family:var(--font-mono); font-size:10.5px; fill:var(--muted); "
+    ".fan-wrap svg text { font-family:var(--font-ui); font-size:10.5px; fill:var(--muted); "
     "font-variant-numeric:tabular-nums; }\n"
 )

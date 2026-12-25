@@ -21,6 +21,10 @@
   `src/crypto_desk/coin_sides.py` for coins, drawn by `src/both_sides_ui.py` on the Ticker card, Coin page and Evaluate, in the
   Discover table, and by `opt card` and `opt crypto levels`. A sign's test status comes from the research ledger, never from its
   sentence; signs built on the same information share a `kind`; a missing input goes under "Not checked".
+- Every price chart goes through `pcMount` in `src/price_chart_ui.py` (names, shapes, volume, range ahead, gaps). A page hands over
+  data and words only: the coin's in `src/crypto_desk/ui/js_price_map.py`, the stock's `cardChartSpec` in `src/web_desk/ui/js_radar.py`.
+  A shaded range always says whether it was tested; the stock one comes from stored option prices or is not drawn. The stock store
+  has no opening prices, so no stock candles. The replay chart gets nothing after its last bar.
 - Paper journal trades in shares or coins with a stop or exit date close themselves (`src/decision_hub/paper_exits.py`, run by
   the front page and the maintenance job). Only rows logged with `auto_exit = 1`; never real trades, options or older rows.
 - One trade's risk limit is `gate.trade_risk_limit`: the profile's figure, at most 4% of the account. Cheapest options

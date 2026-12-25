@@ -82,7 +82,9 @@ function cachedStopRisk(r, distFrac, side) {
 }
 const LV_LAYERS = [
   ['levels', 'Levels', 'var(--muted)'],
-  ['liqs', 'HL Liqs', 'var(--crimson)'],
+  ['liqs', 'Forced closing', 'var(--crimson)'],
+  ['avg', '100-day average', 'var(--strong)'],
+  ['ahead', 'Range ahead', 'var(--blue)'],
   ['gex', 'GEX Walls', 'var(--good)'],
   ['pain', 'Pain Zones', 'var(--long)'],
   ['range24h', '24h Range', 'var(--blue)'],
@@ -93,7 +95,7 @@ function ladderToggleBar(r) {
   const L = S.levels.layers;
   const pl = r && r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
   const pbBtn = pl ? `<button type="button" class="lv-tog${S.levels.showPullback ? ' on' : ''}" data-lvpullback="1" aria-pressed="${S.levels.showPullback ? 'true' : 'false'}" title="Daily pullback plan (${esc(pl.side)}, ${esc(pl.tier)})"><i style="background:var(--amber)"></i>Pullback${pl.tier === 'FAILED' ? ' (failed)' : ''}</button>` : '';
-  return `<div class="lv-toggles" role="group" aria-label="Price ladder layers">${LV_LAYERS.map(([k, lbl, col]) =>
+  return `<div class="lv-toggles" role="group" aria-label="Price ladder layers">${LV_LAYERS.filter(([k]) => S.levels.view === 'chart' || !['avg', 'ahead'].includes(k)).map(([k, lbl, col]) =>
     `<button type="button" class="lv-tog${L[k] ? ' on' : ''}" data-lvlayer="${k}" aria-pressed="${L[k] ? 'true' : 'false'}"><i style="background:${col}"></i>${esc(lbl)}</button>`
   ).join('')}${pbBtn}</div>`;
 }
@@ -101,7 +103,6 @@ function ladderToggleBar(r) {
 const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
                   swing_high: 'Swing H', swing_low: 'Swing L' };
 const LV_INITIAL_BARS = { '1d': 72, '1h': 96, '15m': 96, '5m': 96 };
-const LV_CHART_NOTE = `<p class="muted" style="font-size:11px;margin:4px 0 0">DRAW = equal 1h H/L &amp; round numbers (reached more often in 2022–23 holdout) · BREAKS = yesterday's H/L (breaks more often once touched: stop caution) · Liq = Hyperliquid positions (unread until 2027-06-01). Drag to pan · scroll to zoom.</p>`;
 /* Chart intervals: 1D and 1H come with the Levels payload; 15M and 5M are fetched only when picked */
 const LV_IVS = [['1d', '1D'], ['1h', '1H'], ['15m', '15M'], ['5m', '5M']];
 const LV_IV_WORD = { '1d': 'daily', '1h': 'hourly', '15m': '15-minute', '5m': '5-minute' };
@@ -402,7 +403,7 @@ function lvChartReadHtml(o) {
       banners.push(`<div class="cr-live-note good"><span><b>Draft Plan Audit:</b> ${esc(ap.side.toUpperCase())} ${num(ap.rr, 1)}R clears the ${esc(read.interval_label)} noise floor and avoids nearby PDH/PDL traps.</span></div>`);
     }
   } else {
-    const layerLabels = { gex: 'GEX Walls', liqs: 'HL Liqs', pain: 'Pain Zones', range24h: '24h Range', sweeps: 'Sweeps', walls: 'Book Walls', levels: 'Levels' };
+    const layerLabels = { gex: 'GEX Walls', liqs: 'Forced closing', pain: 'Pain Zones', range24h: '24h Range', sweeps: 'Sweeps', walls: 'Book Walls', levels: 'Levels' };
     const hidden = (read.factors || []).filter(f => f.layer && f.weight >= 2 && f.layer in L && !L[f.layer]);
     if (hidden.length) {
       const f0 = hidden[0];
@@ -424,18 +425,6 @@ function lvChartReadHtml(o) {
     badgeRight: read.arena ? `Arena: ${read.arena}` : '',
   });
 }
-function lvChartLegend(r) {
-  const L = S.levels.layers;
-  const parts = [];
-  if (L.levels) {
-    parts.push('<span><i style="background:var(--good)"></i>DRAW (equal 1h / round)</span>');
-    parts.push('<span><i style="background:var(--warn)"></i>BREAKS (PDH/PDL stop trap)</span>');
-    parts.push('<span><i style="background:var(--muted)"></i>other key level</span>');
-  }
-  if (L.liqs) parts.push('<span><i style="background:var(--crimson)"></i>HL liquidations</span>');
-  if (activePlanState(r)) parts.push('<span><i style="background:var(--warn)"></i>stop / <i style="background:var(--good)"></i>target / <i style="background:var(--blue)"></i>custom entry</span>');
-  return `<div class="legend" style="margin-top:7px;margin-bottom:2px">${parts.join('')}</div>${LV_CHART_NOTE}`;
-}
 function lvPlanScalePrices(r, bars, iv) {
   const ap = activePlanState(r);
   if (!ap) return [];
@@ -453,7 +442,8 @@ function lvPlanScalePrices(r, bars, iv) {
 }
 function mountLevelsChart() {
   const o = S.levels, r = o.result;
-  if (!levelsOpen() || o.view !== 'chart' || !r || !$('lv-pc')) return;
+  if (!levelsOpen() || o.view !== 'chart' || !$('lv-pc')) return;
+  if (!r || r.coin.toUpperCase() !== o.coin.toUpperCase()) { mountEarlyChart(); return; }
   const iv = LV_IV_WORD[o.iv] ? o.iv : '1d', fetched = iv === '15m' || iv === '5m';
   if (fetched) loadLevelsCandles(r.coin, iv);
   const bars = lvChartBars(o).filter(b => ok(b.t) && ok(b.o) && ok(b.h) && ok(b.l) && ok(b.c));
@@ -461,8 +451,9 @@ function mountLevelsChart() {
   const scalePrices = lvPlanScalePrices(r, bars, iv);
   const c = (o.candles || {})[r.coin + ':' + iv];
   pcMount('lv-pc', 'levels:' + r.coin + ':' + iv, {
-    kind: 'candles', height: 430, intraday: iv !== '1d', fmt: axp, lines, scalePrices,
-    initialBars: o.zoom === 'fit' ? 0 : (LV_INITIAL_BARS[iv] || 96), rightOffset: 10, subtleGrid: true,
+    kind: 'candles', height: LV_CHART_H, intraday: iv !== '1d', fmt: axp, scalePrices, ...priceMapSpec(r, bars, iv, lines),
+    initialBars: o.zoom === 'fit' ? 0 : (LV_INITIAL_BARS[iv] || 96), rightOffset: 10,
+    loading: fetched && !(c && c.error) ? `Loading ${LV_IV_WORD[iv]} candles…` : '',
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
     label: r.coin + ' ' + LV_IV_WORD[iv] + ' candles with key levels',
     empty: fetched ? (c && c.error ? c.error : `Loading ${LV_IV_WORD[iv]} candles…`) : `No ${LV_IV_WORD[iv]} bars for this coin yet.`,

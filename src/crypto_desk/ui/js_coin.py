@@ -55,12 +55,12 @@ async function loadCoinMoves(coin) {
 }
 function coinOut(o) {
   if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
-  const r = o.result; if (!r || r.coin.toUpperCase() !== o.coin.toUpperCase()) return '<p class="muted" role="status">Loading the chart, levels and trade card…</p>';
+  const r = o.result; if (!r || r.coin.toUpperCase() !== o.coin.toUpperCase()) return levelsWaiting(o, 'Chart');
   const chart = o.view === 'chart' ? '<div id="lv-pc"></div>' : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div>`;
   return `<div class="grid">
     <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)}</h2><span class="muted" style="font-size:11.5px">Hyperliquid · ${new Date(r.asof_ms).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div>${coinAnswer(r)}${sidesStrip(r.both_sides, 'coin-sides')}</div>
     <div class="c8 lv-stack">
-      <div class="box"><div class="lv-head"><h2>Chart</h2>${lvViewSwitch(o)}</div><div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>${chart}<div id="lv-pick-bar">${lvChartPickBar(r)}</div></div>
+      <div class="box"><div class="lv-head"><h2>Chart</h2>${lvViewSwitch(o)}</div><div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>${chart}${o.view === 'chart' ? `<div id="lv-chart-leg">${lvChartLegend(r)}</div>` : ''}<div id="lv-pick-bar">${lvChartPickBar(r)}</div></div>
       <div class="box" id="lv-plan">${planBox(r)}</div>
     </div>
     <div class="c4 lv-stack">

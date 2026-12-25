@@ -249,6 +249,53 @@ function sbLeave(svg) {
 JS_CARD_RRG_RADAR = """let _CARD_DATA = null;
 let _CARD_TF = '1Y';
 const _CARD_TF_DAYS = { '1M': 21, '3M': 63, '6M': 126, '1Y': 252, 'MAX': null };
+/* '20d High/52w High' -> '20-day high' */
+const cardLevelWords = s => String(s || '').split('/')[0].trim().replace(/(\\d+)d\\b/, '$1-day').replace(/(\\d+)w\\b/, '$1-week').toLowerCase();
+const _CARD_EVENT_WORDS = { NFP: 'Jobs report', CPI: 'Inflation', FOMC: 'Fed' };
+/* weekdays from the last stored close to a date; exchange holidays are not taken out */
+function cardDaysTo(last, day) {
+  const a = new Date(last + 'T00:00:00Z'), b = new Date(day + 'T00:00:00Z');
+  if (!(b > a) || b - a > 120 * 864e5) return 0;
+  let n = 0; for (let t = +a + 864e5; t <= +b; t += 864e5) { const w = new Date(t).getUTCDay(); if (w && w < 6) n++; }
+  return n;
+}
+function cardDayAhead(last, k) {
+  let t = +new Date(last + 'T00:00:00Z'), n = 0; while (n < k) { t += 864e5; const w = new Date(t).getUTCDay(); if (w && w < 6) n++; }
+  return new Date(t).toISOString().slice(0, 10);
+}
+/* What the stock chart shows besides the close: each day's range, volume, known highs and lows, what options allow for */
+function cardChartSpec(d, ph, shown) {
+  const dos = d.dossier || {}, dates = ph.dates || [], close = ph.close || [], n = dates.length, last = close[n - 1], num = v => typeof v === 'number' && isFinite(v);
+  if (!n || !num(last)) return {};
+  const marks = [], seen = [], add = (price, label, prio) => {
+    if (!num(price) || price <= 0 || seen.some(p => Math.abs(p / price - 1) < 0.0015)) return;
+    seen.push(price); marks.push({ price, label, prio, shape: 'ring', tone: 'muted', detail: `${Math.abs((price / last - 1) * 100).toFixed(1)}% ${price >= last ? 'above' : 'below'} the last close; a price others watch, not tested here.` });
+  };
+  add(ph.high_52w, '52-week high', 50); add(ph.low_52w, '52-week low', 49);
+  [...(dos.resistances || []), ...(dos.supports || [])].filter(x => x && !/ma$/.test(cardLevelWords(x.label))).forEach(x => add(x.level, cardLevelWords(x.label), 40));
+  /* option prices only: with no option chain there is no range, never one made from past movement */
+  const iv = num(dos.atm_iv) && dos.atm_iv > 0 && dos.chain_as_of ? dos.atm_iv / 100 : null, share = typeof window !== 'undefined' && window.innerWidth < 600 ? 0.15 : 0.33,
+    bars = iv ? Math.max(3, Math.min(21, Math.ceil(shown * share))) : 0, ahead = [];
+  const years = bars ? (new Date(cardDayAhead(dates[n - 1], bars)) - new Date(dates[n - 1])) / 864e5 / 365 : 0;   /* calendar time to the last day, as options are quoted */
+  for (let k = 1; k <= bars; k++) {
+    const s = iv * Math.sqrt(years * k / bars);
+    ahead.push({ bars: k, label: 'By ' + cardDayAhead(dates[n - 1], k), lo50: last * Math.exp(-0.6745 * s), hi50: last * Math.exp(0.6745 * s), lo80: last * Math.exp(-1.2816 * s), hi80: last * Math.exp(1.2816 * s) });
+  }
+  const future = [], ev = /^([A-Z]+) (\\d{4}-\\d{2}-\\d{2})/.exec(dos.next_macro_event || '');
+  if (dos.earnings_date) future.push({ bars: cardDaysTo(dates[n - 1], String(dos.earnings_date).slice(0, 10)), label: 'Earnings' });
+  if (ev) future.push({ bars: cardDaysTo(dates[n - 1], ev[2]), label: _CARD_EVENT_WORDS[ev[1]] || ev[1] });
+  return { marks, ahead, future: future.filter(f => f.bars > 0 && f.bars <= Math.max(bars, 1)), aheadWords: 'What option prices allow for',
+           band: dates.map((t, i) => ({ hi: (ph.high || [])[i], lo: (ph.low || [])[i] })), volume: dates.map((t, i) => ({ value: (ph.volume || [])[i] })),
+           notes: pcBigMoves(close, dates, shown) };
+}
+function cardChartWords(d, spec) {
+  const z = (spec.ahead || [])[(spec.ahead || []).length - 1], f = v => '$' + v.toFixed(2), dos = d.dossier || {}, has = (spec.marks || []).length;
+  const cap = z ? `<p class="pc-cap">Shaded area: what option prices allow for ${esc(z.label.replace(/^By/, 'by'))}. Half the time <b>${f(z.lo50)} to ${f(z.hi50)}</b>, 4 times in 5 <b>${f(z.lo80)} to ${f(z.hi80)}</b>. This is a price other traders pay, not a forecast, and it does not say which way. From 2016 to 2026, SPY options priced a week about 1.3 times as wide as what then happened. Option prices from ${esc(dos.chain_as_of)}.</p>`
+    : '<p class="pc-cap">No range ahead is drawn, because there are no stored option prices for this ticker.</p>';
+  const key = [['line', 'var(--amber)', 'Daily close'], ['shade', 'var(--amber)', "Each day's high to low"], ['line', 'var(--ink)', '50-day average'], ['line', 'var(--muted)', '200-day average']];
+  if (has) key.push(['ring', 'var(--muted)', 'Highs and lows others watch (not tested here)']);
+  return cap + pcKey(key) + '<p class="pc-cap">Point at the chart to read any day or level. Drag to move, scroll to zoom. A bright volume bar is at least twice the usual.</p>';
+}
 function setCardTimeframe(tf) {
   const d = _CARD_DATA;
   if (!d) return;
@@ -268,27 +315,24 @@ function setCardTimeframe(tf) {
   const allCloses = (ph && Array.isArray(ph.close)) ? ph.close : [];
   const allS50 = (ph && Array.isArray(ph.sma50)) ? ph.sma50 : [];
   const allS200 = (ph && Array.isArray(ph.sma200)) ? ph.sma200 : [];
-  const lim = _CARD_TF_DAYS[key];
-  const st = (lim != null && allDates.length > lim) ? (allDates.length - lim) : 0;
-  const dates = allDates.slice(st), closes = allCloses.slice(st), s50 = allS50.slice(st), s200 = allS200.slice(st);
-  const overlays = [];
-  if (s50.some(v => v != null && isFinite(v))) {
-    overlays.push({ name: 'SMA 50', color: 'var(--blue)', data: dates.map((t, i) => ({ time: t, value: s50[i] })) });
-  }
-  if (s200.some(v => v != null && isFinite(v))) {
-    overlays.push({ name: 'SMA 200', color: 'var(--muted)', data: dates.map((t, i) => ({ time: t, value: s200[i] })) });
-  }
+  const lim = _CARD_TF_DAYS[key], n = allDates.length, shown = lim == null ? n : Math.min(lim, n);
+  const spec = cardChartSpec(d, ph || {}, shown);
   pcMount('c-px', 'card:' + tk, {
     kind: 'line',
-    name: 'Adj Close',
-    height: 290,
+    name: 'Close',
+    height: 400,
     fmt: v => '$' + Number(v).toFixed(2),
-    label: tk + ' ' + key + ' adjusted daily close with 50- and 200-day averages',
+    label: tk + ' ' + key + ' adjusted daily close with daily range, volume and the 50- and 200-day averages',
     empty: 'No price history in local OHLCV cache for ' + tk + '.',
-    data: dates.map((t, i) => ({ time: t, value: closes[i] })),
-    overlays,
+    data: allDates.map((t, i) => ({ time: t, value: allCloses[i] })),
+    initialBars: shown < n ? shown : 0,
+    overlays: [['50-day average', 'ink', allS50], ['200-day average', 'muted', allS200]].filter(o => o[2].some(v => v != null && isFinite(v)))
+      .map(([name, tone, vals]) => ({ name, tone, data: allDates.map((t, i) => ({ time: t, value: vals[i] })) })),
+    ...spec,
   });
-  if (typeof pcZoom === 'function') pcZoom('card:' + tk, 'fit');
+  const legEl = document.getElementById('c-px-key');
+  if (legEl) legEl.innerHTML = cardChartWords(d, spec);
+  if (typeof pcZoom === 'function') pcZoom('card:' + tk, lim == null ? 'fit' : 'initial');
   const readEl = document.getElementById('c-chart-read');
   const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
   if (readEl) {
@@ -330,7 +374,7 @@ async function openCard(ticker) {
   const seq = ++_cardSeq;
   showTab('card');
   document.getElementById('c-title').innerHTML = `EVIDENCE CARD // ${esc(ticker)}`;
-  document.getElementById('c-body').innerHTML = 'Loading evidence card…';
+  document.getElementById('c-body').innerHTML = `<div class="card"><h3><span>Price</span></h3>${pcSkeleton(400, 'Loading ' + ticker + '…')}</div>`;
   try {
     const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
     const d = await resp.json();
@@ -341,7 +385,6 @@ async function openCard(ticker) {
     const prem = d.premortem || {};
     const risks = (prem.kill_switches || []).map(x => `<li class="warn">${esc(x)}</li>`).join('');
     const flags = (dos.risk_flags || []).map(f => `<span class="pill bad">${esc(f)}</span>`).join(' ');
-    const swatch = col => `<i style="display:inline-block;width:10px;height:2px;background:${col};vertical-align:middle;margin:0 4px 2px 6px"></i>`;
     const tfBtns = ['1M', '3M', '6M', '1Y', 'MAX'].map(k =>
       `<button type="button" class="btn${k === '1Y' ? ' active' : ''}" data-card-tf="${k}" aria-pressed="${k === '1Y' ? 'true' : 'false'}" onclick="setCardTimeframe('${k}')">${k}</button>`
     ).join('');
@@ -350,12 +393,13 @@ async function openCard(ticker) {
         <div class="c12">${sidesStrip(d.both_sides, 'c-sides')}</div>
         <div class="card c12">
           <h3>
-            <span>Adjusted Daily Close <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></span>
+            <span>Price <span class="muted">adjusted for splits and dividends</span></span>
             <span id="c-tf-bar" class="btn-pair" role="group" aria-label="Chart timeframe">${tfBtns}</span>
           </h3>
           <div id="c-px"></div>
+          <div id="c-px-key"></div>
           <div id="c-chart-read"></div>
-          <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist. Drag to pan · scroll to zoom.</p>
+          <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist.</p>
         </div>
         ${d.both_sides ? `<div class="card c12" id="c-sides">${sidesPanel(d.both_sides)}</div>` : ''}
         <div class="card c6">
@@ -606,7 +650,7 @@ function renderRadarTable() {
     const cf = Number(o.confluence_count || 0);
     const cfPct = Math.min(100, Math.round((cf / maxConf) * 100));
     const costStr = String(o.friction_label || '—');
-    const costMatch = costStr.match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+    const costMatch = costStr.match(/([0-9]+(?:\\.[0-9]+)?)\\s*%/);
     const costPct = costMatch ? parseFloat(costMatch[1]) : null;
     const costCls = costPct == null ? '' : (costPct <= 12 ? 'good' : costPct <= 22 ? 'warn' : 'bad');
     const flagsHtml = (o.risk_flags || []).length

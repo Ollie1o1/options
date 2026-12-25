@@ -39,7 +39,7 @@ function mountReplayChart() {
     fmt: axp,
     label: 'Masked blind replay chart (' + sess.interval + ')',
     data: rp.bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
-    lines,
+    marks: pmReplayMarks(lines),
     scalePrices: lines.map(l => l.price).filter(ok),
   });
 }

@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-import os
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -18,6 +16,7 @@ from src.web_desk.freshness import (
     cached_overview_call,
     invalidate_desk_overview_cache,
 )
+from src.web_desk.price_history import desk_price_history
 from src.web_desk.sides import card_sides
 
 
@@ -297,81 +296,6 @@ def _build_desk_overview_uncached(
             "playbooks": playbooks,
         }
     )
-
-
-def _rolling_sma(values: List[Optional[float]], window: int, start: int) -> List[Optional[float]]:
-    """Exact rolling simple moving average for indices [start, len(values)), None where short or gapped."""
-    out: List[Optional[float]] = []
-    for i in range(start, len(values)):
-        if i < window - 1:
-            out.append(None)
-            continue
-        win = values[i - window + 1 : i + 1]
-        if any(v is None for v in win):
-            out.append(None)
-        else:
-            out.append(math.fsum(v for v in win if v is not None) / window)
-    return out
-
-
-def desk_price_history(
-    ticker: str,
-    ohlcv_db: str,
-    *,
-    days: int = 252,
-) -> Optional[Dict[str, Any]]:
-    """Adjusted daily closes plus 50- and 200-day averages for one ticker from `equity_ohlcv.db`.
-
-    Averages are computed over the full stored history and then cut to the last `days` sessions.
-    Missing or non-finite closes remain None (gaps); nothing is filled or bridged. Returns None when
-    the database, table, or usable rows are absent.
-    """
-    tk = (ticker or "").upper().strip()
-    if not tk or not ohlcv_db or days <= 0 or not os.path.isfile(ohlcv_db):
-        return None
-    try:
-        con = sqlite3.connect(ohlcv_db)
-        try:
-            rows = con.execute(
-                "SELECT date, close FROM ohlcv WHERE ticker = ? ORDER BY date ASC",
-                (tk,),
-            ).fetchall()
-        finally:
-            con.close()
-    except sqlite3.Error:
-        return None
-    if not rows:
-        return None
-
-    dates: List[str] = []
-    closes: List[Optional[float]] = []
-    for raw_date, raw_close in rows:
-        if not raw_date:
-            continue
-        dates.append(str(raw_date))
-        if raw_close is None:
-            closes.append(None)
-            continue
-        try:
-            val = float(raw_close)
-        except (TypeError, ValueError):
-            closes.append(None)
-            continue
-        closes.append(val if (math.isfinite(val) and val > 0.0) else None)
-
-    if not dates:
-        return None
-    start = max(0, len(dates) - days)
-    sliced_closes = closes[start:]
-    if not any(v is not None for v in sliced_closes):
-        return None
-    return {
-        "dates": dates[start:],
-        "close": sliced_closes,
-        "sma50": _rolling_sma(closes, 50, start),
-        "sma200": _rolling_sma(closes, 200, start),
-        "adjusted": True,
-    }
 
 
 def build_desk_card(

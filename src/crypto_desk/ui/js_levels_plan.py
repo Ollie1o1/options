@@ -578,7 +578,7 @@ function intradayOddsCard(r) {
     <p class="muted" style="margin-top:8px;font-size:11.5px">${esc((io.evidence || {}).text || '')}</p>`;
 }
 function levelsOut(o) {
-  if (o.loading && !o.result) return '<p class="muted" role="status">Placing levels, reading the book and the model…</p>';
+  if (o.loading && !o.result) return levelsWaiting(o, 'Price Chart');
   if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
   const r = o.result; if (!r) return '<p class="muted">Pick a coin.</p>';
   const ev = r.evidence || {}, fwd = r.forward, h2 = ev.h2 || {};
@@ -596,7 +596,7 @@ function levelsOut(o) {
         <div class="lv-head"><h2>${o.view === 'chart' ? 'Price Chart' : 'Unified Price Ladder'}</h2>${lvViewSwitch(o)}</div>
         ${ladderToggleBar(r)}
         <div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>
-        ${o.view === 'chart' ? `<div id="lv-pc"></div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div><div id="lv-chart-leg">${lvChartLegend(r)}</div>` : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div>`}
+        ${o.view === 'chart' ? `<div id="lv-pc"></div><div id="lv-chart-leg">${lvChartLegend(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div>` : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div><div id="lv-pick-bar">${lvChartPickBar(r)}</div><div id="lv-chart-read">${lvChartReadHtml(o)}</div>`}
       </div>
       <div class="lv-subgrid">
         <div class="box" id="lv-inspector">${levelInspectorCard(r)}</div>
@@ -691,6 +691,7 @@ async function pollLevels() {
 async function runLevels() {
   const o = S.levels, seq = ++o.seq;
   o.loading = true; o.error = ''; paintLevels();
+  if (!o.result || o.result.coin !== o.coin) loadEarlyCandles(o.coin);
   let syncHeader = false;
   try {
     const res = await api('levels/' + encodeURIComponent(o.coin));
