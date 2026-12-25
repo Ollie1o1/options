@@ -301,7 +301,7 @@ function renderMorningRitual() {
   if (heroEl) {
     const clean0 = (mr.clean_setups || [])[0];
     const quickCtas = [
-      (fb.prices_need_update || grade === 'STALE_DATA') ? `<button class="btn go" onclick="updatePricesLive(false)">Upd Prices Now</button>` : '',
+      (fb.prices_need_update || grade === 'STALE_DATA') ? `<button class="btn go" onclick="updatePricesLive(false)">Update prices Now</button>` : '',
       grade === 'ACTION_REQUIRED' ? `<button class="btn go" onclick="showTab('book')">Handle Open Exits →</button>` : '',
       grade === 'REBALANCE_DUE' ? `<button class="btn go" onclick="showTab('book')">Review TFSA Rebalance →</button>` : '',
       clean0 ? `<button class="btn good-btn" onclick="openCard('${esc(clean0.ticker)}')">Inspect ${esc(clean0.ticker)}</button>` : '',
@@ -679,7 +679,7 @@ async function loadAll(refresh = false) {
             <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
             <div class="pulse-sub"><span>${vc.vix3m ? '3M ' + Number(vc.vix3m).toFixed(1) : 'Spot VIX'}</span><span>${esc(s.vix_as_of || '')}</span></div>
           </div>
-          <div style="flex:1;max-width:210px">${vixSvg || '<span class="muted" style="font-size:11px">Run Upd Alpha for 9D/3M/6M curve</span>'}</div>
+          <div style="flex:1;max-width:210px">${vixSvg || '<span class="muted" style="font-size:11px">Run Update options data for 9D/3M/6M curve</span>'}</div>
         </div>
       </div>
       <div class="pulse-tile">
@@ -772,15 +772,15 @@ async function loadAll(refresh = false) {
     <td class="num ${x.cw_iv_spread_vp>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?x.cw_iv_spread_vp.toFixed(2)+'vp':'—'}</td>
     <td class="num">${x.put_smirk_vp!=null?x.put_smirk_vp.toFixed(2)+'vp':'—'}</td>
     <td class="num ${x.net_gex_m>=0?'good':'bad'}">${x.net_gex_m!=null?x.net_gex_m.toFixed(1):'—'}</td>
-    <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click UPD ALPHA above to archive live option chains.</td></tr>';
+    <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click Update options data above to archive live option chains.</td></tr>';
   const macroVisual = vixSvg ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${vixSvg}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
-  document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click UPD ALPHA to populate macro plumbing.')}</pre>`;
+  document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click Update options data to populate macro plumbing.')}</pre>`;
   document.querySelector('#a-occ tbody').innerHTML = (alpha.occ_uoa || []).slice(0, 12).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol)}')">
     <td><b>${esc(u.symbol)}</b></td><td class="num">${Number(u.total_vol||0).toLocaleString()}</td>
     <td class="num">${Number(u.total_oi||0).toLocaleString()}</td>
     <td class="num">${u.vol_to_oi!=null?u.vol_to_oi.toFixed(2)+'x':'—'}</td>
     <td class="num">${u.oi_delta_pct!=null?(u.oi_delta_pct>=0?'+':'')+u.oi_delta_pct.toFixed(1)+'%':'—'}</td>
-    <td>${esc(u.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click UPD ALPHA or run `opt alpha archive-occ`.</td></tr>';
+    <td>${esc(u.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click Update options data or run `opt alpha archive-occ`.</td></tr>';
   document.querySelector('#a-cal tbody').innerHTML = (alpha.calendar_spreads || []).slice(0, 10).map(c => `<tr class="clickable" onclick="openCard('${esc(c.ticker)}')">
     <td><b>${esc(c.ticker)}</b></td><td>${c.front_dte}d / ${c.back_dte}d</td>
     <td class="num">$${c.strike} ${esc(c.opt_type[0].toUpperCase())}</td>
@@ -793,18 +793,18 @@ async function loadAll(refresh = false) {
     <td class="num">${f.avg_20d_ratio!=null?(Number(f.avg_20d_ratio)*100).toFixed(1)+'%':'—'}</td>
     <td class="num ${(f.ratio_z||0)>=1.5?'warn':(f.ratio_z||0)<=-1.5?'good':''}">${f.ratio_z!=null?Number(f.ratio_z).toFixed(2):'—'}</td>
     <td class="num">${f.ats_avg_block!=null?Math.round(f.ats_avg_block).toLocaleString():'—'}</td>
-    <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':f.signal_label==='HIGH_SHORT_VOL'?'warn':'info'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No FINRA Reg SHO cache yet — click UPD ALPHA or run `opt alpha finra-flow --refresh`.</td></tr>';
+    <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':f.signal_label==='HIGH_SHORT_VOL'?'warn':'info'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No FINRA Reg SHO cache yet — click Update options data or run `opt alpha finra-flow --refresh`.</td></tr>';
   document.querySelector('#a-edgar tbody').innerHTML = (alpha.edgar_events || []).slice(0, 20).map(e => `<tr class="clickable" onclick="openCard('${esc(e.ticker)}')">
     <td><span class="pill warn">${esc(e.event_type)}</span></td><td><b>${esc(e.ticker)}</b></td>
-    <td>${esc(e.filed_date)}</td><td>${esc(e.summary)}</td><td class="muted">${esc(e.source)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Click UPD ALPHA to fetch SEC EDGAR filings.</td></tr>';
+    <td>${esc(e.filed_date)}</td><td>${esc(e.summary)}</td><td class="muted">${esc(e.source)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Click Update options data to fetch SEC EDGAR filings.</td></tr>';
 
   // Collapse 0-row Alpha Labs tables into compact 1-line toggles so populated panels stay prominent
   [
-    ['a-skew', (alpha.skew_signals || []).length, '0 skew/GEX signals cached — click UPD ALPHA to archive chains.'],
-    ['a-occ', (alpha.occ_uoa || []).length, '0 OCC volume/OI surges cached — click UPD ALPHA or run `opt alpha archive-occ`.'],
+    ['a-skew', (alpha.skew_signals || []).length, '0 skew/GEX signals cached — click Update options data to archive chains.'],
+    ['a-occ', (alpha.occ_uoa || []).length, '0 OCC volume/OI surges cached — click Update options data or run `opt alpha archive-occ`.'],
     ['a-cal', (alpha.calendar_spreads || []).length, '0 front-rich ETF calendars right now.'],
-    ['a-finra', (alpha.finra_flow || []).length, '0 FINRA Reg SHO rows cached — click UPD ALPHA to refresh.'],
-    ['a-edgar', (alpha.edgar_events || []).length, '0 SEC EDGAR events cached — click UPD ALPHA to refresh.'],
+    ['a-finra', (alpha.finra_flow || []).length, '0 FINRA Reg SHO rows cached — click Update options data to refresh.'],
+    ['a-edgar', (alpha.edgar_events || []).length, '0 SEC EDGAR events cached — click Update options data to refresh.'],
   ].forEach(([tid, cnt, hint]) => {
     const tbl = document.getElementById(tid);
     const wrap = (tbl && typeof tbl.closest === 'function') ? tbl.closest('.scroll') : null;

@@ -48,7 +48,8 @@ try:
 except ImportError:
     def _is_short_position(strategy_name: str) -> bool:  # type: ignore[misc]
         s = (strategy_name or "").lower()
-        return any(k in s for k in ("short", "credit", "covered", "cash-secured", "cash secured", "naked", "iron condor", "sell"))
+        return any(k in s for k in ("short", "credit", "covered", "cash-secured", "cash secured", "naked", "iron condor", "sell",
+                                 "bull put", "bear call"))
 
 try:
     from .utils import bs_delta, bs_gamma, bs_vega, bs_price

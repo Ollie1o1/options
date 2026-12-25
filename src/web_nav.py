@@ -102,7 +102,8 @@ def tabs_html(page: str, *, onclick: str = "") -> str:
                            f'{html.escape(t.label)}</button>')
             else:
                 out.append(f'<a role="tab" href="{t.href}" data-sec="{key}" title="{title}" hidden>{html.escape(t.label)}</a>')
-    return f'<nav class="tabs" role="tablist" id="tabs" aria-label="Screens in this section">{"".join(out)}</nav>'
+    return (f'<nav class="tabs" role="tablist" id="tabs" aria-label="Screens in this section">{"".join(out)}</nav>'
+            '<div id="data-strip" role="status" aria-live="polite"></div>')
 
 
 def with_nav(shell: str, page: str, *, onclick: str = "") -> str:
@@ -119,6 +120,15 @@ nav.tabs a {
 nav.tabs a:hover { color: var(--strong); }
 nav.tabs [hidden] { display: none; }
 .tab-group { font-size: 11.5px; color: var(--muted); padding: 0 6px 0 14px; margin-left: 8px; border-left: 1px solid var(--line); white-space: nowrap; flex-shrink: 0; opacity: .8; }
+#data-strip:empty { display: none; }
+.ds-row { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 8px 16px; font-size: 12.5px; line-height: 1.4;
+  border-top: 1px solid var(--line); border-left: 4px solid var(--warn); color: var(--ink); }
+.ds-row b { color: var(--strong); }
+.ds-row > span { flex: 1 1 320px; min-width: 0; }
+.ds-row.ds-act { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad-fill) 30%, var(--panel)); }
+.ds-row.ds-run { border-left-color: var(--amber); }
+.ds-row.ds-done { border-left-color: var(--good); }
+.ds-row small { color: var(--muted); font-size: 11.5px; }
 @media (max-width: 720px) {
   .bar { padding: 6px 10px; gap: 6px; min-height: 0; }
   .bar .brand, #b-density, #b-cmd, .bar .hide-phone { display: none; }
@@ -181,6 +191,78 @@ function navOpen(q) {
   const hit = NAV_SCREENS.find(n => n.name.toLowerCase() === s);
   if (hit) location.href = hit.href;
   return !!hit;
+}
+
+/* What needs a refresh before this page can be trusted (src/data_status.py), under the tabs of every page. */
+const DS = {data: null, stamp: null, failed: false, mine: {}, note: null};
+const DS_POST = {
+  prices: ['/desk/api/update-prices', {expand: false}, 'Stock prices'],
+  options: ['/desk/api/alpha/refresh', {chain_limit: 60, include_hotlist: true}, 'Options data'],
+  scan: ['/crypto/api/refresh', {}, 'Crypto scan'],
+};
+const dsEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function dsHere(scope) {
+  const p = location.pathname;
+  if (scope === 'crypto') return !p.startsWith('/desk');
+  if (scope === 'stocks') return !p.startsWith('/crypto');
+  return true;
+}
+function dsRow(cls, title, text, btn, kind, small, href) {
+  return `<div class="ds-row ${cls}"><b>${dsEsc(title)}</b><span>${dsEsc(text)}</span>` +
+    (btn && href ? `<a class="btn" href="${dsEsc(href)}">${dsEsc(btn)}</a>` : btn ? `<button type="button" class="btn go" data-ds="${dsEsc(kind)}">${dsEsc(btn)}</button>` : '') + (small ? `<small>${dsEsc(small)}</small>` : '') + '</div>';
+}
+function dsDraw() {
+  const el = document.getElementById('data-strip');
+  if (!el) return;
+  const d = DS.data, rows = [];
+  if (DS.failed) rows.push(dsRow('ds-act', 'Could not check whether the data is current',
+    'The program is not answering. Do not rely on the numbers on this page until this message goes away. If it stays, start the program again with: opt web', 'Check again', 'check', ''));
+  if (d) {
+    if (DS.note) rows.push(dsRow(DS.note.bad ? 'ds-act' : 'ds-done', DS.note.title, DS.note.text, '', '', ''));
+    if (DS.stamp !== null && d.stamp !== DS.stamp) rows.push(dsRow('ds-act', 'Newer data has been stored',
+      'This page still shows the numbers from before. Reload it to see the new ones.', 'Reload page', 'reload', ''));
+    (d.running || []).filter(() => dsHere('stocks')).forEach(r => rows.push(dsRow('ds-run', `${r.label}: updating now`,
+      `Started at ${r.since} New York time. You can keep reading, but wait for this before deciding on a trade.`, '', '', '')));
+    (d.items || []).filter(i => dsHere(i.scope)).forEach(i => rows.push(dsRow(i.level === 'act' ? 'ds-act' : 'ds-note', i.title, i.text,
+      i.href || (i.action && !DS.mine[i.action]) ? i.button : '', i.action, i.action ? i.wait : '', i.href)));
+  }
+  const html = rows.join('');
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+async function dsLoad() {
+  try {
+    const res = await fetch('/now/api/data');
+    if (!res.ok) throw new Error('status ' + res.status);
+    DS.data = await res.json();
+    if (DS.stamp === null) DS.stamp = DS.data.stamp;
+    DS.failed = false;
+  } catch { DS.failed = true; }
+  dsDraw();
+}
+async function dsRun(kind) {
+  if (kind === 'reload') { location.reload(); return; }
+  if (kind === 'check') { await dsLoad(); return; }
+  const job = DS_POST[kind];
+  if (!job || DS.mine[kind]) return;
+  DS.mine[kind] = true; DS.note = null; dsDraw();
+  const soon = setTimeout(dsLoad, 1500);
+  try {
+    const res = await fetch(job[0], {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Crypto-Desk': '1'}, body: JSON.stringify(job[1])});
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || out.error) throw new Error(out.error || 'the server answered ' + res.status);
+    const lost = Object.values((out.result && out.result.fred) || {}).filter(v => String(v).startsWith('error')).length;
+    if (lost) DS.note = {bad: true, title: `${job[2]}: updated, but not the credit and yield figures`, text: 'Their source did not answer. The prices themselves are stored.'};
+    else if (kind !== 'scan') DS.note = {title: `${job[2]}: update finished`, text: out.chains && out.chains.skipped ? 'Side panels are updated. Option quotes were not recorded because the market is closed.' : 'Anything still missing is listed below.'};
+  } catch (err) { DS.note = {bad: true, title: `${job[2]}: update failed`, text: String(err && err.message || err)}; }
+  clearTimeout(soon);
+  delete DS.mine[kind];
+  await dsLoad();
+}
+if (typeof document.addEventListener === 'function' && document.getElementById('data-strip')) {
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ds]'); if (b) dsRun(b.dataset.ds); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) dsLoad(); });
+  dsLoad();
+  if (typeof setInterval === 'function') setInterval(() => { if (!document.hidden) dsLoad(); }, 45000);
 }
 """.replace("__NAV_SCREENS__", json.dumps([
     # "Ideas: Sectors", never a bare word: NOW and other tab names are also tickers.

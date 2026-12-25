@@ -732,7 +732,7 @@ async function loadDiscover(force = false) {
       `<b>OHLCV Coverage:</b> ${u.ohlcv_count || 0} / ${u.expanded_target_count || 800} tickers` +
       ` · <b>Archived Options:</b> ${u.archived_chains_count || 0} (Broad list: ${u.broad_options_count || 190})` +
       ` · <b>OCC Universe:</b> ${(u.occ_symbols_count || 0).toLocaleString()} syms` +
-      ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click UPD ALPHA')}</span>`;
+      ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click Update options data')}</span>`;
     renderBroadScreener();
     renderDiscoverLenses();
     setToast(`Discovery ready: ${DISCOVER_DATA.screener_count || 0} liquid tickers screened`);

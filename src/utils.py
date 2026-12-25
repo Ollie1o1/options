@@ -12,11 +12,14 @@ from typing import Optional, Union, Any
 # --- Basic Utilities ---
 
 def is_short_position(strategy_name: str) -> bool:
-    """Return True if strategy_name indicates a short/credit position."""
+    """Return True if strategy_name indicates a short/credit position.
+
+    "Bull Put" and "Bear Call" are the ledger's names for the two credit spreads and hold no other telling word.
+    """
     s = (strategy_name or "").lower()
     return any(k in s for k in (
         "short", "credit", "covered", "cash-secured", "cash secured",
-        "naked", "iron condor", "sell"
+        "naked", "iron condor", "sell", "bull put", "bear call"
     ))
 
 def safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
@@ -232,15 +235,34 @@ def bs_charm(option_type, S, K, T, r, sigma, q=0.0):
 def bs_vanna(S, K, T, r, sigma, q=0.0):
     """
     Black-Scholes vanna (dDelta/dVol = dVega/dSpot).
-    Vanna = -n(d1) * d2 / sigma
+    Vanna = -exp(-q*T) * n(d1) * d2 / sigma
     Positive vanna: delta increases as IV rises.
     """
     d1, d2 = _d1d2(S, K, T, r, sigma, q)
     if d1 is None:
         return 0.0
     with np.errstate(divide='ignore', invalid='ignore'):
-        vanna = -norm.pdf(d1) * d2 / np.maximum(sigma, 1e-9)
+        vanna = -np.exp(-np.asanyarray(q) * np.asanyarray(T)) * norm.pdf(d1) * d2 / np.maximum(sigma, 1e-9)
     return vanna
+
+
+def nearest_gamma_flip(net_gex_by_strike: "dict[float, float]", spot: float) -> Optional[float]:
+    """The strike level nearest `spot` where cumulative net gamma, summed from the lowest strike up, changes sign.
+
+    None when it never does. The lowest strike with a negative total is not a flip: nothing changed sign there.
+    """
+    if not np.isfinite(spot) or spot <= 0:
+        return None
+    best: Optional[float] = None
+    cum, prev_k, prev_cum = 0.0, None, 0.0
+    for k in sorted(net_gex_by_strike):
+        cum += net_gex_by_strike[k]
+        if prev_k is not None and ((prev_cum < 0 <= cum) or (prev_cum > 0 >= cum)):
+            at = prev_k + abs(prev_cum) / max(abs(cum - prev_cum), 1e-9) * (k - prev_k)
+            if best is None or abs(at - spot) < abs(best - spot):
+                best = round(at, 2)
+        prev_k, prev_cum = k, cum
+    return best
 
 
 # --- American Option Pricing (Barone-Adesi-Whaley 1987) ---
@@ -288,7 +310,7 @@ def baw_american_put(
     exp_qT = math.exp(-q * T)
 
     # Find S* via bisection in (epsilon, K).
-    # f(x) = (K - x) - [p(x) + (1 - exp(-qT)*N(-d1(x))) * x / q2]
+    # f(x) = (K - x) - [p(x) - (1 - exp(-qT)*N(-d1(x))) * x / q2], q2 < 0
     # Early exercise is always optimal when no root exists in (0, K) — i.e. f(K) > 0.
 
     def _f(x: float) -> float:
@@ -297,7 +319,7 @@ def baw_american_put(
             return 0.0
         Nd1x = float(norm.cdf(-float(d1v)))
         ps = float(bs_put(x, K, T, r, sigma, q))
-        return (K - x) - (ps + (1.0 - exp_qT * Nd1x) * x / q2)
+        return (K - x) - (ps - (1.0 - exp_qT * Nd1x) * x / q2)
 
     # Check boundary at K: if f(K) >= 0, early exercise is optimal for all S < K
     try:
@@ -379,32 +401,27 @@ def baw_american_call(
         return c_euro
 
     exp_qT = math.exp(-q * T)
-    S_star = K / max(1.0 - 1.0 / q1, 1e-6)
 
-    for _ in range(max_iter):
-        d1_s_val, _ = _d1d2(S_star, K, T, r, sigma, q)
-        if d1_s_val is None:
-            return c_euro
-        d1_s = float(d1_s_val)
+    def _early(x: float) -> float:
+        """What exercising at x gains over holding: negative below the critical price, positive above it."""
+        d1v, _ = _d1d2(x, K, T, r, sigma, q)
+        nd1 = float(norm.cdf(float(d1v))) if d1v is not None else 1.0
+        return (x - K) - float(bs_call(x, K, T, r, sigma, q)) - (1.0 - exp_qT * nd1) * x / q1
 
-        Nd1 = float(norm.cdf(d1_s))
-        c_s = float(bs_call(S_star, K, T, r, sigma, q))
-
-        rhs = c_s + (1.0 - exp_qT * Nd1) * S_star / q1
-        f = (S_star - K) - rhs
-
-        call_delta = exp_qT * Nd1
-        gamma_s = float(norm.pdf(d1_s)) / max(S_star * sigma * math.sqrt(T), 1e-12)
-        d_rhs = call_delta + (1.0 - exp_qT * Nd1) / q1 + exp_qT * S_star * gamma_s / q1
-        df = 1.0 - d_rhs
-        if abs(df) < 1e-12:
+    lo, hi = K, 2.0 * K
+    while _early(hi) < 0.0:
+        lo, hi = hi, 2.0 * hi
+        if hi > 1e6 * K:
+            return max(c_euro, intrinsic)   # exercising early never pays
+    for _ in range(max(max_iter, 60)):
+        mid = 0.5 * (lo + hi)
+        if hi - lo < tol:
             break
-
-        S_star_new = max(S_star - f / df, 1e-3)
-        if abs(S_star_new - S_star) < tol:
-            S_star = S_star_new
-            break
-        S_star = S_star_new
+        if _early(mid) < 0.0:
+            lo = mid
+        else:
+            hi = mid
+    S_star = 0.5 * (lo + hi)
 
     if S >= S_star:
         return max(intrinsic, c_euro)
@@ -516,6 +533,7 @@ __all__ = [
     "bs_charm",
     "bs_vanna",
     "_d1d2",
+    "nearest_gamma_flip",
     "baw_american_put",
     "baw_american_call",
     "american_price",

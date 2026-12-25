@@ -365,7 +365,7 @@ def build_equity_chart_read(
         f"of its {window_key} range"
         + (f", with options priced {'rich' if iv_vs_rv >= 1.25 else 'cheap' if iv_vs_rv <= 0.95 else 'fair'} (IV/RV {iv_vs_rv:.2f}x)." if iv_vs_rv is not None else ".")
         if diag["available"] else
-        f"Local OHLCV history is missing for {tk}; run Upd Prices to generate the {window_key} chart read."
+        f"Local OHLCV history is missing for {tk}; run Update prices to generate the {window_key} chart read."
     )
 
     what_you_see: List[str] = []
@@ -1137,9 +1137,9 @@ def build_rrg_read(
             "context_label": "RRG MAP",
             "stance": "NO SECTOR DATA",
             "stance_tone": "muted",
-            "headline": "Sector relative-strength history is empty — run Upd Prices to populate the RRG map.",
+            "headline": "Sector relative-strength history is empty — run Update prices to populate the RRG map.",
             "what_you_see": [],
-            "course_of_action": {"primary": "Click Upd Prices to refresh sector ETF OHLCV history."},
+            "course_of_action": {"primary": "Click Update prices to refresh sector ETF OHLCV history."},
             "factors": [],
             "disclaimer": "Relative strength vs SPY over 1m and 3m horizons.",
         }
@@ -1284,7 +1284,7 @@ def build_ghost_race_read(
                          if (spy_ret is not None and rc.get("dates")) else
                          "Ghost Race curve needs local OHLCV history to compare VM_OUTLOOK+SGOV against SPY."),
             "what_you_see": [],
-            "course_of_action": {"primary": "Run Upd Prices to generate the benchmark comparison."},
+            "course_of_action": {"primary": "Run Update prices to generate the benchmark comparison."},
             "factors": [],
             "disclaimer": "Historical simulated sleeve vs SPY baseline; never shows locked forward study returns.",
         }

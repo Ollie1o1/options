@@ -54,6 +54,7 @@ from src.radar.live_options import options_execution_window_guidance
 from src.structure.staging import record_desk_real_fill
 from src.topdown.best_action import BestActionBundle, build_best_action
 from src.topdown.hub import DiscoveryHub, cached_hub
+from src.topdown.portfolio_fit import is_target_only
 
 KNOWN_CRYPTO_PREFIXES: frozenset[str] = frozenset({
     "BTC", "ETH", "SOL", "XRP", "DOGE", "HYPE", "AVAX", "LINK", "SUI", "ARB", "OP", "ADA", "LTC", "BNB", "AAVE",
@@ -173,7 +174,6 @@ class DecisionHub:
         out: Dict[str, float] = {}
         eq_usd = float(prof.tfsa_usd) if (prof and prof.tfsa_usd > 0) else 5_000.0
         core_map = dict(prof.core_holdings) if (prof and prof.core_holdings) else {}
-        has_real_core = bool(core_map)
 
         def _eq_last(tk: str) -> Optional[float]:
             if hub is not None and tk in hub.ohlcv and len(hub.ohlcv[tk][1]) > 0:
@@ -191,7 +191,7 @@ class DecisionHub:
                 for h in hub.holdings():
                     tk = str(getattr(h, "ticker", "") or "").upper().strip()
                     src = str(getattr(h, "source", "") or "")
-                    if not tk or (has_real_core and "core sleeve" in src.lower()):
+                    if not tk or is_target_only(src):
                         continue
                     h_shares = getattr(h, "shares", None)
                     h_weight = getattr(h, "weight", None)
@@ -293,6 +293,11 @@ class DecisionHub:
             crypto_refreshing=self._crypto_is_refreshing(),
             now_ts=self.clock(),
         )
+
+    def drop_equity_cache(self) -> None:
+        """Forget the loaded price table, so the next answer reads the bars just stored."""
+        self._cached_hub = None
+        self._cached_hub_at = 0.0
 
     def refresh_data(self, *, target: str = "all") -> Dict[str, Any]:
         """Opt-in refresh for equity local caches and/or crypto live snapshot."""
@@ -488,7 +493,7 @@ class DecisionHub:
         spot_px = float(closes[-1])
         log_rets = np.diff(np.log(np.maximum(closes[-21:], 1e-9)))
         rv20 = float(np.std(log_rets, ddof=1) * math.sqrt(252.0)) if len(log_rets) >= 5 else 0.30
-        rv20 = max(0.08, min(2.50, rv20))
+        rv20 = max(0.001, min(10.0, rv20))       # shown as it is; only guards against zero and a broken bar
 
         now_ts = self.clock()
         now_ms = int(now_ts * 1000)
@@ -509,7 +514,7 @@ class DecisionHub:
                     earnings_days = int(ed)
                 iv_val = getattr(dossier, "atm_iv", None) or getattr(dossier, "iv30", None)
                 if isinstance(iv_val, (int, float)) and math.isfinite(iv_val) and iv_val > 0.0:
-                    option_iv = float(iv_val) / 100.0 if float(iv_val) > 3.0 else float(iv_val)
+                    option_iv = float(iv_val) / 100.0      # the dossier's figure is always in percent
         except Exception:
             card_dict = None
         if earnings_days is None:
@@ -539,6 +544,12 @@ class DecisionHub:
             today=asof_date,
         )
         chain_spot = chain_bundle.get("chain_spot")
+        # One price for the whole answer. The option chain is often a session newer than the last stored close; pricing
+        # shares and stops from Tuesday's close beside options from Wednesday's compares two different days.
+        spot_as_of, spot_source = str(dates[-1])[:10], "daily close"
+        chain_day = str(chain_bundle.get("snap_date") or "")[:10]
+        if chain_spot is not None and float(chain_spot) > 0.0 and chain_day > spot_as_of:
+            spot_px, spot_as_of, spot_source = float(chain_spot), chain_day, "option chain"
         by_exp_calls = chain_bundle.get("by_exp_calls") or {}
         by_exp_puts = chain_bundle.get("by_exp_puts") or {}
         chain_stats = chain_bundle.get("chain_stats") or {}
@@ -816,7 +827,9 @@ class DecisionHub:
             "broker": broker,
             "commission_per_contract": comm,
             "spot_px": ref_spot,
-            "ohlcv_spot_px": spot_px,
+            "ohlcv_spot_px": float(closes[-1]),
+            "spot_as_of": chain_day if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_as_of,
+            "spot_source": "option chain" if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_source,
             "chain_spot_px": chain_spot,
             "quote_source": scenarios.get("quote_source"),
             "quote_as_of": scenarios.get("quote_as_of"),
@@ -956,8 +969,15 @@ class DecisionHub:
         tilt = jmod.compute_tilt_status(now_ms=now_ms, db_path=self.journal_db)
 
         # Calibrated Crypto Odds (GARCH(1,1) checked on BTC/ETH; powers stop-in-noise & p_liq > 5% brakes)
+        # The model needs two years of daily bars, more than the desk's Hyperliquid candles hold: read the history it
+        # was checked on, as the Odds page does.
         history_odds: Dict[str, Any] = {"available": False, "reason": "Insufficient daily history for calibrated Crypto Odds."}
-        if not done.empty:
+        odds_daily = pd.DataFrame()
+        try:
+            odds_daily = desk._odds_history(coin, now_ms)
+        except Exception as exc:
+            history_odds["reason"] = str(exc) or type(exc).__name__
+        if not odds_daily.empty:
             try:
                 from src.crypto_desk.odds import HORIZONS as _CR_HORIZONS, build_odds as _build_crypto_odds
 
@@ -968,7 +988,7 @@ class DecisionHub:
                 h_clamped = max(1, min(int(max(_CR_HORIZONS)), int(round(horizon_days))))
                 co = _build_crypto_odds(
                     coin,
-                    done,
+                    odds_daily,
                     price=float(pl["entry_px"]),
                     now_ms=now_ms,
                     horizon_days=h_clamped,
@@ -998,12 +1018,13 @@ class DecisionHub:
             hub=eq_hub, prof=eq_prof, open_entries=open_entries, crypto_desk=desk,
         )
         cand_frames: Dict[str, Any] = {}
-        if not done.empty:
+        coin_bars = drop_incomplete_bars(odds_daily, now_ms) if not odds_daily.empty else done
+        if not coin_bars.empty:
             c_dates = [
                 dt.datetime.fromtimestamp(int(t) / 1000.0, tz=dt.timezone.utc).date().isoformat()
-                for t in done["open_time_ms"]
+                for t in coin_bars["open_time_ms"]
             ]
-            cand_frames[coin] = pd.DataFrame({"date": c_dates, "close": done["close"].to_numpy(dtype=float)}).drop_duplicates(
+            cand_frames[coin] = pd.DataFrame({"date": c_dates, "close": coin_bars["close"].to_numpy(dtype=float)}).drop_duplicates(
                 subset=["date"], keep="last"
             )
         cand_book_usd = float(chosen_v.get("notional_usd") or pl.get("notional_usd") or pl.get("risk_usd") or 0.0)

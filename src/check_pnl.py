@@ -82,7 +82,8 @@ except Exception:
     HAS_BS = False
     def _is_short(strategy_name: str) -> bool:  # type: ignore[misc]
         s = (strategy_name or "").lower()
-        return any(k in s for k in ("short", "credit", "covered", "cash-secured", "cash secured", "naked", "iron condor", "sell"))
+        return any(k in s for k in ("short", "credit", "covered", "cash-secured", "cash secured", "naked", "iron condor", "sell",
+                                 "bull put", "bear call"))
 
 try:
     try:

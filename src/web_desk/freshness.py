@@ -107,7 +107,8 @@ def build_freshness_banner(
     cov = coverage or {}
     lead_behind = bool(cov.get("priority_behind"))
     many_behind = float(cov.get("behind_share") or 0.0) > BEHIND_SHARE_WARN
-    prices_need = eq_gap is None or eq_gap >= 1 or lead_behind or many_behind
+    skipped_day = bool(cov.get("missing_sessions"))
+    prices_need = eq_gap is None or eq_gap >= 1 or lead_behind or many_behind or skipped_day
     alpha_need = ch_gap is None or ch_gap >= 2
 
     crypto_status = "warming"
@@ -131,15 +132,17 @@ def build_freshness_banner(
 
     reasons: List[str] = []
     if eq_gap is None:
-        reasons.append("OHLCV cache empty — click Upd Prices")
+        reasons.append("OHLCV cache empty — click Update prices")
     elif eq_gap >= 1:
-        reasons.append(f"Prices {eq_gap} session(s) behind {expected} (last {ohlcv_last}) — click Upd Prices")
+        reasons.append(f"Prices {eq_gap} session(s) behind {expected} (last {ohlcv_last}) — click Update prices")
     elif lead_behind or many_behind:
-        reasons.append(f"SPY has the {expected} close, but " + "; ".join(coverage_notes(cov)[: 1 + lead_behind]) + " — click Upd Prices")
+        reasons.append(f"SPY has the {expected} close, but " + "; ".join(coverage_notes(cov)[: 1 + lead_behind]) + " — click Update prices")
+    if skipped_day:
+        reasons.append(coverage_notes({"missing_sessions": cov["missing_sessions"], "holes": cov.get("holes")})[0] + " — click Update prices")
     if ch_gap is None:
-        reasons.append("Option chains empty — click Upd Alpha")
+        reasons.append("Option chains empty — click Update options data")
     elif ch_gap >= 2:
-        reasons.append(f"Chains {ch_gap} sessions behind {expected} (last {chain_last}) — click Upd Alpha")
+        reasons.append(f"Chains {ch_gap} sessions behind {expected} (last {chain_last}) — click Update options data")
 
     max_gap = max((g for g in (eq_gap, ch_gap) if g is not None), default=99)
     if eq_gap is None or max_gap >= 4:
@@ -153,14 +156,12 @@ def build_freshness_banner(
         badge = "UP TO DATE — No Refresh Needed"
 
     detail = (
-        f"Aligned with latest NYSE session ({expected}). No need to click Upd Prices or Upd Alpha."
+        f"Aligned with latest NYSE session ({expected}). No need to click Update prices or Update options data."
         if level == "FRESH"
         else " · ".join(reasons) + "."
     )
     if level == "FRESH" and cov.get("behind"):
         detail += f" {cov['behind']} of {cov['tickers']} tickers are still waiting for that close; none is in the core sleeve or held."
-    if cov.get("missing_sessions"):
-        detail += f" {coverage_notes({'missing_sessions': cov['missing_sessions']})[0]}."
     return {
         "level": level,
         "badge": badge,

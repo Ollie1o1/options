@@ -765,7 +765,8 @@ class CryptoDesk:
                 surfaces[ccy] = bridge.build_deribit_surface(chain, currency=ccy, now_ms=now_ms, spot_px=asset.oracle_px)
             except Exception as exc:
                 cache.error = f"surface: {exc}"[:160]
-            closes = daily[ccy]["close"].astype(float).tolist() if ccy in daily and not daily[ccy].empty else []
+            full_days = drop_incomplete_bars(daily.get(ccy), now_ms)
+            closes = full_days["close"].astype(float).tolist() if not full_days.empty else []
             rv = realized_vol_annualized(closes, window=20)
             dvol = (context.get(f"dvol_{ccy.lower()}") or {}).get("current_dvol")
             for direction in ("long", "short"):
@@ -970,7 +971,7 @@ class CryptoDesk:
         rv: Optional[float] = None
         atr = abs(entry - stop_px)
         try:
-            daily = self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+            daily = drop_incomplete_bars(self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms), now_ms)
             rv = realized_vol_annualized(daily["close"].astype(float).tolist(), window=20)
             atr = compute_atr(daily, 14) or atr
         except Exception:
@@ -1292,9 +1293,10 @@ class CryptoDesk:
         daily = overlay_mark(self._candles(coin, "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms), asset.mark_px, now_ms)
         funding = self._funding(coin, 8.0, now_ms)
         book = self._book(coin)
-        closes = daily["close"].astype(float).tolist()
-        rv = realized_vol_annualized(closes, window=20)
-        atr = compute_atr(daily, 14)
+        # Finished days only, as Evaluate and Levels do: a part-day bar counts as a full day's (small) move.
+        finished = drop_incomplete_bars(daily, now_ms)
+        rv = realized_vol_annualized(finished["close"].astype(float).tolist(), window=20)
+        atr = compute_atr(finished, 14)
         oi_df = load_oi_snapshots(coin, venue="hyperliquid", start_ms=now_ms - 7 * DAY_MS, db_path=self.market_db)
         f7 = funding["funding_rate"].astype(float) if not funding.empty else pd.Series(dtype=float)
         detail: Dict[str, Any] = {

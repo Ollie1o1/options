@@ -183,8 +183,13 @@ def alpha_premortem(ctx: click.Context, ticker: str, account: str, ai: bool, as_
 def alpha_archive_chains(limit: int, hotlist: bool) -> None:
     """Snapshot expanded liquid ETF + large/mid-cap chains (+ dynamic flow hotlist) into data/chain_archive.db."""
     from src.chain_archive import archive_symbols
+    from src.data_status import option_quotes_recordable
     from src.equity_playbooks.universe import build_dynamic_hotlist
 
+    if not option_quotes_recordable():
+        click.echo("Nothing recorded: the market is closed, so the quotes on offer belong to an earlier session. "
+                   "Run this on a trading day after 09:45 New York time.")
+        return
     syms = list(EXPANDED_CHAIN_UNIVERSE[: max(1, int(limit))])
     if hotlist:
         for hk in build_dynamic_hotlist(limit=25):

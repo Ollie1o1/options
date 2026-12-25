@@ -72,8 +72,30 @@ def _round_strike(px: float) -> float:
     return round(px, 2)
 
 
+def hold_sigma(sigma_annual: float, horizon_days: float, *, sessions_per_year: float = 252.0) -> float:
+    """One standard deviation of the price over a hold given in calendar days.
+
+    A stock trades 252 days a year, so 30 calendar days hold about 21 sessions, not 30; the shortest stock hold is one
+    full session. Coins trade every day (`sessions_per_year=365`).
+    """
+    sessions = float(horizon_days) * sessions_per_year / 365.0
+    least = 1.0 if sessions_per_year < 365.0 else 0.25
+    return float(sigma_annual) * math.sqrt(max(least, sessions) / sessions_per_year)
+
+
+def cost_drag(cost_usd: float, flat_pnl_usd: float, gain_1sd_usd: float) -> float:
+    """What the trade gives up if the price stands still (round trip and decay), as % of its gain on a 1 sigma move.
+
+    One definition for every vehicle, because the smallest figure becomes the recommendation. `flat_pnl_usd` is already
+    after costs; a trade that earns decay still pays its round trip. 100 is the cap and means the move does not pay.
+    """
+    if gain_1sd_usd <= 0.0:
+        return 100.0
+    return min(100.0, max(float(cost_usd), -float(flat_pnl_usd), 0.0) / float(gain_1sd_usd) * 100.0)
+
+
 def _scenario_columns(spot: float, sigma_annual: float, horizon_days: float, ann_days: float) -> List[Dict[str, Any]]:
-    sig_h = max(0.02, min(0.45, sigma_annual * math.sqrt(max(0.25, horizon_days) / ann_days)))
+    sig_h = max(0.001, hold_sigma(sigma_annual, horizon_days, sessions_per_year=ann_days))
     cols: List[Dict[str, Any]] = []
     for label, z in SHOCK_SIGMAS:
         proj_px = spot * math.exp(z * sig_h)
@@ -229,8 +251,7 @@ def build_long_option_vehicle(
         opt_grid.append(row)
 
     opt_gain_1sd = opt_grid[-1][fav_idx]
-    opt_theta_chop = max(0.0, -opt_grid[-1][2])
-    opt_drag = ((opt_cost + opt_theta_chop) / opt_gain_1sd * 100.0) if opt_gain_1sd > 0.0 else 100.0
+    opt_drag = cost_drag(opt_cost, opt_grid[-1][2], opt_gain_1sd)
     be_opt = (
         (k_atm + opt_mid + one_contract_rt_cost / EQUITY_MULT)
         if is_bull
@@ -408,7 +429,7 @@ def build_debit_vertical_vehicle(
         sp_grid.append(row)
 
     sp_gain_1sd = sp_grid[-1][fav_idx]
-    sp_drag = (sp_cost / sp_max_gain * 100.0) if sp_max_gain > 0.0 else 100.0
+    sp_drag = cost_drag(sp_cost, sp_grid[-1][2], sp_gain_1sd)
     be_sp = (
         (k_long + net_debit + sp_rt_cost / EQUITY_MULT)
         if is_bull
@@ -537,7 +558,7 @@ def build_credit_spread_vehicle(
         bp_grid.append(row)
 
     bp_gain_1sd = bp_grid[-1][fav_idx]
-    bp_drag = (bp_cost / bp_max_gain * 100.0) if bp_max_gain > 0.0 else 100.0
+    bp_drag = cost_drag(bp_cost, bp_grid[-1][2], bp_gain_1sd)
     if is_bull_put:
         be_bp = bp_ks - entry_cr + (4.0 * comm / EQUITY_MULT)
         ot_ch = "P"
@@ -650,13 +671,13 @@ def build_equity_scenario_matrix(
     is_tfsa = str(account_type or "tfsa").strip().lower() == "tfsa"
 
     spot = float(spot_px)
-    sig = max(0.08, min(2.50, float(sigma_annual)))
-    iv_default = max(0.08, min(2.50, float(option_iv))) if (option_iv is not None and option_iv > 0.0) else sig
+    sig = max(0.001, min(10.0, float(sigma_annual)))
+    iv_default = max(0.01, min(10.0, float(option_iv))) if (option_iv is not None and option_iv > 0.0) else sig
     h_days = max(1.0, float(horizon_days))
     risk_usd = max(25.0, float(risk_budget_usd))
     max_cap = max(risk_usd, float(max_capital_usd))
     stop_d = max(0.01, min(0.50, float(stop_dist_frac)))
-    tgt_d = float(target_dist_frac) if (target_dist_frac is not None and target_dist_frac > 0.0) else max(2.0 * stop_d, sig * math.sqrt(h_days / 252.0))
+    tgt_d = float(target_dist_frac) if (target_dist_frac is not None and target_dist_frac > 0.0) else max(2.0 * stop_d, hold_sigma(sig, h_days))
     comm = (
         float(commission_per_contract)
         if commission_per_contract is not None
@@ -692,7 +713,7 @@ def build_equity_scenario_matrix(
         sh_grid.append(row)
 
     sh_gain_1sd = sh_grid[-1][fav_idx]
-    sh_drag = (sh_cost / sh_gain_1sd * 100.0) if sh_gain_1sd > 0.0 else 100.0
+    sh_drag = cost_drag(sh_cost, sh_grid[-1][2], sh_gain_1sd)
     vehicles.append({
         "id": "shares",
         "vehicle_kind": "shares",
@@ -870,7 +891,7 @@ def build_crypto_scenario_matrix(
             "capital_required_usd": sp_notional,
             "max_loss_usd": sp_max_loss,
             "cost_usd": sp_fee_rt,
-            "cost_drag_pct": (sp_fee_rt / sp_gain_1sd * 100.0) if sp_gain_1sd > 0.0 else 100.0,
+            "cost_drag_pct": cost_drag(sp_fee_rt, sp_grid[-1][2], sp_gain_1sd),
             "breakeven_px": spot * 1.0008,
             "breakeven_move_frac": 0.0008,
             "chop_loss_usd": sp_grid[-1][2],
@@ -916,7 +937,7 @@ def build_crypto_scenario_matrix(
 
     perp_gain_1sd = perp_grid[-1][fav_idx]
     perp_eff_cost = max(0.0, float(rq["total_friction_usd"]))
-    perp_drag = (perp_eff_cost / perp_gain_1sd * 100.0) if perp_gain_1sd > 0.0 else 100.0
+    perp_drag = cost_drag(perp_eff_cost, perp_grid[-1][2], perp_gain_1sd)
     vehicles.append({
         "id": "hl_perp",
         "name": f"Hyperliquid Perp ({lev:.1f}x isolated)",
@@ -933,7 +954,8 @@ def build_crypto_scenario_matrix(
         "order_mode": str(pl.get("order_mode") or "maker_alo"),
         "liq_trap": bool(pl.get("liq_trap")),
         "capital_required_usd": margin,
-        "max_loss_usd": float(rq["loss_at_stop_usd"]),
+        # The stop's loss is priced at half the hold; held to the end it also pays the rest of the funding.
+        "max_loss_usd": max(float(rq["loss_at_stop_usd"]), -min(min(r) for r in perp_grid)),
         "cost_usd": float(rq["total_friction_usd"]),
         "cost_drag_pct": perp_drag,
         "breakeven_px": float(rq["breakeven_px"]),
@@ -972,7 +994,6 @@ def build_crypto_scenario_matrix(
             opt_grid.append(row)
 
         opt_gain_1sd = opt_grid[-1][fav_idx]
-        opt_chop = max(0.0, -opt_grid[-1][2])
         vehicles.append({
             "id": "deribit_option",
             "name": f"Deribit {lo['label']}",
@@ -982,7 +1003,7 @@ def build_crypto_scenario_matrix(
             "capital_required_usd": max_loss_opt,
             "max_loss_usd": max_loss_opt,
             "cost_usd": float(lo["theta_drag_hold_usd"]),
-            "cost_drag_pct": (opt_chop / opt_gain_1sd * 100.0) if opt_gain_1sd > 0.0 else 100.0,
+            "cost_drag_pct": cost_drag(0.0, opt_grid[-1][2], opt_gain_1sd),
             "breakeven_px": float(lo["breakeven_px"]),
             "breakeven_move_frac": float(lo["breakeven_move_frac"]),
             "chop_loss_usd": opt_grid[-1][2],

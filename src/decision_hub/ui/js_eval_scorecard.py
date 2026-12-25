@@ -469,7 +469,7 @@ function paintEvalResult() {
     </div>`).join('')}</div>
     ${bookImpactHtml(bi)}
     <div class="kpis kpis-4">
-      <div class="kpi"><span>Spot / Entry ref</span><b>${px(d.spot_px)}</b></div>
+      <div class="kpi" title="The price every figure on this page is worked out from"><span>Price used${d.spot_as_of ? ' · ' + esc(d.spot_source || '') + ' ' + esc(d.spot_as_of) : ''}</span><b>${px(d.spot_px)}</b></div>
       <div class="kpi"><span>Walk-away limit</span><b>${px(wp.walk_away_limit_px)}</b></div>
       <div class="kpi"><span>Invalidation stop</span><b class="warn">${px(wp.invalidation_stop_px)}</b></div>
       <div class="kpi"><span>Exit date</span><b>${esc(wp.exit_date)}</b></div>

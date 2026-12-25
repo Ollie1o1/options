@@ -29,6 +29,7 @@ ADJUSTMENT = "Adj Close; High/Low scaled by Adj Close / Close; provider split-ad
 OVERLAP_DAYS = 35
 FULL_REFRESH_DAYS = 30
 PRICE_TOLERANCE = 1e-6
+GAP_HOLD_SESSIONS = 5     # how long a skipped session holds back the bars after it (a halted stock really has none)
 NOT_READY_AFTER = 8       # unfinished New York bars in a row, none finished, before the run stops asking for more
 REQUEST_DEADLINE = 60.0   # seconds; a safeguard so one stuck provider call cannot hold the evening job
 _SCHEMA = """
@@ -158,6 +159,21 @@ def _unfinished_newest(raw: list[dict], through: str) -> Optional[str]:
     return None if all(priced(dated[0].get(key)) for key in ("close", "high", "low")) else through
 
 
+def _skipped_session(ticker: str, last: Optional[str], rows: list[dict], through: str) -> Optional[str]:
+    """The first recent session the response jumps over: newer bars are there, that one is not.
+
+    On 2026-12-23 the provider answered with 12-21 and 12-23 but no 12-22, for every New York symbol. Storing the later
+    bar makes a two-day move look like one day, which bends every average, RSI and volatility that crosses it. Only
+    sessions after the newest stored bar count, and only the last `GAP_HOLD_SESSIONS`: a stock halted for longer
+    really has no bar, and must not stay stuck.
+    """
+    if not last or not rows:
+        return None
+    have = {r["date"] for r in rows}
+    recent = sorted(sessions(ticker, (date.fromisoformat(through) - timedelta(days=21)).isoformat(), through))[-GAP_HOLD_SESSIONS:]
+    return next((d for d in recent if last < d < max(have) and d not in have), None)
+
+
 def _with_deadline(fetcher: Callable[[str, Optional[str]], list[dict]],
                    seconds: Optional[float]) -> Callable[[str, Optional[str]], list[dict]]:
     """Give up on a provider call after `seconds`, even if the library's own timeout does not fire.
@@ -188,7 +204,15 @@ def _with_deadline(fetcher: Callable[[str, Optional[str]], list[dict]],
     return call
 
 
-def _different(old: tuple, row: dict) -> bool:
+def _different(old: tuple, row: dict, *, settled: bool = True) -> bool:
+    """Whether a stored bar was revised in a way that means the older history may have been re-based too.
+
+    The newest stored bar (`settled=False`) is judged on its close alone: the provider corrects that day's high, low and
+    volume overnight, which says nothing about the bars before it. Counting that as a revision re-downloaded the full
+    history of nearly every ticker each evening, and the 2026-12-23 run was cut off with 347 of 811 still to do.
+    """
+    if not settled:
+        old, row = old[:1] * 4, {k: row["close"] for k in ("close", "high", "low", "volume")}
     return any(a is None or not math.isfinite(float(a)) or
                not math.isclose(float(a), row[k], rel_tol=PRICE_TOLERANCE, abs_tol=1e-8)
                for a, k in zip(old, ("close", "high", "low", "volume")))
@@ -250,6 +274,9 @@ def refresh_universe(db_path: str, tickers: list[str], *,
     The provider usually prices the day's New York bars only around 22:00 ET. Once the first `NOT_READY_AFTER` answers
     all lack that price, symbols that already hold every earlier session are left `stale` without a request, for a
     later run. A symbol missing an earlier session is still fetched: that bar is out even when tonight's is not.
+
+    A response that jumps over a recent session is asked for again; if it still does, the bars after the jump are held
+    back and the symbol stays `stale`, so nothing is computed across a missing day (see `_skipped_session`).
     """
     if attempts < 1:
         raise ValueError("attempts must be positive")
@@ -295,6 +322,8 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                 rows = None
                 fetch_id = None
                 unfinished = None
+                skipped = None
+                newest_sent = None
                 for attempt in range(attempts):
                     payload = None
                     digest = None
@@ -305,7 +334,9 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                         payload, digest = zlib.compress(encoded), hashlib.sha256(encoded).hexdigest()
                         unfinished = _unfinished_newest(raw, through)
                         rows = _validate([r for r in raw if r.get("date") != unfinished], start, through)
-                        error = None
+                        newest_sent = max(r["date"] for r in rows)
+                        skipped = _skipped_session(ticker, last, rows, through)
+                        error = f"Provider left out the {skipped} session" if skipped else None
                     except Exception as exc:
                         rows = None
                         error = f"{type(exc).__name__}: {exc}"
@@ -317,13 +348,15 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                             "VALUES(?,?,?,?,?,?,?,?,?)", (ticker, start, (date.fromisoformat(through) + timedelta(days=1)).isoformat(),
                                                          stamp, SOURCE, ADJUSTMENT, digest, payload, error))
                         fetch_id = cur.lastrowid
-                    if rows is not None:
+                    if rows is not None and not (skipped and attempt + 1 < attempts):
                         break
                     result["error"] = error
                     if pause and attempt + 1 < attempts:
                         time.sleep(pause)
                 if rows is None:
                     break
+                if skipped:
+                    rows = [r for r in rows if r["date"] < skipped]
                 incoming = {r["date"]: r for r in rows}
                 # A stored bar for the unfinished session stays as it was: the provider gave nothing to compare.
                 required_dates = {d for d in old if (start is None or d >= start) and d != unfinished}
@@ -347,7 +380,7 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                         )
                 elif start and not required_dates:
                     error = "No exact-date overlap; source consistency is unknown"
-                elif start and any(_different(old[d], incoming[d]) for d in required_dates):
+                elif start and any(_different(old[d], incoming[d], settled=d != last) for d in required_dates):
                     with con:
                         con.execute("UPDATE price_fetches SET error=? WHERE id=?",
                                     ("Overlap revision detected; full refresh required", fetch_id))
@@ -398,13 +431,16 @@ def refresh_universe(db_path: str, tickers: list[str], *,
                                if values[a] > 0 and abs(values[b] / values[a] - 1) > .45]
                 status = ("stale" if max(all_dates) < last_session(ticker, through) else
                           "quality_review" if reference - all_dates else "updated")
-                result.update(status=status, error=None,
-                              last=max(incoming), full_refresh=full, large_moves=large_moves)
+                result.update(status=status, last=max(all_dates), full_refresh=full, large_moves=large_moves,
+                              error=(f"Provider left out the {skipped} session; the bars after it are held back until it is sent"
+                                     if skipped else None))
+                if skipped:
+                    result["skipped"] = skipped
                 if unfinished:
                     result["unfinished"] = unfinished
                 if not is_toronto(ticker):
                     unfinished_bars += status == "stale" and unfinished is not None
-                    publishing = publishing or max(incoming) == through
+                    publishing = publishing or newest_sent == through
                 break
             consecutive_failed = consecutive_failed + 1 if result["status"] == "failed" else 0
             if pause:

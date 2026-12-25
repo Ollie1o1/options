@@ -30,7 +30,7 @@ from src.paths import repo_path
 from src.structure.chain_data import load_archived_chain_slice
 from src.structure.execution_plan import build_walk_away_ladder
 from .playbooks import PlaybookMeta
-from .schema import Opportunity
+from .schema import FRICTION_UNKNOWN, Opportunity
 
 OUTLOOK_ETFS = [
     "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLY", "XLB", "XLU", "XLRE",
@@ -875,8 +875,6 @@ def scan_cached_etf_bear_calls(
         spot = float(r.get("underlying_price") or 0.0)
         if spot <= 0 and ohlcv and sym in ohlcv and len(ohlcv[sym][1]):
             spot = float(ohlcv[sym][1][-1])
-        if spot <= 0 and k_s is not None:
-            spot = float(k_s)
 
         prem = r.get("premium")
         fric = r.get("round_trip_pct")
@@ -884,12 +882,10 @@ def scan_cached_etf_bear_calls(
             ev_cost = r.get("ev_cost")
             if ev_cost is not None and prem and float(prem) > 0:
                 fric = float(ev_cost) / (float(prem) * 100.0)
-            else:
-                fric = 0.15
-        fric_val = float(fric)
-        if fric_val > 1.5:
+        fric_val: Optional[float] = float(fric) if fric is not None else None
+        if fric_val is not None and fric_val > 1.5:
             fric_val = fric_val / 100.0
-        if fric_val > 0.25 or spot <= 0:
+        if (fric_val is not None and fric_val > 0.25) or spot <= 0:
             continue
 
         seen.add(sym)
@@ -916,8 +912,8 @@ def scan_cached_etf_bear_calls(
                 ),
                 badges=("ETF_BEAR_CALL", f"DTE:{dte_int}", "LIMIT_ONLY", "TAXABLE_ONLY"),
                 risk_flags=("FORWARD_B1F_PENDING", "TAXABLE_ONLY"),
-                friction_label=f"{fric_val*100:.1f}% cr",
-                friction_value=round(fric_val, 4),
+                friction_label=f"{fric_val*100:.1f}% cr" if fric_val is not None else "cost not recorded",
+                friction_value=round(fric_val, 4) if fric_val is not None else FRICTION_UNKNOWN,
                 confluence_count=1,
                 as_of=as_of,
                 extra={"expiration": exp, "short_strike": k_s, "long_strike": k_l, "scan_date": scan_day},

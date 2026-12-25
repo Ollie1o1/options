@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.data_status import option_quotes_recordable, refreshing, typical_chain_date
 from src.web_desk.freshness import (
     build_freshness_banner,
     cached_overview_call,
@@ -246,7 +247,7 @@ def _build_desk_overview_uncached(
     chain_last = None
     try:
         pipes = health_info.get("pipes") or {}
-        chain_last = (pipes.get("chains") or {}).get("as_of")
+        chain_last = typical_chain_date() or (pipes.get("chains") or {}).get("as_of")
     except Exception:
         chain_last = None
     freshness_banner = build_freshness_banner(
@@ -452,19 +453,38 @@ def build_desk_live_options(*, side: str = "bull_put") -> Dict[str, Any]:
     )
 
 
+def _drop_decide_cache() -> None:
+    """Check an idea and Find for me keep their own copy of the price table for five minutes."""
+    try:
+        from src.decision_hub.web import get_app
+
+        get_app().hub.drop_equity_cache()
+    except Exception:  # noqa: BLE001 - the copy expires on its own
+        pass
+
+
 def run_desk_price_update(*, expand: bool = False) -> Dict[str, Any]:
     """Refresh daily OHLCV prices + FRED rates (optionally expanding to ~800+ tickers) and rebuild radar."""
     from src.tui.state import DeskDataProvider
 
-    prov = DeskDataProvider()
-    res = prov.update_prices(expand_universe=bool(expand))
-    prov.get_radar(refresh=True)
-    invalidate_desk_overview_cache()
+    with refreshing("prices"):
+        prov = DeskDataProvider()
+        res = prov.update_prices(expand_universe=bool(expand))
+        prov.get_radar(refresh=True)
+        invalidate_desk_overview_cache()
+        _drop_decide_cache()
     return _clean_json({"ok": True, "expanded": bool(expand), "result": res})
 
 
 def run_desk_alpha_refresh(*, chain_limit: int = 60, include_hotlist: bool = True) -> Dict[str, Any]:
     """Refresh live Macro Plumbing, SEC EDGAR, Expanded Chains (+ Dynamic Hotlist), OCC OI & FINRA flow."""
+    with refreshing("options"):
+        out = _refresh_alpha(chain_limit=chain_limit, include_hotlist=include_hotlist)
+        invalidate_desk_overview_cache()
+    return out
+
+
+def _refresh_alpha(*, chain_limit: int, include_hotlist: bool) -> Dict[str, Any]:
     from src.alpha.edgar_events import refresh_edgar_events
     from src.alpha.macro_plumbing import refresh_macro_plumbing
     from src.alpha.options_for_shares import EXPANDED_CHAIN_UNIVERSE
@@ -504,8 +524,12 @@ def run_desk_alpha_refresh(*, chain_limit: int = 60, include_hotlist: bool = Tru
             for hk in build_dynamic_hotlist(limit=20):
                 if hk not in c_syms:
                     c_syms.append(hk)
-        written = archive_symbols(c_syms, stats=st)
-        out["chains"] = {"rows": written, "requested": len(c_syms), **st}
+        if option_quotes_recordable():
+            written = archive_symbols(c_syms, stats=st)
+            out["chains"] = {"rows": written, "requested": len(c_syms), **st}
+        else:
+            # On a closed day the feeds return the last session's quotes, which would be stored under today's date.
+            out["chains"] = {"rows": 0, "requested": len(c_syms), "skipped": "the market is closed"}
     except Exception as exc:
         out["chains"] = {"error": str(exc)}
     try:

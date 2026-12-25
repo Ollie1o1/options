@@ -391,8 +391,13 @@ def test_clicking_ranked_contract_updates_evaluate_and_preserves_trust_contract(
     res = dh.evaluate_idea(symbol="NVDA", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05, account_type="taxable")
     assert res["market_odds"]["available"] is True
     assert res["chain_ranking"]["available"] is True and res["chain_ranking"]["has_real_options"] is True
-    assert res["gate"]["verdict"] == "PAPER_ONLY"
-    assert "PAPER ONLY" in res["gate"]["order_ticket"]["plain_text"]
+    # The top-ranked contract is a credit spread sold below the usual swings, which the cost check turns red.
+    assert res["gate"]["verdict"] == "RESIZE_OR_SWITCH"
+    assert res["gate"]["order_ticket"]["mode"] == "HOLD"
+    as_shares = dh.evaluate_idea(symbol="NVDA", asset_class="equity", direction="bull", horizon_days=21, stop_pct=0.05,
+                                 account_type="taxable", vehicle_id="shares")
+    assert as_shares["gate"]["verdict"] == "PAPER_ONLY"
+    assert "PAPER ONLY" in as_shares["gate"]["order_ticket"]["plain_text"]
 
     # 2. Clicking a runner-up ranked option updates selected_vehicle_id, matrix, ladder, ticket & breakeven odds
     ranked_opts = [r for r in res["chain_ranking"]["ranked"] if r["family"] != "shares"]
@@ -407,7 +412,10 @@ def test_clicking_ranked_contract_updates_evaluate_and_preserves_trust_contract(
         assert res_sel["gate"]["verdict"] in ("PAPER_ONLY", "RESIZE_OR_SWITCH", "PASS", "WAIT")
         assert res_sel["gate"]["verdict"] != "PROCEED"
         assert res_sel["gate"]["walk_away_ladder"]["available"] is True
-        assert "PAPER ONLY" in res_sel["gate"]["order_ticket"]["plain_text"]
+        if res_sel["gate"]["verdict"] == "PAPER_ONLY":
+            assert "PAPER ONLY" in res_sel["gate"]["order_ticket"]["plain_text"]
+        else:
+            assert res_sel["gate"]["order_ticket"]["mode"] == "HOLD"
         assert res_sel["market_odds"]["odds"]["p_breakeven"] is not None
 
     # 3. Journal normalizes dynamic ranked IDs cleanly

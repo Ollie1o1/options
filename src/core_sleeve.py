@@ -95,7 +95,7 @@ def build_today_answer(
 
     if not reb.get("orders"):
         state, action = "UNAVAILABLE", "No answer today: the core sleeve's target could not be worked out."
-        why = "The price board has not loaded. Press Upd Prices, then look again."
+        why = "The price board has not loaded. Press Update prices, then look again."
     elif reb.get("prices_stale"):
         state, action = "STALE", "Update prices before you trade."
         why = f"The latest prices are from {reb.get('prices_as_of')}, too old to size orders from."
@@ -115,6 +115,8 @@ def build_today_answer(
         action = f"Rebalance the core sleeve: {len(orders)} order{'s' if len(orders) != 1 else ''}, about {_money(sum(o['usd'] for o in orders))}."
         why = str(reb.get("due_message") or "Your holdings have drifted from target.")
 
+    if state not in ("START", "REBALANCE"):
+        orders = []          # nothing to act on: no page may list buys sized from old prices or against the stop rule
     fx = reb.get("fx_economics") or {}
     fee = fx.get("active_annual_cost_usd")
     from src.tfsa_tax import SLEEVE_ANNUAL_TURNOVER

@@ -67,6 +67,7 @@ from .utils import (
     bs_charm,
     bs_vanna,
     early_exercise_premium,
+    nearest_gamma_flip,
     _d1d2,
 )
 from .filters import (
@@ -1719,7 +1720,8 @@ def calculate_risk_reward(
     """Calculate max loss, break-even, and risk/reward ratio (Vectorized).
 
     Uses:
-      - target_price = stock_price ± em_factor * EM  (default 0.68 = 1σ)
+      - target_price = stock_price ± em_factor * EM  (EM is the 1σ move; the default 0.68 of it is the size of a
+        typical move, one that is reached at expiry about a quarter of the time in each direction)
       - RR = max_gain_if_target_hit / premium
     where gains and premium are measured per share.
     """
@@ -1898,10 +1900,10 @@ def calculate_metrics(
         gex_per_contract = df["gamma"].values * df["openInterest"].values * 100.0 * S_vals ** 2
         df["gex"] = np.where(is_call, gex_per_contract, -gex_per_contract)
         gex_by_strike = df.groupby("strike")["gex"].sum().sort_index()
-        cumulative_gex = gex_by_strike.cumsum()
-        negative_strikes = cumulative_gex[cumulative_gex < 0]
-        gex_flip = float(negative_strikes.index[0]) if not negative_strikes.empty else None
-        df["gex_flip_price"] = gex_flip
+        df["gex_flip_price"] = nearest_gamma_flip(
+            {float(k): float(v) for k, v in gex_by_strike.items() if np.isfinite(v)},
+            float(S_vals[0]) if len(S_vals) else float("nan"),
+        )
         # Max gamma strike pinning
         try:
             gex_by_strike_abs = df.groupby("strike")["gex"].apply(lambda x: x.abs().sum())

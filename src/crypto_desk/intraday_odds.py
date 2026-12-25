@@ -170,8 +170,14 @@ def simulate(
     horizon_hours: int = MAX_HORIZON,
     n_paths: int = N_PATHS,
     seed: int = 1,
+    fair_price: bool = False,
 ) -> IntradayPaths:
-    """Driftless hourly FHS paths with future UTC session seasonality and Brownian-bridge wicks."""
+    """Driftless hourly FHS paths with future UTC session seasonality and Brownian-bridge wicks.
+
+    The registered model has no drift in the log price, so its average price rises by half the variance: harmless for
+    how far price moves, but a free gain for a long and a loss for a short. `fair_price=True` takes that out, so the
+    average future price is today's; use it whenever money is averaged over the paths.
+    """
     h = max(1, int(horizon_hours))
     rng = np.random.default_rng(seed)
     pool = fit.residuals
@@ -198,6 +204,9 @@ def simulate(
         r = u * s_mult
         x1 = x0 + r
         s2_eff = v * (s_mult * s_mult)
+        if fair_price:
+            r = r - 0.5 * s2_eff
+            x1 = x0 + r
         u_hi = np.clip(rng.random(n_paths), 1e-300, 1.0)
         u_lo = np.clip(rng.random(n_paths), 1e-300, 1.0)
         span = r * r

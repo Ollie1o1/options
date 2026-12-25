@@ -289,7 +289,8 @@ def test_vol_regime_reads_macro_plumbing_vix_curve_and_vix_cache_fallback(tmp_pa
     # refresh_vix_cache offline fallback to macro_plumbing.json
     monkeypatch.setenv(odds_svc.OFFLINE_ENV, "1")
     vix_out = tmp_path / "vix_latest.json"
-    got = odds_svc.refresh_vix_cache(cache_path=str(vix_out), plumbing_path=str(plumb), vol_db=str(tmp_path / "none.db"))
+    got = odds_svc.refresh_vix_cache(cache_path=str(vix_out), plumbing_path=str(plumb), vol_db=str(tmp_path / "none.db"),
+                                       rates_path=str(tmp_path / "none.json"))
     assert got == ("2026-12-04", 16.4)
     assert json.loads(vix_out.read_text(encoding="utf-8"))["source"] == "macro_plumbing"
 

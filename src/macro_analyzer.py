@@ -54,19 +54,19 @@ _DEFAULT_EVENTS: List[Dict] = [
     {"name": "NFP", "date": "2026-10-02"},
     {"name": "NFP", "date": "2026-11-06"},
     {"name": "NFP", "date": "2026-12-04"},
-    # FOMC 2027 (approximate — update when Fed publishes official schedule)
+    # FOMC 2027 (Federal Reserve calendar, read 2026-12-24; the decision is on the second day)
     {"name": "FOMC", "date": "2027-01-27"},
     {"name": "FOMC", "date": "2027-03-17"},
-    {"name": "FOMC", "date": "2027-05-05"},
-    {"name": "FOMC", "date": "2027-06-16"},
+    {"name": "FOMC", "date": "2027-04-28"},
+    {"name": "FOMC", "date": "2027-06-09"},
     {"name": "FOMC", "date": "2027-07-28"},
     {"name": "FOMC", "date": "2027-09-15"},
-    {"name": "FOMC", "date": "2027-11-03"},
-    {"name": "FOMC", "date": "2027-12-15"},
-    # CPI 2027 (approximate — second Thursday of month)
-    {"name": "CPI", "date": "2027-01-14"},
+    {"name": "FOMC", "date": "2027-10-27"},
+    {"name": "FOMC", "date": "2027-11-17"},
+    # CPI 2027 (January to March from the BLS release schedule; April onward approximate, check when published)
+    {"name": "CPI", "date": "2027-01-13"},
     {"name": "CPI", "date": "2027-02-11"},
-    {"name": "CPI", "date": "2027-03-11"},
+    {"name": "CPI", "date": "2027-03-10"},
     {"name": "CPI", "date": "2027-04-08"},
     {"name": "CPI", "date": "2027-05-13"},
     {"name": "CPI", "date": "2027-06-10"},

@@ -106,6 +106,9 @@ def check_market_hours(now_et: Optional[datetime] = None) -> Tuple[bool, str]:
     if hhmm < 930:
         return False, f"Pre-market ({time_str}). Options open at 09:30 ET — bid/ask spreads not reliable yet.{cal_warn}"
 
+    if 1300 <= hhmm < 1600 and is_early_close(now_et):
+        return False, f"After-hours ({time_str}). Options closed early at 13:00 ET today — quotes are stale.{cal_warn}"
+
     if hhmm >= 1600:
         return False, f"After-hours ({time_str}). Options closed at 16:00 ET — quotes are stale.{cal_warn}"
 
@@ -143,6 +146,18 @@ def is_trading_day(day) -> bool:
     if day.weekday() >= 5:
         return False
     return day.isoformat() not in _US_MARKET_HOLIDAYS_BY_YEAR.get(day.year, set())
+
+
+def is_early_close(day) -> bool:
+    """True on the 13:00 New York closes: the day after Thanksgiving, and 24 December and 3 July when they are sessions."""
+    if isinstance(day, str):
+        day = datetime.strptime(day[:10], "%Y-%m-%d").date()
+    elif isinstance(day, datetime):
+        day = day.date()
+    if not is_trading_day(day):
+        return False
+    after_thanksgiving = day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
+    return after_thanksgiving or (day.month, day.day) in ((12, 24), (7, 3))
 
 
 def classify_quote_freshness(quote_age_min, market_open: bool) -> str:

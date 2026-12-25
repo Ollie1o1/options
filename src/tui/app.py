@@ -176,7 +176,7 @@ class DeskApp(App[None]):
         Binding("right_curly_bracket", "nudge_iv(5)", "IV +5%", show=False),
         Binding("comma", "nudge_elapsed(-5)", "T -5d", show=False),
         Binding("full_stop", "nudge_elapsed(5)", "T +5d", show=False),
-        Binding("u", "update_prices", "Upd Prices", show=False),
+        Binding("u", "update_prices", "Update prices", show=False),
         Binding("a", "toggle_account", "TFSA/Tax", show=False),
         Binding("left_square_bracket", "nudge_target(-2)", "Tgt -2%", show=False),
         Binding("right_square_bracket", "nudge_target(2)", "Tgt +2%", show=False),
@@ -421,6 +421,7 @@ class DeskApp(App[None]):
         self._setup_tables()
         self._sync_options_subview()
         self._load_all_data(refresh=False)
+        self._warn_old_data()
 
     def on_resize(self, event) -> None:
         self._apply_responsive_class(event.size.width)
@@ -485,6 +486,17 @@ class DeskApp(App[None]):
             self._ensure_hub()
         elif active == "options":
             self._ensure_options_loaded()
+
+    @work(thread=True, exclusive=True, group="data_status")
+    def _warn_old_data(self) -> None:
+        """Say at the start, in words, what needs a refresh before the numbers are used."""
+        try:
+            from src.data_status import terminal_lines
+
+            for line in terminal_lines(ohlcv_db=self.provider.ohlcv_db, chain_db=self.provider.chain_db):
+                self.call_from_thread(self.notify, line, title="Refresh needed", severity="warning", timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            self.call_from_thread(self._set_status, f"Could not check the data dates: {str(exc)[:40]}")
 
     def _load_all_data(self, *, refresh: bool = False) -> None:
         snap = self.provider.get_radar(refresh=refresh)

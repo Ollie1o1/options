@@ -1822,13 +1822,16 @@ def assess_macro_catalyst_throttle(
     critical_window_hours: float = 24.0,
     shock_half_size_pts: float = 8.0,
     shock_hedged_only_pts: float = 15.0,
+    shock_window_days: float = 60.0,
     contested_low: float = 0.15,
     contested_high: float = 0.85,
 ) -> MacroCatalystAssessment:
     """Compute Option B top-bar macro posture (`DEPLOY` / `HALF_SIZE` / `HEDGED_ONLY`).
 
     Only trusts quotes passing the strict `bid > 0` and `spread <= max_spread` guard.
-    Never lets wide or zero-bid quotes trigger false alarms.
+    Never lets wide or zero-bid quotes trigger false alarms. A 24h move counts only in a market that settles within
+    `shock_window_days`: on 2026-12-25 a quote for October 2027 inflation moved 26 points on a holiday and read as a
+    reason to stop trading, though it says nothing about the days a trade is held.
     """
     asof = int(now_ms if now_ms is not None else time.time() * 1000.0)
     valid_count = 0
@@ -1864,6 +1867,8 @@ def assess_macro_catalyst_throttle(
             if dt_h > 0.0:
                 hrs_to_exp = dt_h
 
+        if hrs_to_exp is not None and hrs_to_exp > shock_window_days * 24.0:
+            shift_pts = None
         if shift_pts is not None:
             abs_s = abs(shift_pts)
             max_abs_shift = abs_s if max_abs_shift is None else max(max_abs_shift, abs_s)
@@ -1962,7 +1967,7 @@ def assess_macro_catalyst_throttle(
         posture = "DEPLOY"
         binary_risk = False
         lev_mult = 1.0
-        reasons.append("No imminent contested macro binary (<48h) or >=8 pt 24h repricing shock")
+        reasons.append("No imminent contested macro binary (<48h), and no >=8 pt 24h move in one settling within 60 days")
 
     data_status = "LIVE" if valid_count > 0 else "DEGRADED"
     return MacroCatalystAssessment(

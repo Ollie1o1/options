@@ -22,7 +22,7 @@ import numpy as np
 
 from src.paths import repo_path
 from src.radar.schema import RadarSnapshot, TickerDossier
-from .lenses import LensResult, lens_hits
+from .lenses import LensResult, lens_hit_sides, lens_hits
 from .peers import PeerStrip, peer_strip
 from .sectors import SectorBoard, SectorRow
 
@@ -62,6 +62,9 @@ class EvidenceCard:
     fit: Optional[Any] = None          # portfolio_fit.PortfolioFit when holdings were supplied
     sec_quality: Optional[Dict[str, Any]] = None
     finra_flow: Optional[Dict[str, Any]] = None
+    # "bull" | "bear" | "neutral" | "risk", one per entry of `reasons` / `lens_hits`: which way that line points
+    reason_sides: List[str] = field(default_factory=list)
+    lens_sides: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -72,12 +75,16 @@ class EvidenceCard:
             "sector": self.sector.to_dict() if self.sector else None,
             "peers": self.peers.to_dict(),
             "lens_hits": [list(x) for x in self.lens_hits],
+            "reason_sides": list(self.reason_sides), "lens_sides": list(self.lens_sides),
             "provenance": [asdict(p) for p in self.provenance],
             "prob_label": self.prob_label,
             "portfolio_fit": self.fit.to_dict() if self.fit is not None else None,
             "sec_quality": dict(self.sec_quality) if self.sec_quality else None,
             "finra_flow": dict(self.finra_flow) if self.finra_flow else None,
         }
+
+
+_SIDE_OF_DIRECTION = {"LONG": "bull", "SHORT": "bear"}
 
 
 def _age(as_of: Optional[str], today: dt.date) -> Optional[int]:
@@ -133,6 +140,7 @@ def build_evidence_card(
         dossier.sector_posture = sector_row.posture
     strip = peer_strip(sym, ohlcv, chain_db=chain_db, with_iv=with_peer_iv)
     hits = lens_hits(sym, lens_results)
+    hit_sides = lens_hit_sides(sym, lens_results)
 
     # ── verdict ──
     setups = [s for s in dossier.active_signals
@@ -159,6 +167,7 @@ def build_evidence_card(
         if sc[-1] < float(np.mean(sc[-200:])) and any(s.playbook_id == "equity_pullback" for s in setups):
             warnings.append("SPY below its 200d: uptrend pullbacks lost money in 2018 and 2022")
     reasons = [f"{_tier_word(s.evidence_tier)} · {s.playbook_label}: {s.setup_summary}" for s in setups]
+    reason_sides = [_SIDE_OF_DIRECTION.get(str(s.direction).upper(), "neutral") for s in setups]
     if setups and not (avoid or warnings):
         verdict = "TESTED SETUP"
     elif setups:
@@ -168,11 +177,13 @@ def build_evidence_card(
     else:
         verdict = "NO TESTED SETUP"
         reasons = ["No PROVEN or PROMISING playbook is active for this ticker; everything below is context."]
+        reason_sides = ["neutral"]
         if sector_row is not None and sector_row.weight > 0 and sector_row.etf != sym:
             reasons.append(
                 f"Its sector ETF {sector_row.etf} IS held by the PROVEN rotation ({sector_row.weight*100:.0f}% this "
                 f"month) — owning {sector_row.etf} is the tested way to hold this exposure."
             )
+            reason_sides.append("bull")
     warnings = avoid + warnings
 
     # ── provenance ──
@@ -275,6 +286,7 @@ def build_evidence_card(
         reasons=reasons, warnings=warnings, dossier=dossier, sector=sector_row, peers=strip,
         lens_hits=hits, provenance=prov, prob_label=probability_label(dossier), fit=fit,
         sec_quality=sec_quality, finra_flow=finra_flow_rec,
+        reason_sides=reason_sides, lens_sides=[hit_sides.get(h, "neutral") for h in hits],
     )
 
 

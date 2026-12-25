@@ -32,6 +32,7 @@ import pandas as pd
 from src.crypto_desk.profile import DEFAULT_CRYPTO_PROFILE_PATH, load_crypto_profile
 from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile
+from src.options_forensics import _legs_for_trade
 from src.utils import bs_call, bs_delta, bs_gamma, bs_put, bs_theta, bs_vega, is_short_position
 
 CASH_ETFS: frozenset[str] = frozenset({"SGOV", "BIL", "SHV", "CBIL.TO", "USFR", "TFLO", "CASH.TO", "TBIL"})
@@ -365,7 +366,6 @@ def _infer_option_legs_and_shares(
     exp_str = str(trade.get("expiration") or "")[:10]
     ot = "put" if str(trade.get("opt_type") or "").lower().startswith("p") or "put" in strat_l else "call"
     k1 = _safe_float(trade.get("strike"))
-    k2 = _safe_float(trade.get("long_strike"))
     entry_iv = _safe_float(trade.get("entry_iv")) or 0.30
     if entry_iv > 3.0:
         entry_iv /= 100.0
@@ -379,8 +379,14 @@ def _infer_option_legs_and_shares(
         except ValueError:
             pass
 
-    arc1 = _latest_archived_contract(chain_con, ticker, exp_str, ot, k1) if (k1 and exp_str) else None
-    arc2 = _latest_archived_contract(chain_con, ticker, exp_str, ot, k2) if (k2 and exp_str) else None
+    # Every leg with its sign, read the way the ledger stores it (short strike in `strike`, wing in `long_strike`, a
+    # condor's four strikes in their own columns).
+    if "covered call" in strat_l and k1 and k1 > 0:
+        leg_specs = [(k1, "call", -1)]
+    else:
+        _, leg_specs = _legs_for_trade({**trade, "type": trade.get("type") or trade.get("opt_type") or ot})
+    archived = [_latest_archived_contract(chain_con, ticker, exp_str, t, k) if exp_str else None for k, t, _ in leg_specs]
+    arc1 = next((a for a in archived if a), None)
 
     spot = _safe_float(arc1.get("spot")) if arc1 else None
     spot_src = f"chain_archive:{arc1['snap_date']}" if (spot and spot > 0 and arc1) else ""
@@ -391,27 +397,14 @@ def _infer_option_legs_and_shares(
         spot = k1 or 0.0
         spot_src = "strike_fallback" if spot > 0 else "missing"
 
-    if not k1 or k1 <= 0 or spot <= 0:
+    if not leg_specs or spot <= 0:
         return spot, t_years, [], 0.0, spot_src
 
-    attached_shares = 0.0
-    legs: List[_OptionLegSpec] = []
-
-    if "covered call" in strat_l:
-        attached_shares = 100.0
-        legs.append(_bs_leg_spec("call", k1, -1.0, spot, t_years, entry_iv, archived=arc1))
-    elif k2 is not None and k2 > 0 and abs(k2 - k1) > 1e-6:
-        # Two-leg vertical: determine primary sign
-        primary_short = is_short_position(strat) or any(
-            w in strat_l for w in ("credit", "bull put", "bear call", "short")
-        )
-        s1 = -1.0 if primary_short else +1.0
-        s2 = -s1
-        legs.append(_bs_leg_spec(ot, k1, s1, spot, t_years, entry_iv, archived=arc1))
-        legs.append(_bs_leg_spec(ot, k2, s2, spot, t_years, entry_iv, archived=arc2))
-    else:
-        s1 = -1.0 if is_short_position(strat) else +1.0
-        legs.append(_bs_leg_spec(ot, k1, s1, spot, t_years, entry_iv, archived=arc1))
+    attached_shares = 100.0 if "covered call" in strat_l else 0.0
+    legs: List[_OptionLegSpec] = [
+        _bs_leg_spec(t, k, float(sign), spot, t_years, entry_iv, archived=arc)
+        for (k, t, sign), arc in zip(leg_specs, archived)
+    ]
 
     return float(spot), float(t_years), legs, attached_shares, spot_src
 

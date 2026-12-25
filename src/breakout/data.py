@@ -27,8 +27,13 @@ class Series(NamedTuple):
     volume: np.ndarray
 
 
+BUSY_WAIT_S = 120.0
+
+
 def _conn(db_path: str) -> sqlite3.Connection:
-    c = sqlite3.connect(db_path)
+    # A page reading the 1.8 GB file holds off a write for several seconds; with the default 5 s wait that ended the
+    # whole evening refresh partway ("database is locked", 2026-12-25). Wait instead.
+    c = sqlite3.connect(db_path, timeout=BUSY_WAIT_S)
     c.execute(_SCHEMA)
     return c
 

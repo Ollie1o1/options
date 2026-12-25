@@ -25,6 +25,7 @@ import numpy as np
 
 from src.paths import repo_path
 from src.stamped_cache import StampedCache
+from src.utils import nearest_gamma_flip
 
 # 150 liquid ETFs & large/mid-cap optionable leaders across all 11 sectors.
 # IMPORTANT: Indices [:40] are frozen by `src/selector_study/db.py::AGREED_SYMBOLS`
@@ -147,21 +148,7 @@ def compute_dealer_gex(
     net_m = round(total_gex / 1e6, 2)
     regime = "POSITIVE_GEX" if net_m >= 0 else "NEGATIVE_GEX"
 
-    # Estimate gamma flip where cumulative net GEX by strike crosses zero near spot
-    sorted_k = sorted(net_by_strike.keys())
-    cum = 0.0
-    prev_k: Optional[float] = None
-    prev_cum: Optional[float] = None
-    flip: Optional[float] = None
-    for k in sorted_k:
-        cum += net_by_strike[k]
-        if prev_k is not None and prev_cum is not None:
-            if (prev_cum < 0 <= cum) or (prev_cum > 0 >= cum):
-                frac = abs(prev_cum) / max(abs(cum - prev_cum), 1e-9)
-                cand = prev_k + frac * (k - prev_k)
-                if flip is None or abs(cand - spot) < abs(flip - spot):
-                    flip = round(cand, 2)
-        prev_k, prev_cum = k, cum
+    flip = nearest_gamma_flip(net_by_strike, spot)
 
     call_wall = max(call_oi, key=lambda k: call_oi[k]) if call_oi else None
     put_wall = max(put_oi, key=lambda k: put_oi[k]) if put_oi else None

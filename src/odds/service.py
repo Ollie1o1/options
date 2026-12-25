@@ -9,7 +9,8 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -21,6 +22,7 @@ from src.paths import repo_path
 CACHE = "data/odds_cache"
 EARNINGS_MAX_AGE_DAYS = 7.0
 VIX_MAX_AGE_S = 12 * 3600
+VIX_RETRY_S = 1800                # how soon to look again while the newest finished session is still missing
 TYPICAL_VIX_RATIO = 1.29          # the check's median VIX range width over the model's (SPY, 21 sessions)
 BAD_WEEK_Q = 0.05
 
@@ -246,85 +248,105 @@ def refresh_vix_cache(
     cache_path: Optional[str] = None,
     plumbing_path: str = "data/macro_plumbing.json",
     vol_db: str = "data/vol_context_archive.db",
+    rates_path: str = "data/macro_rates_cache.json",
 ) -> Optional[Tuple[str, float]]:
-    """Refresh ``data/odds_cache/vix_latest.json`` from FRED, falling back to local plumbing/vol archive/Yahoo."""
+    """Refresh ``data/odds_cache/vix_latest.json`` with the newest dated close: saved files, then FRED, then Yahoo."""
     path = Path(cache_path or repo_path(f"{CACHE}/vix_latest.json"))
-    if not _offline():
+    found: List[Tuple[str, float, str]] = []
+
+    def add(day: Any, value: Any, source: str) -> None:
+        d, v = str(day or "")[:10], float(value or 0.0)
+        if len(d) == 10 and math.isfinite(v) and v > 0:
+            found.append((d, v, source))
+
+    from src.breakout.refresh import completed_session
+
+    # Saved files first: another job often has the newest close already, while FRED can lag a day or not answer.
+    _local_vix_readings(add, plumbing_path=plumbing_path, vol_db=vol_db, rates_path=rates_path)
+    due = completed_session() or ""
+    if not _offline() and max((d for d, _v, _s in found), default="") < due:
         try:
             from src.alpha.macro_plumbing import fetch_fred_observations
 
             pts = fetch_fred_observations("VIXCLS", limit=10, sort_order="desc")
             if pts:
-                d_str, v_val = pts[-1]
-                if math.isfinite(float(v_val)) and float(v_val) > 0:
-                    return _write_vix_cache(path, str(d_str)[:10], float(v_val), source="FRED")
+                add(*max((str(d), v) for d, v in pts), "FRED")
         except Exception:  # noqa: BLE001
             pass
-    # Fallback 1: macro_plumbing.json (4-point Cboe VIX curve)
+        if max((d for d, _v, _s in found), default="") < due:
+            try:
+                import yfinance as yf
+
+                closes = yf.Ticker("^VIX").history(period="5d")["Close"].dropna()
+                add(closes.index[-1].strftime("%Y-%m-%d"), closes.iloc[-1], "yfinance")
+            except Exception:  # noqa: BLE001
+                pass
+    if not found:
+        return None
+    day, value, source = max(found, key=lambda x: x[0])
+    return _write_vix_cache(path, day, value, source=source)
+
+
+def _session_of(stamp: Any) -> str:
+    """The session a saved VIX belongs to: a file written on a Sunday, or before the open, holds the previous close."""
+    from src.data_quality import is_trading_day
+
+    raw = str(stamp or "")
     try:
-        p_full = Path(repo_path(plumbing_path))
-        if p_full.is_file():
-            plumb = json.loads(p_full.read_text(encoding="utf-8"))
-            curve = plumb.get("vix_curve") if isinstance(plumb.get("vix_curve"), dict) else {}
-            raw_v = curve.get("vix") if curve.get("vix") is not None else plumb.get("vix_spot")
-            if raw_v is not None and float(raw_v) > 0:
-                p_date = str(plumb.get("updated_at") or plumb.get("as_of") or dt.date.today().isoformat())[:10]
-                return _write_vix_cache(path, p_date, float(raw_v), source="macro_plumbing")
+        when = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if len(raw) > 10:
+        et = when.astimezone(ZoneInfo("America/New_York")) if when.tzinfo else when
+        when = et - dt.timedelta(days=1) if et.time() < dt.time(9, 30) else et
+    day = when.date()
+    while not is_trading_day(day):
+        day -= dt.timedelta(days=1)
+    return day.isoformat()
+
+
+def _local_vix_readings(add: Callable[[Any, Any, str], None], *, plumbing_path: str, vol_db: str, rates_path: str) -> None:
+    """Every VIX close saved by another job, with its own date. The caller takes the newest, whichever file holds it."""
+    try:
+        plumb = json.loads(Path(repo_path(plumbing_path)).read_text(encoding="utf-8"))
+        curve = plumb.get("vix_curve") if isinstance(plumb.get("vix_curve"), dict) else {}
+        add(_session_of(plumb.get("updated_at") or plumb.get("as_of")), curve.get("vix") or plumb.get("vix_spot"), "macro_plumbing")
     except Exception:  # noqa: BLE001
         pass
-    # Fallback 2: vol_context_archive.db latest VIX row
     try:
         import sqlite3
 
-        v_full = Path(repo_path(vol_db))
-        if v_full.is_file():
-            con = sqlite3.connect(v_full.resolve().as_uri() + "?mode=ro", uri=True)
-            try:
-                row = con.execute(
-                    "SELECT snap_date, vix FROM vol_context_snapshots WHERE vix IS NOT NULL ORDER BY snap_date DESC LIMIT 1"
-                ).fetchone()
-            finally:
-                con.close()
-            if row and row[1] is not None and float(row[1]) > 0:
-                return _write_vix_cache(path, str(row[0])[:10], float(row[1]), source="vol_context_archive")
-    except Exception:  # noqa: BLE001
-        pass
-    # Fallback 2b: macro_rates_cache.json
-    try:
-        r_full = Path(repo_path("data/macro_rates_cache.json"))
-        if r_full.is_file():
-            rc = json.loads(r_full.read_text(encoding="utf-8"))
-            raw_v = rc.get("vixcls")
-            raw_d = (rc.get("as_of") or {}).get("VIXCLS") or (rc.get("as_of") or {}).get("VIX")
-            if raw_v is not None and float(raw_v) > 0 and raw_d:
-                return _write_vix_cache(path, str(raw_d)[:10], float(raw_v), source="macro_rates_cache")
-    except Exception:  # noqa: BLE001
-        pass
-    # Fallback 3: yfinance ^VIX
-    if not _offline():
+        con = sqlite3.connect(Path(repo_path(vol_db)).resolve().as_uri() + "?mode=ro", uri=True)
         try:
-            import yfinance as yf
-
-            hist = yf.Ticker("^VIX").history(period="5d")
-            if hist is not None and not hist.empty:
-                val = float(hist["Close"].dropna().iloc[-1])
-                if math.isfinite(val) and val > 0:
-                    d_str = hist.index[-1].strftime("%Y-%m-%d")
-                    return _write_vix_cache(path, d_str, val, source="yfinance")
-        except Exception:  # noqa: BLE001
-            pass
-    return None
+            row = con.execute(
+                "SELECT snap_date, vix FROM vol_context_snapshots WHERE vix IS NOT NULL ORDER BY snap_date DESC LIMIT 1"
+            ).fetchone()
+        finally:
+            con.close()
+        if row:
+            add(_session_of(row[0]), row[1], "vol_context_archive")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rates = json.loads(Path(repo_path(rates_path)).read_text(encoding="utf-8"))
+        when = rates.get("as_of") or {}
+        add(when.get("VIXCLS") or when.get("VIX"), rates.get("vixcls"), "macro_rates_cache")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def latest_vix() -> Optional[Tuple[str, float]]:
-    """The latest VIX close from FRED, cached for 12 hours; None when it cannot be read."""
+    """The latest VIX close, looked up again after 12 hours or once a newer session has finished; None when unreadable."""
     path = Path(repo_path(f"{CACHE}/vix_latest.json"))
     if _offline():
         return None
     try:
         if path.exists():
             d = json.loads(path.read_text(encoding="utf-8"))
-            if time.time() - float(d["fetched"]) < VIX_MAX_AGE_S:
+            from src.breakout.refresh import completed_session
+
+            age = time.time() - float(d["fetched"])
+            if age < VIX_MAX_AGE_S and (str(d["date"]) >= (completed_session() or "") or age < VIX_RETRY_S):
                 return str(d["date"]), float(d["vix"])
         return refresh_vix_cache(cache_path=str(path))
     except Exception:                 # noqa: BLE001
@@ -362,7 +384,7 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
                 note = "less than usual — options are pricing about what history suggests, not more"
             else:
                 note = "about the usual premium"
-            text += (f" Options (VIX {v[1]:.1f}) price the next month about {ratio:.1f}x as wide as history suggests "
+            text += (f" Options (VIX {v[1]:.1f} on {v[0]}) price the next month about {ratio:.1f}x as wide as history suggests "
                      f"(usually about {TYPICAL_VIX_RATIO:.1f}x): {note}.")
     return {"text": text, "asof": o["asof"], "stale": bool(o.get("stale")), "stale_days": int(o.get("stale_days") or 0),
             "vix": v, "vix_ratio": ratio, "calmer_than": calm,
