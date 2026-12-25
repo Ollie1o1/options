@@ -283,6 +283,8 @@ class CryptoWebApp:
                 context_key=(qs.get("context", [""])[0] or "").strip() or None,
                 target_context_key=(qs.get("target_context", [""])[0] or "").strip() or None,
             )))
+        if path.startswith("/crypto/api/sides/"):
+            return _json(clean(self.desk.coin_sides(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path.startswith("/crypto/api/levels/"):
             return _json(clean(self.desk.coin_levels(urllib.parse.unquote(path.rsplit("/", 1)[1]))))
         if path == "/crypto/api/weather":

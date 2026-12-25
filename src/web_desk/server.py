@@ -13,6 +13,7 @@ from src.web_chrome import SHARED_CSS
 from src.web_vendor import vendor_asset
 from src.web_desk.builders import (
     build_desk_card,
+    build_desk_sides,
     build_desk_discover,
     build_desk_option_costs,
     build_desk_execution_coach,
@@ -318,6 +319,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             if path == "/desk/reports":
                 self._send(200, build_reports_index_html().encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path.startswith("/desk/api/sides/"):
+                tk = urllib.parse.unquote(path.split("/desk/api/sides/", 1)[1]).strip()
+                try:
+                    self._send(200, json.dumps(build_desk_sides(tk)).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
             if path.startswith("/desk/api/card/"):
                 tk = urllib.parse.unquote(path.split("/desk/api/card/", 1)[1]).strip()

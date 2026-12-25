@@ -53,7 +53,7 @@ CRA prohibits margin and multi-leg credit/debit spreads inside a TFSA. The desk 
 | `opt discover --lens leaders --diversify` | Annotate and rank any lens by lowest 126d correlation against your current holdings and live `VM_OUTLOOK_TOP3` sleeve |
 | `opt discover --ledger` | Print the `NULL_LEDGER` of ideas tested here that **failed** (so you never re-trade dead edges) |
 | `opt discover --forward` | Inspect preregistered forward-tracking record of discovery lenses |
-| `opt card NVDA` | ④ Evidence Card — verdict, structure, peers, options odds, portfolio fit & source provenance |
+| `opt card NVDA` | ④ Evidence Card — verdict, structure, peers, options odds, portfolio fit, source provenance, and both sides (what points up, down, and is easy to miss) |
 | `opt radar` | Unified Stock + Option Opportunity Radar sorted by Tier → Confluence → Friction |
 | `opt radar --tier lead --clean` | Filter to `VALIDATED` + `LEAD` setups with zero risk flags |
 | `opt radar --live-options` | Fetch live 60–120d 5%-wide ETF Bull Put spreads (Test O1 limit-only; `[TAXABLE_ONLY]`) |

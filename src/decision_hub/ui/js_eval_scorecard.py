@@ -569,6 +569,7 @@ function paintEvalResult() {
     ? `<div class="c12 thesis-ctx-bar"><span class="badge b-blue">CATALYST THESIS</span><b>${esc(tctx.catalyst_trigger)}</b>${tctx.invalidation_note ? `<span class="muted">Kill switch pre-loaded for Journal</span>` : ''}<button type="button" class="btn" id="b-clear-tctx" style="margin-left:auto">Clear</button></div>`
     : '';
   el.innerHTML = `<div class="grid">${ctxBar}${evalAnswerHtml(d)}
+    <div class="c12 box" id="ev-sides"></div>
     ${evalFold('cost', 'Cost, day by day', 'spread, time decay and the same trade in shares', d.asset_class === 'equity' ? costCheckHtml(d.cost_check) : '')}
     ${evalFold('gate', 'Checks, size and order ticket', `${g.pass_count} of ${g.total_checks} checks passed`, stripHtml + gateHtml)}
     ${evalFold('odds', 'How far it could move', 'past prices, option prices, and how far to trust them', moHtml)}
@@ -577,6 +578,7 @@ function paintEvalResult() {
     ${evalFold('payoff', 'Profit and loss at each price', 'five outcomes at three dates', scHtml)}
     ${evalFold('past', 'Similar days in the past', an && an.available ? `${an.n_found} closest matches` : 'not available', anHtml)}
     ${evalFold('crypto', 'Order book and trade lab', 'crypto only', crHtml)}</div>`;
+  sidesLoad($('ev-sides'), d.asset_class, d.symbol, d.direction);
 }
 
 function renderEvaluate() {

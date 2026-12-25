@@ -276,7 +276,7 @@ def build_equity_chart_read(
         factors.append(_factor(
             "Options Vol vs Realized (VRP)",
             f"ATM IV {atm_iv:.0f}% · IV/RV {iv_vs_rv:.2f}x" + (f" · Skew {skew_vp:+.1f}vp" if skew_vp is not None else ""),
-            "pinning" if rich else "bullish" if cheap else "neutral",
+            "pinning" if rich else "info" if cheap else "neutral",
             3 if (rich or cheap) else 1,
             "UNCHECKED",
             (
@@ -592,7 +592,7 @@ def build_chain_surface_read(
         factors.append(_factor(
             "Vol Pricing (IV vs RV20)",
             vrp_str,
-            "pinning" if vol_rich else "bullish" if vol_cheap else "neutral",
+            "pinning" if vol_rich else "info" if vol_cheap else "neutral",
             3 if (vol_rich or vol_cheap) else 2,
             "UNCHECKED",
             why_v,

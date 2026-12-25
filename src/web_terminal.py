@@ -18,6 +18,7 @@ from src.web_desk.builders import (
     _get_options_replay_gym,
     _rolling_sma,
     build_desk_card,
+    build_desk_sides,
     build_desk_discover,
     build_desk_option_costs,
     build_desk_execution_coach,
@@ -96,6 +97,7 @@ def warm_desk_caches(*, run_async: Optional[Any] = None) -> None:
 __all__ = [
     "TERMINAL_HTML",
     "build_desk_card",
+    "build_desk_sides",
     "build_desk_discover",
     "build_desk_option_costs",
     "build_desk_execution_coach",

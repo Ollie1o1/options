@@ -373,6 +373,30 @@ def desk_price_history(
     }
 
 
+def _card_sides(card: Any, account_type: str) -> Optional[Dict[str, Any]]:
+    """What points up, down and either way for an evidence card; None when it cannot be built, so the card still shows."""
+    from src.both_sides import stock_sides
+
+    try:
+        return stock_sides(card.to_dict(), account_type=account_type)
+    except Exception:
+        return None
+
+
+def build_desk_sides(ticker: str, *, provider: Optional[Any] = None) -> Dict[str, Any]:
+    """Both sides for one ticker without the chart and pre-mortem, for a page that is not the card."""
+    from src.both_sides import stock_sides
+    from src.profile import load_profile
+    from src.tui.state import DeskDataProvider
+
+    tk = ticker.upper().strip()
+    prov = provider or DeskDataProvider()
+    card = prov.get_hub().card(tk, dossier=prov.get_dossier(tk, fetch_chain=False), chain_db=prov.chain_db)
+    if card.dossier.spot is None:
+        raise ValueError(f"no stored prices for {tk}")
+    return _clean_json(stock_sides(card.to_dict(), account_type=load_profile().account_type))
+
+
 def build_desk_card(
     ticker: str,
     *,
@@ -432,6 +456,7 @@ def build_desk_card(
             "price_history": ph,
             "chart_reads": chart_reads,
             "timeframe_strip": tf_strip,
+            "both_sides": _card_sides(card, prof.account_type),
         }
     )
 

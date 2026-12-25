@@ -112,6 +112,19 @@ td { vertical-align:top; }
     </div>
 
     <div class="c12 box">
+      <h2>Both sides: what points up, what points down, what is easy to miss</h2>
+      <p>The same panel is on the Ticker card, the Coin page and Check an idea. A one-line version sits at the top of the card and the coin page.</p>
+      <ul>
+        <li><b>Points up and points down</b> list each sign in words, with how it can mislead you. The number of signs is a count, not a chance. Three signs taken from the same price history are one piece of information, and the panel says so.</li>
+        <li><b>The small label</b> says whether the sign was tested here. &ldquo;Passed part of its test&rdquo; is the best most of them get. &ldquo;Not tested here&rdquo; means nobody checked, not that it works. It is read from the <a href="/desk#tab=lab">research list</a> each time.</li>
+        <li><b>Easy to miss</b> holds what can hurt in either direction: earnings dates, a normal day's move, option prices, the cost of holding, what you already own. A dashed line marks something that could not be checked.</li>
+        <li><b>What you could do</b> compares waiting, shares, options, funds and futures. Greyed-out choices are not open to your account. &ldquo;Check it&rdquo; opens the idea with costs and size filled in.</li>
+        <li><b>Every indicator in plain words</b> opens a table with each reading, what it means, which way it points and how it can fool you.</li>
+        <li><b>Signs in the Discover table</b>: green marks point up, red marks point down, yellow dots are warnings. A filled mark passed at least part of a test. Click them to read why.</li>
+      </ul>
+    </div>
+
+    <div class="c12 box">
       <h2>Check an idea: what every part means</h2>
       <p>The top card is the answer: the verdict and its reason, what the trade costs, and how far the price must move to pay for it, next to how far it usually moves in that time. The parts below are folded; open one to see the working.</p>
       <p><b>Log on paper</b> saves the plan in one click. A paper trade in shares, ETFs or a coin <b>closes itself</b> at its stop or on its exit date. Paper options stay open until you close them, because no later price is stored for them. Real trades and trades logged before 2026-12-24 are never closed for you.</p>

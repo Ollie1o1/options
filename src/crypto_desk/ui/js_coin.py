@@ -58,7 +58,7 @@ function coinOut(o) {
   const r = o.result; if (!r || r.coin.toUpperCase() !== o.coin.toUpperCase()) return '<p class="muted" role="status">Loading the chart, levels and trade card…</p>';
   const chart = o.view === 'chart' ? '<div id="lv-pc"></div>' : `<div id="lv-ladder-wrap">${ladderSvg(r)}</div>`;
   return `<div class="grid">
-    <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)}</h2><span class="muted" style="font-size:11.5px">Hyperliquid · ${new Date(r.asof_ms).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div>${coinAnswer(r)}</div>
+    <div class="c12 box"><div class="lv-head"><h2>${esc(r.coin)} ${px(r.price)}</h2><span class="muted" style="font-size:11.5px">Hyperliquid · ${new Date(r.asof_ms).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div>${coinAnswer(r)}${sidesStrip(r.both_sides, 'coin-sides')}</div>
     <div class="c8 lv-stack">
       <div class="box"><div class="lv-head"><h2>Chart</h2>${lvViewSwitch(o)}</div><div id="lv-plan-rib">${lvChartPlanRibbon(r)}</div>${chart}<div id="lv-pick-bar">${lvChartPickBar(r)}</div></div>
       <div class="box" id="lv-plan">${planBox(r)}</div>
@@ -68,7 +68,8 @@ function coinOut(o) {
       <div class="box" id="coin-moves">${coinMoves(r)}</div>
       <div class="box"><h2>Who holds it</h2>${positioningCard(r)}</div>
       <div class="box"><h2>More on ${esc(r.coin)}</h2><div class="lv-acts" style="margin:0;flex-wrap:wrap"><button class="btn" data-levels="${esc(r.coin)}">All levels</button>${COIN_ODDS.includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">Full odds</button>` : ''}<button class="btn" data-sim="${esc(r.coin)}">Trade lab</button><button class="btn" data-coin="${esc(r.coin)}">Funding &amp; signals</button></div></div>
-    </div></div>`;
+    </div>
+    ${r.both_sides ? `<div class="c12 box" id="coin-sides">${sidesPanel(r.both_sides)}</div>` : ''}</div>`;
 }
 function renderCoin() {
   const o = S.levels, held = (((S.data || {}).snapshot || {}).coins || []).map(c => c.coin), chips = [...new Set(['BTC', 'ETH', 'SOL', 'HYPE', o.coin])];
