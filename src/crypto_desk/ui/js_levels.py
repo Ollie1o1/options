@@ -91,13 +91,31 @@ const LV_LAYERS = [
   ['sweeps', 'Sweeps', 'var(--amber)'],
   ['walls', 'Book Walls', 'var(--warn)'],
 ];
+/* Why a layer has nothing to show for this coin right now; '' when it has something */
+function lvLayerEmpty(r, k) {
+  const majors = ['BTC', 'ETH', 'SOL'].includes(r.coin), has = a => Array.isArray(a) && a.length > 0, iv = S.levels.iv || '1d';
+  if (k === 'liqs') {
+    if (r.liq && r.liq.map) return '';
+    const st = (S.levels.status || r.liq || {}).status;
+    return st === 'reading' ? 'being read' : st === 'failed' ? 'could not be read' : 'not read yet';
+  }
+  if (k === 'avg') return ((r.chart || {}).daily || []).length > 100 ? '' : 'under 100 days of prices';
+  if (k === 'ahead') return !has(r.range_ahead) ? 'BTC, ETH and SOL only' : iv === '1d' || iv === '1h' ? '' : '1D and 1H only';
+  if (k === 'gex') return r.gex && (r.gex.call_wall || r.gex.put_wall || ok(r.gex.gamma_flip)) ? '' : majors ? 'no reading now' : 'BTC, ETH and SOL only';
+  if (k === 'pain') return r.positioning && has(r.positioning.pain_zones) ? '' : 'none now';
+  if (k === 'range24h') return r.intraday_odds && has(r.intraday_odds.horizons) ? '' : 'no reading now';
+  if (k === 'sweeps') return has(r.sweeps) ? '' : 'none now';
+  if (k === 'walls') return has(r.walls) ? '' : 'none now';
+  return '';
+}
 function ladderToggleBar(r) {
   const L = S.levels.layers;
   const pl = r && r.plan && ['waiting', 'in_zone'].includes(r.plan.state) ? r.plan : null;
   const pbBtn = pl ? `<button type="button" class="lv-tog${S.levels.showPullback ? ' on' : ''}" data-lvpullback="1" aria-pressed="${S.levels.showPullback ? 'true' : 'false'}" title="Daily pullback plan (${esc(pl.side)}, ${esc(pl.tier)})"><i style="background:var(--amber)"></i>Pullback${pl.tier === 'FAILED' ? ' (failed)' : ''}</button>` : '';
-  return `<div class="lv-toggles" role="group" aria-label="Price ladder layers">${LV_LAYERS.filter(([k]) => S.levels.view === 'chart' || !['avg', 'ahead'].includes(k)).map(([k, lbl, col]) =>
-    `<button type="button" class="lv-tog${L[k] ? ' on' : ''}" data-lvlayer="${k}" aria-pressed="${L[k] ? 'true' : 'false'}"><i style="background:${col}"></i>${esc(lbl)}</button>`
-  ).join('')}${pbBtn}</div>`;
+  return `<div class="lv-toggles" role="group" aria-label="Price ladder layers">${LV_LAYERS.filter(([k]) => S.levels.view === 'chart' || !['avg', 'ahead'].includes(k)).map(([k, lbl, col]) => {
+    const none = r ? lvLayerEmpty(r, k) : '';
+    return `<button type="button" class="lv-tog${L[k] && !none ? ' on' : ''}" data-lvlayer="${k}" aria-pressed="${L[k] && !none ? 'true' : 'false'}"${none ? ' disabled' : ''}><i style="background:${col}"></i>${esc(lbl)}${none ? ': ' + esc(none) : ''}</button>`;
+  }).join('')}${pbBtn}</div>`;
 }
 /* ── Levels price chart (shared pcMount kit; candles with measured lines, liqs & active trade plan) ── */
 const LV_ABBR = { equal_highs: 'EQH', equal_lows: 'EQL', pmh: 'PMH', pml: 'PML', pwh: 'PWH', pwl: 'PWL', pdh: 'PDH', pdl: 'PDL',
@@ -279,17 +297,19 @@ function levelsChartLines(r, bars) {
     add(plan.target, 'var(--good)', 'Pullback target', 0, 1, 40, { price: plan.target, kind: 'Plan', label: `Pullback target (${plan.side})`, p_touch: null, usd: null, card_key: '' });
   }
 
-  /* Collision & off-scale pruning so right-axis labels stay readable */
+  /* Which lines to keep. The chart spaces the names itself, so only near-duplicates and far-away defaults are left out;
+     a line of a layer the user switched on is always kept, and one at the same price shares the name already there */
   raw.sort((a, b) => b.prio - a.prio || Math.abs(a.price - price) - Math.abs(b.price - price));
-  const minSep = span * 0.048;
+  const minSep = span * 0.02;
   const maxMargin = span * (intraday ? 1.15 : 1.6);
   const kept = [];
   for (const item of raw) {
-    const pinned = item.prio >= 90;
-    if (!pinned && vis.length && (item.price > visHi + maxMargin || item.price < visLo - maxMargin)) continue;
-    if (!pinned && kept.some(k => Math.abs(k.price - item.price) < minSep)) continue;
+    const pinned = item.prio >= 90, asked = item.prio >= 40 && item.prio <= 50;
+    if (!pinned && !asked && vis.length && (item.price > visHi + maxMargin || item.price < visLo - maxMargin)) continue;
+    const same = pinned ? null : kept.find(k => k.prio < 90 && Math.abs(k.price - item.price) / price < 0.0008);
+    if (same) { (same.also = same.also || []).push(item); continue; }
+    if (!pinned && !asked && (kept.length >= 12 || kept.some(k => Math.abs(k.price - item.price) < minSep))) continue;
     kept.push(item);
-    if (kept.length >= 12) break;
   }
   return kept;
 }
@@ -452,7 +472,7 @@ function mountLevelsChart() {
   const c = (o.candles || {})[r.coin + ':' + iv];
   pcMount('lv-pc', 'levels:' + r.coin + ':' + iv, {
     kind: 'candles', height: LV_CHART_H, intraday: iv !== '1d', fmt: axp, scalePrices, ...priceMapSpec(r, bars, iv, lines),
-    initialBars: o.zoom === 'fit' ? 0 : (LV_INITIAL_BARS[iv] || 96), rightOffset: 10,
+    initialBars: LV_INITIAL_BARS[iv] || 96, zoom: o.zoom === 'fit' ? 'fit' : 'recent', rightOffset: 10,
     loading: fetched && !(c && c.error) ? `Loading ${LV_IV_WORD[iv]} candles…` : '',
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })),
     label: r.coin + ' ' + LV_IV_WORD[iv] + ' candles with key levels',

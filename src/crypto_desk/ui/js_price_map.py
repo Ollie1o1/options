@@ -20,16 +20,23 @@ function pmMark(l, r) {
   else if (k.kind === 'Level') Object.assign(m, { label: k.label, tone: k.finding === 'DRAW' ? 'good' : k.finding === 'BREAKS' ? 'warn' : 'muted',
     shape: k.finding === 'DRAW' ? 'dot' : k.finding === 'BREAKS' ? 'diamond' : 'ring' });
   else if (k.kind === 'Liq') Object.assign(m, { label: `${pmUsd(k.usd)} forced ${/long/.test(k.label) ? 'selling' : 'buying'}`, short: `${pmUsd(k.usd)} forced ${/long/.test(k.label) ? 'sell' : 'buy'}`, tone: 'forced', shape: 'bar', line: false });
-  else if (k.kind === 'Wall') Object.assign(m, { label: `${pmUsd(k.usd)} waiting to ${/bid/i.test(k.label) ? 'buy' : 'sell'}`, tone: 'ink' });
-  else if (k.kind === 'Pain') Object.assign(m, { label: `${pmUsd(k.usd)} trapped ${/long/i.test(k.label) ? 'buyers' : 'sellers'}`, tone: 'ink' });
-  else if (k.kind === 'GEX') Object.assign(m, { label: k.label, tone: 'ink' });
+  else if (k.kind === 'Wall') Object.assign(m, { label: `${pmUsd(k.usd)} waiting to ${/bid/i.test(k.label) ? 'buy' : 'sell'}`, tone: 'ink', shape: 'box' });
+  else if (k.kind === 'Pain') Object.assign(m, { label: `${pmUsd(k.usd)} trapped ${/long/i.test(k.label) ? 'buyers' : 'sellers'}`, tone: 'ink', shape: 'box' });
+  else if (k.kind === 'GEX') Object.assign(m, { label: k.label, tone: 'ink', shape: 'box' });
   else if (k.kind === 'Sweep') Object.assign(m, { label: l.title, tone: 'accent' });
-  else if (/^24h 80%/.test(l.title)) Object.assign(m, { label: l.title.endsWith('hi') ? '24-hour range, top' : '24-hour range, bottom', tone: 'blue' });
+  else if (/^24h 80%/.test(l.title)) Object.assign(m, { label: l.title.endsWith('hi') ? '24-hour range, top' : '24-hour range, bottom', tone: 'blue', shape: 'box' });
+  /* a layer the user switched on comes before the ones shown by default when room is short */
+  if (l.prio >= 40 && l.prio <= 50) m.prio = 70;
   const bits = [`${pct(Math.abs(l.price / r.price - 1), 1)} ${l.price >= r.price ? 'above' : 'below'} the price now`];
   if (ok(k.p_touch)) bits.push(`${pct(k.p_touch, 0)} chance of being reached in 7 days from usual movement alone`);
   if (k.kind === 'Level' || k.kind === 'Sweep') bits.push(PM_TEST[k.finding] || 'not tested');
   if (k.kind === 'Liq') bits.push('Hyperliquid positions that get closed by force around here; whether price is drawn to them is still being tested');
-  m.detail = bits.join('; ') + '.';
+  if (['Wall', 'Pain', 'GEX'].includes(k.kind)) bits.push('not tested');
+  if (/^24h 80%/.test(l.title)) bits.push('its model failed its test: the ranges were too narrow');
+  /* lines at the same price share one name; the readout gives each one's own words */
+  const also = (l.also || []).map(x => pmMark(x, r)).filter((x, i, a) => x.label !== m.label && a.findIndex(y => y.label === x.label) === i);
+  if (also.length) { m.short = m.short || m.label; m.label = [m.label, ...also.map(x => x.label)].join(' + '); m.prio = Math.max(m.prio, ...also.map(x => x.prio)); }
+  m.detail = [bits.join('; ') + '.', ...also.map(x => `Also ${x.label}: ${x.detail.replace(/^[^;]*; /, '')}`)].join(' ');
   return m;
 }
 /* the average of the last n finished closes on each finished day; the day still forming gets none */
@@ -87,6 +94,8 @@ function lvChartLegend(r) {
     if (has(x => x.finding !== 'DRAW' && x.finding !== 'BREAKS')) key.push(['ring', 'var(--muted)', 'No measured difference']);
   }
   if (L.liqs && r.liq && r.liq.map) key.push(['bar', 'var(--crimson)', 'Positions closed by force at that price (Hyperliquid, test still running)']);
+  if (L.walls || L.pain || L.gex) key.push(['box', 'var(--ink)', 'Layers you switched on (not tested)']);
+  if (L.range24h) key.push(['box', 'var(--blue)', '24-hour range (failed its test: too narrow)']);
   if (L.avg) key.push(['line', 'var(--strong)', iv === '1d' ? '100-day average, finished days' : '100-day average']);
   return `${cap}${pcKey(key)}<p class="pc-cap">Point at the chart to read any day or level. Drag to move, scroll to zoom. A bright volume bar is at least twice the usual.</p>`;
 }
@@ -104,7 +113,7 @@ function mountEarlyChart() {
   if (!levelsOpen() || o.view !== 'chart' || !$('lv-pc')) return;
   const z = bars[bars.length - 1], name = o.coin;
   pcMount('lv-pc', 'levels:' + o.coin + ':' + (o.iv || '1d'), {
-    kind: 'candles', height: LV_CHART_H, fmt: axp, initialBars: LV_INITIAL_BARS['1d'], label: o.coin + ' daily candles, saved earlier',
+    kind: 'candles', height: LV_CHART_H, fmt: axp, initialBars: LV_INITIAL_BARS['1d'], zoom: o.zoom === 'fit' ? 'fit' : 'recent', label: o.coin + ' daily candles, saved earlier',
     data: bars.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c })), volume: bars.map(b => ({ value: b.v })),
     loading: `Loading ${name} prices…`, status: z ? `Saved prices to ${new Date(z.t * 1000).toISOString().slice(0, 10)}. Getting live prices and levels…` : '',
   });
