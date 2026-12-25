@@ -17,6 +17,7 @@ import pandas as pd
 
 from .utils import bs_call, bs_put, bs_delta, bs_gamma, bs_vega, safe_float, is_short_position
 from .data_fetching import get_risk_free_rate
+from .options_forensics import _legs_for_trade
 
 logger = logging.getLogger(__name__)
 
@@ -396,7 +397,7 @@ class RiskAggregator:
             (str(t.get("ticker")), str(t.get("expiration")),
              float(safe_float(t.get("strike")) or 0.0), (t.get("type") or "call").lower(),
              float(safe_float(t.get("quantity")) or 1.0),
-             is_short_position(str(t.get("strategy_name") or "")))
+             is_short_position(str(t.get("strategy_name") or "")), tuple(_legs_for_trade(t)[1]))
             for t in trades))
         cache_key = (self.db_path, round(float(rfr), 4), signature)
         cached = _POSITIONS_CACHE.get(cache_key)
@@ -418,7 +419,10 @@ class RiskAggregator:
             strike = safe_float(t.get("strike")) or 0.0
             opt_type = (t.get("type") or "call").lower()
 
-            if not ticker or not expiration or strike <= 0:
+            # Every leg, with its sign: a credit spread priced as its short leg alone is a naked option, several times
+            # the exposure held. A spread whose other strike was never stored cannot be priced and is left out.
+            _, legs = _legs_for_trade(t)
+            if not ticker or not expiration or not legs:
                 continue
 
             # Expiry is a free local check — do it BEFORE the network fetch so an
@@ -434,9 +438,15 @@ class RiskAggregator:
             if spot is None or spot <= 0:
                 continue
 
-            sigma, iv_source = self._get_current_iv(ticker, expiration, strike, opt_type)
-            if not sigma or sigma <= 0:
-                sigma, iv_source = self._FALLBACK_IV, "fallback"
+            leg_sigmas: List[float] = []
+            iv_source = ""
+            for k_leg, t_leg, _sign in legs:
+                s_leg, src_leg = self._get_current_iv(ticker, expiration, k_leg, t_leg)
+                if not s_leg or s_leg <= 0:
+                    s_leg, src_leg = self._FALLBACK_IV, "fallback"
+                leg_sigmas.append(float(s_leg))
+                iv_source = src_leg if iv_source != "fallback" else iv_source
+            sigma = leg_sigmas[0]
 
             # The book's exposure, not the contract's: short strategies flip
             # the sign, and multi-lot / fractional rows scale by quantity.
@@ -444,12 +454,12 @@ class RiskAggregator:
             if qty <= 0:
                 qty = 1.0
             is_short = is_short_position(str(t.get("strategy_name") or ""))
-            dir_sign = -1.0 if is_short else 1.0
 
             try:
-                delta = dir_sign * qty * float(bs_delta(opt_type, spot, strike, T, rfr, sigma))
-                gamma = dir_sign * qty * float(bs_gamma(spot, strike, T, rfr, sigma))
-                vega = dir_sign * qty * float(bs_vega(spot, strike, T, rfr, sigma))
+                priced = list(zip(legs, leg_sigmas))
+                delta = qty * sum(sg * float(bs_delta(t_leg, spot, k, T, rfr, v)) for (k, t_leg, sg), v in priced)
+                gamma = qty * sum(sg * float(bs_gamma(spot, k, T, rfr, v)) for (k, t_leg, sg), v in priced)
+                vega = qty * sum(sg * float(bs_vega(spot, k, T, rfr, v)) for (k, t_leg, sg), v in priced)
             except Exception:
                 delta, gamma, vega = 0.0, 0.0, 0.0
 
@@ -464,6 +474,8 @@ class RiskAggregator:
                 iv_source=iv_source,
                 quantity=qty,
                 is_short=is_short,
+                legs=legs,
+                leg_sigmas=leg_sigmas,
                 delta=delta,
                 gamma=gamma,
                 vega=vega,
@@ -526,7 +538,9 @@ class RiskAggregator:
         For each open position we simulate horizon_days price paths with the
         same MJD parameters used in simulation.py, re-price the option at each
         scenario's terminal price, and sum P&L across all positions to build a
-        portfolio P&L distribution.
+        portfolio P&L distribution. P&L is the change from today's modelled
+        value, not from the entry price: what the next day can lose, without
+        what the position has already made or lost.
 
         Returns: var_95, cvar_95, mean_pnl, n_positions, pnl_distribution
         """
@@ -559,7 +573,10 @@ class RiskAggregator:
         # credit — VaR understated exactly when it matters. Default 0.7.
         rho = float(self.config.get("var_correlation", 0.7))
         rho = min(max(rho, 0.0), 1.0)
-        w_idio = math.sqrt(max(0.0, 1.0 - rho * rho))
+        # `rho` is the correlation between two positions, so each loads sqrt(rho) on the shared factor. Loading rho
+        # itself gave a correlation of rho squared (0.49 for the default 0.7).
+        w_mkt = math.sqrt(rho)
+        w_idio = math.sqrt(1.0 - rho)
 
         rng = np.random.default_rng(random_seed)
         T_horizon = horizon_days / 365.0
@@ -577,16 +594,10 @@ class RiskAggregator:
 
         for _, pos in df.iterrows():
             spot = float(pos["spot"])
-            strike = float(pos.get("strike", 0))
+            legs, leg_sigmas = list(pos["legs"]), list(pos["leg_sigmas"])
             T_curr = float(pos["T_years"])
             sigma = float(pos["sigma"])
-            opt_type = str(pos.get("type", "call")).lower()
-            entry_price = safe_float(pos.get("entry_price"))
-
-            # Skip positions with missing or zero entry price (P&L would be wrong)
-            if not entry_price or entry_price <= 0:
-                continue
-            if spot <= 0 or strike <= 0 or sigma <= 0:
+            if spot <= 0 or not legs or sigma <= 0:
                 continue
 
             # MJD drift correction
@@ -598,33 +609,24 @@ class RiskAggregator:
             # The idio draw happens even at rho=1 so RNG consumption (and thus
             # every position's market shock) is independent of rho.
             z_idio = rng.standard_normal((n_simulations, n_steps))
-            z = rho * z_mkt + w_idio * z_idio
+            z = w_mkt * z_mkt + w_idio * z_idio
             log_steps = drift + diffusion * z + np.where(jump_occurs, jump_sizes, 0.0)
             terminal_log = np.sum(log_steps, axis=1)
             S_T = spot * np.exp(terminal_log)
 
-            # Re-price option at terminal price (1 contract = 100 shares)
+            # Re-price every leg at the terminal price (1 contract = 100 shares)
             T_remaining = max(T_curr - T_horizon, 0.0)
             try:
-                if T_remaining <= 0:
-                    # Expired: intrinsic value only
-                    if opt_type == "call":
-                        exit_prices = np.maximum(S_T - strike, 0.0)
-                    else:
-                        exit_prices = np.maximum(strike - S_T, 0.0)
-                else:
-                    if opt_type == "call":
-                        exit_prices = bs_call(S_T, strike, T_remaining, rfr, sigma)
-                    else:
-                        exit_prices = bs_put(S_T, strike, T_remaining, rfr, sigma)
-                exit_prices = np.asarray(exit_prices, dtype=float)
-                # Direction and quantity come from the priced frame (single
-                # source: utils.is_short_position, normalized qty).
                 qty = float(safe_float(pos.get("quantity")) or 1.0)
-                if bool(pos.get("is_short", False)):
-                    pnl = (entry_price - exit_prices) * 100.0 * qty
-                else:
-                    pnl = (exit_prices - entry_price) * 100.0 * qty
+                pnl = np.zeros(n_simulations)
+                for (k_leg, t_leg, sign), vol in zip(legs, leg_sigmas):
+                    price = bs_call if t_leg == "call" else bs_put
+                    now_px = float(price(spot, k_leg, T_curr, rfr, vol))
+                    if T_remaining <= 0:   # expired: intrinsic value only
+                        end_px = np.maximum(S_T - k_leg, 0.0) if t_leg == "call" else np.maximum(k_leg - S_T, 0.0)
+                    else:
+                        end_px = np.asarray(price(S_T, k_leg, T_remaining, rfr, vol), dtype=float)
+                    pnl += sign * (end_px - now_px) * 100.0 * qty
             except Exception:
                 continue
 

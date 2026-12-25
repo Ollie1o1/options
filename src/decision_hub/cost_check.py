@@ -75,12 +75,37 @@ def break_even_move(v: Mapping[str, Any], *, sign: float, elapsed_days: int, com
     return hi, flat
 
 
+def hold_break_even(v: Mapping[str, Any], *, direction: str, today: dt.date, exit_day: dt.date, sessions: int,
+                    commission: float) -> Optional[Dict[str, Any]]:
+    """The same break-even on the planned exit day; None without a real quote. Time runs from the day of the quote."""
+    if not _quoted(v):
+        return None
+    try:
+        start = min(today, dt.date.fromisoformat(str(v.get("quote_as_of") or "")[:10]))
+    except ValueError:
+        start = today
+    sign = 1.0 if direction == "bull" else -1.0
+    move, flat = break_even_move(v, sign=sign, elapsed_days=max(1, (exit_day - start).days), commission=commission)
+    return {"sessions": sessions, "date": exit_day.isoformat(), "move_frac": None if move is None else sign * move,
+            "flat_usd": round(flat * float(v.get("contracts") or 1), 2)}
+
+
 def _delta_shares(v: Mapping[str, Any]) -> float:
     """Shares that gain or lose as much as one contract on a small move."""
     s, iv, t = float(v["chain_spot"]), float(v["iv"]), float(v["dte"]) / 365.0
     up, dn = (sum(q * bs_option_price(str(v["opt_type"]), x, k, t, RISK_FREE_RATE, iv) for q, k in _legs(v))
               for x in (s * 1.001, s * 0.999))
     return abs(up - dn) / (0.002 * s) * 100.0
+
+
+def delta_notional_usd(v: Mapping[str, Any]) -> Optional[float]:
+    """Dollars of the share or coin that move as much as this option trade does on a small move; None when unknown."""
+    if v.get("delta_notional_usd") is not None:
+        return float(v["delta_notional_usd"]) or None
+    try:
+        return _delta_shares(v) * float(v["contracts"]) * float(v["chain_spot"]) or None
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
 
 
 def _odds(ticker: str, ohlcv_db: Optional[str]) -> Tuple[Any, Optional[str], Optional[str]]:
@@ -176,4 +201,5 @@ def build_cost_check(
         return {"available": False, "reason": str(exc) or type(exc).__name__}
 
 
-__all__ = ["SESSIONS", "SHARE_RT_BPS", "break_even_move", "build_cost_check", "chances", "pick_vehicle"]
+__all__ = ["SESSIONS", "SHARE_RT_BPS", "break_even_move", "build_cost_check", "chances", "delta_notional_usd", "hold_break_even",
+           "pick_vehicle"]

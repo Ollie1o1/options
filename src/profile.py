@@ -56,6 +56,22 @@ class UserProfile:
         return asdict(self)
 
 
+def account_is_default(path: str = DEFAULT_PROFILE_PATH) -> bool:
+    """True when nobody has entered the account's size, so every share count rests on the built-in figure."""
+    try:
+        raw = json.loads(Path(repo_path(path)).read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("tfsa_usd"):
+            return False
+    except (OSError, ValueError):
+        pass
+    try:
+        from src.settings import load_settings
+
+        return not load_settings().get("account_size")
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def load_profile(path: str = DEFAULT_PROFILE_PATH) -> UserProfile:
     """Load persisted user profile (never raises; falls back gracefully to defaults + settings.json)."""
     full = Path(repo_path(path))

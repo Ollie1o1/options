@@ -29,6 +29,11 @@ METHOD = (f"126-session return correlation; same-sector count from the GICS sect
           f"thresholds (>= {SAME_SECTOR_MIN} same-sector, rho >= {HIGH_CORR:.2f}) are rules of thumb, not tested")
 
 
+def is_target_only(source: str) -> bool:
+    """A core sleeve target is what the rule would hold, not a position: it carries no money until shares are recorded."""
+    return "(target)" in str(source or "").lower()
+
+
 @dataclass(frozen=True)
 class Holding:
     ticker: str

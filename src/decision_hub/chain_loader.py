@@ -825,10 +825,11 @@ def inspect_local_freshness(
     # One verdict for every page: the same function the /desk badge uses, over the same dates.
     verdict: Optional[Dict[str, Any]] = None
     try:
+        from src.data_status import typical_chain_date
         from src.web_desk.freshness import build_freshness_banner
 
         verdict = build_freshness_banner(
-            ohlcv_last=eq_last, chain_last=ch_last, ohlcv_db=ohlcv_db,
+            ohlcv_last=eq_last, chain_last=(typical_chain_date(chain_db) if chain_db else None) or ch_last, ohlcv_db=ohlcv_db,
             now_utc=dt.datetime.fromtimestamp(now, tz=dt.timezone.utc),
         )
     except Exception:  # noqa: BLE001 - the dates above still show when the verdict cannot be worked out

@@ -293,6 +293,15 @@ def archive_occ_daily(
     }
 
 
+def _session_before(day: str) -> str:
+    from src.data_quality import is_trading_day
+
+    d = dt.date.fromisoformat(day[:10]) - dt.timedelta(days=1)
+    while not is_trading_day(d):
+        d -= dt.timedelta(days=1)
+    return d.isoformat()
+
+
 def scan_occ_uoa(
     *,
     db_path: str = DEFAULT_OCC_DB,
@@ -319,7 +328,8 @@ def scan_occ_uoa(
         if not dates:
             return []
         latest_d = dates[0]
-        prev_d = dates[1] if len(dates) > 1 else None
+        # The change is labelled "1 day", so it needs the session just before; an older day would show a week's change.
+        prev_d = dates[1] if len(dates) > 1 and dates[1] == _session_before(latest_d) else None
 
         sym_filter = {s.upper().strip() for s in symbols} if symbols else None
         cur_rows = con.execute(

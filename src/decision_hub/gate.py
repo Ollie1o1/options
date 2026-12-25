@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
+from src.topdown.portfolio_fit import is_target_only
 
 SPY_SHOCK_GRID: Tuple[float, ...] = (-0.15, -0.10, -0.05, 0.05, 0.10, 0.15)
 OPTION_VEHICLE_IDS: frozenset[str] = frozenset({
@@ -118,6 +119,7 @@ def compute_equity_spy_stress(
     core_holdings: Optional[Mapping[str, float]] = None,
     open_journal_equity: Sequence[Mapping[str, Any]] = (),
     equity_usd: float = 5_000.0,
+    candidate_delta_usd: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute SPY-beta shock stress across existing holdings + open equity journal + proposed trade."""
     eq = max(1.0, float(equity_usd))
@@ -126,7 +128,6 @@ def compute_equity_spy_stress(
 
     # Assemble normalized existing positions: (ticker, sign, notional_usd, max_loss_cap_usd_or_none, source)
     positions: List[Tuple[str, float, float, Optional[float], str]] = []
-    has_real_core = bool(core_holdings)
 
     if core_holdings:
         for tk, sh in core_holdings.items():
@@ -142,7 +143,7 @@ def compute_equity_spy_stress(
         src = str(getattr(h, "source", "") or "holding")
         if not t:
             continue
-        if has_real_core and "core sleeve" in src.lower():
+        if is_target_only(src):
             continue
         sh_v = getattr(h, "shares", None)
         wt_v = getattr(h, "weight", None)
@@ -204,8 +205,9 @@ def compute_equity_spy_stress(
         if cand_beta is not None:
             c_move = max(-0.95, cand_beta * sh)
             if is_opt:
-                # Approximate delta-equivalent exposure (~0.55 ATM delta on underlying notional) capped at premium
-                eff_ntl = max(cand_ntl, cand_cap * 3.0) * 0.55
+                # The option's delta in dollars of the share, its loss capped below at the most it can lose. Without a
+                # delta: about 0.55 of a notional guessed from the premium, which understates it.
+                eff_ntl = float(candidate_delta_usd) if candidate_delta_usd else max(cand_ntl, cand_cap * 3.0) * 0.55
                 cand_pnl = cand_sign * eff_ntl * c_move
             else:
                 cand_pnl = cand_sign * cand_ntl * c_move
@@ -255,24 +257,29 @@ def build_steelman_redteam_equity(
     cons: List[Dict[str, Any]] = []
 
     if card_dict:
+        # A line goes on the side it points to: a live bear-call setup argues against buying the stock. A line that
+        # points neither way is context, not a reason, and is left out.
+        same = "bull" if is_bull else "bear"
         verdict = str(card_dict.get("verdict") or "")
-        for r in (card_dict.get("reasons") or [])[:4]:
-            txt = str(r)
-            if verdict in ("TESTED SETUP", "SETUP + WARNINGS"):
-                pros.append(_fact(txt, "Evidence Card", "tested_rule", 3))
-            else:
-                (pros if is_bull else cons).append(_fact(txt, "Evidence Card", "market_context", 2))
+        tested = verdict in ("TESTED SETUP", "SETUP + WARNINGS")
+        for r, side in list(zip(card_dict.get("reasons") or [], card_dict.get("reason_sides") or []))[:4]:
+            if side in ("bull", "bear"):
+                (pros if side == same else cons).append(_fact(
+                    str(r), "Evidence Card", "tested_rule" if tested else "market_context", 3 if tested else 2))
         for w in (card_dict.get("warnings") or [])[:4]:
             cons.append(_fact(str(w), "Evidence Card", "risk_warning", 3))
 
-        hits = card_dict.get("lens_hits") or []
-        if hits:
-            labels = [str(h[0] if isinstance(h, (list, tuple)) else h) for h in hits[:3]]
-            target_list = pros if is_bull else cons
-            target_list.append(_fact(
-                f"Appears on {len(hits)} Discover lens{'es' if len(hits) != 1 else ''}: {', '.join(labels)}.",
-                "Discover Lenses", "confluence", 3,
-            ))
+        lens_lists: Dict[str, List[str]] = {"for": [], "against": []}
+        for h, side in zip(card_dict.get("lens_hits") or [], card_dict.get("lens_sides") or []):
+            if side in ("bull", "bear", "risk"):
+                lens_lists["for" if side == same else "against"].append(str(h[0] if isinstance(h, (list, tuple)) else h))
+        for where, names in lens_lists.items():
+            if names:
+                (pros if where == "for" else cons).append(_fact(
+                    f"On {len(names)} Discover list{'s' if len(names) != 1 else ''} pointing "
+                    f"{'this way' if where == 'for' else 'against it'}: {', '.join(names[:3])}.",
+                    "Discover Lenses", "confluence", 3,
+                ))
 
         sec = card_dict.get("sector") or {}
         if sec.get("sector"):
@@ -318,12 +325,12 @@ def build_steelman_redteam_equity(
     if rec_v is not None:
         if rec_v["cost_drag_pct"] <= 12.0:
             pros.append(_fact(
-                f"{rec_v['name']} keeps cost drag low ({rec_v['cost_drag_pct']:.1f}% of a 1σ favorable move).",
+                f"{rec_v['name']} keeps cost drag low ({rec_v['cost_drag_pct']:.1f}% of the gain on a 1σ favorable move).",
                 "Scenario Matrix", "structural_cost", 2,
             ))
         elif rec_v["cost_drag_pct"] > 25.0:
             cons.append(_fact(
-                f"Cost wall is heavy ({rec_v['cost_drag_pct']:.0f}% of a 1σ move eaten by fees/spread/decay).",
+                f"Cost wall is heavy (fees, spread and decay are {rec_v['cost_drag_pct']:.0f}% of the gain on a 1σ move).",
                 "Scenario Matrix", "structural_cost", 4,
             ))
 
@@ -452,6 +459,15 @@ def _build_gate_ladder(
     veh_id = str(selected_vehicle.get("id") or "")
     k_val = calibrated_limit_k()
 
+    if veh_id == "deribit_option":
+        return {
+            "available": False, "structure": f"{symbol} {selected_vehicle.get('name') or veh_id}", "is_credit": False,
+            "calibrated_k": round(k_val, 3), "quote_source": "deribit", "p_mid": None, "p_step25": None, "p_walk": None,
+            "p_cross": None, "half_spread": None, "step1_label": "No bid and ask on Deribit right now",
+            "step2_label": "Wait for a two-sided quote", "abort_label": "No limit price without a two-sided quote",
+            "never_chase_warning": False,
+        }
+
     if asset_class == "crypto":
         alo = (orderbook_analysis or {}).get("maker_alo_suggestion") if orderbook_analysis else None
         alo_px = float(alo["suggested_px"]) if isinstance(alo, Mapping) and alo.get("suggested_px") else spot_px
@@ -539,7 +555,7 @@ def build_broker_order_ticket(
     veh_id = str(selected_vehicle.get("id") or "")
     is_bull = direction == "bull"
     venue = (
-        "Hyperliquid"
+        ("Deribit" if veh_id == "deribit_option" else "Hyperliquid")
         if asset_class == "crypto"
         else ("Wealthsimple USD" if "wealthsimple" in str(broker or "").lower() else "IBKR Canada")
     )
@@ -569,7 +585,27 @@ def build_broker_order_ticket(
         "max_loss_usd": max_loss_usd,
     }
 
-    if asset_class == "crypto":
+    if veh_id == "deribit_option":
+        # A coin option is always bought here, for a call and for a put, and priced as the option, never as the coin.
+        strike, qty = selected_vehicle.get("strike"), selected_vehicle.get("qty")
+        ot = str(selected_vehicle.get("opt_type") or ("call" if is_bull else "put")).upper()
+        occ = selected_vehicle.get("contract")
+        ref, fwd = selected_vehicle.get("mid"), selected_vehicle.get("forward_px")
+        if isinstance(ref, (int, float)) and float(ref) > 0:
+            gtc_tp50_limit_px = round(float(ref) * 1.50, 2)
+        fields.update({"contract": occ, "strike": strike, "opt_type": ot, "contracts": qty, "quote_source": "deribit"})
+        lines.append(f"Contract:   BUY TO OPEN {float(qty or 0.0):g} {symbol} of {occ or f'{strike} {ot}'}")
+        b_v, a_v = selected_vehicle.get("bid"), selected_vehicle.get("ask")
+        if isinstance(b_v, (int, float)) and isinstance(a_v, (int, float)):
+            lines.append(f"Quote:      Bid ${float(b_v):,.2f} / Ask ${float(a_v):,.2f} per 1 {symbol}")
+            if isinstance(fwd, (int, float)) and float(fwd) > 0:
+                lines.append(
+                    f"In {symbol}:     Bid {float(b_v) / float(fwd):.4f} / Ask {float(a_v) / float(fwd):.4f} "
+                    f"(Deribit takes the order in {symbol}: divide a US$ price by {_fmt_px(float(fwd))})"
+                )
+        else:
+            lines.append("Quote:      No bid and ask right now. Read the price on Deribit before ordering.")
+    elif asset_class == "crypto":
         side_word = "LONG" if is_bull else "SHORT"
         ntl = float(selected_vehicle.get("notional_usd") or selected_vehicle.get("capital_required_usd") or 0.0)
         lev = float(selected_vehicle.get("leverage") or 1.0)
@@ -875,14 +911,17 @@ def evaluate_prebuy_gate(
     # 1. Cost Wall
     drag = float(selected_vehicle.get("cost_drag_pct") or 0.0)
     if drag <= 12.0:
-        c_st, c_head = "green", f"Cost drag {drag:.1f}% of 1σ move (clean)"
+        c_st, c_head = "green", f"Cost drag {drag:.1f}% of 1σ gain (clean)"
     elif drag <= 25.0:
-        c_st, c_head = "amber", f"Cost drag {drag:.1f}% of 1σ move (moderate)"
+        c_st, c_head = "amber", f"Cost drag {drag:.1f}% of 1σ gain (moderate)"
     else:
         c_st, c_head = "red", f"Cost wall breached ({drag:.0f}% eaten by friction/decay)"
+    trading = float(selected_vehicle.get("cost_usd") or 0.0)
+    given_up = max(trading, -float(selected_vehicle.get("chop_loss_usd") or 0.0), 0.0)      # what `cost_drag` divides
     c_detail = (
-        f"Estimated cost/bleed ${float(selected_vehicle.get('cost_usd') or 0.0):,.2f} vs "
-        f"+1σ payoff ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
+        f"If the price stands still this gives up ${given_up:,.2f}"
+        + (f" (${trading:,.2f} of it to trade, the rest time decay)" if given_up > trading + 0.005 else "")
+        + f"; a 1σ move in its favour makes ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
     )
     if cheap_vol_short_level == "red":
         c_st = "red"
@@ -1133,7 +1172,11 @@ def evaluate_prebuy_gate(
     )
     today = asof_date or dt.date.today()
     exit_date = _exit_day(today, horizon_days, asset_class).isoformat()
-    limit_px = float(ladder["p_walk"]) if ladder.get("p_walk") is not None else spot_px * (1.0025 if direction == "bull" else 0.9975)
+    limit_px: Optional[float] = (
+        float(ladder["p_walk"]) if ladder.get("p_walk") is not None
+        else None if str(selected_vehicle.get("id")) == "deribit_option"
+        else spot_px * (1.0025 if direction == "bull" else 0.9975)
+    )
 
     ticket = build_broker_order_ticket(
         asset_class=asset_class,

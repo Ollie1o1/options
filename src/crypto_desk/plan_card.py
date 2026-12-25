@@ -4,8 +4,10 @@ For an entry, stop, target and holding time the card shows:
 
 - **Geometry:** with no lean, price reaches the target first in stop / (stop + target) of decided trades. A 3R trade
   wins 25% of the time with no edge at all.
-- **No-lean odds:** target first / stop first / neither within the hold, from the driftless session-odds paths
-  (`intraday_odds`), which add the time limit and the current volatility.
+- **No-lean odds:** target first / stop first / neither within the hold, from the session-odds paths
+  (`intraday_odds`) with the average future price held at today's, which add the time limit and the current volatility.
+- **Expected R with no edge:** minus the fees, for a long and a short alike. Any other figure would come from the paths,
+  not from the trade.
 - **Break-even after fees:** the share of decided trades the target must win for zero expected R, with fees and slippage
   counted in R (cost / stop distance). Tight stops make fees a large share of the risk.
 - **Measured:** the report card for this kind of setup (`report_cards`), or UNTESTED.
@@ -87,7 +89,7 @@ def _no_lean(inp: PlanInputs, sign: int, hourly: Optional[pd.DataFrame], now_ms:
         return {"available": False, "reason": "Needs at least 7 days of completed 1h candles."}
     hours = int(math.ceil(float(inp.hold_hours)))
     seed = io.seed_for(inp.coin, now_ms)
-    paths = io.simulate(fit, now_ms=now_ms, horizon_hours=hours, n_paths=n_paths, seed=seed)
+    paths = io.simulate(fit, now_ms=now_ms, horizon_hours=hours, n_paths=n_paths, seed=seed, fair_price=True)
     t_log = math.log(inp.target / inp.entry)
     s_log = math.log(inp.stop / inp.entry)
     up, dn = (t_log, s_log) if sign > 0 else (s_log, t_log)
@@ -101,7 +103,6 @@ def _no_lean(inp: PlanInputs, sign: int, hourly: Optional[pd.DataFrame], now_ms:
         moves = sign * (np.exp(paths.close[neither, hours - 1]) - 1.0)
         mean_r_nei = float(np.mean(moves)) / stop_dist
     decided = p_t + p_s
-    exp_r = p_t * reward_r - p_s + p_nei * mean_r_nei - cost_r
     return {
         "available": True,
         "p_target": p_t,
@@ -109,7 +110,9 @@ def _no_lean(inp: PlanInputs, sign: int, hourly: Optional[pd.DataFrame], now_ms:
         "p_neither": p_nei,
         "win_share_decided": (p_t / decided) if decided > 0 else None,
         "mean_r_if_neither": mean_r_nei,
-        "expected_r": exp_r,
+        # A fair price makes every stop and target worth zero before fees; the paths' own average only adds noise.
+        "expected_r": -float(cost_r),
+        "gross_r_paths": p_t * reward_r - p_s + p_nei * mean_r_nei,
         "hours": hours,
         "seed": seed,
         "n_paths": int(n_paths),

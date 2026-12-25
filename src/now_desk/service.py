@@ -70,7 +70,7 @@ def _freshness(ohlcv_db: str, coverage: Optional[Dict[str, Any]] = None) -> Dict
     elif not spy or b.get("ohlcv_sessions_behind"):
         text = f"The newest close is {spy[1] if spy else 'missing'}; {expected} is out."
     else:
-        text = "; ".join(coverage_notes({**cov, "missing_sessions": []})) + "."
+        text = "; ".join(coverage_notes(cov)) + "."
     return {"ok": not b["prices_need_update"], "expected": expected, "text": text, "behind": cov.get("behind"), "tickers": cov.get("tickers")}
 
 

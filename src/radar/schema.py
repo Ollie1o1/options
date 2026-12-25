@@ -5,6 +5,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 
+# A setup whose trading cost was never recorded: sorts after every known cost and fails every cost limit. Its label
+# says so; the number is never shown.
+FRICTION_UNKNOWN = 9.99
+
+
 @dataclass(frozen=True)
 class Opportunity:
     ticker: str

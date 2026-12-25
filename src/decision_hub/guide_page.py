@@ -81,7 +81,7 @@ td { vertical-align:top; }
       <h3>Unified Freshness Bar</h3>
       <ul>
         <li><span class="good">● Green (ok)</span> — Local data is current.</li>
-        <li><span class="warn">● Amber (stale)</span> — Data is older than the freshness threshold; click <b>Refresh Crypto</b> or <b>Refresh All</b>.</li>
+        <li><span class="warn">● Amber (stale)</span> — Data is older than the freshness threshold; click <b>Update prices</b>, <b>Update options data</b> or <b>Refresh Crypto</b>.</li>
         <li><span class="bad">● Red (empty)</span> — Snapshot hasn't been scanned yet (e.g., Crypto before first scan).</li>
       </ul>
       <h3>Urgent Action Banner</h3>

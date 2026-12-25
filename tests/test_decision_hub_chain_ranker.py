@@ -379,7 +379,7 @@ def test_clicking_ranked_contract_updates_evaluate_and_preserves_trust_contract(
             broker="ibkr_canada", account_type="taxable", tfsa_usd=15_000.0, taxable_usd=100_000.0, risk_budget_usd=3_000.0
         ),
         exec_window_fn=lambda: {"window": "MIDDAY", "note": "Liquid midday"},
-        ohlcv_db=None,
+        ohlcv_db=str(tmp_path / "no_prices.db"),          # never the real price file
         chain_db=ch_db,
         dolt_db=str(tmp_path / "no_dolt.db"),
         journal_db=str(tmp_path / "journal.db"),

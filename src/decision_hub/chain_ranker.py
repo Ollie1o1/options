@@ -34,6 +34,7 @@ from src.decision_hub.scenarios import (
     build_credit_spread_vehicle,
     build_debit_vertical_vehicle,
     build_long_option_vehicle,
+    hold_sigma,
 )
 from src.structure.execution_plan import calibrated_limit_k
 
@@ -390,7 +391,7 @@ def rank_equity_chain(
     tgt_d = (
         float(target_dist_frac)
         if (target_dist_frac is not None and target_dist_frac > 0.0)
-        else max(0.08, rv20 * math.sqrt(max(1.0, horizon_days) / 252.0))
+        else max(0.08, hold_sigma(rv20, horizon_days))
     )
 
     surf_by_exp: Dict[str, Mapping[str, Any]] = {str(r["expiration"]): r for r in expiry_surface}
@@ -1179,6 +1180,8 @@ def rank_crypto_structures(
         if liq_trap:
             opt_score += 8.0
         opt_score -= min(20.0, max(0.0, opt_drag - 15.0) * 0.5)
+        if v_opt.get("over_budget"):
+            opt_score -= 40.0
         opt_score = round(_clamp(opt_score, 0.0, 100.0), 1)
         entries.append({
             "vehicle_id": "deribit_option",

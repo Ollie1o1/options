@@ -104,7 +104,7 @@ def build_cost_board(*, sessions: int = 2, budget_usd: Optional[float] = None, b
     ref = today or dt.date.today()
     day, chains = _newest_chains(chain_db)
     if day is None or not chains:
-        return {"available": False, "reason": "No option quotes are stored on this computer yet. Press Upd Alpha to record some.", "rows": []}
+        return {"available": False, "reason": "No option quotes are stored on this computer yet. Press Update options data to record some.", "rows": []}
     from src.odds.equity_model import sessions_between
 
     quoted = dt.date.fromisoformat(day)

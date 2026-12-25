@@ -22,7 +22,7 @@ function noteFacts(list) {
 }
 function agoText(ms) {
   const h = (Date.now() - ms) / 3600000;
-  return h < 1 ? Math.max(1, Math.round(h * 60)) + ' minutes ago' : h < 36 ? Math.round(h) + ' hours ago' : Math.round(h / 24) + ' days ago';
+  return h < 1 ? (m => m + (m === 1 ? ' minute ago' : ' minutes ago'))(Math.max(1, Math.round(h * 60))) : h < 36 ? Math.round(h) + ' hours ago' : Math.round(h / 24) + ' days ago';
 }
 function paintChanged() {
   const el = $('p-changed'), was = BASE && BASE.facts;

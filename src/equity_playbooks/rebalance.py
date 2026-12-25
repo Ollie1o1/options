@@ -27,6 +27,20 @@ class RebalanceOrder:
     target_usd: float
 
 
+def _sessions_behind(as_of: Optional[str]) -> Optional[int]:
+    """How many finished New York sessions are newer than `as_of`."""
+    from src.breakout.refresh import completed_session
+    from src.exchange_calendar import sessions
+
+    try:
+        newest = completed_session()
+        if not as_of or newest is None:
+            return None
+        return len([d for d in sessions("SPY", as_of[:10], newest) if d > as_of[:10]]) if as_of[:10] < newest else 0
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class RebalancePlan:
     account_usd: float
@@ -50,8 +64,14 @@ class RebalancePlan:
     ex_div_warnings: List[Dict[str, Any]] = field(default_factory=list)
     orders: List[RebalanceOrder] = field(default_factory=list)
 
+    # Finished New York sessions the prices are missing; None when the calendar cannot say.
+    prices_sessions_behind: Optional[int] = None
+
     @property
     def prices_stale(self) -> bool:
+        """Two or more finished sessions missing. One is normal on the evening before the refresh has run."""
+        if self.prices_sessions_behind is not None:
+            return self.prices_sessions_behind >= 2
         return bool(self.prices_stale_days is not None and self.prices_stale_days > 4)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -63,6 +83,7 @@ class RebalancePlan:
             "prices_as_of": self.prices_as_of,
             "prices_stale": self.prices_stale,
             "prices_stale_days": self.prices_stale_days,
+            "prices_sessions_behind": self.prices_sessions_behind,
             "buy_only_mode": self.buy_only_mode,
             "new_cash_usd": self.new_cash_usd,
             "turnover_usd": self.turnover_usd,
@@ -302,6 +323,7 @@ def compute_tfsa_rebalance(
             prices_stale_days = None
 
     return RebalancePlan(
+        prices_sessions_behind=_sessions_behind(prices_as_of),
         account_usd=round(eff_account_usd, 2),
         vol_scale=round(vol_scale, 3),
         spy_rv20=round(spy_rv20, 4) if spy_rv20 is not None else None,

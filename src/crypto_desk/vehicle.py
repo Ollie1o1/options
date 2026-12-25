@@ -300,7 +300,7 @@ def compare_perp_vs_option(
 
     if risk_budget_usd is not None:
         budget = _check_positive_finite("risk_budget_usd", risk_budget_usd)
-        qty_contracts = budget / prem_unit
+        qty_contracts = budget / (prem_unit + opt_fee_unit)      # the fee is part of what can be lost
     else:
         qty_contracts = _check_positive_finite("contracts", contracts)
 
@@ -650,6 +650,8 @@ def select_deribit_option_for_view(
                 "option_delta": g["delta"],
                 "mark_price": mark_p,
                 "ask_price": ask_p,
+                "bid_price": float(row["bid_price"]) if ("bid_price" in row and pd.notna(row["bid_price"]) and float(row["bid_price"]) > 0.0) else 0.0,
+                "mid_price": mid_p,
             }
     return best_row
 

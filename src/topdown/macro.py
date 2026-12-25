@@ -22,6 +22,7 @@ import datetime as dt
 import json
 import math
 import os
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -237,8 +238,6 @@ def fetch_fred_series(series_id: str, *, timeout: float = 12.0) -> List[Tuple[st
     """
     api_key = (os.environ.get("FRED_API_KEY") or "").strip()
     if api_key:
-        import urllib.parse
-
         q = urllib.parse.urlencode(
             {"series_id": series_id, "api_key": api_key, "file_type": "json", "sort_order": "desc", "limit": 900}
         )

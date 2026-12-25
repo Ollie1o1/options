@@ -41,8 +41,10 @@ def options_execution_window_guidance(now_et: Optional[dt.datetime] = None) -> D
         t = dt.datetime.now(ZoneInfo("America/New_York"))
     elif t.tzinfo is not None:
         t = t.astimezone(ZoneInfo("America/New_York"))
+    from src.data_quality import is_early_close, is_trading_day
+
     mins = t.hour * 60 + t.minute
-    if t.weekday() >= 5 or mins < 9 * 60 + 30 or mins >= 16 * 60:
+    if not is_trading_day(t) or mins < 9 * 60 + 30 or mins >= (13 if is_early_close(t) else 16) * 60:
         return {
             "window": "AFTER_HOURS",
             "flag": "EXEC_AFTER_HOURS_INDICATIVE",
@@ -141,10 +143,13 @@ def refresh_local_prices(
     eff_through = through or _detect_settled_yahoo_session(completed_session())
 
     # Skip symbols already at/beyond eff_through so we never trigger spurious errors
+    from src.price_coverage import clear_cache as _clear_coverage, fetch_order, tickers_with_holes
+
+    # A ticker with the newest close but a missing day before it is not current: the overlap request can fill it.
+    holed = tickers_with_holes(eff_through, ohlcv_db=full)
     already_current = [
-        s for s in syms if eff_through and existing_max.get(s, "") >= eff_through
+        s for s in syms if eff_through and existing_max.get(s, "") >= eff_through and s not in holed
     ]
-    from src.price_coverage import clear_cache as _clear_coverage, fetch_order
 
     current_set = set(already_current)
     to_fetch = fetch_order(s for s in syms if s not in current_set)      # core sleeve and held names first
@@ -188,7 +193,9 @@ def refresh_local_prices(
     except Exception:
         pass
     _clear_coverage()
+    left = tickers_with_holes(eff_through, ohlcv_db=full)
     return {
+        "holes_filled": len(set(holed) - set(left)), "holes_left": len(left),
         "symbols": len(syms),
         "updated": updated_n,
         "current": current_n,

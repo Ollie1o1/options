@@ -13,6 +13,7 @@ from src.now_desk import service
 
 logger = logging.getLogger("now_web")
 _MEMO_S = 8.0
+_DATA_MEMO_S = 1.0      # the refresh notice must follow a finished update at once
 LIVE_REFRESH_AFTER_S = 15 * 60
 READ_AHEAD_DAYS = 10
 
@@ -48,7 +49,7 @@ class NowWebApp:
             lock = self._locks.setdefault(key, threading.Lock())
         with lock:
             hit = self._memo.get(key)
-            if hit is not None and time.monotonic() - hit[0] < _MEMO_S:
+            if hit is not None and time.monotonic() - hit[0] < (_DATA_MEMO_S if key == "data" else _MEMO_S):
                 return hit[1]
             val = build()
             self._memo[key] = (time.monotonic(), val)
@@ -108,6 +109,12 @@ class NowWebApp:
                 "facts": [{"key": "attention.act", "label": "Things that need you", "value": sum(i["level"] == "act" for i in items),
                            "href": "/now#tab=now"}]}
 
+    def data(self) -> Dict[str, Any]:
+        """What needs a refresh before the screens can be used; every page asks for this."""
+        from src.data_status import data_status
+
+        return dict(self._once("data", lambda: data_status(ohlcv_db=self.hub.ohlcv_db, chain_db=self.hub.chain_db, crypto_app=self.crypto)))
+
     def crypto_answer(self) -> Dict[str, Any]:
         desk = self.crypto.desk
         out = service.crypto_block(desk)
@@ -131,7 +138,7 @@ class NowWebApp:
             return Reply(200, NOW_HTML.encode("utf-8"), "text/html; charset=utf-8", dict(_PAGE_HEADERS))
         blocks: Dict[str, Callable[[], Dict[str, Any]]] = {
             "/now/api/attention": self.attention, "/now/api/stocks": self._stocks, "/now/api/crypto": self.crypto_answer,
-            "/now/api/positions": self.positions, "/now/api/ideas": service.ideas_block,
+            "/now/api/positions": self.positions, "/now/api/ideas": service.ideas_block, "/now/api/data": self.data,
         }
         build = blocks.get(path)
         if build is None:

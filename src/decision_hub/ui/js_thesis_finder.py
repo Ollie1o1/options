@@ -31,7 +31,8 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
     <span>${dot(cr.status)}<b>Crypto:</b> ${esc(crTxt)}</span>
     <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
       <button type="button" class="btn ${needCr ? 'go' : ''}" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : (needCr ? 'Refresh Crypto' : 'Crypto Fresh')}</button>
-      <button type="button" class="btn ${(needEq || needCh) ? 'go' : ''}" data-dref="all" ${dis}>${(needEq || needCh) ? 'Refresh All' : 'All Fresh'}</button>
+      ${needEq ? '<button type="button" class="btn go" data-ds="prices">Update prices</button>' : ''}
+      ${needCh ? '<button type="button" class="btn go" data-ds="options">Update options data</button>' : ''}
     </span>`;
 }
 

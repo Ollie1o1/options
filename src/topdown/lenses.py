@@ -56,6 +56,7 @@ class LensRow:
     as_of: Optional[str] = None
     playbook_id: Optional[str] = None
     evidence_label: Optional[str] = None
+    side: str = "neutral"              # which way being listed points: "bull" | "bear" | "neutral" | "risk" (either way)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -151,6 +152,12 @@ LENSES: Tuple[Lens, ...] = (
 )
 
 LENS_BY_ID: Dict[str, Lens] = {lz.id: lz for lz in LENSES}
+
+# Which way being on a list points, for lists that only point one way; the others say it per row.
+LENS_SIDE: Dict[str, str] = {
+    "core_rotation": "bull", "pullbacks": "bull", "leaders": "bull", "revisions": "bull", "insiders": "bull",
+    "edgar_quality": "bull", "holdings": "neutral",
+}
 
 # Short tag shown on a ticker that a lens lists (coloured by the lens's label).
 LENS_TAG: Dict[str, str] = {
@@ -251,7 +258,7 @@ def _opp_rows(ctx: LensContext, playbooks: Sequence[str]) -> List[LensRow]:
             ticker=o.ticker, sector_etf=get_sector_etf(o.ticker),
             why=o.setup_summary, metric_label="", flags=tuple(o.risk_flags),
             as_of=str(data_date)[:10] if data_date else None, playbook_id=o.playbook_id,
-            evidence_label=label,
+            evidence_label=label, side={"LONG": "bull", "SHORT": "bear"}.get(str(o.direction).upper(), "neutral"),
         ))
     return out
 
@@ -407,6 +414,7 @@ def _opt_skew(ctx: LensContext, *, limit: int = 20) -> LensResult:
                 metric=s.cw_iv_spread_vp,
                 flags=tuple(flags),
                 as_of=s.snap_date,
+                side={"BULL_FLOW_SHARES": "bull", "CRASH_SMIRK_AVOID": "bear"}.get(s.signal_label, "neutral"),
             )
         )
     if not interesting:
@@ -487,12 +495,12 @@ def _landmines(ctx: LensContext, *, earn_days: int = 7) -> LensResult:
     for sym, flag in ctx.crash_flags.items():
         rows.append(LensRow(ticker=sym, sector_etf=get_sector_etf(sym),
                             why=f"{flag}: post-earnings breakdown (measured -1.16% vs SPY after)",
-                            metric_label="kind", metric=0.0, flags=(flag,)))
+                            metric_label="kind", metric=0.0, flags=(flag,), side="bear"))
     for sym, d in ctx.earnings_days.items():
         if d <= earn_days and sym in ctx.ohlcv and sym not in ctx.crash_flags:
             rows.append(LensRow(ticker=sym, sector_etf=get_sector_etf(sym),
                                 why=f"Earnings in {d} day(s): gap risk — don't hold a swing or short premium through it",
-                                metric_label="days", metric=float(d), flags=(f"EARN:{d}d",)))
+                                metric_label="days", metric=float(d), flags=(f"EARN:{d}d",), side="risk"))
     # Study 2D anti-dilution landmine overlay (Q1 heavy diluters trailed EW_UNIV by -2.02%/yr)
     try:
         from src.alpha.edgar_events import load_heavy_diluters
@@ -511,6 +519,7 @@ def _landmines(ctx: LensContext, *, earn_days: int = 7) -> LensResult:
                     metric_label="dilut%",
                     metric=abs(bb),
                     flags=("HIGH_DILUTION",),
+                    side="bear",
                     as_of=str(drow.get("filed_date") or "")[:10] or None,
                 )
             )
@@ -579,6 +588,20 @@ def lens_hits(ticker: str, results: Sequence[LensResult]) -> List[Tuple[str, str
     ))
 
 
+def lens_hit_sides(ticker: str, results: Sequence[LensResult]) -> Dict[Tuple[str, str], str]:
+    """{(lens title, label): side} for the entries of `lens_hits`; "neutral" when one lens lists it both ways."""
+    sym = ticker.upper()
+    out: Dict[Tuple[str, str], str] = {}
+    for r in results:
+        for x in r.rows:
+            if x.ticker != sym:
+                continue
+            key = (r.lens.title, x.evidence_label or r.lens.label)
+            side = LENS_SIDE.get(r.lens.id) or x.side
+            out[key] = side if out.get(key, side) == side else "neutral"
+    return out
+
+
 def tags_by_ticker(results: Sequence[LensResult]) -> Dict[str, List[Tuple[str, str]]]:
     """{ticker: [(short tag, label), ...]} across all lens results, in lens order."""
     out: Dict[str, List[Tuple[str, str]]] = {}
@@ -594,5 +617,5 @@ def tags_by_ticker(results: Sequence[LensResult]) -> Dict[str, List[Tuple[str, s
 
 __all__ = [
     "LABEL_OF_TIER", "LENS_TAG", "LENS_TAG_MEANING", "tags_by_ticker", "Lens", "LensRow", "LensResult", "LensContext", "LENSES", "LENS_BY_ID", "NULL_LEDGER",
-    "build_context", "run_lens", "run_lenses", "lens_hits", "latest_estimates_snapshot",
+    "build_context", "run_lens", "run_lenses", "lens_hits", "lens_hit_sides", "latest_estimates_snapshot",
 ]

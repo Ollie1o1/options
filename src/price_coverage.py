@@ -15,7 +15,7 @@ import time
 from contextlib import closing
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.exchange_calendar import last_session, sessions
+from src.exchange_calendar import is_toronto, last_session, sessions
 from src.paths import repo_path
 
 DEFAULT_OHLCV = "data/equity_ohlcv.db"
@@ -73,12 +73,50 @@ def fetch_order(symbols: Iterable[str], priority: Optional[Sequence[str]] = None
     return lead + [s for s in todo if s not in taken]
 
 
+def _holes(con: sqlite3.Connection, live: Dict[str, str], floor: str, expected: str) -> Dict[str, List[str]]:
+    """Recent sessions a ticker jumps over: it has an older and a newer bar, but not that one."""
+    have: Dict[str, set[str]] = {}
+    from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
+
+    # One index seek per ticker: `ohlcv` has no index on date, and a plain date filter read every bar (6 s).
+    for tk, day in con.execute(OHLCV_TICKERS_CTE + "SELECT o.ticker, o.date FROM t CROSS JOIN ohlcv o ON o.ticker = t.tk "
+                               "AND o.date BETWEEN ? AND ?", (floor, expected)):
+        have.setdefault(str(tk).upper(), set()).add(str(day)[:10])
+    open_days = {flag: sorted(sessions("X.TO" if flag else "SPY", floor, expected)) for flag in (False, True)}
+    out: Dict[str, List[str]] = {}
+    for tk, days in have.items():
+        if tk not in live or len(days) < 2:
+            continue
+        first, newest = min(days), max(days)
+        gone = [d for d in open_days[is_toronto(tk)] if first < d < newest and d not in days]
+        if gone:
+            out[tk] = gone
+    return out
+
+
+def tickers_with_holes(expected: Optional[str], *, ohlcv_db: str = DEFAULT_OHLCV) -> Dict[str, List[str]]:
+    """Every live ticker with a session missing from the last two weeks, for the refresh to ask for again."""
+    full = repo_path(ohlcv_db)
+    if not expected or not os.path.isfile(full):
+        return {}
+    try:
+        with closing(sqlite3.connect(f"file:{full}?mode=ro", uri=True, timeout=5.0)) as con:
+            floor = (dt.date.fromisoformat(expected) - dt.timedelta(days=HOLE_LOOKBACK_DAYS)).isoformat()
+            from src.equity_playbooks.backtest import OHLCV_TICKERS_CTE
+
+            live = {str(r[0]).upper(): "" for r in con.execute(
+                OHLCV_TICKERS_CTE + "SELECT tk FROM t WHERE EXISTS (SELECT 1 FROM ohlcv WHERE ticker = t.tk AND date >= ?)", (floor,))}
+            return _holes(con, live, floor, expected)
+    except (sqlite3.Error, ValueError):
+        return {}
+
+
 def price_coverage(
     expected: Optional[str], *, ohlcv_db: str = DEFAULT_OHLCV, priority: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Count the live tickers whose newest bar is older than `expected`, naming the ones that matter most."""
     empty: Dict[str, Any] = {"available": False, "expected": expected, "tickers": 0, "behind": 0, "behind_share": None,
-                             "priority_behind": [], "missing_sessions": []}
+                             "priority_behind": [], "missing_sessions": [], "holes": {}, "with_holes": 0}
     full = repo_path(ohlcv_db)
     if not expected or not os.path.isfile(full):
         return empty
@@ -95,12 +133,17 @@ def price_coverage(
                 OHLCV_TICKERS_CTE + "SELECT tk, (SELECT MAX(date) FROM ohlcv WHERE ticker = t.tk) FROM t WHERE tk IS NOT NULL"
             ) if day}
             floor = (dt.date.fromisoformat(expected) - dt.timedelta(days=HOLE_LOOKBACK_DAYS)).isoformat()
-            spy = {str(r[0])[:10] for r in con.execute(
-                "SELECT date FROM ohlcv WHERE ticker='SPY' AND date>=? AND date<=?", (floor, expected))}
+            dead = (dt.date.fromisoformat(expected) - dt.timedelta(days=DEAD_AFTER_DAYS)).isoformat()
+            live = {tk: day for tk, day in last.items() if day >= dead}
+            gaps = _holes(con, live, floor, expected)
     except (sqlite3.Error, ValueError):
         return empty
-    dead = (dt.date.fromisoformat(expected) - dt.timedelta(days=DEAD_AFTER_DAYS)).isoformat()
-    live = {tk: day for tk, day in last.items() if day >= dead}
+    by_day: Dict[str, int] = {}
+    for days in gaps.values():
+        for d in days:
+            by_day[d] = by_day.get(d, 0) + 1
+    # A halted stock has a gap of its own. A day most tickers lack was left out by the price feed.
+    market_wide = sorted(d for d, n in by_day.items() if n > BEHIND_SHARE_WARN * len(live) or "SPY" in gaps and d in gaps["SPY"])
     behind = {tk: day for tk, day in live.items() if day < last_session(tk, expected)}
     wanted = priority_tickers() if priority is None else list(priority)
     out = {
@@ -108,8 +151,9 @@ def price_coverage(
         "behind_share": round(len(behind) / len(live), 4) if live else None,
         "priority_behind": [{"ticker": tk, "last": last.get(tk)} for tk in wanted
                             if tk in behind or (tk in last and tk not in live)],
-        # Sessions SPY has no bar for although it has a newer one: the provider skipped the day for everything.
-        "missing_sessions": sorted(d for d in sessions("SPY", floor, expected) if spy and min(spy) < d < max(spy) and d not in spy),
+        # Sessions the provider left out for SPY or for a large share of tickers although newer bars are stored.
+        "missing_sessions": market_wide,
+        "holes": {d: by_day[d] for d in sorted(by_day)}, "with_holes": len(gaps),
     }
     with _lock:
         _cache[key] = (time.monotonic(), out)
@@ -132,9 +176,11 @@ def coverage_notes(cov: Dict[str, Any]) -> List[str]:
     if cov.get("behind"):
         notes.append(f"{cov['behind']} of {cov['tickers']} tickers do not have the {cov['expected']} close yet")
     if cov.get("missing_sessions"):
-        notes.append(f"No prices were published for {', '.join(cov['missing_sessions'])}, so averages that cross that day skip it")
+        holes = cov.get("holes") or {}
+        named = ", ".join(f"{d} ({holes[d]} tickers)" if holes.get(d) else str(d) for d in cov["missing_sessions"])
+        notes.append(f"The price feed left out {named}, so averages, RSI and volatility that cross it are wrong until prices are updated")
     return notes
 
 
-__all__ = ["price_coverage", "priority_tickers", "fetch_order", "coverage_notes", "clear_cache",
+__all__ = ["price_coverage", "tickers_with_holes", "priority_tickers", "fetch_order", "coverage_notes", "clear_cache",
            "DEFAULT_OHLCV", "BEHIND_SHARE_WARN"]
