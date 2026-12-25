@@ -94,8 +94,8 @@ def test_choices_follow_the_rule_and_the_market():
     on, off, sol = _sides(), _sides(_screen(lean={"ret28": -0.1, "vs_sma100": -0.1})), _sides(_screen("SOL"))
     buy = lambda s: s["choices"][1]  # noqa: E731
     assert "The rule is on now." in buy(on)["plus"] and buy(on)["test"]["label"] == "Passed part of its test"
-    assert "The rule is off now" in buy(off)["plus"] and buy(off)["test"]["label"] == "Rule is off now"
-    assert "rule" not in buy(sol)["plus"].lower()
+    assert "The rule is off now" in buy(off)["minus"] and buy(off)["test"]["label"] == "Rule is off now"
+    assert "rule" not in (buy(off)["plus"] + buy(on)["minus"] + buy(sol)["plus"] + buy(sol)["minus"]).lower()
     assert any("IBIT" in c["title"] for c in on["choices"]) and not any("fund" in c["title"].lower() and "US" in c["title"] for c in sol["choices"])
     assert not any("Deribit" in c["title"] for c in sol["choices"])
 

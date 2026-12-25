@@ -204,11 +204,12 @@ def _coin_choices(coin: str, *, both_up: bool, t: Any, none: Mapping[str, Any]) 
     rules = t("crypto-ideas")
     if rules["tone"] == "bad":
         rules["label"] = "Rules tested so far failed"
-    held = "The rule is on now. " if study and both_up else "The rule is off now: it needs the 28-day move and the 100-day average both up. " if study else ""
+    rule_on = "The rule is on now. " if study and both_up else ""
+    rule_off = "The rule is off now: it needs the 28-day move and the 100-day average both up. " if study and not both_up else ""
     out = [
         choice("Wait", "The signs disagree, or nothing here has passed a test.", "Costs nothing. Crypto trades every day, so there is always another entry.", "You can miss a move.", none),
-        choice(f"Buy {coin} itself, without borrowing", "You think it rises over weeks and can sit through a deep fall.", f"{held}You cannot be closed by force, and holding is free.",
-               "Falls of half or more have happened many times.", (t(study) if both_up else t(study, only="Rule is off now")) if study else none, link=link("bull", "spot_1x")),
+        choice(f"Buy {coin} itself, without borrowing", "You think it rises over weeks and can sit through a deep fall.", f"{rule_on}You cannot be closed by force, and holding is free.",
+               rule_off + "Falls of half or more have happened many times.", (t(study) if both_up else t(study, only="Rule is off now")) if study else none, link=link("bull", "spot_1x")),
     ]
     if coin in FUND:
         out.append(choice(f"Buy the US fund {FUND[coin]}", "You want it in a TFSA or a normal brokerage account.", "Allowed in a TFSA, with no wallet and no forced closing.",
