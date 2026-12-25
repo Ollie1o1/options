@@ -118,7 +118,8 @@ button.lv-pill:hover { border-color:var(--amber); color:var(--strong); }
 .lv-toggles { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin:4px 0 8px; }
 .lv-tog { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:600; border:1px solid var(--line); background:var(--bg); color:var(--muted); cursor:pointer; opacity:.62; transition:opacity .12s, border-color .12s, background .12s, color .12s; }
 .lv-tog i { display:inline-block; width:7px; height:7px; border-radius:50%; }
-.lv-tog:hover { opacity:1; border-color:var(--line-strong); color:var(--ink); }
+.lv-tog:disabled { opacity:.55; cursor:default; border-style:dashed; font-weight:500; }
+.lv-tog:not(:disabled):hover { opacity:1; border-color:var(--line-strong); color:var(--ink); }
 .lv-tog.on { opacity:1; color:var(--strong); border-color:color-mix(in srgb,var(--amber) 60%,var(--line)); background:color-mix(in srgb,var(--amber) 10%,var(--panel)); }
 .lv-stack { display:flex; flex-direction:column; gap:12px; }
 .lv-stack .box { padding:12px 14px; }

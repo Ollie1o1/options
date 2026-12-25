@@ -12,6 +12,7 @@
     zones     [{from, to, tone}]              a plan's risk and reward after the last bar
     notes     [{i, text, up}]                 a few words at one bar
     future    [{bars, label}]                 a known date after the last bar
+    zoom      'recent' (the last `initialBars`) or 'fit' (all); a repaint that changes it moves the view
     lines, scalePrices, initialBars, rightOffset, onPick, loading, status
 
 Nothing here fills a gap: a missing value stays a gap, a mark without a price is not drawn. Names, distances and test
@@ -396,6 +397,7 @@ function _pcShape(c, shape, x, y, col, bg) {
   if (shape === 'dot') { c.arc(x, y, 3.6, 0, 7); c.fill(); }
   else if (shape === 'diamond') { c.moveTo(x, y - 4.6); c.lineTo(x + 4.6, y); c.lineTo(x, y + 4.6); c.lineTo(x - 4.6, y); c.closePath(); c.fill(); }
   else if (shape === 'bar') { c.fillRect(x - 4, y - 4, 8, 8); }
+  else if (shape === 'box') { c.rect(x - 3.4, y - 3.4, 6.8, 6.8); c.fillStyle = bg; c.fill(); c.stroke(); }
   else if (shape === 'line') { c.lineWidth = 2; c.moveTo(x - 5, y); c.lineTo(x + 5, y); c.stroke(); }
   else { c.arc(x, y, 3, 0, 7); c.fillStyle = bg; c.fill(); c.stroke(); }
 }
@@ -503,6 +505,8 @@ function _pcUpdate(e, spec) {
   _pcReadout(e, null);
   /* names or a range that come or go change the room needed at the right; a view the user moved is left alone */
   if (has !== had && e.mode && !e.touched) { _pcApplyRange(e, e.mode); if (has) _pcFadeIn(e); }
+  /* the view follows the page's zoom button, whatever was drawn last; the same choice again leaves a moved view alone */
+  if (spec.zoom && e.mode && (spec.zoom === 'fit') !== (e.mode === 'fit')) _pcApplyRange(e, spec.zoom);
   _pcRepaint(e);
 }
 function _pcApplyRange(e, mode) {
@@ -566,7 +570,7 @@ function _pcCreate(host, key, spec) {
   }
   _PC[key] = e;
   _pcUpdate(e, spec);
-  _pcApplyRange(e, 'initial');
+  _pcApplyRange(e, spec.zoom || 'initial');
   if ((spec.marks || []).length || _pcAhead(spec).length) _pcFadeIn(e);
   /* a drag or a scroll moves the view; a plain click only picks a price */
   ['wheel', 'touchmove', 'mousemove'].forEach(ev => box.addEventListener(ev, m => { if (ev !== 'mousemove' || m.buttons) e.touched = true; }, { passive: true }));
@@ -597,7 +601,7 @@ function pcBigMoves(closes, times, keep) {
 }
 /* The key to the shapes, for the page to put under its chart */
 function pcKey(items) {
-  const g = { dot: '<circle cx="6" cy="6" r="3.6" fill="C"/>', diamond: '<path d="M6 1.4 10.6 6 6 10.6 1.4 6z" fill="C"/>', bar: '<rect x="2" y="2" width="8" height="8" fill="C"/>',
+  const g = { dot: '<circle cx="6" cy="6" r="3.6" fill="C"/>', diamond: '<path d="M6 1.4 10.6 6 6 10.6 1.4 6z" fill="C"/>', bar: '<rect x="2" y="2" width="8" height="8" fill="C"/>', box: '<rect x="2.6" y="2.6" width="6.8" height="6.8" fill="none" stroke="C" stroke-width="1.6"/>',
               line: '<path d="M1 6h10" stroke="C" stroke-width="2"/>', ring: '<circle cx="6" cy="6" r="3" fill="none" stroke="C" stroke-width="1.6"/>',
               shade: '<rect x="1" y="2" width="10" height="8" fill="C" opacity=".35"/>' };
   return `<ul class="pc-key">${items.map(([shape, col, text]) => `<li><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">${(g[shape] || g.ring).replace('C', col)}</svg>${_pcEsc(text)}</li>`).join('')}</ul>`;

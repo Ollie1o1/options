@@ -95,6 +95,12 @@ out.status = byId.x.children[0].children[0].innerHTML;
 
 visible = { from: 7, to: 33 }; themed([]); out.themeView = visible; out.recoloured = !!last().recoloured;
 
+// 4b. the page's zoom buttons: all, back to recent, and a new chart opened on "all"
+const zoomed = zoom => { kit.pcMount('z', 'z', { kind: 'candles', data: bars(180), marks: [mark(105, 'level')], initialBars: 72, zoom }); return Math.round(visible.from); };
+out.zoom = [zoomed('recent'), zoomed('fit'), zoomed('recent'), zoomed('fit'), zoomed('recent')];
+visible = { from: 20, to: 60 }; out.zoomKept = zoomed('recent');
+kit.pcMount('z2', 'z2', { kind: 'candles', data: bars(180), marks: [mark(105, 'level')], initialBars: 72, zoom: 'fit' }); out.zoomNew = Math.round(visible.from);
+
 // 5. small helpers
 const calm = Array.from({ length: 40 }, (_, i) => 100 + (i % 2)), jump = calm.slice(); jump[30] = 125;
 out.moves = kit.pcBigMoves(jump, jump.map((_, i) => T0 + i * DAY), 30).map(m => [m.i, m.up, m.text]);
@@ -175,6 +181,13 @@ def test_a_resize_refits_and_a_narrow_chart_puts_the_price_under_the_name(drawn:
 
 def test_a_theme_switch_keeps_the_view(drawn: Dict[str, Any]) -> None:
     assert drawn["themeView"] == {"from": 7, "to": 33} and drawn["recoloured"] is True
+
+
+def test_the_zoom_buttons_go_both_ways_and_leave_a_moved_view_alone(drawn: Dict[str, Any]) -> None:
+    recent, everything = 180 - 72, 0
+    assert [abs(v) for v in drawn["zoom"]] == [recent, everything, recent, everything, recent]
+    assert drawn["zoomKept"] == 20, "the same choice again on a repaint must not undo the user's own move"
+    assert abs(drawn["zoomNew"]) == everything
 
 
 def test_only_moves_far_outside_the_usual_day_are_named(drawn: Dict[str, Any]) -> None:

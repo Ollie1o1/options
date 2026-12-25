@@ -163,6 +163,32 @@ if (!S.levels.pick || S.levels.pick.card_key !== 'line:equal_1h') throw new Erro
 S.levels.pick = null;
 ctx.lvChartPick(drawLines, screen.price * 0.995, { y: 200, priceToCoordinate: () => 50 });
 if (!S.levels.pick || S.levels.pick.kind !== 'Chart') throw new Error('open-canvas click did not inspect chart price');
+// Every layer button changes the chart, or is off and says why
+{
+  const L0 = { ...S.levels.layers }, res0 = S.levels.result, st0 = S.levels.status, iv0 = S.levels.iv, pick0 = S.levels.pick, p = screen.price;
+  S.levels.pick = null; S.levels.iv = '1d'; S.levels.status = null;
+  const full24 = { ...screen, coin: 'BTC', intraday_levels: [{ price: p * 1.02, above: true, kind: 'round', label: 'round number', finding: 'DRAW' }], levels: [],
+    gex: { call_wall: { px: p * 1.02 }, put_wall: { px: p * 0.93 }, gamma_flip: p * 0.97 },
+    walls: [{ px: p * 1.021, side: 'ask', usd: 3e7 }, { px: p * 0.965, side: 'bid', usd: 4e7 }],
+    positioning: { ...(screen.positioning || {}), pain_zones: [{ side: 'short', px: p * 0.985, value_usd: 7e7 }] },
+    intraday_odds: { horizons: [{ hours: 24, band_50: [-0.01, 0.01], band_80: [-0.03, 0.03] }] }, sweeps: [] };
+  const bars = [...Array(180)].map((_, i) => ({ t: i, o: p, h: p * 1.01, l: p * 0.99, c: p }));
+  const off = { levels: true, liqs: false, avg: false, ahead: false, gex: false, pain: false, range24h: false, sweeps: false, walls: false };
+  const shown = extra => { S.levels.layers = { ...off, ...extra }; const out = []; ctx.levelsChartLines(full24, bars).forEach(l => out.push(l.title, ...(l.also || []).map(x => x.title))); return out; };
+  for (const [k, want] of [['gex', ['Call wall', 'Put wall', 'GEX flip']], ['walls', ['Ask', 'Bid']], ['pain', ['Trapped S']], ['range24h', ['24h 80% hi', '24h 80% lo']]]) {
+    const base = shown({}), on = shown({ [k]: true });
+    for (const w of want) if (base.some(t => t.startsWith(w)) || !on.some(t => t.startsWith(w))) throw new Error('layer ' + k + ' did not show ' + w + ': ' + on.join(' | '));
+  }
+  const all = shown({ gex: true, walls: true, pain: true, range24h: true });
+  for (const w of ['Call wall', 'Put wall', 'GEX flip', 'Ask', 'Bid', 'Trapped S', '24h 80% hi', '24h 80% lo']) if (!all.some(t => t.startsWith(w))) throw new Error('all layers on hid ' + w);
+  S.levels.layers = { ...L0, sweeps: true };
+  const bar = ctx.ladderToggleBar(full24), btn = (html, k) => html.match(new RegExp('<button[^>]*data-lvlayer="' + k + '"[^>]*>.*?</button>'))[0];
+  if (!btn(bar, 'sweeps').includes('disabled') || !btn(bar, 'sweeps').includes('none now') || !btn(bar, 'sweeps').includes('aria-pressed="false"')) throw new Error('an empty layer looks switched on');
+  if (btn(bar, 'gex').includes('disabled')) throw new Error('a layer with data is off');
+  const alt = ctx.ladderToggleBar({ ...full24, coin: 'HYPE', gex: null, liq: { status: 'failed' } });
+  if (!btn(alt, 'gex').includes('BTC, ETH and SOL only') || !btn(alt, 'liqs').includes('could not be read')) throw new Error('an empty layer does not say why');
+  Object.assign(S.levels, { layers: L0, result: res0, status: st0, iv: iv0, pick: pick0 });
+}
 // Clear plan removes STOP/TARGET from chart lines
 ctx.clearPlan();
 if (ctx.levelsChartLines(screen, []).some(l => l.title.startsWith('STOP') || l.title.startsWith('TARGET'))) {
