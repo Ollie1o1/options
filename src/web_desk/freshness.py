@@ -153,7 +153,7 @@ def build_freshness_banner(
         badge = "SOME PRICES ARE OLD" if (not eq_gap and not alpha_need) else "UPDATE RECOMMENDED"
     else:
         level = "FRESH"
-        badge = "UP TO DATE — No Refresh Needed"
+        badge = "PRICES AND OPTION QUOTES UP TO DATE"
 
     detail = (
         f"Aligned with latest NYSE session ({expected}). No need to click Update prices or Update options data."

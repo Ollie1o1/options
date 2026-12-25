@@ -347,6 +347,7 @@ async function openCard(ticker) {
     ).join('');
     document.getElementById('c-body').innerHTML = `
       <div class="grid">
+        <div class="c12">${sidesStrip(d.both_sides, 'c-sides')}</div>
         <div class="card c12">
           <h3>
             <span>Adjusted Daily Close <span class="muted">split- &amp; dividend-adjusted${swatch('var(--amber)')}Adj Close${swatch('var(--blue)')}SMA 50${swatch('var(--muted)')}SMA 200</span></span>
@@ -356,6 +357,7 @@ async function openCard(ticker) {
           <div id="c-chart-read"></div>
           <p class="muted" style="font-size:11.5px;margin:6px 0 0">Closes from local OHLCV cache are split- and dividend-adjusted (do not compare directly against option strikes; no strikes are drawn). Averages stay blank until 50 or 200 sessions exist. Drag to pan · scroll to zoom.</p>
         </div>
+        ${d.both_sides ? `<div class="card c12" id="c-sides">${sidesPanel(d.both_sides)}</div>` : ''}
         <div class="card c6">
           <h3>Verdict &amp; Structure <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Sandbox</button></h3>
           <p><span class="pill ${d.verdict_style === 'green' ? 'good' : d.verdict_style === 'red' ? 'bad' : 'warn'}">${esc(d.verdict)}</span>
@@ -743,6 +745,30 @@ async function loadDiscover(force = false) {
   }
 }
 
+/* What each tag in the Discover table means, shown when you point at it. */
+const DISC_TAG_MEANS = {
+  FAVOR_SEC: 'Its sector fund is held by the monthly rotation, which passed its test. The stock itself was not tested.',
+  PULLBACK: 'A sharp dip in a rising stock. This passed part of a test, but did no better than SPY on the same days.',
+  NEAR_PULLBACK: 'Close to a dip in a rising trend, but not there yet. Not tested.',
+  LEADER: 'Up 20% or more over the past year, leaving out the last month. Not a reason to buy by itself.',
+  NEAR_52W_HIGH: 'Within 5% of its highest price in a year. Points neither way by itself.',
+  OVERSOLD: 'Sold hard in the last few days. In a falling stock that usually just means it is falling.',
+  HOT_FLOW: 'Unusual option trading today. It does not say which way the traders are betting.',
+};
+/* Opens the reasons behind a row's marks, without opening the card. */
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-sdrow]');
+  if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const tr = b.closest('tr'), next = tr.nextElementSibling, open = next && next.classList.contains('sd-more');
+  if (open) next.remove();
+  else {
+    const sym = tr.querySelector('.tk-sym').textContent, r = (window._BROAD_VIEW || []).find(x => x.ticker === sym);
+    if (r && r.signs) tr.insertAdjacentHTML('afterend', sidesRow(r.signs, tr.cells.length));
+  }
+  b.setAttribute('aria-expanded', open ? 'false' : 'true');
+}, true);
+
 const _BROAD_PRESET_LABELS = {
   all: 'All',
   favor_leaders: 'FAVOR Leaders',
@@ -847,7 +873,7 @@ function renderBroadScreener(keepLimit = false) {
     const inlineBadges = (r.asset_class === 'etf' ? '<span class="mtag info">ETF</span>' : '') +
       (r.in_chain_archive ? '<span class="mtag">OPT</span>' : '');
     const displayTags = rawTags.filter(t => t !== 'OPTIONS' && t !== 'ETF');
-    const tagPills = displayTags.slice(0, 4).map(t => `<span class="mtag ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}">${esc(t)}</span>`).join('');
+    const tagPills = displayTags.slice(0, 4).map(t => `<span class="mtag ${t==='PULLBACK'||t==='FAVOR_SEC'||t==='LEADER'?'good':t==='HOT_FLOW'?'info':'warn'}" title="${esc(DISC_TAG_MEANS[t]||'')}">${esc(t)}</span>`).join('');
     const flagPills = (r.flags || []).slice(0, 2).map(f => `<span class="mtag bad">${esc(f)}</span>`).join('');
     const sp = typeof sparkSvg === 'function' ? sparkSvg(r.spark_21d || [], {w: 52, h: 16}) : '';
     const pos = r.pos_52w_pct != null ? Math.max(0, Math.min(100, Number(r.pos_52w_pct))) : null;
@@ -862,6 +888,7 @@ function renderBroadScreener(keepLimit = false) {
           : (rsiVal >= 85 ? `<span class="rsi-ob">${rsiVal}</span>` : String(rsiVal))));
     return `<tr class="clickable" onclick="openCard('${esc(r.ticker)}')">
       <td><span class="tk-cell"><span class="tk-sym">${esc(r.ticker)}</span>${inlineBadges}</span></td>
+      <td>${sidesCell(r.signs)}</td>
       <td class="${r.sector_posture==='FAVOR'?'good':r.sector_posture==='AVOID'?'bad':'muted'}">${esc(r.sector_etf)}</td>
       <td class="spark-box">${sp || '<span class="muted">—</span>'}</td>
       <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
@@ -880,7 +907,7 @@ function renderBroadScreener(keepLimit = false) {
           <button class="btn" onclick="event.stopPropagation();openWebChainFromScan('${esc(r.ticker)}','');showTab('options')">Opt</button>
         </span>
       </td></tr>`;
-  }).join('') || '<tr><td colspan="14" class="muted">No tickers matched current filter.</td></tr>';
+  }).join('') || '<tr><td colspan="15" class="muted">No tickers matched current filter.</td></tr>';
 
   const moreEl = document.getElementById('ds-more');
   if (moreEl) {

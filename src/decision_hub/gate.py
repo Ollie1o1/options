@@ -241,6 +241,9 @@ def compute_equity_spy_stress(
 # ── Steelman / Red-Team Synthesis ─────────────────────────────────────────
 
 
+_BEARISH_WARNINGS = ("Below its 200-day average", "Post-earnings breakdown", "Sector ")
+
+
 def build_steelman_redteam_equity(
     *,
     direction: str,
@@ -267,7 +270,9 @@ def build_steelman_redteam_equity(
                 (pros if side == same else cons).append(_fact(
                     str(r), "Evidence Card", "tested_rule" if tested else "market_context", 3 if tested else 2))
         for w in (card_dict.get("warnings") or [])[:4]:
-            cons.append(_fact(str(w), "Evidence Card", "risk_warning", 3))
+            # A falling stock is a warning to a buyer and a reason for a bear; the rest can hurt either way.
+            helps = not is_bull and str(w).startswith(_BEARISH_WARNINGS)
+            (pros if helps else cons).append(_fact(str(w), "Evidence Card", "market_context" if helps else "risk_warning", 2 if helps else 3))
 
         lens_lists: Dict[str, List[str]] = {"for": [], "against": []}
         for h, side in zip(card_dict.get("lens_hits") or [], card_dict.get("lens_sides") or []):
@@ -282,12 +287,11 @@ def build_steelman_redteam_equity(
                 ))
 
         sec = card_dict.get("sector") or {}
-        if sec.get("sector"):
-            rs = sec.get("rel_vs_spy_20d") or sec.get("ret_20d")
-            if isinstance(rs, (int, float)) and math.isfinite(rs):
-                aligned = (rs > 0 and is_bull) or (rs < 0 and not is_bull)
-                (pros if aligned else cons).append(_fact(
-                    f"Sector {sec['sector']} 20d strength is {rs * 100:+.1f}%.",
+        if sec.get("etf") and str(sec["etf"]).upper() != symbol.upper():
+            rs = sec.get("rs_21d_pct")
+            if isinstance(rs, (int, float)) and math.isfinite(rs) and abs(rs) >= 1.0:
+                (pros if (rs > 0) == is_bull else cons).append(_fact(
+                    f"Its sector fund {sec['etf']} is {abs(rs):.1f} points {'ahead of' if rs > 0 else 'behind'} SPY over the last month.",
                     "Sector Board", "market_context", 2,
                 ))
 
@@ -307,7 +311,8 @@ def build_steelman_redteam_equity(
             f"In the {analogues['n_found']} closest past regimes, {hit * 100:.0f}% moved in your direction "
             f"(median {med * 100:+.1f}% over {analogues['horizon_bars']} bars)."
         )
-        (pros if hit >= 0.55 else cons).append(_fact(msg, "Historical Analogues", "historical_context", 2))
+        if hit >= 0.55 or hit <= 0.45:                      # near a coin flip it argues for neither side
+            (pros if hit >= 0.55 else cons).append(_fact(msg, "Historical Analogues", "historical_context", 2))
         if wick is not None and wick >= 0.45:
             cons.append(_fact(
                 f"{wick * 100:.0f}% of historical analogues wicked through your stop{hl_note} before the horizon ended.",
@@ -412,11 +417,12 @@ def build_steelman_redteam_crypto(
         summ = analogues["summary"]
         hit = float(summ["favorable_hit_rate"])
         wick = summ.get("stop_wick_rate")
-        (pros if hit >= 0.55 else cons).append(_fact(
-            f"Closest {analogues['n_found']} historical regimes: {hit * 100:.0f}% finished in your direction "
-            f"(median {float(summ['median_favorable_ret']) * 100:+.1f}%).",
-            "Historical Analogues", "historical_context", 2,
-        ))
+        if hit >= 0.55 or hit <= 0.45:                      # near a coin flip it argues for neither side
+            (pros if hit >= 0.55 else cons).append(_fact(
+                f"Closest {analogues['n_found']} historical regimes: {hit * 100:.0f}% finished in your direction "
+                f"(median {float(summ['median_favorable_ret']) * 100:+.1f}%).",
+                "Historical Analogues", "historical_context", 2,
+            ))
         if wick is not None and wick >= 0.45:
             cons.append(_fact(
                 f"{wick * 100:.0f}% of similar past windows wicked your stop before exit.",

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from src.both_sides import discover_signs
 from src.equity_playbooks.indicators import (
     mom_12_1_series,
     sma,
@@ -265,7 +266,10 @@ def build_broad_stock_screen(
         return (tier, above, mom, dv, str(r["ticker"]))
 
     rows.sort(key=_rank_key)
-    return rows[: max(1, int(limit))]
+    rows = rows[: max(1, int(limit))]
+    for r in rows:
+        r["signs"] = discover_signs(r)
+    return rows
 
 
 __all__ = ["build_broad_stock_screen", "get_universe_coverage_stats"]

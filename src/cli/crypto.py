@@ -221,7 +221,12 @@ def levels_cmd(ctx: click.Context, coin: str, no_map: bool) -> None:
     except DeskError as exc:
         _fail(str(exc))
     o = clean(o)
-    _show(ctx, o, r.levels_panel(o))
+    views = [r.levels_panel(o)]
+    if o.get("both_sides"):
+        from src.both_sides import terminal_panel
+
+        views.append(terminal_panel(o["both_sides"], up=r.GOOD, down=r.CRIMSON, warn=r.WARN))
+    _show(ctx, o, *views)
 
 
 @crypto_group.command("sweeps")

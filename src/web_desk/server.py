@@ -45,6 +45,7 @@ from src.web_desk.builders import (
     run_desk_stage_ticket,
     run_desk_update_profile,
 )
+from src.web_desk.sides import build_desk_sides
 from src.web_desk.ui import TERMINAL_HTML
 
 
@@ -318,6 +319,13 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             if path == "/desk/reports":
                 self._send(200, build_reports_index_html().encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if path.startswith("/desk/api/sides/"):
+                tk = urllib.parse.unquote(path.split("/desk/api/sides/", 1)[1]).strip()
+                try:
+                    self._send(200, json.dumps(build_desk_sides(tk)).encode("utf-8"), "application/json")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
                 return
             if path.startswith("/desk/api/card/"):
                 tk = urllib.parse.unquote(path.split("/desk/api/card/", 1)[1]).strip()

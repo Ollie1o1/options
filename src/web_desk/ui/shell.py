@@ -543,8 +543,8 @@ SHELL_BODY = """</style>
           <div id="ds-summary" class="summary-strip" style="display:none"></div>
           <div style="max-height:560px;overflow:auto">
             <table id="ds-tbl" class="sticky-tbl">
-              <thead><tr><th>Ticker</th><th>Sec</th><th>21d</th><th class="num">Spot</th><th class="num">1d%</th><th class="num">5d%</th><th class="num">12-1m%</th><th class="num">vs 200d</th><th class="num">52w Pos / Hi</th><th class="num">RSI(2)</th><th class="num">RV20%</th><th class="num">Vol ($/d)</th><th>Tags / Flags</th><th>Action</th></tr></thead>
-              <tbody><tr><td colspan="14" class="muted">Click [9] DISCOVERY to load full market screen…</td></tr></tbody>
+              <thead><tr><th>Ticker</th><th title="Green marks point up, red marks point down, yellow dots are things to watch. A filled mark passed at least part of a test. Click them to read why.">Signs</th><th>Sec</th><th>21d</th><th class="num">Spot</th><th class="num">1d%</th><th class="num">5d%</th><th class="num">12-1m%</th><th class="num">vs 200d</th><th class="num">52w Pos / Hi</th><th class="num">RSI(2)</th><th class="num">RV20%</th><th class="num">Vol ($/d)</th><th>Tags / Flags</th><th>Action</th></tr></thead>
+              <tbody><tr><td colspan="15" class="muted">Click [9] DISCOVERY to load full market screen…</td></tr></tbody>
             </table>
           </div>
           <div id="ds-more" class="show-more-bar" style="display:none"></div>

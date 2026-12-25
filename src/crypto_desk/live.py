@@ -121,6 +121,7 @@ LIQ_ACCOUNTS_TTL_SEC: int = 86_400       # the leaderboard sample is re-picked d
 LIQ_SAVED_MAX_AGE_SEC: int = 86_400      # after a restart the last saved read is shown, with its age, for up to a day
 SWEEP_WATCHLIST: Tuple[str, ...] = ("BTC", "ETH", "SOL", "HYPE")
 SWEEP_15M_LOOKBACK_DAYS: float = 1.5
+SIDES_FRESH_MS = 5 * 60 * 1000          # Evaluate reuses a Levels read this young instead of making another
 LEVELS_15M_LOOKBACK_DAYS: float = 8.0   # 7 full days of 1h swings for equal_1h lines + warm cache for 15M chart
 INTRADAY_ODDS_LOOKBACK_DAYS: float = 30.0
 # 15m history for the suggested plans' intraday lines (previous week + 7 days of 1h swings)
@@ -1649,6 +1650,12 @@ class CryptoDesk:
         except Exception:  # noqa: BLE001 - chart read must never break levels screen
             out["chart_reads"] = {}
             out["timeframe_strip"] = []
+        try:
+            from src.crypto_desk.coin_sides import coin_sides
+
+            out["both_sides"] = coin_sides(out, btc=self._btc_context(coin, daily, now_ms))
+        except Exception:  # noqa: BLE001 - the levels stand without it
+            out["both_sides"] = None
         with self._lock:
             self._last_levels_screen[coin] = {k: v for k, v in out.items() if k not in ("chart", "chart_reads")}
             while len(self._last_levels_screen) > 16:
@@ -1673,6 +1680,30 @@ class CryptoDesk:
         except Exception:  # noqa: BLE001
             out["forward"] = None
         return out
+
+    def _btc_context(self, coin: str, daily: pd.DataFrame, now_ms: int) -> Optional[Dict[str, Optional[float]]]:
+        """How closely a coin follows Bitcoin, and Bitcoin's own trend; None for Bitcoin or when it cannot be read."""
+        if coin == "BTC":
+            return None
+        try:
+            btc = self._candles("BTC", "1d", DAILY_LOOKBACK_DAYS, 3600, now_ms)
+        except Exception:  # noqa: BLE001
+            return None
+        got = cc.lean(drop_incomplete_bars(btc, now_ms)["close"].to_numpy(dtype=float))
+        return {"corr": btc_correlation(daily, btc, asof_ms=now_ms), "ret28": got.ret28, "vs_sma100": got.vs_sma100}
+
+    def coin_sides(self, coin: str) -> Dict[str, Any]:
+        """What points up, down and either way for one coin: the last Levels read if fresh, else one without the map."""
+        now_ms = int(self.clock() * 1000)
+        name = self._resolve_asset(coin).coin
+        with self._lock:
+            last = self._last_levels_screen.get(name)
+        if last is None or not last.get("both_sides") or now_ms - int(last.get("asof_ms") or 0) > SIDES_FRESH_MS:
+            last = self.coin_levels(name, with_map=False)
+        sides = last.get("both_sides")
+        if not isinstance(sides, dict):
+            raise DeskError(f"Both sides could not be worked out for {name}.")
+        return sides
 
     def scan_sweeps(self, coins: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         """Scan a fast watchlist for fresh 15m/1h Sweep & Reclaim tight-stop setups (never blocks on a liq sweep)."""

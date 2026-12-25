@@ -18,6 +18,7 @@ from src.web_desk.freshness import (
     cached_overview_call,
     invalidate_desk_overview_cache,
 )
+from src.web_desk.sides import card_sides
 
 
 def _clean_json(v: Any) -> Any:
@@ -432,6 +433,7 @@ def build_desk_card(
             "price_history": ph,
             "chart_reads": chart_reads,
             "timeframe_strip": tf_strip,
+            "both_sides": card_sides(card, prof.account_type),
         }
     )
 

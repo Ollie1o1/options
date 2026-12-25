@@ -132,3 +132,8 @@ def card_cmd(ctx: click.Context, ticker: str, as_json: bool, no_peer_iv: bool) -
     console = make_console(no_color=bool((ctx.obj or {}).get("no_color")))
     console.print(R.breadcrumb(4))
     console.print(R.card_renderable(card))
+    from src.both_sides import stock_sides, terminal_panel
+    from src.profile import load_profile
+
+    sides = stock_sides(card.to_dict(), account_type=load_profile().account_type)
+    console.print(terminal_panel(sides, up=R.GREEN, down=R.RED, warn=R.AMBER))

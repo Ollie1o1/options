@@ -17,6 +17,10 @@
 - What needs a refresh before a page is used is decided in one place, `src/data_status.py`, and shown under the tabs of every
   page (`/now/api/data`, drawn by `src/web_nav.py`). A new data source a screen depends on gets an item there. Long updates run
   inside `data_status.refreshing(...)`, which refuses a second run.
+- What points up, points down, can hurt either way and was not checked is worked out in one place: `src/both_sides.py` for stocks,
+  `src/crypto_desk/coin_sides.py` for coins, drawn by `src/both_sides_ui.py` on the Ticker card, Coin page and Evaluate, in the
+  Discover table, and by `opt card` and `opt crypto levels`. A sign's test status comes from the research ledger, never from its
+  sentence; signs built on the same information share a `kind`; a missing input goes under "Not checked".
 - Paper journal trades in shares or coins with a stop or exit date close themselves (`src/decision_hub/paper_exits.py`, run by
   the front page and the maintenance job). Only rows logged with `auto_exit = 1`; never real trades, options or older rows.
 - One trade's risk limit is `gate.trade_risk_limit`: the profile's figure, at most 4% of the account. Cheapest options

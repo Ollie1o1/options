@@ -18,6 +18,7 @@ Single source of truth for:
 """
 from __future__ import annotations
 
+from src.both_sides_ui import SIDES_CSS, SIDES_JS
 from src.web_nav import NAV_CSS, NAV_JS
 from src.web_vendor import LWC_URL
 
@@ -1493,9 +1494,10 @@ function wireSortableTables(root) {
     const ths = Array.from(thead.rows[0].cells);
     ths.forEach((th, ci) => {
       const label = (th.textContent || '').trim();
-      if (!label || /^(stage|action|liquidation rail|why|21d|trend)$/i.test(label)) return;
+      if (!label || /^(stage|action|liquidation rail|why|21d|trend|signs)$/i.test(label)) return;
       th.classList.add('sortable');
       th.addEventListener('click', () => {
+        tbody.querySelectorAll('tr.sd-more').forEach(r => r.remove());
         const rows = Array.from(tbody.rows).filter(r => r.cells.length > ci);
         if (rows.length < 2) return;
         const dir = th.classList.contains('sort-desc') ? 1 : -1;
@@ -2053,8 +2055,8 @@ function renderUnifiedPortfolioHtml(u, opts) {
 }
 // ---- end shared quant UI kit ----
 """.strip()
-UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL) + NAV_JS
-SHARED_CSS = SHARED_CSS + NAV_CSS
+UI_KIT_JS = UI_KIT_JS.replace("__LWC_URL__", LWC_URL) + NAV_JS + SIDES_JS
+SHARED_CSS = SHARED_CSS + NAV_CSS + SIDES_CSS
 
 
 def theme_js(
