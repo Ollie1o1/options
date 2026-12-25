@@ -391,12 +391,12 @@ def stock_sides(card: Mapping[str, Any], *, account_type: str = "tfsa",
     res, sup = [x for x in (d.get("resistances") or []) if isinstance(x, Mapping)], [x for x in (d.get("supports") or []) if isinstance(x, Mapping)]
     ru, rd = fin(res[0].get("pct")) if res else None, fin(sup[0].get("pct")) if sup else None
     if ru is not None and rd is not None and ru > 0 > rd:
-        a, b = ru * 100.0, -rd * 100.0
-        away = [f"{x:.{0 if x >= 3 else 1}f}% {w} to {_level(lv)}" for x, w, lv in ((a, "up", res[0]), (b, "down", sup[0])) if x >= 0.5]
-        at = [f"right at {_level(lv)}" for x, lv in ((a, res[0]), (b, sup[0])) if x < 0.5]
+        to_high, to_low = ru * 100.0, -rd * 100.0
+        away = [f"{x:.{0 if x >= 3 else 1}f}% {w} to {_level(lv)}" for x, w, lv in ((to_high, "up", res[0]), (to_low, "down", sup[0])) if x >= 0.5]
+        at = [f"right at {_level(lv)}" for x, lv in ((to_high, res[0]), (to_low, sup[0])) if x < 0.5]
         head = ", ".join(at + away)
         either.append(sign(head[0].upper() + head[1:],
-                           "From here there is " + ("more room down than up to the levels people watch." if b > a * 1.2 else "more room up than down to the levels people watch." if a > b * 1.2 else "about as much room each way.")
+                           "From here there is " + ("more room down than up to the levels people watch." if to_low > to_high * 1.2 else "more room up than down to the levels people watch." if to_high > to_low * 1.2 else "about as much room each way.")
                            + " They are where others look, not walls.", "levels", none))
     macro = str(d.get("next_macro_event") or "none")
     got = re.match(r"(.+?) (\d{4}-\d{2}-\d{2}) \((\d+)d\)", macro)

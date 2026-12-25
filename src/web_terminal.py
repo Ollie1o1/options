@@ -18,7 +18,6 @@ from src.web_desk.builders import (
     _get_options_replay_gym,
     _rolling_sma,
     build_desk_card,
-    build_desk_sides,
     build_desk_discover,
     build_desk_option_costs,
     build_desk_execution_coach,
@@ -52,6 +51,7 @@ from src.web_desk.builders import (
     run_desk_stage_ticket,
     run_desk_update_profile,
 )
+from src.web_desk.sides import build_desk_sides
 from src.web_desk.freshness import (
     build_freshness_banner,
     ensure_cross_surface_warm,
