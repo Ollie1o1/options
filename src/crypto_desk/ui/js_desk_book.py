@@ -9,10 +9,10 @@ JS_DESK_BOOK = r"""function head(d) {
   const ageSec = s ? Math.max(0, Math.round((s.server_ms - s.asof_ms) / 1000)) : null;
   const isStale = ageSec !== null && ageSec > 300;
   $('h-age').textContent = d.refreshing
-    ? 'Scanning in background…'
+    ? 'Scanning…'
     : s
-      ? (isStale ? `OUT OF DATE (${Math.round(ageSec/60)}m ago) — Click Scan now` : `UP TO DATE (${ageSec < 60 ? ageSec+'s' : Math.round(ageSec/60)+'m'} ago · no refresh needed)`)
-      : 'Waiting for first scan…';
+      ? `Scanned ${ageSec < 60 ? ageSec + ' s' : Math.round(ageSec / 60) + ' min'} ago${isStale ? ', press Scan now' : ''}`
+      : 'Not scanned yet';
   $('h-age').className = d.refreshing ? 'muted scanning' : (isStale ? 'warn' : (s ? 'good' : 'muted'));
   $('b-scan').disabled = d.refreshing;
   $('b-scan').classList.toggle('go', isStale || !s);
@@ -25,8 +25,8 @@ JS_DESK_BOOK = r"""function head(d) {
   const m = s.market, b = s.book;
   const ctxDeck = $('crypto-ctx'); if (ctxDeck) ctxDeck.style.display = '';
   const sRow = $('crypto-stats-row'); if (sRow) sRow.style.display = '';
-  $('h-btc').innerHTML = m.btc ? `Bitcoin <b>${px(m.btc.px)}</b> <span class="${sgn(m.btc.ret)}">${spct(m.btc.ret)}</span> ${esc(m.regime)} regime` : '';
-  $('h-macro').innerHTML = `Macro <b class="${s.macro.posture==='DEPLOY'?'good':s.macro.posture==='HALF_SIZE'?'warn':'liq'}">${words(s.macro.posture).toLowerCase()}</b>`;
+  $('h-btc').innerHTML = m.btc ? `Bitcoin <b>${px(m.btc.px)}</b> <span class="${sgn(m.btc.ret)}">${spct(m.btc.ret)}</span> <span class="muted">${({bull: 'rising', bear: 'falling', neutral: 'sideways', chop: 'sideways'})[String(m.regime).toLowerCase()] || esc(m.regime)} market</span>` : '';
+  $('h-macro').innerHTML = `<span title="From interest rates, inflation, VIX and prediction markets">Background</span> <b class="${s.macro.posture==='DEPLOY'?'good':s.macro.posture==='HALF_SIZE'?'warn':'liq'}">${({DEPLOY: 'normal size', HALF_SIZE: 'half size'})[s.macro.posture] || words(s.macro.posture).toLowerCase()}</b>`;
   $('h-heat').innerHTML = `Open risk <b class="${b.heat_frac>=1?'liq':''}">${usd(b.open_risk_usd)}</b> of ${usd(b.heat_limit_usd)}`;
   $('h-day').innerHTML = `Today <b class="${sgn(b.daily_pnl_usd)}">${susd(b.daily_pnl_usd,2)}</b>`;
 }
@@ -820,26 +820,30 @@ function renderTrade(s) {
     $('tab-trade').innerHTML = `<div id="tl-shell">
       <div class="box" style="margin-bottom:18px">
         <div class="tl-bar">
-          <b style="color:var(--strong)">Trade Lab</b>
+          <b style="color:var(--strong)">Trade lab</b>
           <div class="seg" role="group" aria-label="Direction mode">
             <button type="button" data-tl-mode="long">Long</button>
             <button type="button" data-tl-mode="short">Short</button>
-            <button type="button" data-tl-mode="both">Compare Both</button>
+            <button type="button" data-tl-mode="both">Both</button>
           </div>
           ${['BTC', 'ETH', 'SOL'].map(c => `<button type="button" class="btn" data-tl-coin="${c}">${c}</button>`).join('')}
           <span id="tl-status" class="muted" style="margin-left:auto" role="status"></span>
           <button type="button" class="btn go" id="b-tl-run">Run</button>
         </div>
-        <form id="tl-form" class="tl-ctrl">
-          <label class="f">Coin<select name="coin">${coins.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>
-          <label class="f">Stop distance: <b id="tl-stop-v">${num(+S.sim.stop_pct, 1)}%</b><input name="stop_pct" type="range" min="1" max="20" step="0.5" value="${S.sim.stop_pct}"/></label>
-          <label class="f">Target (R multiple)<select name="target_r"><option value="">None (clock exit)</option><option value="1.5">1.5R</option><option value="2">2.0R</option><option value="2.5">2.5R</option><option value="3">3.0R</option><option value="4">4.0R</option></select></label>
-          <label class="f">Hold horizon<select name="hold_hours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></label>
-          <label class="f">Leverage (blank = safe auto)<input name="leverage" type="number" min="1" max="50" step="0.5" placeholder="auto" value="${esc(S.sim.leverage)}"/></label>
-          <label class="f">Risk per trade, %<input name="risk_pct" type="number" min="0.25" max="10" step="0.25" value="${S.sim.risk_pct}"/></label>
-          <label class="f">Order type<select name="order_mode"><option value="maker_alo">Resting, post-only</option><option value="taker">Cross the spread</option></select></label>
-          <label class="f">View drift: <b id="tl-drift-v">0.0%</b><input name="view_drift_pct" type="range" min="-25" max="25" step="1" value="${S.sim.view_drift_pct}"/></label>
-          <label class="f">View vol: <b id="tl-vol-v">1.00x</b><input name="view_vol_mult" type="range" min="0.5" max="2.0" step="0.05" value="${S.sim.view_vol_mult}"/></label>
+        <form id="tl-form">
+          <div class="ctl-row">
+            <label class="ctl"><span>Coin</span><select name="coin">${coins.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label>
+            <label class="ctl"><span>Target, in multiples of the risk</span><select name="target_r"><option value="">None, close on time</option><option value="1.5">1.5 times</option><option value="2">2 times</option><option value="2.5">2.5 times</option><option value="3">3 times</option><option value="4">4 times</option></select></label>
+            <label class="ctl"><span>Hold for</span><select name="hold_hours"><option value="12">12 hours</option><option value="24">24 hours</option><option value="48">2 days</option><option value="72">3 days</option><option value="120">5 days</option><option value="168">7 days</option><option value="336">14 days</option></select></label>
+            <label class="ctl" style="width:120px"><span>Leverage</span><input name="leverage" type="number" min="1" max="50" step="0.5" placeholder="safest" title="Leave empty for the safest leverage this stop allows" value="${esc(S.sim.leverage)}"/></label>
+            <label class="ctl" style="width:120px"><span>Risk per trade, %</span><input name="risk_pct" type="number" min="0.25" max="10" step="0.25" value="${S.sim.risk_pct}"/></label>
+            <label class="ctl"><span>Order</span><select name="order_mode"><option value="maker_alo">Resting, post-only</option><option value="taker">Cross the spread</option></select></label>
+          </div>
+          <div class="ctl-row">
+            <label class="ctl grow"><span>Stop distance <output id="tl-stop-v">${num(+S.sim.stop_pct, 1)}%</output></span><input name="stop_pct" type="range" min="1" max="20" step="0.5" value="${S.sim.stop_pct}"/></label>
+            <label class="ctl grow"><span>You expect it to move <output id="tl-drift-v">0.0%</output></span><input name="view_drift_pct" type="range" min="-25" max="25" step="1" value="${S.sim.view_drift_pct}"/></label>
+            <label class="ctl grow"><span>Wildness against usual <output id="tl-vol-v">1.00x</output></span><input name="view_vol_mult" type="range" min="0.5" max="2.0" step="0.05" value="${S.sim.view_vol_mult}"/></label>
+          </div>
         </form>
       </div>
       <div id="tl-out"></div>

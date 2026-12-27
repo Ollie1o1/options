@@ -155,7 +155,8 @@ html[data-market="crypto"] {
 [data-mk="stocks"] { --tone: var(--mk-stocks); --tone-on: var(--mk-stocks-on); }
 [data-mk="crypto"] { --tone: var(--mk-crypto); --tone-on: var(--mk-crypto-on); }
 svg.mk-i { width: 14px; height: 14px; display: inline-block; flex-shrink: 0; vertical-align: -2px; }
-.mk-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--tone); font-weight: 600; font-size: 12px; white-space: nowrap; }
+.mk-tag { display: inline-flex; align-items: center; margin-right: 6px; color: var(--tone); }
+.box[data-mk], .item[data-mk] { border-top: 3px solid var(--tone); }
 .brand .mk-i { width: 17px; height: 17px; }
 
 /* ── Sections ── */
@@ -230,7 +231,11 @@ function setMarket(mk) {
   const root = document.documentElement;
   if (root.getAttribute('data-market') !== mk) root.setAttribute('data-market', mk);
 }
-const marketTag = (mk, text) => `<span class="mk-tag" data-mk="${mk}">${MARKS[mk] || ''}${text}</span>`;
+/* The market of one row or card, on a screen that shows both. `kind` is what the data says: 'crypto', or anything else for stocks. */
+function mkIcon(kind) {
+  const mk = kind === 'crypto' ? 'crypto' : 'stocks', name = mk === 'crypto' ? 'Crypto' : 'Stocks and options';
+  return `<span class="mk-tag" data-mk="${mk}" role="img" aria-label="${name}" title="${name}">${MARKS[mk]}</span>`;
+}
 function syncNav(tab) {
   const nav = document.getElementById('tabs');
   if (!nav || !nav.querySelectorAll) return;

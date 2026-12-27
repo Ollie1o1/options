@@ -8,32 +8,18 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
   const el = $('freshness-bar'); if (!el) return;
   const f = S.freshness;
   if (!f) { el.innerHTML = '<span class="muted">Checking data freshness…</span>'; return; }
-  const eq = f.equity_ohlcv || {}, ch = f.chain_archive || {}, cr = f.crypto_snapshot || {};
-  const dot = st => `<span class="fdot f-${esc(st || 'empty')}"></span>`;
-  const eqTxt = eq.last_date ? `${eq.last_date} (${eq.symbols || (f.coverage && f.coverage.tickers) || '?'} sym)` : 'empty';
-  const chTxt = ch.last_date ? `${ch.last_date} (${ch.symbols || 0} sym)` : 'empty';
-  let crTxt = 'not scanned yet';
-  if (cr.status === 'refreshing') crTxt = 'refreshing…';
-  else if (cr.asof_ms) {
-    const mins = ok(cr.age_sec) ? Math.round(cr.age_sec / 60) : 0;
-    crTxt = `${mins < 1 ? 'live' : mins + 'm ago'} (${cr.universe_count || 0} coins)`;
-  }
-  const dis = S.refreshingData ? 'disabled' : '';
-  const v = f.verdict || {}, cov = v.coverage || {};
-  const needEq = v.level ? !!v.prices_need_update : eq.status !== 'ok';
-  const needCh = v.level ? !!v.alpha_need_update : ch.status !== 'ok';
+  /* Dates only. What is old, why, and its button are in the notice under the tabs. */
+  const eq = f.equity_ohlcv || {}, ch = f.chain_archive || {}, cr = f.crypto_snapshot || {}, v = f.verdict || {}, cov = v.coverage || {};
+  const mins = ok(cr.age_sec) ? Math.round(cr.age_sec / 60) : 0;
+  const crTxt = cr.status === 'refreshing' ? 'being scanned' : !cr.asof_ms ? 'not scanned yet' : mins < 1 ? 'live' : mins + ' min ago';
   const needCr = cr.status !== 'ok' && cr.status !== 'refreshing';
-  const fBadge = `<span class="badge ${v.level === 'FRESH' ? 'b-green' : v.level === 'STALE' ? 'b-red' : 'b-amber'}" title="${esc(v.detail || '')}">${esc(v.badge || 'CHECK DATES')}</span>`;
-  el.innerHTML = `
-    ${fBadge}
-    <span title="${esc(v.detail || '')}">${dot(needEq ? 'stale' : 'ok')}<b>Prices:</b> ${esc(eqTxt)}${cov.behind ? ` · ${esc(cov.behind)} of ${esc(cov.tickers)} behind` : ''}</span>
-    <span>${dot(needCh ? 'stale' : 'ok')}<b>Option chains:</b> ${esc(chTxt)}</span>
-    <span>${dot(cr.status)}<b>Crypto:</b> ${esc(crTxt)}</span>
-    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-      <button type="button" class="btn ${needCr ? 'go' : ''}" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : (needCr ? 'Refresh Crypto' : 'Crypto Fresh')}</button>
-      ${needEq ? '<button type="button" class="btn go" data-ds="prices">Update prices</button>' : ''}
-      ${needCh ? '<button type="button" class="btn go" data-ds="options">Update options data</button>' : ''}
-    </span>`;
+  const old = (need, st) => (v.level ? need : st !== 'ok') ? 'warn' : '';
+  el.innerHTML = factHtml('Stock prices', eq.last_date ? plainDay(eq.last_date) : 'none stored', old(v.prices_need_update, eq.status),
+      `${eq.symbols || cov.tickers || 0} stocks${cov.behind ? `, ${cov.behind} of ${cov.tickers} behind` : ''}. ${v.detail || ''}`)
+    + factHtml('Option quotes', ch.last_date ? plainDay(ch.last_date) : 'none stored', old(v.alpha_need_update, ch.status), `${ch.symbols || 0} stocks with stored option quotes`)
+    + factHtml('Crypto', crTxt, needCr ? 'warn' : '', `${cr.universe_count || 0} coins`)
+    + (S.optWindow ? factHtml('Options market', plainWord(S.optWindow)) : '')
+    + (needCr || S.refreshingData ? `<button type="button" class="btn" data-dref="crypto" ${S.refreshingData ? 'disabled aria-busy="true"' : ''}>${S.refreshingData ? 'Scanning crypto…' : 'Scan crypto now'}</button>` : '');
 }
 
 async function loadFreshness() {
@@ -80,23 +66,13 @@ function renderCalendar() {
   if (!c) { el.innerHTML = ''; return; }
   const evs = (c.events || []).slice(0, 7);
   const mkt = c.market_vol || null;
-  const pills = evs.map(e => {
-    const d = Number(e.days_away);
-    const when = d <= 0 ? 'TODAY' : `T-${d}d`;
-    let extra = '';
-    if (e.kind === 'FOMC' && mkt && ok(mkt.fomc_max_prob)) extra = ` · ${Math.round(mkt.fomc_max_prob * 100)}%`;
-    const cls = e.category === 'macro' ? 'macro' : 'struct';
-    return `<span class="cal-pill ${cls}" title="${esc(e.label)} on ${esc(e.date)}"><b>${esc(when)}</b> ${esc(e.kind)} ${esc(String(e.date).slice(5))}${esc(extra)}</span>`;
-  }).join('');
-  const chips = [];
-  if (mkt && ok(mkt.vix9d) && ok(mkt.vix3m)) {
-    const inv = mkt.vix9d > mkt.vix3m;
-    chips.push(`<span class="cal-pill ${inv ? 'stress' : ''}" title="CBOE VIX term structure (VIX9D / VIX / VIX3M)">VIX9D/3M ${num(mkt.vix9d,1)}/${num(mkt.vix3m,1)}${inv ? ' INV' : ''}</span>`);
-  }
-  if (mkt && ok(mkt.hy_oas)) {
-    chips.push(`<span class="cal-pill ${mkt.hy_oas >= 5 ? 'stress' : ''}" title="ICE BofA US High Yield OAS">HY OAS ${num(mkt.hy_oas,2)}%</span>`);
-  }
-  el.innerHTML = `<span class="muted" style="font-weight:700">14d Calendar:</span> ${pills || '<span class="muted">No major macro/expiry prints in next 14d</span>'}${chips.length ? `<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${chips.join('')}</span>` : ''}`;
+  el.innerHTML = '<small class="muted">Next 14 days</small>' + (evs.map(e => {
+    const odds = e.kind === 'FOMC' && mkt && ok(mkt.fomc_max_prob) ? `, ${Math.round(mkt.fomc_max_prob * 100)}% on the likeliest outcome` : '';
+    return factHtml(plainWord(e.kind), plainDays(e.days_away), Number(e.days_away) <= 1 ? 'warn' : '', `${e.label} on ${e.date}${odds}`);
+  }).join('') || '<span class="muted">No big releases or expiries</span>')
+    + (mkt && ok(mkt.vix9d) && ok(mkt.vix3m) ? factHtml('VIX, 9 days against 3 months', `${num(mkt.vix9d, 1)} / ${num(mkt.vix3m, 1)}`, mkt.vix9d > mkt.vix3m ? 'bad' : '',
+      mkt.vix9d > mkt.vix3m ? 'Short-term fear is above the longer term, a sign of stress' : 'Short-term fear is below the longer term, as usual') : '')
+    + (mkt && ok(mkt.hy_oas) ? factHtml('Junk bond spread', `${num(mkt.hy_oas, 2)}%`, mkt.hy_oas >= 5 ? 'bad' : '', 'What weak companies pay to borrow, above the government') : '');
 }
 
 async function loadCalendar() {
@@ -486,10 +462,10 @@ function finderCard(it, tierCls) {
     ? `<div class="item-tape"><div class="item-px">${ok(it.ref_px) ? `<b style="color:var(--strong)">${px(it.ref_px)}</b>` : ''}${r20}</div>${spSvg}</div>`
     : '';
   const chips = metricChipsHtml(String(it.headline || '') + ' ' + String(it.why || ''));
-  return `<div class="item ${tierCls}">
+  return `<div class="item ${tierCls}" data-mk="${it.asset_class === 'crypto' ? 'crypto' : 'stocks'}">
     <div class="top">
       <div class="item-meta">
-        <b class="mono" style="color:var(--strong);font-size:14.5px">${esc(it.symbol)}</b>
+        <b class="mono" style="color:var(--strong);font-size:14.5px">${mkIcon(it.asset_class)}${esc(it.symbol)}</b>
         <span class="badge ${bCls}">${esc(it.badge)}</span>
         <span class="muted" style="font-size:12px">${esc(it.asset_class)} · ${esc(it.direction)}</span>
       </div>
@@ -526,18 +502,18 @@ function renderFinder() {
   const d = S.finder;
   const filtBar = `<div class="finder-bar">
     <div class="seg" role="group" aria-label="Asset filter">
-      ${[['all','All assets'],['equity','Stocks & Options'],['crypto','Crypto']].map(([k,l]) => `<button type="button" class="${S.assetFilter===k?'on':''}" data-af="${k}">${l}</button>`).join('')}
+      ${[['all','Both markets'],['equity','Stocks & options'],['crypto','Crypto']].map(([k,l]) => `<button type="button" class="${S.assetFilter===k?'on':''}" data-af="${k}">${l}</button>`).join('')}
     </div>
-    <span class="muted mono" style="margin-left:auto;font-size:12px">${d ? `Tier 1: ${d.counts.tier1} · Tier 2: ${d.counts.tier2} · On Deck: ${d.counts.tier3}` : 'Loading opportunities…'}</span>
+    <span class="muted mono" style="margin-left:auto;font-size:12px">${d ? `${d.counts.tier1} tested, ${d.counts.tier2} unproven, ${d.counts.tier3} close` : 'Loading opportunities…'}</span>
   </div>`;
   if (!d) { $('tab-finder').innerHTML = filtBar + '<p class="muted busy">Scanning cached equity lenses and crypto desk…</p>'; return; }
   const w = d.execution_window || {};
-  if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
+  if (w.window && S.optWindow !== w.window) { S.optWindow = w.window; renderFreshness(); }
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
   $('tab-finder').innerHTML = profitLoopStripHtml(d.profit_loop) + regimeMiniStripHtml() + filtBar + `<div class="grid">
-    ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
-    ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
-    ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
+    ${sec('Tested', 'From sources that passed, or led in, a registered test, on fresh data.', d.tier1_proven, 't1', 'Nothing tested is active right now, which is normal between rebalance dates.')}
+    ${sec('Unproven', 'Several signs agree, or the source failed its test. No measured edge, so the check before buying keeps these on paper.', d.tier2_confluence, 't2', 'Nothing has several signs agreeing right now.')}
+    ${sec('One step away', 'Waiting for timing, liquidity or confirmation. Do not force an entry.', d.tier3_on_deck, 't3', 'Nothing is close right now.')}
     ${unifiedPortfolioCardHtml()}
     ${bookRiskCardHtml()}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>

@@ -21,8 +21,7 @@ SHELL_BODY = r"""</style>
     <div class="bar">
       <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
       <!--NAV_SECTIONS-->
-      <span id="h-win" class="muted" style="font-size:12px"></span>
-      <span id="h-xheat" class="up-badge tone-cool" title="Combined Cross-Desk Risk Heat (click to jump to Unified Portfolio)">X-HEAT —</span>
+      <span id="h-xheat" class="up-badge tone-cool" title="Risk in every open position, all books together, against your limit">All risk —</span>
       <span class="right">
         <button class="btn" id="b-cmd" title="Quick jump command palette (Ctrl+K or /)">⌘K Jump</button>
         <button class="btn" id="b-refresh">Refresh</button>
@@ -35,9 +34,9 @@ SHELL_BODY = r"""</style>
 </header>
 <main>
   <div class="ctx-deck">
-    <div class="ctx-row" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
+    <div class="ctx-row facts" id="freshness-bar"><span class="muted">Checking data freshness…</span></div>
     <div class="ctx-row muted" id="weather-bar" title="How wild markets are now against four years (history odds, never direction)"></div>
-    <div class="ctx-row subtle" id="cal-bar" aria-label="Upcoming 14-day macro and expiry calendar"></div>
+    <div class="ctx-row subtle facts" id="cal-bar" aria-label="Upcoming 14-day macro and expiry calendar"></div>
   </div>
   <div id="action-banner"></div>
   <div id="notices"></div>

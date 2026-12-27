@@ -14,7 +14,7 @@ function positionsTable(rows) {
   return `<table class="ptable"><thead><tr><th>Position</th><th>Where</th><th class="num">Entry</th><th class="num">Last</th><th class="num">Stop</th><th class="num">Exit by</th><th class="num">At risk</th><th class="num">Result</th><th>What to do</th></tr></thead><tbody>${rows.map(r => {
     const act = r.needs.some(n => n.level === 'act');
     const todo = r.needs.length ? r.needs.map(n => esc(n.text)).join(' ') : r.closes_itself ? `<span class="muted">Nothing. ${r.book === 'options' ? 'The paper exit rules close it: profit target, loss limit or days left.' : 'It closes itself at its stop or exit date.'}</span>` : '<span class="muted">Nothing.</span>';
-    return `<tr class="${act ? 'act' : ''}"><td><a href="${esc(r.href)}"><b>${esc(r.symbol)}</b></a> ${esc(r.side.toLowerCase())}<br><span class="muted">${esc(r.what)}</span></td>
+    return `<tr class="${act ? 'act' : ''}"><td>${mkIcon(r.asset)}<a href="${esc(r.href)}"><b>${esc(r.symbol)}</b></a> ${esc(r.side.toLowerCase())}<br><span class="muted">${esc(r.what)}</span></td>
       <td data-l="Where">${esc(r.book_label)}<br><span class="muted">${esc(MODE[r.mode] || r.mode)}</span></td>
       <td class="num" data-l="Entry">${ok(r.entry) ? px(r.entry) : r.what === 'waiting to fill' ? '<span class="muted">not filled</span>' : ''}<br><span class="muted">${esc(r.opened || '')}</span></td>
       <td class="num" data-l="Last">${ok(r.mark) ? px(r.mark) : '<span class="muted">no price</span>'}<br><span class="muted">${esc(String(r.mark_as_of || '').replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, '$1 $2 UTC'))}</span></td>

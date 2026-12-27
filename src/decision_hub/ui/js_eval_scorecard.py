@@ -640,6 +640,7 @@ async function runEvaluate() {
     });
     if (seq !== S.evalSeq) return;
     S.evalRes = res; S.evalBusy = false; S.evalErr = '';
+    if (S.tab === 'evaluate') setMarket(res.asset_class === 'crypto' ? 'crypto' : 'stocks');
     if (!r.risk_usd && ok(res.risk_usd)) { r.risk_usd = Math.round(res.risk_usd); syncEvalForm(); }
     if (st) { st.textContent = `${res.symbol} @ ${px(res.spot_px)}`; st.className = 'muted'; }
     paintEvalResult();

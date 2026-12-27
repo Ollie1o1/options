@@ -57,9 +57,9 @@ function syncPickChartReadBadge() {
   const cr = activePickChartRead(tk);
   if (cr) {
     const tone = String(cr.tone || 'info').replace(/[^a-z]/g, '') || 'info';
-    badge.innerHTML = `<span class="cr-stance tone-${tone}" title="Auto-attached from Evidence Card">${esc(cr.interval)} · ${esc(cr.stance)}</span>`;
+    badge.innerHTML = `<span class="cr-stance tone-${tone}" title="Attached from the Ticker card">${esc(cr.interval)} · ${esc(cr.stance)}</span>`;
   } else {
-    badge.innerHTML = '<span class="muted">Chart Read auto-attaches from Evidence Card</span>';
+    badge.innerHTML = '<span class="muted">The chart read attaches itself from the Ticker card</span>';
   }
 }
 
@@ -259,7 +259,7 @@ function o1SprintBarHtml(sp) {
       <span class="muted">${left} to go · ${Number(sp.attempts || 0)} attempts</span>
       <span class="o1-sprint-actions">
         <button type="button" class="btn" onclick="openMarkoutModal()"><span class="pill ${pend ? 'warn' : 'good'}">${pend} pending markout${pend === 1 ? '' : 's'}</span></button>
-        <button type="button" class="btn" onclick="openQuickFillLog()">Quick-Log Fill</button>
+        <button type="button" class="btn" onclick="openQuickFillLog()">Log a fill</button>
       </span></div>
     <div class="o1-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${tgt}" aria-valuenow="${n}"><span style="width:${pct}%"></span></div>
     <div class="muted" style="font-size:11px">${esc(sp.note || '')}</div>
@@ -342,7 +342,7 @@ function openQuickFillLog() {
   // A quick-logged fill is its own order: drop the last staged ticket so its Chart Read and thesis are not attached.
   LAST_STAGED_OBJ = null;
   const title = document.getElementById('tm-title');
-  if (title) title.textContent = 'Quick-Log Real Fill Attempt';
+  if (title) title.textContent = 'Log a real fill';
   for (const id of ['tm-gates', 'tm-sizing', 'tm-ladder', 'tm-o1-status']) {
     const el = document.getElementById(id);
     if (el) { el.innerHTML = ''; el.textContent = ''; }
@@ -437,13 +437,6 @@ function renderDeskUnifiedPortfolio(u) {
   UNIFIED_PORTFOLIO = u;
   const hBadge = document.getElementById('h-xheat');
   if (hBadge && typeof paintUnifiedHeatBadge === 'function') paintUnifiedHeatBadge(hBadge, u);
-  const tbBadge = document.getElementById('tb-xheat');
-  if (tbBadge && u && u.heat) {
-    const st = String(u.heat.status || 'COOL').toUpperCase();
-    tbBadge.textContent = u.heat.badge_text || 'X-HEAT —';
-    tbBadge.className = 'pill ' + (st === 'HOT' ? 'bad' : st === 'ELEVATED' ? 'warn' : st === 'NORMAL' ? 'info' : 'good');
-    tbBadge.title = hBadge ? hBadge.title : '';
-  }
   const meta = document.getElementById('b-unified-meta');
   if (meta && u && u.asof) {
     meta.textContent = `${u.total_positions || 0} open across desks · as of ${u.asof}`;

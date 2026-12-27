@@ -483,7 +483,7 @@ def build_desk_express(
     """Compute interactive Payoff + SVI Probability Sandbox payload for one ticker/view."""
     import numpy as np
     from src.cli.guide import plain_english_vehicle_verdict
-    from src.structure.chain_data import load_chain_for_horizon
+    from src.structure.chain_data import load_chain_for_horizon, quotes_fit_price
     from src.structure.express import _build_lognormal_density, compare_vehicles, no_workbench_text, workbench_inputs
     from src.structure.types import DetailedView
     from src.tui.state import DeskDataProvider
@@ -535,6 +535,11 @@ def build_desk_express(
         allow_live=(allow_live and dos.atm_iv is None),
         build_rnd=True,
     )
+    quote_note = ""
+    if sl is not None and not quotes_fit_price(sl, spot):
+        quote_note = (f"The stored option quotes are from {sl.snap_date}, when {tk} was ${sl.spot:,.2f}. It is ${spot:,.2f} now, so those "
+                      "prices no longer apply. Option prices below are worked out from volatility, not quoted: check them with your broker.")
+        sl = None
     dens = sl.rnd_density if (sl is not None and sl.rnd_density is not None) else _build_lognormal_density(spot, iv, view.horizon_days / 365.0)
     rnd_source = sl.rnd_source if (sl is not None and sl.rnd_density is not None) else "lognormal"
 
@@ -556,6 +561,7 @@ def build_desk_express(
         "spot": round(spot, 2),
         "iv_pct": round(iv * 100.0, 1),
         "rnd_source": rnd_source,
+        "quote_note": quote_note,
         "view": asdict(view),
         "verdict": plain_english_vehicle_verdict(vehicles, view),
         "vehicles": [asdict(v) for v in vehicles],

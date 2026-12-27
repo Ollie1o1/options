@@ -9,7 +9,7 @@ FEEL_CSS = r"""
 /* ── The market line: which market this is, and whether the page is waiting ── */
 header.app-header { border-top: 3px solid var(--mk); }
 header.app-header::before { content: ""; position: absolute; left: 0; right: 0; top: -3px; height: 3px; pointer-events: none; opacity: 0; transition: opacity .15s ease; }
-html.busy header.app-header::before {
+html.page-waiting header.app-header::before {
   opacity: 1; background: linear-gradient(90deg, transparent 0 30%, var(--bg) 50%, transparent 70% 100%) 0 0 / 50% 100% repeat-x;
 }
 body { background-repeat: no-repeat; }
@@ -19,7 +19,7 @@ body { background-repeat: no-repeat; }
   @view-transition { navigation: auto; }
   header.app-header { view-transition-name: app-header; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .12s; }
-  html.busy header.app-header::before { animation: feel-run 1s linear infinite; }
+  html.page-waiting header.app-header::before { animation: feel-run 1s linear infinite; }
   @keyframes feel-run { to { background-position: 100vw 0; } }
 }
 
@@ -27,6 +27,24 @@ body { background-repeat: no-repeat; }
 .btn:active:not(:disabled), .seg button:active, nav.tabs [role="tab"]:active { transform: translateY(1px); }
 .btn.active:hover:not(:disabled) { color: var(--on-amber); background: var(--amber); filter: brightness(1.07); }
 .btn[aria-busy="true"] { cursor: progress; opacity: .75; }
+
+/* A filled button is the main thing to do here; a tinted one is a strong second. Green stays for "good" and "up". */
+.btn.good-btn, .good-btn { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
+.btn.good-btn:hover:not(:disabled), .good-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 20%, var(--surface)); border-color: var(--primary); }
+
+/* ── A row of controls: name on top, control under it, all on one line at the bottom ── */
+.ctl-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin: 0 0 12px; }
+.ctl { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); min-width: 0; }
+.ctl > span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ctl output { color: var(--strong); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ctl.grow { flex: 1 1 170px; max-width: 280px; }
+.ctl input, .ctl select { width: 100%; }
+.ctl input[type="range"] { height: var(--ctrl-h, 32px); }
+.ctl.check { flex-direction: row; align-items: center; min-height: var(--ctrl-h, 32px); color: var(--ink); gap: 7px; }
+.ctl.check input { width: auto; }
+.lead-line { margin: 4px 0 0; max-width: 100ch; font-weight: 600; color: var(--strong); line-height: 1.5; }
+.lead-line:empty { display: none; }
+.sub-note { color: var(--muted); font-weight: 500; font-size: 12px; }
 
 /* ── Sliders: the part already chosen is filled in, and the handle is large enough to catch ── */
 input[type="range"] {
@@ -60,8 +78,8 @@ function _feelBusy(step) {
   _feelOpen = Math.max(0, _feelOpen + step);
   const root = document.documentElement;
   if (!root.classList) return;
-  if (!_feelOpen) { clearTimeout(_feelTimer); _feelTimer = null; root.classList.remove('busy'); }
-  else if (_feelTimer === null) _feelTimer = setTimeout(() => { if (_feelOpen) root.classList.add('busy'); }, 150);
+  if (!_feelOpen) { clearTimeout(_feelTimer); _feelTimer = null; root.classList.remove('page-waiting'); }
+  else if (_feelTimer === null) _feelTimer = setTimeout(() => { if (_feelOpen) root.classList.add('page-waiting'); }, 150);
 }
 (function _wrapFetch() {
   if (typeof window.fetch !== 'function') return;

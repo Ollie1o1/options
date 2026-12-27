@@ -208,9 +208,14 @@ def compare_vehicles(
     """
     import numpy as np
     from src.probability_lab.view import apply_view
-    from .chain_data import ChainContract, ChainSlice, load_chain_for_horizon
+    from .chain_data import ChainContract, ChainSlice, load_chain_for_horizon, quotes_fit_price
 
     def _get_slice(key: str, target_dte: int, min_dte: int, max_dte: int):
+        """The quotes to price from; none when the stock has moved away from where they were taken."""
+        found = _find_slice(key, target_dte, min_dte, max_dte)
+        return found if quotes_fit_price(found, spot) else None
+
+    def _find_slice(key: str, target_dte: int, min_dte: int, max_dte: int):
         if chain_slices is not None and key in chain_slices:
             return chain_slices[key]
         if not chain_db and not allow_live:
@@ -235,15 +240,14 @@ def compare_vehicles(
 
     h_days = max(int(view.horizon_days), 5)
     t_h = h_days / 365.0
-    sl_horizon = _get_slice("horizon", h_days, max(7, h_days - 20), h_days + 30)
-    eff_iv = (
-        float(sl_horizon.atm_iv)
-        if (sl_horizon is not None and sl_horizon.atm_iv is not None and 0.03 <= sl_horizon.atm_iv <= 3.5)
-        else float(iv)
-    )
+    # Quotes taken at another stock price still say how much the options cost to cross and how much movement they
+    # expect, both as shares of a price. Their dollar prices are not used.
+    known = _find_slice("horizon", h_days, max(7, h_days - 20), h_days + 30)
+    sl_horizon = known if quotes_fit_price(known, spot) else None
+    eff_iv = float(known.atm_iv) if (known is not None and known.atm_iv is not None and 0.03 <= known.atm_iv <= 3.5) else float(iv)
     eff_half_pct = (
-        float(sl_horizon.median_half_spread_pct)
-        if (sl_horizon is not None and sl_horizon.median_half_spread_pct is not None and 0.002 <= sl_horizon.median_half_spread_pct <= 0.35)
+        float(known.median_half_spread_pct)
+        if (known is not None and known.median_half_spread_pct is not None and 0.002 <= known.median_half_spread_pct <= 0.35)
         else float(option_half_spread_pct)
     )
 

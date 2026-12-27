@@ -33,7 +33,7 @@ JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
     }).join('') || '<tr><td colspan="10" class="muted">0 live ETF spreads cleared <=25% spread cost right now.</td></tr>';
     const skipPairs = Object.entries(skipped).map(([k,v]) => `<b>${esc(k)}</b>: ${esc(v)}`);
     document.getElementById('t-live-skipped').innerHTML = skipPairs.length ? 'Not shown: ' + skipPairs.join(' · ') : '';
-    setToast(`Live ETFs: ${opps.length} found`);
+    setToast(`${opps.length} fund spread${opps.length === 1 ? '' : 's'} found`);
   } catch (err) {
     setToast('Live ETF error: ' + err);
   }
@@ -82,12 +82,12 @@ function toggleLiveTape() {
   if (LIVE_TAPE_TIMER) {
     clearInterval(LIVE_TAPE_TIMER);
     LIVE_TAPE_TIMER = null;
-    btn.textContent = 'LIVE TAPE: OFF';
+    btn.textContent = 'Live prices: off';
     btn.classList.remove('active');
-    setToast('Live tape stopped');
+    setToast('Live prices stopped');
     return;
   }
-  btn.textContent = 'LIVE TAPE: ON';
+  btn.textContent = 'Live prices: on';
   btn.classList.add('active');
   pollLiveQuotes();
   LIVE_TAPE_TIMER = setInterval(pollLiveQuotes, 60000);
@@ -101,15 +101,27 @@ async function pollLiveQuotes() {
     const d = await resp.json();
     const q = d.quotes || {};
     if (q.SPY) {
-      const chg = q.SPY.chg_1d_pct != null ? ` (${q.SPY.chg_1d_pct>=0?'+':''}${q.SPY.chg_1d_pct.toFixed(1)}%)` : '';
-      document.getElementById('tb-spy').textContent = `SPY $${q.SPY.price.toFixed(2)}${chg}`;
+      const chg = q.SPY.chg_1d_pct != null ? ` ${q.SPY.chg_1d_pct>=0?'+':''}${q.SPY.chg_1d_pct.toFixed(1)}%` : '';
+      setFact('tb-spy', `$${q.SPY.price.toFixed(2)}${chg}`, (q.SPY.chg_1d_pct || 0) >= 0 ? 'good' : 'bad', 'Live, fetched just now');
     }
-    setToast('Live quotes polled @ ' + new Date().toLocaleTimeString());
+    setToast('Live prices read at ' + new Date().toLocaleTimeString());
   } catch {}
 }
 
 const sbModeled = v => v.entry_price_context === 'Modeled option price';
-let SB_RUN = 0;
+let SB_RUN = 0, SB_BUSY = false, SB_AGAIN = false;
+/* The sliders answer while they move: the label at once, the comparison as fast as the server can follow the hand. */
+function sbLive() {
+  const t = +document.getElementById('sb-tgt').value;
+  document.getElementById('sb-tgt-v').textContent = (t >= 0 ? '+' : '') + t + '%';
+  document.getElementById('sb-days-v').textContent = document.getElementById('sb-days').value + ' days';
+  SB_AGAIN = true;
+  if (!SB_BUSY) sbFollow();
+}
+async function sbFollow() {
+  SB_BUSY = true;
+  try { while (SB_AGAIN) { SB_AGAIN = false; await runSandbox(); } } finally { SB_BUSY = false; }
+}
 async function runSandbox() {
   const run = ++SB_RUN;
   const tk = document.getElementById('sb-tk').value.trim().toUpperCase() || 'SPY';
@@ -119,15 +131,15 @@ async function runSandbox() {
   const risk = document.getElementById('sb-risk').value || '500';
   const acct = document.getElementById('sb-acct').value;
   const owns = document.getElementById('sb-owns').checked ? '1' : '0';
-  setToast(`Running sandbox for ${tk}…`);
   try {
     const url = `/desk/api/express?ticker=${encodeURIComponent(tk)}&dir=${dir}&target=${tgt}&days=${days}&risk=${risk}&account=${acct}&owns=${owns}`;
     const resp = await fetch(url);
     const d = await resp.json();
     if (run !== SB_RUN) return;        // a newer run, with other settings, is on its way
     if (d.error) throw new Error(d.error);
-    document.getElementById('sb-meta').textContent = d.unavailable ? d.ticker : `${d.ticker} $${Number(d.spot||0).toFixed(2)} · IV ${d.iv_pct}% · RND: ${d.rnd_source}`;
-    document.getElementById('sb-verdict').textContent = d.verdict || '';
+    document.getElementById('sb-meta').textContent = d.unavailable ? d.ticker : `${d.ticker} at $${Number(d.spot||0).toFixed(2)}. Options expect about ${d.iv_pct}% movement a year.`;
+    document.getElementById('sb-verdict').textContent = String(d.verdict || '').replace(/^BEST CHOICE( FOR THIS VIEW)?:/, 'Best choice for this view:').replace('HARD ABORT:', 'Walk away:');
+    document.getElementById('sb-note').innerHTML = d.quote_note ? `<div class="notice">${esc(d.quote_note)}</div>` : '';
     if (d.unavailable) {
       window._SB_DATA = null; window._SB_ROWS = []; LAST_TICKET_TEXT = '';
       for (const id of ['sb-svg', 'sb-chart-read', 'sb-ticket']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -139,8 +151,8 @@ async function runSandbox() {
     const rows = d.vehicles || [];
     document.querySelector('#sb-table tbody').innerHTML = rows.map((v, i) => `<tr class="clickable" onclick="showTicket(${i})">
       <td>${v.recommended ? '★ ' : ''}<b>${esc(v.vehicle)}</b><div class="muted" style="font-size:11px">${esc(v.description)}</div>${sbModeled(v) ? '<div class="warn" style="font-size:11px">Modelled price, no option quote</div>' : ''}</td>
-      <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'OK':'TAX'}</td>
-      <td class="num">$${Number(v.capital_at_risk_usd||0).toLocaleString()}</td>
+      <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'Allowed':'Taxable only'}</td>
+      <td class="num ${v.capital_at_risk_usd > 1.05 * risk ? 'warn' : ''}"${v.capital_at_risk_usd > 1.05 * risk ? ` title="More than the ${usd(risk)} you set"` : ''}>${usd(v.capital_at_risk_usd||0)}</td>
       <td class="num">${Number(v.friction_pct_of_reward||0).toFixed(1)}%</td>
       <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">${usd(v.ev_view_net_usd||0)}</td>
       <td class="num">${(Number(v.pop_view||0)*100).toFixed(0)}%</td></tr>`).join('');
@@ -148,9 +160,9 @@ async function runSandbox() {
     window._SB_ROWS = rows;
     const recIdx = Math.max(0, rows.findIndex(v => v.recommended));
     showTicket(recIdx);
-    setToast(`Sandbox ready: ${d.ticker}`);
+    setToast(`${d.ticker}: ${rows.length} ways compared`);
   } catch (err) {
-    setToast('Sandbox error: ' + err);
+    if (run === SB_RUN) setToast('The comparison failed: ' + (err?.message || err), 'bad');
   }
 }
 
@@ -161,7 +173,7 @@ function showTicket(idx) {
     document.getElementById('sb-svg').innerHTML = renderSandboxSVG(window._SB_DATA, idx);
     const sbReadEl = document.getElementById('sb-chart-read');
     const sbRead = (window._SB_DATA.chart_reads || [])[idx] || null;
-    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'Sandbox Payoff & Density Read', factorsOpen: false }) : '';
+    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'What this chart says', factorsOpen: false }) : '';
   }
   const lines = [
     `ORDER TICKET // ${v.vehicle} (${v.tfsa_legal ? 'TFSA LEGAL' : 'TAXABLE ONLY'})`,
@@ -207,9 +219,9 @@ function renderSandboxSVG(d, vehIdx = 0) {
   const tgtAnchor = xTgtN < pL + 56 ? 'start' : xTgtN > W - pR - 56 ? 'end' : 'middle';
   window._SB_SVG_STATE = { px, pdf, pnl, spot: Number(d.spot || 0), vehName, W, H, pL, pR, pT, pB, loX, hiX, minP, maxP };
   return `<div class="svg-legend">
-      <span style="color:var(--info)"><i style="background:var(--info)"></i>Market Density (${esc(d.rnd_source)})</span>
-      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L (${usd(minP)} to ${usd(maxP)})</span>
-      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+      <span style="color:var(--info)"><i style="background:var(--info)"></i>${/^svi/.test(d.rnd_source || '') ? 'Where option prices put it' : 'Where usual movement would take it'}</span>
+      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)}: ${usd(minP)} to ${usd(maxP)}</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Point at the chart for exact figures</span>
     </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="sbHover(event,this)" onmouseleave="sbLeave(this)">
     <polygon points="${areaPts}" fill="var(--info)" opacity="0.18"/>
     <polygon points="${posPts}" fill="var(--good)" opacity="0.13"/>
@@ -625,7 +637,7 @@ function toggleRadarDiversify() {
   RADAR_DIVERSIFY = !RADAR_DIVERSIFY;
   const btn = document.getElementById('btn-radar-div');
   if (btn) {
-    btn.textContent = 'Diversify: ' + (RADAR_DIVERSIFY ? 'ON' : 'OFF');
+    btn.textContent = 'One per sector: ' + (RADAR_DIVERSIFY ? 'on' : 'off');
     btn.classList.toggle('active', RADAR_DIVERSIFY);
   }
   renderRadarTable();

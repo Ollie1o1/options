@@ -111,26 +111,26 @@ document.addEventListener('click', e => {
 
 const DESK_CMDS = [
   ['TODAY', 'Stocks today: the core sleeve and its orders'],
-  ['SECTORS', 'Sectors & 5-Week Comet RRG'],
-  ['ALPHA', 'Alpha Labs (Skew, GEX, Macro, EDGAR)'],
-  ['BOOK', 'Ghost Benchmark Race & TFSA Book'],
-  ['LAB', 'Mission Lab & Pipeline Health'],
-  ['SANDBOX', 'Interactive Payoff + SVI Sandbox'],
-  ['OPTIONS', 'Multi-Strategy Options Hub'],
-  ['DISCOVER', 'Broad Discovery (800+ Screener)'],
-  ['RITUAL', '60-Second Morning Ritual'],
-  ['SPY', 'Evidence Card: SPY'],
-  ['QQQ', 'Evidence Card: QQQ'],
-  ['NVDA', 'Evidence Card: NVDA'],
-  ['CHAIN SPY', 'T-Shaped Options Chain + Dealer GEX & IV Smile'],
-  ['SPY WB', 'Payoff + SVI Sandbox for SPY'],
-  ['SCAN bull_put', 'Scan 60-120d Bull Put spreads'],
-  ['SCAN covered_call', 'Scan TFSA Covered Calls'],
+  ['SECTORS', 'Sector funds, ranked and rotating'],
+  ['ALPHA', 'Skew, filings and other background'],
+  ['BOOK', 'Your stock and option positions'],
+  ['LAB', 'Studies, and whether the recordings ran'],
+  ['SANDBOX', 'Payoff: shares against options'],
+  ['OPTIONS', 'Option scans'],
+  ['DISCOVER', 'Discover: screen 800 stocks'],
+  ['RITUAL', 'Morning check'],
+  ['SPY', 'Ticker card: SPY'],
+  ['QQQ', 'Ticker card: QQQ'],
+  ['NVDA', 'Ticker card: NVDA'],
+  ['CHAIN SPY', 'Option chain for SPY'],
+  ['SPY WB', 'Payoff for SPY'],
+  ['SCAN bull_put', 'Scan bull puts, 60 to 120 days'],
+  ['SCAN covered_call', 'Scan covered calls'],
   ['DECIDE', 'Find an idea or check one (/decide)'],
   ['CRYPTO', 'Crypto today (/crypto)'],
   ['GUIDE', 'How each screen works (/guide)'],
-  ['THEME', 'Cycle Dark / Slate / Paper theme'],
-  ['DENSITY', 'Toggle Comfortable / Compact density'],
+  ['THEME', 'Change colours: Dark, Slate or Paper'],
+  ['DENSITY', 'More or less space between rows'],
 ];
 function openDeskCmd() {
   const dlg = document.getElementById('cmd-dlg');
@@ -223,7 +223,12 @@ async function runCmd() {
 
 async function runCmdText(input) {
   const raw = String(input || '').trim();
-  if (!raw) return;
+  if (!raw) {
+    const box = document.getElementById('cmd-in');
+    if (box) box.focus();
+    setToast('Type a ticker or the name of a screen first');
+    return;
+  }
   if (navOpen(raw)) return;
   const parts = raw.split(/\\s+/);
   const cmd = parts[0].toUpperCase();
@@ -331,7 +336,7 @@ function renderMorningRitual() {
       grade === 'ACTION_REQUIRED' ? `<button class="btn go" onclick="showTab('book')">Handle Open Exits →</button>` : '',
       grade === 'REBALANCE_DUE' ? `<button class="btn go" onclick="showTab('book')">Review TFSA Rebalance →</button>` : '',
       clean0 ? `<button class="btn good-btn" onclick="openCard('${esc(clean0.ticker)}')">Inspect ${esc(clean0.ticker)}</button>` : '',
-      `<button class="btn" onclick="scanLiveEtfs('bull_put')">Scan Live ETFs</button>`,
+      `<button class="btn" onclick="scanLiveEtfs('bull_put')">Scan ETF spreads</button>`,
       `<button class="btn" onclick="showTab('discover');loadDiscover(false)">Discovery 800+</button>`,
     ].filter(Boolean).join('');
     heroEl.innerHTML = `<div class="ritual-hero tone-${heroTone}">
@@ -515,8 +520,8 @@ function renderMorningRitual() {
         <div style="font-size:12px;font-weight:600;color:var(--ink)">${esc(x.playbook)}</div>
         <div class="muted" style="font-size:11.5px;flex:1">${esc(x.summary || '')}</div>
         <div class="btn-pair" style="margin-top:4px">
-          <button class="btn good-btn" onclick="openCard('${esc(x.ticker)}')">Evidence Card</button>
-          <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(x.ticker)}';showTab('sandbox');runSandbox()">Sandbox</button>
+          <button class="btn good-btn" onclick="openCard('${esc(x.ticker)}')">Ticker card</button>
+          <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(x.ticker)}';showTab('sandbox');runSandbox()">Payoff</button>
         </div>
       </div>`).join('')}</div></div>`;
     }
@@ -525,7 +530,7 @@ function renderMorningRitual() {
       return `<div class="ritual-step-body" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <input id="r-pm-tk" class="inp" style="width:110px" value="${esc(defTk)}" placeholder="Ticker" onkeydown="if(event.key==='Enter')openCard(this.value.trim().toUpperCase())"/>
         <button class="btn good-btn" onclick="openCard((document.getElementById('r-pm-tk')?.value||'SPY').trim().toUpperCase())">Run Evidence &amp; Pre-Mortem →</button>
-        <button class="btn" onclick="openQuickFillLog()">Log Real Fill</button>
+        <button class="btn" onclick="openQuickFillLog()">Log a fill</button>
         <button class="btn" style="margin-left:auto" onclick="showTab('lab')">Check Mission Lab</button>
       </div>`;
     }
@@ -559,7 +564,7 @@ async function loadAll(refresh = false) {
     STATE = await apiFetch(url);
   } catch (err) {
     const msg = err?.message || String(err);
-    setToast('Connection error — click REFRESH (' + msg + ')');
+    setToast('The desk did not answer. Press Refresh to try again (' + msg + ')');
     const tp = document.getElementById('t-plan');
     if (tp) tp.innerHTML = `<p class="bad">Desk backend unreachable (${esc(msg)}). Make sure <code>Launch_Options_Desk.bat</code> or <code>.venv\\Scripts\\opt.exe web</code> is running, then <button class="btn" onclick="loadAll(false)">Retry</button>.</p>`;
     return;
@@ -568,87 +573,48 @@ async function loadAll(refresh = false) {
   // The header comes from the last saved radar scan; say which session its numbers are from, and flag it when the
   // price database already holds a newer session than the scan used.
   const latestBar = STATE.health?.pipes?.ohlcv?.as_of || '';
-  const asOfTag = (d) => d ? ` · ${String(d).slice(5)}` : '';
-  const spyEl = document.getElementById('tb-spy');
-  spyEl.textContent = s.spy_last != null
-    ? `SPY $${Number(s.spy_last).toFixed(2)} (${s.spy_chg_1d_pct>=0?'+':''}${Number(s.spy_chg_1d_pct||0).toFixed(1)}%)${asOfTag(s.ohlcv_as_of)}`
-    : 'SPY —';
-  const spyStale = !!(s.ohlcv_as_of && latestBar && s.ohlcv_as_of < latestBar);
-  spyEl.classList.toggle('warn', spyStale);
-  spyEl.title = spyStale ? `From the last saved scan (${s.ohlcv_as_of}); prices through ${latestBar} are on disk. Click REFRESH to rescan.` : `Close of ${s.ohlcv_as_of || 'unknown session'}`;
-  const vixEl = document.getElementById('tb-vix');
-  vixEl.textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${vixTerm(s, '')}${asOfTag(s.vix_as_of)}`;
-  const vixStale = !!(s.vix_as_of && latestBar && s.vix_as_of < latestBar);
-  vixEl.classList.toggle('warn', vixStale);
-  vixEl.title = vixStale ? `VIX reading from ${s.vix_as_of}; newer prices are on disk.` : `VIX as of ${s.vix_as_of || 'unknown'}`;
-  const reg = document.getElementById('tb-regime');
-  reg.textContent = s.regime_posture || '—';
-  reg.className = 'pill ' + (s.regime_posture === 'RISK_ON' ? 'good' : s.regime_posture === 'RISK_OFF' ? 'bad' : 'warn');
+  const older = (d) => !!(d && latestBar && d < latestBar);
+  const from = (d) => older(d) ? `, ${plainDay(d)}` : '';
+  const chg = Number(s.spy_chg_1d_pct || 0);
+  setFact('tb-spy', s.spy_last != null ? `$${Number(s.spy_last).toFixed(2)} ${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%${from(s.ohlcv_as_of)}` : 'not available',
+    older(s.ohlcv_as_of) ? 'warn' : chg >= 0 ? 'good' : 'bad',
+    older(s.ohlcv_as_of) ? `From the last saved scan (${s.ohlcv_as_of}); prices through ${latestBar} are stored. Press Refresh to rescan.` : `Close of ${s.ohlcv_as_of || 'an unknown session'}`);
+  setFact('tb-vix', s.vix != null ? `${Number(s.vix).toFixed(1)} ${vixTerm(s, '')}`.trim() + from(s.vix_as_of) : 'not available', older(s.vix_as_of) ? 'warn' : '',
+    older(s.vix_as_of) ? `VIX reading from ${s.vix_as_of}; newer prices are stored.` : `VIX, the expected swing in the S&P 500, as of ${s.vix_as_of || 'an unknown day'}`);
+  setFact('tb-regime', plainWord(s.regime_posture || '—'), s.regime_posture === 'RISK_ON' ? 'good' : s.regime_posture === 'RISK_OFF' ? 'bad' : 'warn');
 
-  // H4 Execution Clock & Portfolio Heat topbar pills
   const ew = STATE.execution_window || {};
-  const tbExec = document.getElementById('tb-exec');
-  if (tbExec) {
-    tbExec.textContent = ew.flag ? `CLK ${ew.flag}` : `CLK ${ew.window || 'OK'}`;
-    tbExec.className = 'pill ' + (ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info'));
-    tbExec.title = ew.note || '';
-  }
+  setFact('tb-exec', plainWord(ew.flag || ew.window || 'UNKNOWN'), ew.window === 'OPTIMAL_OPRA_WINDOW' ? 'good' : /OPEN_WIDE|1400/.test(ew.flag || '') ? 'warn' : '', ew.note || '');
   const ht = STATE.portfolio_heat || {};
-  const tbHeat = document.getElementById('tb-heat');
-  if (tbHeat && ht.heat_cap_usd != null) {
-    tbHeat.textContent = `STOCK HEAT ${Number(ht.heat_pct||0).toFixed(1)}%/${Number(ht.heat_cap_pct||10).toFixed(0)}% · ${usd(ht.total_heat_usd||0)} of ${usd(ht.heat_cap_usd||0)}`;
-    tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
+  if (ht.heat_cap_usd != null) {
+    setFact('tb-heat', `${Number(ht.heat_pct || 0).toFixed(1)}%, limit ${Number(ht.heat_cap_pct || 10).toFixed(0)}% (${usd(ht.total_heat_usd || 0)} of ${usd(ht.heat_cap_usd || 0)})`,
+      ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : '');
   }
   const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};
   const sgSt = String(sg.state || 'WAITING').toUpperCase();
   const sgCls = sgSt === 'OK' ? 'good' : (sgSt === 'PAUSE' ? 'bad' : (sgSt === 'REVIEW' ? 'warn' : 'info'));
-  const sgTip = `VM_OUTLOOK_TOP3 guard: ${sgSt} (${sg.sessions || 0} sessions${sg.as_of ? ' as of ' + sg.as_of : ''}) · ${sg.rules || 'docs/CORE_SLEEVE_STOP_RULES.md'}`;
-  for (const gid of ['tb-guard', 't-guard']) {
-    const gel = document.getElementById(gid);
-    if (gel) {
-      gel.textContent = `SLEEVE: ${sgSt}`;
-      gel.className = 'pill ' + sgCls;
-      gel.title = sgTip;
-    }
-  }
+  const sgTip = `The core sleeve's stop rule: ${plainWord(sgSt)} (${sg.sessions || 0} sessions${sg.as_of ? ' as of ' + sg.as_of : ''}). ${sg.rules || 'docs/CORE_SLEEVE_STOP_RULES.md'}`;
+  setFact('tb-guard', plainWord(sgSt), sgCls === 'info' ? '' : sgCls, sgTip);
+  const gel = document.getElementById('t-guard');
+  if (gel) { gel.textContent = 'Stop rule: ' + plainWord(sgSt); gel.className = 'pill ' + sgCls; gel.title = sgTip; }
   const xr = STATE.cross_asset_regime || {};
-  const tbXr = document.getElementById('tb-xregime');
-  if (tbXr && xr.posture) {
+  if (xr.posture) {
     const xp = String(xr.posture);
-    const xCls = xp === 'RISK_ON_QUIET' ? 'good' : (xp === 'EVENT_SHOCK_BACKWARDATION' || xp === 'MACRO_HEADWIND_DEFENSIVE' ? 'bad' : 'warn');
-    tbXr.textContent = 'POSTURE: ' + xp.replace(/_/g, ' ');
-    tbXr.className = 'pill ' + xCls;
-    tbXr.title = `${xr.headline || ''} · Options: ${(xr.options_playbook && xr.options_playbook.bias) || ''} · Click to open /decide Thesis Radar`;
+    setFact('tb-xregime', plainWord(xp), xp === 'RISK_ON_QUIET' ? 'good' : (xp === 'EVENT_SHOCK_BACKWARDATION' || xp === 'MACRO_HEADWIND_DEFENSIVE' ? 'bad' : 'warn'),
+      `${xr.headline || ''} Press to open Theses.`);
   }
-  const us = STATE.universe_stats || {};
-  const tbUni = document.getElementById('tb-uni');
-  if (tbUni && us.ohlcv_count != null) {
-    tbUni.textContent = `UNI ${us.ohlcv_count}/${us.expanded_target_count || 800} · OPT ${us.archived_chains_count || 0}`;
-    tbUni.title = `Equities in OHLCV: ${us.ohlcv_count} (expandable to ${us.expanded_target_count}) · Archived Options: ${us.archived_chains_count} · Broad Options: ${us.broad_options_count} · Flow Hotlist: ${us.hotlist_count}`;
-  }
-
-  document.getElementById('tb-macro').textContent = 'Next: ' + (s.next_macro_event || '—');
+  setFact('tb-macro', plainEvent(s.next_macro_event) || 'nothing dated');
   document.getElementById('t-asof').textContent = (s.generated_at || '').slice(0, 16);
 
-  // Obvious Freshness / Update-Needed Indicator in topbar
-  const fb = STATE.freshness_banner || {};
-  const tbFresh = document.getElementById('tb-fresh');
-  if (tbFresh && fb.level) {
-    const fCls = fb.level === 'FRESH' ? 'good' : (fb.level === 'STALE' ? 'bad' : 'warn');
-    tbFresh.textContent = fb.badge || fb.level;
-    tbFresh.className = 'pill ' + fCls;
-    tbFresh.title = fb.detail || '';
+  // Said here only when everything is up to date; anything old is in the notice under the tabs, with its button.
+  const fb = STATE.freshness_banner || {}, tbFresh = document.getElementById('tb-fresh');
+  if (tbFresh) {
+    setFact('tb-fresh', 'Up to date', 'good', fb.detail || '');
+    if (tbFresh.parentElement) tbFresh.parentElement.hidden = fb.level !== 'FRESH';
   }
-  const btnPx = document.getElementById('btn-upd-prices');
-  if (btnPx) {
-    btnPx.classList.toggle('good-btn', !!fb.prices_need_update);
-    btnPx.title = fb.prices_need_update ? 'Recommended: equity prices are behind latest NYSE session' : 'Up to date — no refresh needed';
-  }
-  const btnAl = document.getElementById('btn-upd-alpha');
-  if (btnAl) {
-    btnAl.classList.toggle('good-btn', !!fb.alpha_need_update);
-    btnAl.title = fb.alpha_need_update ? 'Recommended: option chains/alpha behind latest session' : 'Up to date — no refresh needed';
-  }
+  const btnPx = document.getElementById('btn-upd-prices'), btnAl = document.getElementById('btn-upd-alpha');
+  if (btnPx) btnPx.title = fb.prices_need_update ? 'Stored prices are behind the latest session' : 'Prices are up to date';
+  if (btnAl) btnAl.title = fb.alpha_need_update ? 'Stored option quotes are behind the latest session' : 'Option quotes are up to date';
 
   // [0] Morning Ritual
   renderMorningRitual();

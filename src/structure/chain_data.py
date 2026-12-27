@@ -130,6 +130,18 @@ class ChainSlice:
         return min(pool, key=lambda c: abs(abs(c.delta or 0.0) - target_abs_delta))
 
 
+def quotes_fit_price(sl: Optional[ChainSlice], spot: Optional[float]) -> bool:
+    """Whether the quotes in `sl` can be set against the stock at `spot`.
+
+    An option's price belongs to the stock price it was quoted at. After SPY rose from $696 to $740, a stored $0.30 call
+    looked like $1,500 of value for $31. Room is given for half a usual day (never under 0.5%): the two are read minutes
+    apart. A slice that does not know its own price passes, because there is nothing to compare."""
+    if sl is None or not sl.spot or not spot or sl.spot <= 0 or spot <= 0:
+        return True
+    day = float(sl.atm_iv or 0.0) / math.sqrt(252.0)
+    return abs(spot / sl.spot - 1.0) <= max(0.005, 0.5 * day)
+
+
 def cached_dividend_yield(symbol: str) -> float:
     """Offline trailing dividend yield (decimal) for ETFs & known symbols, else 0.0."""
     sym = str(symbol or "").upper().strip()

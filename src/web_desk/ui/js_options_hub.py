@@ -65,7 +65,7 @@ function renderOptionsReplayStatsHtml(st) {
 
 function renderOptionsReplayHtml(sess, selVeh, res) {
   if (!sess) {
-    return '<p class="muted">Click <b>New Blind Chain</b> to sample a masked archived chain snapshot with as-of GEX, IV Smile, Term Structure &amp; Chart Read.</p>';
+    return '<p class="muted">Press <b>New hidden chain</b> to practise on a real past option chain without knowing which one it is.</p>';
   }
   const sf = sess.surface || {};
   const mchips = `<div class="mchips" style="margin-bottom:8px">
@@ -393,7 +393,7 @@ async function inspectOptRow(idx) {
       <b>${esc(r.ticker)} ${esc(r.strategy)} ${esc(r.strikes_label)}</b>
       <span>
         <button class="btn good-btn" onclick="stageOptScanRow(${idx}, false)">Stage Ticket</button>
-        <button class="btn" onclick="stageOptScanRow(${idx}, true)">Log Fill</button>
+        <button class="btn" onclick="stageOptScanRow(${idx}, true)">Log a fill</button>
         <button class="btn" onclick="openWebChainFromScan('${esc(r.ticker)}','${esc((r.expiration||'').slice(0,10))}')">Chain</button>
         <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
@@ -445,7 +445,7 @@ async function loadWebChain(live = false, forceExp = null) {
     const d = await resp.json();
     if (!d.found) {
       document.getElementById('oh-ch-meta').textContent = d.error || 'Chain unavailable';
-      document.querySelector('#oh-ch-tbl tbody').innerHTML = '<tr><td colspan="11" class="muted">No archived chain — click Live Yahoo.</td></tr>';
+      document.querySelector('#oh-ch-tbl tbody').innerHTML = '<tr><td colspan="11" class="muted">No stored quotes for this one. Press Live quotes.</td></tr>';
       return;
     }
     OH_CHAIN = d.chain;

@@ -71,11 +71,11 @@ SHELL_BODY = r"""</style>
     <div class="grid">
       <div class="c12 box" id="p-todo"></div>
       <div class="c6 stack">
-        <div class="box" id="p-stocks"></div>
+        <div class="box" id="p-stocks" data-mk="stocks"></div>
         <div class="box" id="p-changed"></div>
         <div class="box" id="p-next"></div>
       </div>
-      <div class="c6 box" id="p-crypto"></div>
+      <div class="c6 box" id="p-crypto" data-mk="crypto"></div>
       <div class="c12 box" id="p-book"></div>
     </div>
   </section>
