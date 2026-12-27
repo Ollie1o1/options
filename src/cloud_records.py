@@ -345,6 +345,9 @@ def sync_in_background(run_async: Optional[Callable[[Callable[[], None]], Any]] 
 
     def work() -> None:
         try:
+            from src.web_pace import ensure_loaded
+
+            ensure_loaded()        # the pages load the same code; doing it from two threads can fail
             sync_and_import()
         except Exception:      # the next start, the evening job or `opt lab cloud-sync` tries again
             pass

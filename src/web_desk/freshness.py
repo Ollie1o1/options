@@ -191,10 +191,7 @@ def _warm_steps() -> List[Tuple[str, Callable[[], Any]]]:
     from src.decision_hub import web as decide_web
     from src.now_desk import web as now_web
 
-    def front() -> None:
-        app = now_web.get_app()
-        for build in (app._stocks, app.data, app.positions, app.attention):
-            build()
+    front = now_web.get_app()
 
     def decide() -> None:
         hub = decide_web.get_app().hub
@@ -202,7 +199,10 @@ def _warm_steps() -> List[Tuple[str, Callable[[], Any]]]:
         hub.finder(asset_filter="all")
 
     return [
-        ("front page", front),
+        ("front page: stocks", front._stocks),
+        ("front page: data", front.data),
+        ("front page: positions", front.positions),
+        ("front page: to do", front.attention),
         ("crypto scan", lambda: crypto_web.get_app().start_refresh(force=False)),
         ("stocks today", lambda: web_terminal.build_desk_overview()),
         ("ideas and checks", decide),
@@ -215,13 +215,14 @@ def warm_all_surfaces(*, run_async: Optional[Callable[[Callable[[], None]], None
     """Build every desk's first screen in the background, one at a time and never while a page is waiting.
 
     They used to start together, and because all of them share one process the front page took six seconds to fill."""
-    from src.web_pace import run_quietly, wait_first_request
+    from src.web_pace import ensure_loaded, run_quietly, wait_first_request
 
     def work() -> None:
-        front, *rest = _warm_steps()
-        run_quietly([front])
+        ensure_loaded()
+        steps = _warm_steps()
+        run_quietly([s for s in steps if s[0].startswith("front page")])
         wait_first_request()
-        run_quietly(rest)
+        run_quietly([s for s in steps if not s[0].startswith("front page")])
 
     (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="web-warm").start()))(work)
 

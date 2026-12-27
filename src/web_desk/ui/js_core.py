@@ -36,8 +36,11 @@ async function apiFetch(url, opts = {}) {
   return data;
 }
 
+/* What went wrong, in words: a browser says "Failed to fetch" when the desk is not running. */
+const whyText = err => /Failed to fetch|NetworkError|Load failed/i.test(String((err && err.message) || err)) ? 'the desk did not answer. Is `opt web` still running?' : String((err && err.message) || err || 'no reason given');
 function setToast(msg, popTone) {
   const el = document.getElementById('status-toast');
+  if (!popTone && /^Could not /.test(msg)) popTone = 'bad';
   if (el) { el.textContent = msg; el.title = msg; }
   if (popTone && typeof showHudToast === 'function') showHudToast(msg, popTone);
 }
@@ -708,7 +711,7 @@ async function loadAll(refresh = false) {
     const bCls = r.evidence_label === 'PROMISING' ? 'good' : (r.evidence_label === 'CLOSED' ? 'bad' : 'warn');
     const pwin = r.p_win != null ? `${(r.p_win*100).toFixed(0)}% (n=${r.n_backtest||0})` : '—';
     const pfTail = r.pf != null ? `PF ${Number(r.pf).toFixed(2)}${r.avg_loss!=null ? ' · Tail '+(Number(r.avg_loss)*100).toFixed(0)+'%' : ''}` : '—';
-    const exTxt = r.ticker ? `<b>${esc(r.ticker)}</b> ${esc(r.strikes||'')} (${r.dte??'—'}d)` : '<span class="muted">No live quote</span>';
+    const exTxt = r.ticker ? `<b>${esc(r.ticker)}</b> ${esc(r.strikes||'')} <span class="muted">${r.expiration ? daysLeft(r.expiration, r.dte) : r.dte ?? '—'} days${/^archive:/.test(r.quote_source || '') ? ', price of ' + esc(plainDay(r.quote_source.slice(8))) : ''}</span>` : '<span class="muted">No live quote</span>';
     const midTxt = r.credit_mid != null ? `$${Number(r.credit_mid).toFixed(2)}${r.limit_k035!=null ? ' / <b>$'+Number(r.limit_k035).toFixed(2)+'</b>' : ''}` : '—';
     const fricVal = r.friction_pct != null ? Number(r.friction_pct) * 100 : null;
     const fricTxt = fricVal != null ? `${fricVal.toFixed(1)}%` : '—';

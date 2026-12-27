@@ -127,16 +127,13 @@ def _load_crypto_daily_series(
     con = _ro_connect(crypto_market_db)
     if con is not None:
         try:
-            # Name the venues and the coin exactly, so the table's index answers: matching UPPER(coin) reads every
-            # candle stored. The only coins not in capitals are the thousand-unit ones (kPEPE).
-            by_venue = "" if not any(r[1] == "venue" for r in con.execute("PRAGMA table_info(perp_candles)")) else (
-                "venue IN (WITH RECURSIVE v(x) AS (SELECT MIN(venue) FROM perp_candles UNION ALL "
-                "SELECT (SELECT MIN(venue) FROM perp_candles WHERE venue > v.x) FROM v WHERE v.x IS NOT NULL) "
-                "SELECT x FROM v WHERE x IS NOT NULL) AND ")
+            from src.crypto_desk.db import candles_of
+
+            where, names = candles_of(con, c_up)
             rows = con.execute(
-                f"SELECT open_time_ms, close FROM perp_candles WHERE {by_venue}coin IN (?, ?) AND interval='1d' AND close > 0 "
+                f"SELECT open_time_ms, close FROM perp_candles WHERE {where} AND interval='1d' AND close > 0 "
                 "ORDER BY open_time_ms, rowid",
-                (c_up, "k" + c_up[1:]),
+                names,
             ).fetchall()
             if rows:
                 dates = [
@@ -286,8 +283,11 @@ def _latest_archived_contract(
     expiration: str,
     opt_type: str,
     strike: float,
+    *,
+    since: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Fetch latest valid two-sided archived option quote & Greeks from `chain_snapshots`."""
+    """The latest stored two-sided quote and Greeks of one contract, from the day `since` on: an older one says less than
+    the trade's own entry figures."""
     if con is None:
         return None
     try:
@@ -295,19 +295,31 @@ def _latest_archived_contract(
             """
             SELECT snap_date, spot, bid, ask, iv, delta, gamma, theta, vega
             FROM chain_snapshots
-            WHERE UPPER(symbol)=? AND expiration=? AND LOWER(opt_type)=?
-              AND ABS(strike - ?) < 1e-4
+            WHERE symbol=? AND expiration=? AND LOWER(type)=?
+              AND ABS(strike - ?) < 1e-4 AND snap_date >= ?
               AND bid IS NOT NULL AND ask IS NOT NULL AND bid > 0 AND ask >= bid
             ORDER BY snap_date DESC
             LIMIT 1
             """,
-            (symbol.upper(), str(expiration)[:10], opt_type.lower(), float(strike)),
+            (symbol.upper(), str(expiration)[:10], opt_type.lower(), float(strike), since),
         ).fetchone()
     except sqlite3.Error:
         return None
     if row is None:
         return None
     return dict(row)
+
+
+def _latest_archived_spot(con: Optional[sqlite3.Connection], symbol: str) -> Tuple[Optional[float], str]:
+    """The last share price stored with a stock's option quotes, and its day."""
+    if con is None:
+        return None, ""
+    try:
+        row = con.execute("SELECT spot, snap_date FROM chain_snapshots WHERE symbol=? AND spot > 0 ORDER BY snap_date DESC LIMIT 1",
+                          (symbol.upper(),)).fetchone()
+    except sqlite3.Error:
+        return None, ""
+    return (float(row[0]), str(row[1])[:10]) if row else (None, "")
 
 
 def _bs_leg_spec(
@@ -392,7 +404,8 @@ def _infer_option_legs_and_shares(
         leg_specs = [(k1, "call", -1)]
     else:
         _, leg_specs = _legs_for_trade({**trade, "type": trade.get("type") or trade.get("opt_type") or ot})
-    archived = [_latest_archived_contract(chain_con, ticker, exp_str, t, k) if exp_str else None for k, t, _ in leg_specs]
+    opened = str(trade.get("date") or trade.get("entry_date") or "")[:10]
+    archived = [_latest_archived_contract(chain_con, ticker, exp_str, t, k, since=opened) if exp_str else None for k, t, _ in leg_specs]
     arc1 = next((a for a in archived if a), None)
 
     spot = _safe_float(arc1.get("spot")) if arc1 else None
@@ -400,6 +413,9 @@ def _infer_option_legs_and_shares(
     if not spot or spot <= 0:
         spot = _safe_float(trade.get("spot_price"))
         spot_src = "trade_entry_spot" if (spot and spot > 0) else ""
+    if not spot or spot <= 0:
+        spot, day = _latest_archived_spot(chain_con, ticker)
+        spot_src = f"chain_archive:{day}" if spot else ""
     if not spot or spot <= 0:
         spot = k1 or 0.0
         spot_src = "strike_fallback" if spot > 0 else "missing"

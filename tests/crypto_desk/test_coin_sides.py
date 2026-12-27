@@ -115,7 +115,7 @@ def test_the_desk_reuses_a_fresh_read_and_reports_a_failed_one():
     desk = CryptoDesk.__new__(CryptoDesk)
     import threading
 
-    desk._lock, desk.clock = threading.Lock(), lambda: 1_000_000.0
+    desk._screen_lock, desk.clock = threading.Lock(), lambda: 1_000_000.0
     now = 1_000_000_000
     desk._resolve_asset = lambda c: Asset()
     desk._last_levels_screen = {"BTC": {"asof_ms": now - 1000, "both_sides": {"headline": "kept"}}}

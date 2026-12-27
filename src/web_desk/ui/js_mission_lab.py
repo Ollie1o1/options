@@ -94,10 +94,10 @@ async function loadMissionControl(force) {
   try {
     const mc = await apiFetch('/desk/api/mission-control?verify=1');
     renderMissionControl(mc);
-    if (force) setToast('Re-verified all locked study capture counts & read scripts (zero outcomes read)', 'good');
+    if (force) setToast('Every study checked again. No results were read.', 'good');
   } catch (err) {
     const box = document.getElementById('l-mission-control');
-    if (box) box.innerHTML = `<p class="muted">Mission control unavailable (${esc(err?.message || err)}).</p>`;
+    if (box) box.innerHTML = `<p class="muted">Mission control unavailable (${esc(whyText(err))}).</p>`;
   }
 }
 

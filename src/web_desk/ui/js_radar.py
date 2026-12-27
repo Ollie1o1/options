@@ -5,7 +5,7 @@ Fragments of the one compiled `TERMINAL_HTML` (`src/web_desk/ui/__init__.py`); o
 from __future__ import annotations
 
 JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
-  setToast('Scanning live 60-120d ETF spreads…');
+  setToast('Scanning fund spreads, 60 to 120 days out. About ten seconds…');
   showTab('today');
   try {
     const resp = await fetch('/desk/api/live-options?side=' + encodeURIComponent(side));
@@ -35,43 +35,43 @@ JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
     document.getElementById('t-live-skipped').innerHTML = skipPairs.length ? 'Not shown: ' + skipPairs.join(' · ') : '';
     setToast(`${opps.length} fund spread${opps.length === 1 ? '' : 's'} found`);
   } catch (err) {
-    setToast('Live ETF error: ' + err);
+    setToast('Could not scan the funds: ' + whyText(err));
   }
 }
 
 async function updatePricesLive(expand = false) {
-  if (BUSY_OPS.prices) { setToast('Price update already running…'); return; }
+  if (BUSY_OPS.prices) { setToast('Prices are already being updated'); return; }
   BUSY_OPS.prices = true;
-  setToast(expand ? 'Expanding OHLCV universe to 800+ liquid stocks & ETFs (may take ~1-2 min)…' : 'Updating daily OHLCV prices & FRED…');
+  setToast(expand ? 'Fetching prices for all 800 stocks. One to two minutes…' : 'Updating prices. About half a minute…');
   try {
     const d = await apiFetch('/desk/api/update-prices', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({expand: !!expand})
     });
     const r = d.result || {};
-    setToast(`Prices ${expand ? 'expanded' : 'updated'} (${r.updated || 0} new / ${r.symbols || 0} syms)`);
+    setToast(r.updated ? `Prices updated: ${r.updated} of ${r.symbols || 0} symbols had something new` : `Prices were already up to date (${r.symbols || 0} symbols)`, 'good');
     DISCOVER_DATA = null;
     await loadAll(true);
     if (document.getElementById('tab-discover')?.classList.contains('active')) await loadDiscover(true);
   } catch (err) {
-    setToast('Price update failed: ' + (err?.message || err));
+    setToast('Could not update prices: ' + whyText(err));
   } finally {
     BUSY_OPS.prices = false;
   }
 }
 
 async function refreshAlphaLive() {
-  if (BUSY_OPS.alpha) { setToast('Alpha refresh already running…'); return; }
+  if (BUSY_OPS.alpha) { setToast('Options data is already being updated'); return; }
   BUSY_OPS.alpha = true;
-  setToast('Refreshing Macro VIX, EDGAR, Earnings, OCC, FINRA & 60+ Hotlist Option Chains…');
+  setToast('Updating option quotes, filings, earnings dates and VIX. A minute or two…');
   try {
     const d = await apiFetch('/desk/api/alpha/refresh', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({chain_limit: 60, include_hotlist: true})
     });
-    setToast(`Alpha refreshed: chains ${d.chains?.archived ?? 0}/${d.chains?.requested ?? 60}, earn ${d.earnings?.saved ?? 0}, EDGAR ${d.edgar?.saved ?? 0}, FINRA ${d.finra?.regsho_saved ?? 0}`);
+    setToast(`Options data updated: quotes for ${d.chains?.archived ?? 0} of ${d.chains?.requested ?? 60} tickers, ${d.earnings?.saved ?? 0} earnings dates, ${d.edgar?.saved ?? 0} filings`, 'good');
     DISCOVER_DATA = null;
     await loadAll(true);
   } catch (err) {
-    setToast('Alpha refresh failed: ' + (err?.message || err));
+    setToast('Could not update options data: ' + whyText(err));
   } finally {
     BUSY_OPS.alpha = false;
   }
@@ -162,7 +162,7 @@ async function runSandbox() {
     showTicket(recIdx);
     setToast(`${d.ticker}: ${rows.length} ways compared`);
   } catch (err) {
-    if (run === SB_RUN) setToast('The comparison failed: ' + (err?.message || err), 'bad');
+    if (run === SB_RUN) setToast('Could not compare: ' + whyText(err));
   }
 }
 
@@ -443,7 +443,7 @@ async function openCard(ticker) {
     setCardTimeframe('1Y');
   } catch (err) {
     if (seq !== _cardSeq) return;
-    document.getElementById('c-body').innerHTML = `<span class="bad">Failed to load card: ${esc(err)}</span>`;
+    document.getElementById('c-body').innerHTML = `<span class="bad">Could not load this card: ${esc(whyText(err))}</span>`;
   }
 }
 
@@ -700,6 +700,7 @@ function stageRadarOpp(idx) {
   if (isOpt) {
     openStageTicket({
       asset_type: 'option',
+      stored_quote: true,
       ticker: o.ticker,
       strategy: o.playbook_label || 'Bull Put',
       direction: o.direction || '',
@@ -760,6 +761,7 @@ function stageBestActionDte(idx) {
     asset_type: 'option',
     ticker: r.ticker,
     strategy: r.bucket_key === '60_120D' ? 'O1 Bull Put' : 'Bull Put',
+    stored_quote: /^archive:/.test(r.quote_source || ''), quote_day: (r.quote_source || '').replace(/^archive:/, ''),
     is_credit: true,
     tfsa_legal: false,
     ...creditQuote(r.credit_mid, r.credit_cross),
@@ -786,9 +788,9 @@ function showDiscSub(sub) {
 
 async function loadDiscover(force = false) {
   if (DISCOVER_DATA && !force) { renderBroadScreener(); renderDiscoverLenses(); return; }
-  if (BUSY_OPS.discover) { setToast('Discovery scan already running…'); return; }
+  if (BUSY_OPS.discover) { setToast('Discover is already loading'); return; }
   BUSY_OPS.discover = true;
-  setToast('Scanning all tracked equities & 11 discovery lenses…');
+  setToast('Loading every tracked stock…');
   try {
     DISCOVER_DATA = await apiFetch('/desk/api/discover');
     const u = DISCOVER_DATA.universe_stats || {};
@@ -800,9 +802,9 @@ async function loadDiscover(force = false) {
       ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click Update options data')}</span>`;
     renderBroadScreener();
     renderDiscoverLenses();
-    setToast(`Discovery ready: ${DISCOVER_DATA.screener_count || 0} liquid tickers screened`);
+    setToast(`${DISCOVER_DATA.screener_count || 0} stocks and funds ready`);
   } catch (err) {
-    setToast('Discovery error: ' + (err?.message || err));
+    setToast('Could not load Discover: ' + whyText(err));
   } finally {
     BUSY_OPS.discover = false;
   }

@@ -5,7 +5,7 @@ Fragments of the one compiled `TERMINAL_HTML` (`src/web_desk/ui/__init__.py`); o
 from __future__ import annotations
 
 JS_OPTIONS_HUB = """// ── [8] OPTIONS HUB (Scanner + T-Shaped Chain Matrix + Flow & Vol Intel) ──
-let OH_SCAN_ROWS = [];
+let OH_SCAN_ROWS = [], OH_SCAN_LIVE = false;
 let OH_CHAIN = null;
 let OH_CHAIN_READ = null;
 let OH_LEGS = [];
@@ -144,7 +144,7 @@ async function loadOptionsReplayStats() {
 }
 
 async function startOptionsReplay() {
-  setToast('Sampling masked historical chain…');
+  setToast('Picking a past option chain with its name hidden…');
   try {
     const resp = await fetch('/desk/api/options/replay/new', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
     const d = await resp.json();
@@ -177,7 +177,7 @@ async function resolveOptionsReplay() {
 }
 
 async function loadOptionsIntel() {
-  setToast('Loading local Flow & Vol Intel…');
+  setToast('Loading flow and volatility…');
   try {
     const resp = await fetch('/desk/api/options/intel');
     const d = await resp.json();
@@ -205,28 +205,29 @@ async function loadOptionsIntel() {
       <td class="num ${(x.cw_iv_spread_vp||0)>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?Number(x.cw_iv_spread_vp).toFixed(2)+'vp':'—'}</td>
       <td class="num ${(x.net_gex_m||0)>=0?'good':'bad'}">${x.net_gex_m!=null?Number(x.net_gex_m).toFixed(1):'—'}</td>
       <td>${esc(x.signal_label||'')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No Skew/GEX rows yet.</td></tr>';
-    setToast('Options Intel loaded');
+    setToast('Flow and volatility ready');
   } catch (err) {
-    setToast('Options Intel error: ' + err);
+    setToast('Could not load flow and volatility: ' + whyText(err));
   }
 }
 
 async function loadOptionsScan(live = false) {
-  if (BUSY_OPS.optScan) { setToast('Options scan already running…'); return; }
+  if (BUSY_OPS.optScan) { setToast('A scan is already running'); return; }
   BUSY_OPS.optScan = true;
   const strat = document.getElementById('oh-strat').value || 'all';
   const customTk = (document.getElementById('oh-tickers')?.value || '').trim();
   const scope = customTk ? 'custom' : (document.getElementById('oh-scope')?.value || 'auto');
-  setToast(live ? `Running live options scan (${scope})…` : `Scanning archived chains (${scope})…`);
+  setToast(live ? 'Scanning live option prices. Up to half a minute…' : 'Scanning the stored option prices…');
   try {
     const url = `/desk/api/options/scan?strategy=${encodeURIComponent(strat)}&live=${live ? 1 : 0}&scope=${encodeURIComponent(scope)}&tickers=${encodeURIComponent(customTk)}`;
     const d = await apiFetch(url);
     OH_SCAN_ROWS = d.rows || [];
+    OH_SCAN_LIVE = !!live;
     document.getElementById('oh-scan-note').textContent = d.note || '';
     renderOptScanRows();
-    setToast(`Options scan (${scope}): ${OH_SCAN_ROWS.length} candidates`);
+    setToast(`${OH_SCAN_ROWS.length} option trades found in ${live ? 'live' : 'stored'} prices`);
   } catch (err) {
-    setToast('Options scan error: ' + (err?.message || err));
+    setToast('Could not scan: ' + whyText(err));
   } finally {
     BUSY_OPS.optScan = false;
   }
@@ -315,6 +316,7 @@ function stageOptScanRow(idx, focusFill = false) {
     ticker: r.ticker,
     strategy: r.strategy,
     spot: Number(r.spot || 0),
+    stored_quote: !OH_SCAN_LIVE,
     is_credit: !!r.is_credit,
     tfsa_legal: !!r.tfsa_legal,
     mid_price: mid,
@@ -398,7 +400,7 @@ async function inspectOptRow(idx) {
         <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
     </div>
-    <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${daysLeft(r.expiration, r.dte)}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
+    <p class="muted">Quoted with the stock at $${r.spot} · Expires ${esc(r.expiration)}, ${daysLeft(r.expiration, r.dte)} days · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">Taxable account only</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
     ${thesisLockHtml}${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 
@@ -422,6 +424,7 @@ async function paperLogWebScan(idx) {
       strike: primary.strike, long_strike: wing ? wing.strike : null, opt_type: primary.opt_type,
       entry_price: r.mid_price, quantity: 1, max_loss_usd: r.max_risk_usd,
       entry_iv: r.iv_pct ? r.iv_pct/100 : null, entry_delta: r.short_delta,
+      stored_quote: !OH_SCAN_LIVE, quote_spot: r.spot,
       thesis_note: (document.getElementById('oh-scan-thesis')?.value || '').trim(),
       setup_tag: (document.getElementById('oh-scan-setup')?.value || '').trim(),
       chart_read_stance: cr ? (cr.stance || '') : '',
@@ -429,7 +432,7 @@ async function paperLogWebScan(idx) {
     }),
   });
   const d = await resp.json();
-  setToast(d.ok ? `Paper-logged ${r.ticker} ${r.strategy} into paper_trades.db` : ('Paper log err: ' + (d.error||'')), d.ok ? 'good' : 'bad');
+  setToast(d.ok ? `Paper trade logged: ${r.ticker} ${r.strategy}` : ('Not logged. ' + whyText(d.error)), d.ok ? 'good' : 'bad');
   if (d.ok) await loadAll(false);
 }
 
@@ -438,7 +441,7 @@ async function loadWebChain(live = false, forceExp = null) {
   const tk = (document.getElementById('oh-ch-tk').value || 'SPY').trim().toUpperCase();
   const exp = forceExp != null ? forceExp : (document.getElementById('oh-ch-exp').value || '');
   const band = document.getElementById('oh-ch-band').value || '0.12';
-  setToast(`Loading ${tk} ${live?'live':'archived'} chain…`);
+  setToast(`Loading ${live ? 'live' : 'stored'} options on ${tk}…`);
   try {
     const url = `/desk/api/options/chain?ticker=${encodeURIComponent(tk)}&exp=${encodeURIComponent(exp)}&band=${band}&live=${live?1:0}`;
     const resp = await fetch(url);
@@ -484,9 +487,9 @@ async function loadWebChain(live = false, forceExp = null) {
         <td class="${pItm.trim()}">${p ? `<span class="btn-pair"><button class="btn" onclick="stageWebLeg(${ri},'put','BUY')">+B</button><button class="btn" onclick="stageWebLeg(${ri},'put','SELL')">-S</button></span>` : ''}</td></tr>`;
     }).join('');
     renderWebChainDefaultInspector();
-    setToast(`Loaded ${OH_CHAIN.ticker} (${(OH_CHAIN.rows||[]).length} strikes)`);
+    setToast(`${OH_CHAIN.ticker}: ${(OH_CHAIN.rows||[]).length} strikes`);
   } catch (err) {
-    setToast('Chain error: ' + err);
+    setToast('Could not load the chain: ' + whyText(err));
   }
 }
 
@@ -599,7 +602,7 @@ function renderWebChainDefaultInspector() {
     <p class="muted" style="margin-top:8px;font-size:11px">Click +B / -S on any strike row to stage 1–4 legs and simulate live T+Nd &amp; IV-shocked 2D Risk Surface.</p>`;
 }
 
-function clearWebLegs() { OH_LEGS = []; renderWebChainDefaultInspector(); setToast('Cleared staged legs'); }
+function clearWebLegs() { OH_LEGS = []; renderWebChainDefaultInspector(); setToast('Legs cleared'); }
 
 function stageWebLeg(rowIdx, optType, side) {
   if (!OH_CHAIN || OH_LEGS.length >= 4) return;
@@ -625,6 +628,7 @@ function stageWebChainLegs() {
     ticker: OH_CHAIN.ticker,
     strategy: an.structure_name,
     spot: OH_CHAIN.spot,
+    stored_quote: !OH_CHAIN_LIVE,
     is_credit: !!an.is_credit,
     tfsa_legal: !!an.tfsa_legal,
     mid_price: Number(an.net_mid || 0),
@@ -658,6 +662,7 @@ async function paperLogWebChainLegs() {
       strike: primary.strike, long_strike: wing ? wing.strike : null, opt_type: primary.opt_type,
       entry_price: an.net_mid, quantity: 1, max_loss_usd: an.max_risk_usd,
       entry_iv: primary.iv || null, entry_delta: primary.delta || null,
+      stored_quote: !OH_CHAIN_LIVE, quote_spot: OH_CHAIN.spot,
       thesis_note: (document.getElementById('oh-ch-thesis')?.value || '').trim(),
       setup_tag: (document.getElementById('oh-ch-setup')?.value || '').trim(),
       chart_read_stance: cr ? (cr.stance || '') : '',
@@ -665,7 +670,7 @@ async function paperLogWebChainLegs() {
     }),
   });
   const d = await resp.json();
-  setToast(d.ok ? `Paper-logged ${OH_CHAIN.ticker} ${an.structure_name}` : ('Paper log err: ' + (d.error||'')), d.ok ? 'good' : 'bad');
+  setToast(d.ok ? `Paper trade logged: ${OH_CHAIN.ticker} ${an.structure_name}` : ('Not logged. ' + whyText(d.error)), d.ok ? 'good' : 'bad');
   if (d.ok) await loadAll(false);
 }
 

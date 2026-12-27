@@ -40,6 +40,19 @@ _INIT_LOCK = threading.Lock()
 _INITIALIZED_DBS: Dict[str, Tuple[int, int]] = {}
 
 
+def candles_of(con: sqlite3.Connection, coin: str) -> Tuple[str, Tuple[str, str]]:
+    """The WHERE text and values that find one coin in `perp_candles` through the table's index.
+
+    `UPPER(coin) = ?` reads every candle stored (about 0.1 s a time). The index starts with the venue, so the venues are named
+    too, and the coin exactly: the only names not in capitals are the thousand-unit ones (kPEPE)."""
+    up = str(coin).upper().strip()
+    by_venue = "" if not any(r[1] == "venue" for r in con.execute("PRAGMA table_info(perp_candles)")) else (
+        "venue IN (WITH RECURSIVE v(x) AS (SELECT MIN(venue) FROM perp_candles UNION ALL "
+        "SELECT (SELECT MIN(venue) FROM perp_candles WHERE venue > v.x) FROM v WHERE v.x IS NOT NULL) "
+        "SELECT x FROM v WHERE x IS NOT NULL) AND ")
+    return by_venue + "coin IN (?, ?)", (up, "k" + up[1:])
+
+
 def canonical_coin_key(coin: str) -> str:
     """Normalize a coin identifier while preserving Hyperliquid's case-sensitive `k`-prefix.
 

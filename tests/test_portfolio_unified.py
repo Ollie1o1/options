@@ -72,7 +72,7 @@ def _build_fixture_dbs(tmp_path: Path) -> Dict[str, str]:
     con.execute(
         """
         CREATE TABLE chain_snapshots (
-            snap_date TEXT, symbol TEXT, expiration TEXT, opt_type TEXT, strike REAL,
+            snap_date TEXT, symbol TEXT, expiration TEXT, type TEXT, strike REAL,
             spot REAL, bid REAL, ask REAL, iv REAL, delta REAL, gamma REAL, theta REAL, vega REAL
         )
         """

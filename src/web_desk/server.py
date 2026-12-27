@@ -178,17 +178,23 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             return True
 
         def do_GET(self) -> None:
+            if not self.path.startswith("/health"):
+                pace.ensure_loaded()
             if self.path.startswith(("/health", "/now/api/data")):      # background checks, nobody is waiting on these
                 self._get()
                 return
-            with pace.request():
+            with pace.request(), pace.turn(self.path):
                 self._get()
 
         def do_POST(self) -> None:
+            pace.ensure_loaded()
             with pace.request():
                 self._post()
 
         def _get(self) -> None:
+            if self.path == "/health":
+                self._send(200, b'{"status":"ok"}', "application/json")
+                return
             if self._crypto("GET") or self._decide("GET") or self._now():
                 return
             parsed = urllib.parse.urlparse(self.path)
@@ -203,9 +209,6 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             if path == "/favicon.ico":
                 self._send(200, _FAVICON_SVG, "image/svg+xml", {"Cache-Control": "public, max-age=86400"})
-                return
-            if path == "/health":
-                self._send(200, b'{"status":"ok"}', "application/json")
                 return
             if path == "/desk/api/overview":
                 ref = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")

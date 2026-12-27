@@ -26,7 +26,13 @@ body { background-repeat: no-repeat; }
 /* ── Buttons ── */
 .btn:active:not(:disabled), .seg button:active, nav.tabs [role="tab"]:active { transform: translateY(1px); }
 .btn.active:hover:not(:disabled) { color: var(--on-amber); background: var(--amber); filter: brightness(1.07); }
-.btn[aria-busy="true"] { cursor: progress; opacity: .75; }
+/* A pressed button whose answer has not come runs a line of its own and takes no second press. */
+.btn[aria-busy="true"] {
+  cursor: progress; background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat;
+  background-size: 35% 2px; background-position: -60% 100%; animation: feel-wait 1.1s .15s linear infinite;
+}
+@keyframes feel-wait { to { background-position: 160% 100%; } }
+@media (prefers-reduced-motion: reduce) { .btn[aria-busy="true"] { animation: none; background-position: 0 100%; background-size: 100% 2px; } }
 
 /* A filled button is the main thing to do here; a tinted one is a strong second. Green stays for "good" and "up". */
 .btn.good-btn, .good-btn { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
@@ -82,14 +88,24 @@ function _feelBusy(step) {
   if (!_feelOpen) { clearTimeout(_feelTimer); _feelTimer = null; root.classList.remove('page-waiting'); }
   else if (_feelTimer === null) _feelTimer = setTimeout(() => { if (_feelOpen) root.classList.add('page-waiting'); }, 150);
 }
+/* The button behind a request is the one pressed in the same moment. It waits with its request, so a double click logs one trade. */
+let _pressed = null;
+if (typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.btn') : null;
+  if (b && b.getAttribute('aria-busy') === 'true') { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  _pressed = b;
+  setTimeout(() => { if (_pressed === b) _pressed = null; }, 0);
+}, true);
 (function _wrapFetch() {
   if (typeof window.fetch !== 'function') return;
   const plain = window.fetch;
   window.fetch = function (url, opts) {
     const quiet = FEEL_QUIET.test(String((url && url.url) || url)) || (opts && opts.quiet);
+    const b = quiet ? null : _pressed;
     if (!quiet) _feelBusy(1);
+    if (b) b.setAttribute('aria-busy', 'true');
     const p = plain.call(window, url, opts);
-    if (!quiet && p && p.then) { const end = () => _feelBusy(-1); p.then(end, end); }
+    if (!quiet && p && p.then) { const end = () => { _feelBusy(-1); if (b) b.removeAttribute('aria-busy'); }; p.then(end, end); }
     return p;
   };
 })();

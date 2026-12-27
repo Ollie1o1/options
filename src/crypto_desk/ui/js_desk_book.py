@@ -356,22 +356,22 @@ async function loadPlans(force) {
 }
 function cryptoExecCoachSection() {
   const ec = (S.execCoach && S.execCoach.data) || null;
-  if (!ec) return '<div class="lv-head"><h2>How well your orders fill</h2></div><p class="muted">Loading crypto maker fill audit…</p>';
+  if (!ec) return '<div class="lv-head"><h2>How well your orders fill</h2></div><p class="muted">Reading your orders…</p>';
   const st = String(ec.status || 'COLLECTING');
   const sev = st === 'HIGH_MISS_RATE' ? 'sev-danger' : st === 'TAKER_HEAVY' ? 'sev-warn' : st === 'HEALTHY' ? 'sev-optimal' : 'sev-info';
   const mfr = ok(ec.maker_fill_rate) ? pct(ec.maker_fill_rate, 0) : na;
   const msh = ok(ec.maker_share) ? pct(ec.maker_share, 0) : na;
   const pfr = ok(ec.plan_fill_rate) ? pct(ec.plan_fill_rate, 0) : na;
-  const ttf = ok(ec.plan_median_ttf_min) ? num(ec.plan_median_ttf_min, 0) + 'm' : na;
+  const ttf = ok(ec.plan_median_ttf_min) ? num(ec.plan_median_ttf_min, 0) + ' min' : na;
   return `<div class="lv-head"><h2>How well your orders fill</h2><span class="tier ${st === 'HEALTHY' ? 'LEAD' : st === 'COLLECTING' ? 'NONE' : 'SPECULATIVE'}">${esc(st.replace(/_/g, ' '))}</span></div>
     <div class="ec-banner ${sev}">
       <div class="ec-banner-head"><span>${esc(ec.coaching_note || '')}</span></div>
     </div>
     <div class="pf-kpis">
-      <div class="pf-kpi"><span>Maker ALO Fill Rate</span><b class="${ok(ec.maker_fill_rate) && ec.maker_fill_rate < 0.45 ? 'bad' : 'good'}">${mfr}</b><small>${ec.maker_orders_filled || 0} filled · ${ec.maker_orders_missed || 0} missed · ${ec.maker_orders_resting || 0} resting</small></div>
-      <div class="pf-kpi"><span>Maker Share of Desk</span><b>${msh}</b><small>${ec.desk_positions_maker || 0} maker · ${ec.desk_positions_taker || 0} taker</small></div>
-      <div class="pf-kpi"><span>Entry fees saved, estimate</span><b class="good">${usd(ec.estimated_fee_saved_usd || 0, 2)}</b><small>vs crossing taker spread</small></div>
-      <div class="pf-kpi"><span>Plans that filled</span><b>${pfr}</b><small>${ec.plan_unfilled_count || 0} unfilled / ${ec.plan_total_resolved || 0} resolved · med TTF ${ttf}</small></div>
+      <div class="pf-kpi"><span>Resting orders filled</span><b class="${ok(ec.maker_fill_rate) && ec.maker_fill_rate < 0.45 ? 'bad' : 'good'}">${mfr}</b><small>${ec.maker_orders_filled || 0} filled · ${ec.maker_orders_missed || 0} missed · ${ec.maker_orders_resting || 0} resting</small></div>
+      <div class="pf-kpi"><span>Entries made with a resting order</span><b>${msh}</b><small>${ec.desk_positions_maker || 0} resting, ${ec.desk_positions_taker || 0} at the market price</small></div>
+      <div class="pf-kpi"><span>Entry fees saved, estimate</span><b class="good">${usd(ec.estimated_fee_saved_usd || 0, 2)}</b><small>against entering at the market price</small></div>
+      <div class="pf-kpi"><span>Plans that filled</span><b>${pfr}</b><small>${ec.plan_unfilled_count || 0} of ${ec.plan_total_resolved || 0} never filled${ok(ec.plan_median_ttf_min) ? `, the rest typically in ${ttf}` : ''}</small></div>
     </div>`;
 }
 function paintCryptoExecCoach() {

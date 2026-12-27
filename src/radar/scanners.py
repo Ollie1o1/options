@@ -28,7 +28,7 @@ from src.equity_playbooks.indicators import (
     wilder_rsi,
 )
 from src.paths import repo_path
-from src.structure.chain_data import load_archived_chain_slice
+from src.structure.chain_data import load_archived_chain_slice, quotes_fit_price
 from src.structure.execution_plan import build_walk_away_ladder
 from .playbooks import PlaybookMeta
 from .schema import FRICTION_UNKNOWN, Opportunity
@@ -1154,6 +1154,10 @@ def scan_covered_call_holdings(
             chain_db=chain_db,
             build_rnd=False,
         )
+        # The strike is chosen from today's price, so a premium quoted at another price does not belong to it.
+        old_quotes = sl is not None and not quotes_fit_price(sl, spot)
+        if old_quotes:
+            sl = None
 
         chosen_k: Optional[float] = None
         exp = ""
@@ -1214,7 +1218,7 @@ def scan_covered_call_holdings(
         if sym in earnings_map and earnings_map[sym] <= dte:
             risk_flags.append(f"EARN:{earnings_map[sym]}d")
         if source_tag == "EST_BS":
-            risk_flags.append("NO_ARCHIVED_CHAIN")
+            risk_flags.append("OLD_OPTION_QUOTES" if old_quotes else "NO_ARCHIVED_CHAIN")
 
         opps.append(
             Opportunity(

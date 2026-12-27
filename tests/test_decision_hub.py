@@ -983,7 +983,7 @@ def test_decide_page_carries_signal_and_paper_only_verdict(tmp_path: Path) -> No
     from src.decision_hub.web_page import DECIDE_HTML
 
     assert "PAPER_ONLY" in DECIDE_HTML and "signal_id" in DECIDE_HTML
-    assert "Tier 1 — Tested" in DECIDE_HTML and "Tier 2 — Unproven" in DECIDE_HTML
+    assert "sec('Tested'" in DECIDE_HTML and "sec('Unproven'" in DECIDE_HTML
     assert "changedIdea" in DECIDE_HTML
 
 

@@ -364,7 +364,7 @@ class CryptoDesk:
         self.evidence_path = evidence_path
         self.crowding_db = crowding_db
         self.odds_history_fetch: Callable[[str, int, int], pd.DataFrame] = download_daily
-        self._lock = threading.RLock()
+        self._lock = threading.RLock()          # held for a whole market scan (20 to 30 s): never take it to answer a page
         self._last: Optional[DeskSnapshot] = None
         self._tickets: Dict[str, Ticket] = {}
         self._last_oi_record = 0.0
@@ -394,6 +394,7 @@ class CryptoDesk:
         self._liq_saved_checked = False
         self._liq_state: Dict[str, Any] = {"status": "idle", "progress": [0, 0], "error": ""}
         self._last_levels_screen: Dict[str, Dict[str, Any]] = {}
+        self._screen_lock = threading.Lock()
         self._replay_gym: Optional[Any] = None
 
     def _get_replay_gym(self) -> Any:
@@ -1119,6 +1120,19 @@ class CryptoDesk:
         cache_put("odds_daily", pair, df[cols].values.tolist(), ttl_sec=3600, now_ts=now_s, db_path=self.market_db)
         return df
 
+    def coin_regime(self, coin: str) -> Dict[str, Any]:
+        """How wild BTC, ETH or SOL is now against its usual, from price history alone."""
+        from src.crypto_desk import odds as od
+
+        coin = str(coin).upper()
+        if coin not in cc.COINS:
+            raise DeskError(f"Odds cover {', '.join(cc.COINS)} only.")
+        now_ms = int(self.clock() * 1000)
+        try:
+            return od.coin_regime(coin, self._odds_history(coin, now_ms), now_ms=now_ms)
+        except od.OddsError as exc:
+            raise DeskError(str(exc)) from exc
+
     def coin_odds(
         self, coin: str, *, horizon_days: int = 7, side: Optional[str] = None, leverage: Optional[float] = None,
         stop_px: Optional[float] = None, target_px: Optional[float] = None,
@@ -1679,7 +1693,7 @@ class CryptoDesk:
             out["both_sides"] = coin_sides(out, btc=self._btc_context(coin, daily, now_ms))
         except Exception:  # noqa: BLE001 - the levels stand without it
             out["both_sides"] = None
-        with self._lock:
+        with self._screen_lock:
             self._last_levels_screen[coin] = {k: v for k, v in out.items() if k not in ("chart", "chart_reads")}
             while len(self._last_levels_screen) > 16:
                 self._last_levels_screen.pop(next(iter(self._last_levels_screen)))
@@ -1719,7 +1733,7 @@ class CryptoDesk:
         """What points up, down and either way for one coin: the last Levels read if fresh, else one without the map."""
         now_ms = int(self.clock() * 1000)
         name = self._resolve_asset(coin).coin
-        with self._lock:
+        with self._screen_lock:
             last = self._last_levels_screen.get(name)
         if last is None or not last.get("both_sides") or now_ms - int(last.get("asof_ms") or 0) > SIDES_FRESH_MS:
             last = self.coin_levels(name, with_map=False)
@@ -1923,7 +1937,7 @@ class CryptoDesk:
         try:
             from src.crypto_desk.chart_read import _strip_entry, build_chart_read
 
-            with self._lock:
+            with self._screen_lock:
                 cached_screen = dict(self._last_levels_screen.get(asset.coin) or {})
             live_px = float(asset.mark_px)
             if not cached_screen:

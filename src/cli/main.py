@@ -185,6 +185,9 @@ def web_cmd(host: str, port: int, no_open: bool, open_crypto: bool, open_decide:
         import fastapi  # noqa: F401
         import uvicorn
 
+        from src.web_pace import ensure_loaded
+
+        ensure_loaded()
         uvicorn.run("src.api:app", host=host, port=chosen_port, log_level="warning")
     except ImportError:
         from src.web_terminal import serve_web_terminal

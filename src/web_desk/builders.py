@@ -147,7 +147,8 @@ def _build_desk_overview_uncached(
         return race.to_dict() if race is not None else {}
 
     # Run independent local SQLite/analysis sections concurrently (cuts cold wall-clock ~3-4x)
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    # Two at a time: this is computing, not waiting, and six threads took 1.9 s where two take 1.1 s.
+    with ThreadPoolExecutor(max_workers=2) as pool:
         f_hub = pool.submit(_safe_call, _build_hub_block, ([], {}, {}, []))
         f_cap = pool.submit(_safe_call, _build_capture_health, {})
         f_health = pool.submit(_safe_call, prov.get_health, {})
@@ -879,9 +880,21 @@ def run_desk_options_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Log a paper option or spread straight into `paper_trades.db` from Web Cockpit."""
+    from src.structure.chain_data import old_quote_note
     from src.tui.state import DeskDataProvider
 
     prov = DeskDataProvider()
+    # A trade opened at a price from another market starts with a gain or loss nobody made.
+    if payload.get("stored_quote"):
+        note = old_quote_note(
+            str(payload["ticker"]),
+            quoted_at=float(payload["quote_spot"]) if payload.get("quote_spot") not in (None, "") else None,
+            quote_day=str(payload["quote_day"]) if payload.get("quote_day") not in (None, "") else None,
+            iv=float(payload["entry_iv"]) if payload.get("entry_iv") not in (None, "") else None,
+            ohlcv_db=prov.ohlcv_db,
+        )
+        if note:
+            return {"ok": False, "error": note}
     ok = prov.log_paper_option(
         ticker=str(payload["ticker"]).upper().strip(),
         strategy_name=str(payload["strategy_name"]),

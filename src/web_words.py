@@ -44,7 +44,15 @@ SCREEN_WORDS: Dict[str, str] = {
     "UNCHECKED": "Not checked", "UNTESTED": "Not tested", "VALIDATED": "Passed its test", "PROVEN": "Tested",
     "CONTEXT": "Context only", "COLLECTING": "Collecting data", "PAPER ONLY": "Paper only", "DESCRIPTIVE": "Describes only",
     # what history found at a price level (crypto Levels, Coin page)
-    "SELECTIVE GREEN LIGHT": "Go ahead, selectively", "DRAW": "Reached more often", "BREAKS": "Breaks more often", "LEAD": "Promising", "FAILED": "Failed its test",
+    "DRAW": "Reached more often", "BREAKS": "Breaks more often", "LEAD": "Promising", "FAILED": "Failed its test",
+}
+
+# Phrases the engines shout in the middle of a sentence.
+SCREEN_PHRASES: Dict[str, str] = {
+    "SELECTIVE GREEN LIGHT": "Go ahead, selectively", "HEALTHY UPTREND": "Healthy uptrend", "HARD ABORT": "Give up",
+    "TOO NARROW": "too narrow", "MODERATE COUPLING": "moderately linked", "LOW SHORT VOL ACCUM": "low short volume",
+    "HIGH SHORT VOL": "high short volume", "PAPER ONLY": "paper only", "BUY LIMIT": "buy limit", "SELL LIMIT": "sell limit",
+    "lean SHORT": "leans short", "lean LONG": "leans long", "lean NEUTRAL": "leans neither way",
 }
 
 WORDS_CSS = r"""
@@ -101,16 +109,21 @@ const factHtml = (name, value, tone, title) =>
    a single word in capitals is a code too. Files (RESULT_..., PREREG_...) keep their names; so does anything of five
    letters or fewer, which may be a ticker. */
 const SCREEN_WORDS = __SCREEN__;
-const SMALL_WORDS = new Set('AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE'.split(' '));
+const SCREEN_PHRASES = Object.entries(__PHRASES__);
+const SMALL_WORDS = new Set('OVER UNDER WIDTH FOR TO ROOM CHEAP FAIR RICH POST DRIFT WEAK EDGE TIGHT SKEW ENTRY EXIT STOP AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE'.split(' '));
 const _wLow = s => s.charAt(0) + s.slice(1).toLowerCase();
 function wordsIn(text, tag) {
   let s = String(text);
   if (!/[A-Z]{3}|[A-Z]_[A-Z0-9]/.test(s)) return s;
   s = s.replace(/\[(CONTEXT|UNCHECKED|UNTESTED|VALIDATED|TESTED|PROVEN|PROMISING|COLLECTING)\]/g, (m, c) => '(' + (SCREEN_WORDS[c] || c).toLowerCase() + ')');
+  s = s.replace(/TEST O1 FILLS (\d+)\/(\d+) \(\d+ att\) · med k (\S+) \/ mean k \S+ \(target ≤ ([\d.]+)\)(?: · [A-Z]+)?/, (m, n, of, k, t) => `O1 real fills: ${n} of ${of}${k === '—' ? '' : ', typical k ' + k}. Aim for k at most ${t}`);
   s = s.replace(/\bWING_([\d.]+)PCT_NOT_5\b/g, 'Wing $1% wide, not 5%');
   s = s.replace(/\b(?!(?:RESULT|PREREG|AMENDMENT|DECISION|HANDOFF)_)[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b(?!\.)/g, c => SCREEN_WORDS[c] || _wLow(c.replace(/_/g, ' ')));
   s = s.replace(/\bFAILED (?=(?:its|their|a|the|at)\b)/g, 'failed ');
-  if (/[a-z]/.test(s)) s = s.replace(/\bFAILED\b/g, 'failed its test');
+  if (/[a-z]/.test(s)) {
+    s = s.replace(/\bFAILED\b/g, 'failed its test');
+    for (const [a, b] of SCREEN_PHRASES) if (s.includes(a)) s = s.split(a).join(b);
+  }
   if (!tag && (/[a-z]/.test(s) || !/[A-Z]{6}/.test(s))) return s;      // a heading or label wholly in capitals counts as one
   return s.split(' · ').map(part => {
     const t = part.trim();
@@ -146,6 +159,6 @@ function wordsIn(text, tag) {
   new MutationObserver(list => list.forEach(m => m.type === 'characterData' ? one(m.target) : m.addedNodes.forEach(all)))
     .observe(document.body, { childList: true, characterData: true, subtree: true });
 })();
-""".replace("__WORDS__", json.dumps(WORDS)).replace("__SCREEN__", json.dumps(SCREEN_WORDS))
+""".replace("__WORDS__", json.dumps(WORDS)).replace("__SCREEN__", json.dumps(SCREEN_WORDS)).replace("__PHRASES__", json.dumps(SCREEN_PHRASES))
 
-__all__ = ["SCREEN_WORDS", "WORDS", "WORDS_CSS", "WORDS_JS"]
+__all__ = ["SCREEN_PHRASES", "SCREEN_WORDS", "WORDS", "WORDS_CSS", "WORDS_JS"]

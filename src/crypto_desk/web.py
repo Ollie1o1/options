@@ -313,7 +313,7 @@ class CryptoWebApp:
 
         lines = []
         for coin in ("BTC", "ETH"):
-            r = self.desk.coin_odds(coin)["regime"]
+            r = self.desk.coin_regime(coin)
             calm = float(r["calmer_than"])
             lines.append(f"{coin}: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
                          f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(calm)}.")
