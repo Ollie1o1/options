@@ -362,7 +362,7 @@ function renderThesisTab() {
   const mac = reg.macro || {}, eq = reg.equity || {}, cr = reg.crypto || {};
   const optPb = reg.options_playbook || {}, crPb = reg.crypto_playbook || {};
   const chips = [
-    ok(mac.vix) ? `VIX ${num(mac.vix,1)} (${esc(mac.vix_term_label || 'n/a')})` : null,
+    ok(mac.vix) ? `VIX ${num(mac.vix,1)} (${esc(mac.vix_term_label || 'n/a')}${mac.vix_as_of ? ', ' + esc(mac.vix_as_of) : ''})` : null,
     ok(mac.hy_oas) ? `HY OAS ${num(mac.hy_oas,2)}%` : null,
     ok(mac.fed_liq_chg_4w_b) ? `Fed Liq 4w ${mac.fed_liq_chg_4w_b >= 0 ? '+' : ''}${num(mac.fed_liq_chg_4w_b,0)}B` : null,
     eq.spy_above_200 !== null && eq.spy_above_200 !== undefined ? `SPY ${eq.spy_above_200 ? '> 200d' : '< 200d'}` : null,

@@ -10,7 +10,7 @@ import datetime as dt
 import math
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.capital_risk import capital_at_risk_for_row
 from src.fill_experiment import (
@@ -26,6 +26,7 @@ from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile
 from src.radar.live_options import options_execution_window_guidance
 from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
+from src.utils import is_short_position
 
 
 def compute_portfolio_heat(
@@ -185,7 +186,9 @@ def close_paper_option(
         entry_px = float(d.get("net_credit") or d.get("entry_price") or 0.0)
         qty = float(d.get("quantity") or 1.0)
         exit_px = max(0.0, float(exit_price))
-        is_short = any(tok in strat.lower() for tok in ("bull put", "bear call", "short", "iron condor", "covered call"))
+        if str(d.get("status") or "").upper() != "OPEN":
+            raise ValueError(f"Trade #{entry_id} is already closed")
+        is_short = is_short_position(strat)
         if entry_px > 0:
             pnl_per_sh = (entry_px - exit_px) if is_short else (exit_px - entry_px)
             pnl_pct = round(pnl_per_sh / entry_px, 4)
@@ -214,6 +217,43 @@ def close_paper_option(
         con.close()
 
 
+def _o1_name(payload: Mapping[str, Any], ticker: str, strategy: str, expiration: str, strikes: str) -> Optional[str]:
+    """The fill name of a Test O1 trade, or None. Registered trade: SPY bull put, 60 to 120 days (the width is not checked).
+
+    Only names starting with 'O1' count toward its 20 fills, so every screen has to name the same trade the same way.
+    """
+    low = strategy.lower()
+    bull_put = "bull put" in low or ("wide spread" in low and str(payload.get("direction") or "LONG").upper() != "SHORT"
+                                     and str(payload.get("opt_type") or "put").lower() == "put")
+    if ticker != "SPY" or not bull_put:
+        return None
+    try:
+        if not 60 <= (dt.date.fromisoformat(expiration[:10]) - dt.date.today()).days <= 120:
+            return None
+    except ValueError:
+        return None
+    return f"O1 Bull Put {strikes} {expiration[:10]}".replace("  ", " ")
+
+
+def package_quote(legs: Iterable[Any], *, is_credit: bool) -> Tuple[Optional[float], Optional[float]]:
+    """Bid and ask of a whole structure from its legs' own quotes. (None, None) when any leg has no usable quote.
+
+    Test O1 measures a fill from these two, so they are quoted or left blank, never filled in.
+    """
+    bid = ask = 0.0
+    seen = False
+    for leg in legs:
+        get = leg.get if isinstance(leg, Mapping) else (lambda k, _leg=leg: getattr(_leg, k, None))
+        b, a, qty = get("bid"), get("ask"), int(get("qty") or 1)
+        if b is None or a is None or not 0.0 <= float(b) <= float(a) or float(a) <= 0.0:
+            return None, None
+        ours = (str(get("side")).upper() == "SELL") == is_credit
+        bid += qty * (float(b) if ours else -float(a))
+        ask += qty * (float(a) if ours else -float(b))
+        seen = True
+    return (round(bid, 2), round(ask, 2)) if seen and bid > 0.0 else (None, None)
+
+
 def build_trade_staging_ticket(
     payload: Dict[str, Any],
     *,
@@ -238,12 +278,17 @@ def build_trade_staging_ticket(
     is_credit = bool(payload.get("is_credit", False))
     tfsa_legal = bool(payload.get("tfsa_legal", asset_type == "stock"))
     mid = float(payload.get("mid_price") or payload.get("price") or 0.0)
-    bid = float(payload.get("bid") or max(0.01, mid - 0.05))
-    ask = float(payload.get("ask") or (mid + 0.05))
+    legs = payload.get("legs") or []
+    raw_bid, raw_ask = package_quote(legs, is_credit=is_credit) if legs else (payload.get("bid"), payload.get("ask"))
+    quoted = bool(raw_bid and raw_ask and 0.0 < float(raw_bid) <= float(raw_ask))
+    # Without a quote the ladder still needs a width, so it assumes one and says so; the fill form stays blank.
+    bid = float(raw_bid or 0.0) if quoted else max(0.01, mid - 0.05)
+    ask = float(raw_ask or 0.0) if quoted else mid + 0.05
     max_risk_per_unit = float(payload.get("max_risk_usd") or 0.0)
     expiration = str(payload.get("expiration") or "")
     strikes_label = str(payload.get("strikes_label") or "")
     strat_low = strategy.lower()
+    o1_name = _o1_name(payload, ticker, strategy, expiration, strikes_label) if asset_type == "option" else None
     cand_dir = "bear" if ("bear" in strat_low or "long put" in strat_low or "short" in strat_low) else "bull"
 
     gates: List[Dict[str, str]] = []
@@ -267,7 +312,7 @@ def build_trade_staging_ticket(
             "code": str(ew_flag or exec_win.get("window") or "OPTIMAL"),
             "msg": str(exec_win.get("note") or ""),
         })
-        if strategy.upper().startswith("O1") or ("bull put" in strat_low and ticker == "SPY"):
+        if o1_name is not None:
             if str(o1_v.get("verdict") or "") == "FAIL":
                 blocked = True
                 gates.append({
@@ -418,14 +463,18 @@ def build_trade_staging_ticket(
                 else f"0 contracts fit — 1 contract risks ${risk_c:,.0f} vs ${eff_budget:,.0f} budget/heat cap"
             ),
         }
-        if qty_c <= 0:
+        if qty_c <= 0 and mid > 0:
             gates.append({"level": "RED", "code": "OVER_RISK_CAP", "msg": sizing["note"]})
+        if mid <= 0:
+            gates.append({"level": "RED", "code": "NO_QUOTE", "msg": "No price is stored for this trade, so it cannot be sized."})
+            sizing.update(qty=0, total_risk_usd=0.0, fits_cap=False, note="Not sized: no price is stored for this trade.")
+            walk_away_limit_px = None
         ladder_dict = {
             "p_mid": lad.p_mid,
             "p_step25": lad.p_step25,
             "p_walk": lad.p_walk,
             "p_cross": lad.p_cross,
-            "step1_label": lad.step1_label,
+            "step1_label": lad.step1_label if quoted else f"No bid and ask are stored: steps assume a $0.10 wide market. {lad.step1_label}",
             "step2_label": lad.step2_label,
             "abort_label": lad.abort_label,
         }
@@ -446,6 +495,9 @@ def build_trade_staging_ticket(
             f"@ ADAPTIVE LIMIT (Patient) ${lad.p_mid:.2f} -> WALK-AWAY ${lad.p_walk:.2f} (k<={k_cap:.2f})"
             + (f"\n{tp_line} | {sl_line}{dte_line}" if tp_line else "")
         )
+        if mid <= 0:
+            ladder_dict = dict.fromkeys(ladder_dict)
+            broker_ticket = f"{side_txt} {ticker} {strikes_label} {expiration}: no price is stored. Get a live quote before you order."
 
     # 5. Calibrated Odds pre-trade brakes (stop-in-noise >= 40% & cheap short-vol credit < 1.15x GARCH)
     p_stop_touched: Optional[float] = None
@@ -545,8 +597,9 @@ def build_trade_staging_ticket(
     except Exception as exc:
         book_impact = {"available": False, "reason": str(exc) or type(exc).__name__}
 
-    is_o1_cand = ticker == "SPY" and "bull put" in strat_low
-    default_struct = f"O1 {strategy} {strikes_label} {expiration}".strip() if is_o1_cand else f"{strategy} {strikes_label}".strip()
+    is_o1_cand = o1_name is not None
+    plain_name = strategy[3:] if strategy.upper().startswith("O1 ") else strategy
+    default_struct = o1_name or f"{plain_name} {strikes_label}".strip()
     thesis_note_in = str(payload.get("thesis_note") or "").strip()[:280]
     setup_tag_in = str(payload.get("setup_tag") or "").strip().upper()[:48]
     if not setup_tag_in:
@@ -603,8 +656,8 @@ def build_trade_staging_ticket(
         "opt_type": str(payload.get("opt_type") or ("put" if "put" in strat_low else "call")).lower(),
         "entry_iv": raw_eiv,
         "entry_delta": _opt_f(payload.get("entry_delta")),
-        "bid": round(bid, 2),
-        "ask": round(ask, 2),
+        "bid": round(bid, 2) if quoted else None,
+        "ask": round(ask, 2) if quoted else None,
         "mid": round(mid, 2),
         "blocked": blocked,
         "gates": gates,

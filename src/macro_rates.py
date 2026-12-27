@@ -23,7 +23,9 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional, Tuple, Union
+
+from src.data_quality import session_of
 
 SERIES = ("DGS10", "DGS2", "T10Y2Y", "DFF", "VIXCLS")
 
@@ -134,28 +136,42 @@ def _http_fetch(series_id: str) -> str:
     return resp.text
 
 
-def _yahoo_fetch(symbol: str) -> Optional[float]:
-    """Latest close for a Yahoo index symbol, or None. Best-effort, no raise."""
+YahooFetcher = Callable[[str], Union[Tuple[str, float], float, None]]
+
+
+def _yahoo_fetch(symbol: str) -> Optional[Tuple[str, float]]:
+    """(date, close) of the latest bar for a Yahoo index symbol, or None. Best-effort, no raise."""
     try:
         import yfinance as yf
         hist = yf.Ticker(symbol).history(period="5d")
         series = hist["Close"].dropna()
         if len(series):
-            return float(series.iloc[-1])
+            return series.index[-1].strftime("%Y-%m-%d"), float(series.iloc[-1])
     except Exception:
         pass
     return None
 
 
-def yahoo_rates_fallback(fetcher: Callable[[str], Optional[float]] = _yahoo_fetch) -> RatesSnapshot:
+def yahoo_rates_fallback(fetcher: YahooFetcher = _yahoo_fetch) -> RatesSnapshot:
     """Build a rates snapshot from yfinance Treasury indices when FRED is down.
 
     CBOE yield indices (^TNX/^IRX/^FVX/^TYX) quote 10x the percentage, so they
     are divided by 10. ^VIX is already the index level. Yahoo has no 2-year, so
     we report the 3-month bill and the 10y-3m slope.
+
+    Each value keeps its own bar's date: on a holiday the latest bar is the session before. A fetcher that gives a
+    bare number has no date to keep, so it gets the latest session's.
     """
+    days: Dict[str, str] = {}
+
+    def read(sym):
+        got = fetcher(sym)
+        day, v = got if isinstance(got, tuple) else (session_of(time.strftime("%Y-%m-%d")), got)
+        days[sym] = day
+        return v
+
     def pct(sym):
-        v = fetcher(sym)
+        v = read(sym)
         if v is None:
             return None
         # ^TNX & friends sometimes quote 10x the percent (CBOE convention,
@@ -166,11 +182,10 @@ def yahoo_rates_fallback(fetcher: Callable[[str], Optional[float]] = _yahoo_fetc
 
     dgs10 = pct("^TNX")
     dgs3mo = pct("^IRX")
-    vix = fetcher("^VIX")
+    vix = read("^VIX")
     t10y3m = round(dgs10 - dgs3mo, 4) if (dgs10 is not None and dgs3mo is not None) else None
-    stamp = time.strftime("%Y-%m-%d")
-    as_of = {k: stamp for k, v in (("DGS10", dgs10), ("DGS3MO", dgs3mo),
-                                   ("VIX", vix)) if v is not None}
+    as_of = {k: days[sym] for k, sym, v in (("DGS10", "^TNX", dgs10), ("DGS3MO", "^IRX", dgs3mo),
+                                            ("VIX", "^VIX", vix)) if v is not None}
     return RatesSnapshot(
         dgs10=dgs10, dgs2=None, t10y2y=None, dff=None,
         vixcls=(round(float(vix), 2) if vix is not None else None),
@@ -209,7 +224,7 @@ def _write_cache(snap: RatesSnapshot, *, cache_path: Optional[str] = None) -> No
 def refresh_rates_cache(
     *,
     fetcher: Callable[[str], str] = _http_fetch,
-    yahoo_fetcher: Callable[[str], Optional[float]] = _yahoo_fetch,
+    yahoo_fetcher: YahooFetcher = _yahoo_fetch,
     cache_path: Optional[str] = None,
 ) -> RatesSnapshot:
     """Force a fresh macro-rates fetch and atomically update ``macro_rates_cache.json``."""
@@ -225,7 +240,7 @@ def refresh_rates_cache(
 
 def fetch_rates_snapshot(fetcher: Callable[[str], str] = _http_fetch,
                          use_cache: bool = True,
-                         yahoo_fetcher: Callable[[str], Optional[float]] = _yahoo_fetch
+                         yahoo_fetcher: YahooFetcher = _yahoo_fetch
                          ) -> RatesSnapshot:
     """Fetch the latest value of each macro series into a RatesSnapshot.
 

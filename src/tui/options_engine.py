@@ -2064,11 +2064,15 @@ def describe_cal_pop_for_row(row: OptionScanRow) -> Optional[str]:
         if len(row.legs) >= 2:
             strikes = sorted(lg.strike for lg in row.legs)
             width = max(0.0, strikes[-1] - strikes[0])
+        # A bought option is fitted on its own delta; a spread on the leg it sells.
+        delta = row.short_delta if row.short_delta is not None else (row.legs[0].delta if len(row.legs) == 1 else None)
+        if delta is None or row.iv_pct is None:
+            return None
         payload = {
             "strategy_name": row.strategy,
-            "delta": row.short_delta if row.short_delta is not None else 0.25,
+            "delta": delta,
             "dte": row.dte,
-            "entry_iv": (row.iv_pct / 100.0) if row.iv_pct is not None else 0.25,
+            "entry_iv": row.iv_pct / 100.0,
             "iv_rank_score": 0.5,
             "credit_to_width": (row.mid_price / width) if (row.is_credit and width > 0) else 0.0,
         }

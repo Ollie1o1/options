@@ -670,6 +670,7 @@ def row_features(row: Dict[str, Any]) -> Dict[str, float]:
         return 0.0
 
     out = {k: pick(v) for k, v in _ALIASES.items()}
+    out["dte"] = out["dte"] or 365.0 * pick(("T_years",))   # scan boards carry the time to expiry in years
     out["abs_delta"] = abs(out["abs_delta"])
 
     credit = pick(("net_credit", "credit", "premium_received"))
@@ -782,12 +783,19 @@ def describe_row(row: Dict[str, Any], model: Optional[Model],
     Returns None when there is no shipped model, or when the prediction lands
     in a bucket the model was never checked in. A bare probability with no
     support behind it is precisely the number this module replaces, so it is
-    better to draw nothing.
+    better to draw nothing. The same goes for a trade unlike the ones it was
+    fitted on: an 85-day option, when nothing past 59 days was in the sample,
+    is a straight line drawn far outside the data (a long put read 69% while
+    the book's long puts closed green 31% of the time).
     """
     if model is None or rel is None or len(rel) == 0:
         return None
 
-    frame = pd.DataFrame([{**row_features(row),
+    features = row_features(row)
+    for name, mean, std in zip(model.features, model.mean, model.std):
+        if name in ("abs_delta", "dte") and abs(features[name] - float(mean)) > 3.0 * float(std):
+            return None
+    frame = pd.DataFrame([{**features,
                            "strategy": str(row.get("strategy")
                                            or row.get("strategy_name") or "")}])
     p = float(predict(model, frame)[0])

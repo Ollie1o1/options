@@ -8,8 +8,9 @@ import click
 from src.own_picks import list_equity_picks, log_equity_pick
 from src.radar import RadarSnapshot, TickerDossier, build_dossier, load_cached_radar, run_radar
 from src.radar.live_options import refresh_local_prices
-from src.structure.express import compare_vehicles
+from src.structure.express import MODELED_PRICE, compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
+from src.utils import signed_usd
 
 TIER_PLAIN = {
     "VALIDATED": "PROVEN",
@@ -139,9 +140,11 @@ def plain_english_vehicle_verdict(rows: List[VehicleComparison], view: DetailedV
     extra = ""
     if shares is not None:
         extra = f" (Simpler alternative: {shares.description} at just {shares.friction_pct_of_reward:.2f}% friction.)"
+    if best.entry_price_context == MODELED_PRICE:
+        extra += " No option quote is stored for this, so its price is worked out by a model: get a live quote before you order."
     return (
         f"BEST CHOICE FOR THIS VIEW: {best.vehicle} ({best.description}) — "
-        f"estimated edge ${best.ev_view_net_usd:+,.0f} after {best.friction_pct_of_reward:.1f}% spread cost. "
+        f"estimated edge {signed_usd(best.ev_view_net_usd)} after {best.friction_pct_of_reward:.1f}% spread cost. "
         f"Execution rule: {best.walk_away_label}.{extra}"
     )
 
@@ -320,6 +323,8 @@ def guide_cmd(ctx: click.Context) -> None:
                     if dos.atm_iv is not None
                     else ((dos.rv_20_ann / 100.0) if dos.rv_20_ann else 0.25)
                 )
+                if dos.atm_iv is None and not dos.rv_20_ann:
+                    console.print(f"[#d6a452]Nothing here measures how much {tk} moves, so this uses a 25% a year guess.[/]")
                 view = DetailedView(
                     symbol=tk, direction=d_map[d_choice], target_move_pct=tgt,
                     horizon_days=days, risk_budget_usd=risk, account_type="tfsa", owns_100_shares=owns,

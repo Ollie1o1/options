@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from src.occ_archive import archive_occ_daily, parse_occ_volume_csv, scan_occ_uoa
 from src.own_picks import build_mistake_cost_report, close_equity_pick, log_equity_pick
@@ -105,7 +107,15 @@ class TestWebAndMorningRitual(unittest.TestCase):
         self.assertEqual(len(ritual["steps"]), 5)
         self.assertIn("MORNING RITUAL", format_morning_ritual_markup(ritual))
 
-        sb = build_desk_express(ticker="SPY", direction="BULLISH", target_pct=8.0, days=30, risk_usd=500.0, allow_live=False)
+        # Prices come from a stand-in: with none stored there is nothing to compare, and nothing is made up.
+        with tempfile.TemporaryDirectory() as td:
+            from src.tui.state import DeskDataProvider
+
+            prov = DeskDataProvider(chain_db=str(Path(td) / "none.db"))
+            dos = SimpleNamespace(spot=600.0, atm_iv=18.0, rv_20_ann=15.0)
+            with patch.object(prov, "get_dossier", return_value=dos):
+                sb = build_desk_express(ticker="SPY", direction="BULLISH", target_pct=8.0, days=30, risk_usd=500.0,
+                                        allow_live=False, provider=prov)
         self.assertEqual(sb["ticker"], "SPY")
         self.assertEqual(len(sb["curve"]["prices"]), 41)
         self.assertGreater(len(sb["vehicles"]), 0)

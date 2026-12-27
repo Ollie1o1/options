@@ -50,9 +50,11 @@ def test_the_currency_saving_uses_a_years_turnover_not_the_first_buy_times_twelv
 
 def test_the_newest_stored_vix_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.alpha import macro_plumbing as mp
+    from src.data_quality import session_of
 
     today = dt.date.today()
-    old, new = (today - dt.timedelta(days=3)).isoformat(), (today - dt.timedelta(days=1)).isoformat()
+    new = session_of((today - dt.timedelta(days=1)).isoformat())          # a holiday or weekend has no close of its own
+    old = session_of((dt.date.fromisoformat(new) - dt.timedelta(days=1)).isoformat())
     (tmp_path / "data/odds_cache").mkdir(parents=True)
     (tmp_path / "data/macro_rates_cache.json").write_text(json.dumps({"as_of": {"VIXCLS": old}, "vixcls": 21.0}))
     (tmp_path / "data/odds_cache/vix_latest.json").write_text(json.dumps({"date": new, "vix": 17.0}))

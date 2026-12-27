@@ -8,7 +8,7 @@ from typing import Optional
 import click
 
 from src.radar import build_dossier
-from src.structure.express import compare_vehicles
+from src.structure.express import compare_vehicles, no_workbench_text, workbench_inputs
 from src.structure.types import DetailedView
 from .render import make_console, render_express_table
 
@@ -57,16 +57,11 @@ def express_cmd(
 
     sym = ticker.upper().strip()
     dos = build_dossier(sym, ohlcv_db=ohlcv_db, cache_path=cache_path, chain_db=chain_db, fetch_chain=live)
-    use_spot = spot if spot is not None else (dos.spot if dos.spot is not None else 100.0)
-    use_iv = (
-        iv
-        if iv is not None
-        else (
-            (dos.atm_iv / 100.0)
-            if dos.atm_iv is not None
-            else ((dos.rv_20_ann / 100.0) if dos.rv_20_ann else 0.25)
-        )
-    )
+    known_spot, known_iv = workbench_inputs(dos)
+    use_spot = spot if spot is not None else known_spot
+    use_iv = iv if iv is not None else known_iv
+    if use_spot is None or use_iv is None:
+        raise click.ClickException(no_workbench_text(sym, use_spot) + " Or give your own with --spot and --iv.")
 
     dir_map = {"bull": "BULLISH", "bear": "BEARISH", "neutral": "NEUTRAL"}
     d_full = dir_map[direction.lower()]

@@ -73,9 +73,15 @@ LogFillModal, QuickLogModal, ClosePickModal, BloombergCommandModal, RebalanceMod
 #logfill-dialog, #quicklog-dialog, #closepick-dialog, #paperopt-dialog {
     width: 68;
     height: auto;
+    max-height: 100%;
+    overflow-y: auto;
     border: thick $primary;
     background: $surface;
     padding: 1 2;
+}
+
+#logfill-dialog {
+    padding: 0 2;
 }
 
 .po-row {

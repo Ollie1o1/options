@@ -37,6 +37,7 @@ from src.decision_hub.scenarios import (
     hold_sigma,
 )
 from src.structure.execution_plan import calibrated_limit_k
+from src.utils import signed_usd
 
 MIN_RANK_DTE: int = 21
 MAX_RANK_DTE: int = 180
@@ -206,7 +207,7 @@ def _score_equity_candidate(
         chop_score = _clamp(1.0 - chop_bleed / denom, 0.0, 1.0)
     p_payoff = round((0.65 * rr_score + 0.35 * chop_score) * 25.0, 2)
     payoff_lbl = "target" if (target_dist_frac is not None and target_dist_frac > 0.0) else "+1σ"
-    payoff_det = f"{payoff_lbl} net ${payoff_fav:+,.0f} vs -${max_loss:,.0f} max loss (chop ${chop:+,.0f})."
+    payoff_det = f"{payoff_lbl} net {signed_usd(payoff_fav)} vs -${max_loss:,.0f} max loss (chop {signed_usd(chop)})."
 
     # 3. IV & Term-Structure Value (0..20 pts)
     atm_iv = _finite((exp_surface or {}).get("atm_iv")) or _finite(vehicle.get("iv"))

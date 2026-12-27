@@ -56,6 +56,13 @@ class AlertEvent:
     cli_cmd: str = "opt today"
 
 
+def _vix_text(vix: Optional[float], term: Any) -> str:
+    """The VIX, with the shape of its curve only when that is known."""
+    if vix is None:
+        return "—"
+    return f"{vix:.1f} ({term})" if term in ("CONTANGO", "BACKWARDATION") else f"{vix:.1f}"
+
+
 def load_notify_state(path: str = DEFAULT_STATE_PATH) -> Dict[str, Any]:
     full = Path(repo_path(path))
     try:
@@ -532,7 +539,7 @@ def build_morning_embed(
 
     spy_s = f"${snap.spy_last:.2f} ({snap.spy_chg_1d_pct:+.1f}%)" if snap.spy_last is not None else "—"
     qqq_s = f"{snap.qqq_chg_1d_pct:+.1f}%" if snap.qqq_chg_1d_pct is not None else "—"
-    vix_s = f"{snap.vix:.1f} ({snap.vix_term or '—'})" if snap.vix is not None else "—"
+    vix_s = _vix_text(snap.vix, snap.vix_term)
     rv20_val = getattr(snap, "spy_rv20", None)
     rv_s = f"{rv20_val:.1f}%" if rv20_val is not None else "—"
     kalshi_s = (
@@ -1264,7 +1271,7 @@ def build_morning_api_embed(payload: Dict[str, Any]) -> Dict[str, Any]:
     rv20 = _safe_float(snap.get("spy_rv20"))
     spy_s = f"${spy_last:.2f} ({spy_chg:+.1f}%)" if (spy_last is not None and spy_chg is not None) else "—"
     qqq_s = f"{qqq_chg:+.1f}%" if qqq_chg is not None else "—"
-    vix_s = f"{vix:.1f} ({snap.get('vix_term') or '—'})" if vix is not None else "—"
+    vix_s = _vix_text(vix, snap.get("vix_term"))
     rv_s = f"{rv20:.1f}%" if rv20 is not None else "—"
 
     core_raw = _as_list(snap.get("core_allocation"))
@@ -1298,7 +1305,7 @@ def build_morning_api_embed(payload: Dict[str, Any]) -> Dict[str, Any]:
         book_txt += (
             f"\nHeat: `${float(heat.get('total_heat_usd') or 0):,.0f}` / "
             f"`${float(heat.get('heat_cap_usd') or 0):,.0f}` "
-            f"(`{float(heat.get('heat_pct') or 0):.1f}%` · `{heat.get('status') or 'OK'}`)"
+            f"(`{float(heat.get('heat_pct') or 0):.1f}%` of the account · `{heat.get('status') or 'OK'}`)"
         )
 
     ew = _as_dict(payload.get("execution_window"))

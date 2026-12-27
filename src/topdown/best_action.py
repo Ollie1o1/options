@@ -29,6 +29,7 @@ from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_l
 from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile, rebalance_due_status
 from src.radar.live_options import OPRA_O1_LIQUIDITY_TIER, options_execution_window_guidance
+from src.structure.execution_plan import cent_inside
 
 DEFAULT_EVIDENCE_PATH = "configs/calibrated_evidence.json"
 STUDY_OVERVIEW = "Historical studies and market snapshots"
@@ -88,6 +89,7 @@ class DteOptionRow:
     flags: Tuple[str, ...] = ()
     quote_source: str = ""
     limit_k035: Optional[float] = None
+    credit_cross: Optional[float] = None      # what selling at the bid and buying at the ask brings in
     max_risk_usd: Optional[float] = None
 
     @property
@@ -287,7 +289,7 @@ def _best_archived_spread_for_bucket(
                 if fric > max_fric:
                     continue
                 half_sum = 0.5 * ((sa - sb) + (la - lb))
-                limit_k035 = round(max(cr_cross, cr_mid - 0.35 * half_sum), 2)
+                limit_k035 = cent_inside(max(cr_cross, cr_mid - 0.35 * half_sum), cr_mid, is_credit=True)
                 max_risk_usd = round(max(0.0, (width - limit_k035) * 100.0), 0)
                 flags: List[str] = ["TAXABLE_ONLY", "LIMIT_ONLY"]
                 if exec_flag:
@@ -306,6 +308,7 @@ def _best_archived_spread_for_bucket(
                     "dte": chosen_dte,
                     "strikes": f"{ks:g}/{kl:g}P",
                     "credit_mid": round(cr_mid, 2),
+                    "credit_cross": round(cr_cross, 2),
                     "friction_pct": round(fric, 4),
                     "limit_k035": limit_k035,
                     "max_risk_usd": max_risk_usd,
@@ -362,7 +365,7 @@ def _best_live_spread_for_bucket(
         if fric > max_fric:
             continue
         half_sum = 0.5 * ((sp.ask - sp.bid) + (lp.ask - lp.bid))
-        limit_k035 = round(max(cr_cross, cr_mid - 0.35 * half_sum), 2)
+        limit_k035 = cent_inside(max(cr_cross, cr_mid - 0.35 * half_sum), cr_mid, is_credit=True)
         max_risk_usd = round(max(0.0, (width - limit_k035) * 100.0), 0)
         flags: List[str] = ["TAXABLE_ONLY", "LIMIT_ONLY"]
         if exec_flag:
@@ -381,6 +384,7 @@ def _best_live_spread_for_bucket(
             "dte": int(sl.dte),
             "strikes": f"{sp.strike:g}/{lp.strike:g}P",
             "credit_mid": round(cr_mid, 2),
+            "credit_cross": round(cr_cross, 2),
             "friction_pct": round(fric, 4),
             "limit_k035": limit_k035,
             "max_risk_usd": max_risk_usd,
@@ -709,6 +713,7 @@ def build_best_action(
                 dte=cand["dte"] if cand else None,
                 strikes=cand["strikes"] if cand else "—",
                 credit_mid=cand["credit_mid"] if cand else None,
+                credit_cross=cand.get("credit_cross") if cand else None,
                 friction_pct=cand["friction_pct"] if cand else None,
                 p_win=float(bev["p_win"]) if bev.get("p_win") is not None else None,
                 p_win_ci95=ci_tup,

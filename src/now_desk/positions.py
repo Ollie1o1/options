@@ -147,7 +147,7 @@ def open_positions(
             for c in pb.mark_positions(live, book=book, db_path=repo_path(crypto_paper_db)):
                 rows.append(_row(name, c["id"], str(c["coin"]), str(c["side"]).upper(), asset="crypto",
                                  what="waiting to fill" if c["status"] == "working" else f"{_num(c.get('leverage')) or 1:g}x perp",
-                                 opened=_day(c.get("opened_ms") or c.get("created_ms")), entry=_num(c["entry_px"]), mark=_num(c["mark_px"]),
+                                 opened=_day(c.get("opened_ms") or c.get("created_ms")), entry=_num(c["entry_px"]) if c["status"] == "open" else None, mark=_num(c["mark_px"]),
                                  mark_as_of=asof if not c["mark_stale"] else "last saved mark", stop=_num(c.get("stop_px")),
                                  target=_num(c.get("target_px")), risk_usd=_num(c.get("planned_risk_usd")), liq=_num(c.get("liq_px")),
                                  pnl_usd=_num(c["net_pnl_usd"]) if c["status"] == "open" else None, value_usd=_num(c["notional_usd"]),

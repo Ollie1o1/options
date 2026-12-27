@@ -45,8 +45,15 @@ from src.web_desk.builders import (
     run_desk_stage_ticket,
     run_desk_update_profile,
 )
+from src.web_desk.freshness import invalidate_desk_overview_cache
 from src.web_desk.sides import build_desk_sides
 from src.web_desk.ui import TERMINAL_HTML
+
+# POSTs that only work something out. Every other one changes a list the desk shows, so the saved page is dropped.
+DESK_READ_ONLY_POSTS = frozenset({
+    "/desk/api/stage-ticket", "/desk/api/options/analyze", "/desk/api/options/replay/new", "/desk/api/options/replay/resolve",
+})
+DECIDE_WRITES = ("/decide/api/journal/", "/decide/api/log-fill", "/decide/api/refresh")
 
 
 def build_reports_index_html() -> str:
@@ -154,6 +161,8 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             reply = decide_web.get_app().handle(method, self.path, headers=dict(self.headers.items()), body=body)
             if reply is None:
                 return False
+            if method == "POST" and self.path.startswith(DECIDE_WRITES):
+                invalidate_desk_overview_cache()
             self._send(reply.status, reply.body, reply.content_type, reply.headers)
             return True
 
@@ -383,6 +392,8 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 else:
                     self._send(404, b'{"error":"not found"}', "application/json")
                     return
+                if path not in DESK_READ_ONLY_POSTS:
+                    invalidate_desk_overview_cache()        # before the reply: the page reloads as soon as it has it
                 self._send(200, json.dumps(data).encode("utf-8"), "application/json")
             except Exception as exc:
                 self._send(500, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")

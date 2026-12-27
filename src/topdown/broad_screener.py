@@ -67,9 +67,9 @@ def _occ_symbol_count(occ_db: str = "data/occ_oi.db") -> int:
         con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
         try:
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "occ_daily" not in tables:
+            if "occ_daily_oi" not in tables:
                 return 0
-            row = con.execute("SELECT COUNT(DISTINCT symbol) FROM occ_daily").fetchone()
+            row = con.execute("SELECT COUNT(DISTINCT symbol) FROM occ_daily_oi").fetchone()
             return int(row[0] or 0) if row else 0
         finally:
             con.close()

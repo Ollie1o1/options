@@ -21,6 +21,7 @@ from src.profile import (
 from src.radar import load_cached_radar, run_radar
 from src.radar.scanners import load_local_ohlcv_safe
 from .render import make_console
+from src.utils import signed_usd
 
 
 def _load_open_vm_holdings(own_picks_db: str) -> Dict[str, float]:
@@ -215,7 +216,7 @@ def rebalance_cmd(
             f"{o.current_shares:g}",
             f"{o.target_shares:g}",
             ord_txt,
-            f"${o.delta_usd:+,.2f}" if o.action != "HOLD" else "$0.00",
+            signed_usd(o.delta_usd, 2) if o.action != "HOLD" else "$0.00",
         )
     console.print(tbl)
     console.print(

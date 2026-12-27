@@ -14,6 +14,7 @@ from datetime import datetime, date
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 from src.paths import repo_path
+from src.utils import signed_usd
 
 # Add project root and src to sys.path for direct execution
 _file_path = Path(__file__).resolve()
@@ -586,8 +587,8 @@ def _print_equity_curve(closed_trades: list, width: int, min_trades: int = 10):
                                    style_name=('good' if cum >= 0 else 'bad')):
             print("  " + ln)
         end_style = 'good' if cum >= 0 else 'bad'
-        print(ui.kv_line("Final", fmt.style(f"${cum:+,.0f}", end_style)
-                         + fmt.style(f"   peak ${peak:+,.0f}", 'muted')))
+        print(ui.kv_line("Final", fmt.style(signed_usd(cum), end_style)
+                         + fmt.style(f"   peak {signed_usd(peak)}", 'muted')))
         # Drawdown drawn as its own mini equity curve, negated so it droops
         # below a flat "at peak" surface instead of a bar-height-means-badness
         # sparkline — same visual language as the curve above, and correctly
@@ -601,7 +602,7 @@ def _print_equity_curve(closed_trades: list, width: int, min_trades: int = 10):
         print(ui.kv_line("Max DD", fmt.style(f"-${max_dd:,.0f}", 'bad')))
     else:
         print(f"  {title}")
-        print(f"  Final: ${cum:+,.0f}   peak ${peak:+,.0f}   max DD -${max_dd:,.0f}")
+        print(f"  Final: {signed_usd(cum)}   peak {signed_usd(peak)}   max DD -${max_dd:,.0f}")
 
 
 def _print_greeks_by_ticker(by_ticker: dict, width: int, top: int = 8):

@@ -546,7 +546,7 @@ class DeribitSurface:
         conf: Dict[str, Any] = {}
         density: Density = rnd_from_smile(
             strikes_samp, ivs_samp, t, fwd, 0.0,
-            confidence_out=conf, lo=lo, hi=hi, grid_n=grid_n,
+            confidence_out=conf, lo=lo, hi=hi, grid_n=grid_n, check_mean=False,
         )
         return {
             "density": density,

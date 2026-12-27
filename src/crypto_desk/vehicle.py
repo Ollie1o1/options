@@ -32,11 +32,17 @@ from src.crypto_desk.pricing import (
     max_safe_leverage,
     oracle_ratio,
 )
+from src.utils import signed_usd
 
 IV_RV_RICH_THRESHOLD: float = 1.20
 IV_RV_CHEAP_THRESHOLD: float = 0.90
 DERIBIT_OPTION_FEE_RATE: float = 0.0003      # 0.03% of underlying
 DERIBIT_OPTION_FEE_CAP_FRAC: float = 0.125   # Capped at 12.5% of option premium
+
+
+def _cost_usd(x: float) -> str:
+    """A cost in dollars; one you are paid reads ``-$1``, never ``$-1``."""
+    return signed_usd(x).lstrip("+")
 
 
 def _check_positive_finite(name: str, val: float) -> float:
@@ -480,12 +486,12 @@ def compare_perp_vs_option(
         if vol_tax_usd is not None and vol_tax_usd > 0.0 and perp_total_cost_usd > vol_tax_usd:
             verdict = "TOSS_UP"
             warnings.append(
-                f"FUNDING_EXCEEDS_VOL_TAX: Perp carry+fees (${perp_total_cost_usd:,.0f}) exceed "
+                f"FUNDING_EXCEEDS_VOL_TAX: Perp carry+fees ({_cost_usd(perp_total_cost_usd)}) exceed "
                 f"option vol tax (${vol_tax_usd:,.0f}) over {hrs / 24.0:.1f}d hold."
             )
             verdict_reason = (
                 f"IV is RICH (IV/RV = {iv_rv_ratio:.2f}), but punishing perp funding+fees "
-                f"(${perp_total_cost_usd:,.0f}) eat the ${vol_tax_usd:,.0f} vol tax."
+                f"({_cost_usd(perp_total_cost_usd)}) eat the ${vol_tax_usd:,.0f} vol tax."
             )
         else:
             verdict = "HYPERLIQUID_PERP"
@@ -500,8 +506,8 @@ def compare_perp_vs_option(
             verdict = "PERP_IF_TIGHT_STOP"
             verdict_reason = (
                 f"IV is FAIR (IV/RV = {iv_rv_ratio:.2f}) with tight {stop_d * 100.0:.1f}% stop "
-                f"({stop_to_liq_ratio:.1f}x liq buffer) and lower carry (${perp_total_cost_usd:,.0f}) "
-                f"than option theta drag (${theta_drag_hold:,.0f})."
+                f"({stop_to_liq_ratio:.1f}x liq buffer) and lower carry ({_cost_usd(perp_total_cost_usd)}) "
+                f"than option theta drag ({_cost_usd(theta_drag_hold)})."
                 if iv_rv_ratio is not None
                 else "Tight stop with safe liq buffer and lower perp carry than option theta drag."
             )
@@ -510,7 +516,7 @@ def compare_perp_vs_option(
             iv_txt = f"IV/RV = {iv_rv_ratio:.2f}" if iv_rv_ratio is not None else "IV/RV unavailable"
             verdict_reason = (
                 f"Vol regime {vol_regime} ({iv_txt}): weigh Deribit option defined-risk convexity "
-                f"(theta drag ${theta_drag_hold:,.0f}) against Hyperliquid perp carry (${perp_total_cost_usd:,.0f})."
+                f"(theta drag {_cost_usd(theta_drag_hold)}) against Hyperliquid perp carry ({_cost_usd(perp_total_cost_usd)})."
             )
 
     funding_dir_lbl = "pay" if funding_cost_usd >= 0.0 else "earn"
@@ -519,7 +525,7 @@ def compare_perp_vs_option(
         f"Risk-matched ${prem_total:,.0f} = {eff_lev:.2f}x HL perp (liq ${liq_est.liq_px:,.2f}, "
         f"{stop_to_liq_ratio:.1f}x stop-to-liq{' [LIQ_TRAP]' if liq_trap else ''}) | "
         f"Perp BE {perp_be_move_frac * 100.0:+.2f}% ({funding_dir_lbl} ${abs(funding_cost_usd):,.0f} funding) "
-        f"vs Option BE {opt_be_move_frac * 100.0:+.2f}% (theta drag ${theta_drag_hold:,.0f})"
+        f"vs Option BE {opt_be_move_frac * 100.0:+.2f}% (theta drag {_cost_usd(theta_drag_hold)})"
     )
 
     return CryptoVehicleComparison(

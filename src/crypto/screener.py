@@ -24,6 +24,7 @@ from . import regime as _regime
 from . import scoring as _scoring
 from . import strategy as _strategy
 from src.core.sizing import capped_quantity
+from src.utils import signed_usd
 
 # Reuse the equity formatter for visual consistency. Falls back gracefully if
 # the optional rich/colorama deps are missing.
@@ -785,7 +786,7 @@ def _portfolio_view() -> None:
         closed = df[df["status"] == "CLOSED"]
         realized = float(closed["pnl_usd"].fillna(0).sum())
         win_rate = float((closed["pnl_usd"] > 0).mean()) if not closed["pnl_usd"].dropna().empty else 0.0
-        print(f"  Realized P&L:  ${realized:+,.2f}")
+        print(f"  Realized P&L:  {signed_usd(realized, 2)}")
         print(f"  Win rate:      {win_rate:.0%}")
     if open_n > 0:
         opens = df[df["status"] == "OPEN"]

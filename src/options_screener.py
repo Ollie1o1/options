@@ -390,7 +390,6 @@ from .watchlist import (
     load_watchlist, add_to_watchlist, remove_from_watchlist,
 )
 from .oi_snapshot import load_oi_snapshot
-from .utils import safe_float
 from .spread_scoring import enrich_credit_spreads, enrich_iron_condors
 
 

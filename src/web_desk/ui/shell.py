@@ -46,7 +46,7 @@ SHELL_BODY = """</style>
       <span class="ctx-group">
         <span id="tb-regime" class="pill">—</span>
         <span id="tb-exec" class="pill" title="H4 OPRA execution window (ET)">CLK —</span>
-        <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Risk in the stock desk's own picks against its cap. X-HEAT counts every book.">STOCK HEAT —</span>
+        <span id="tb-heat" class="pill" style="cursor:pointer" onclick="showTab('book')" title="Risk in your open stock picks and paper options, as a share of the account, against the cap. X-HEAT counts every book.">STOCK HEAT —</span>
         <span id="tb-xheat" class="pill info" style="cursor:pointer" onclick="showTab('book'); scrollToUnifiedPortfolio()" title="Risk in every open position, all books together, against your limit">X-HEAT —</span>
         <span id="tb-guard" class="pill info" style="cursor:pointer" onclick="showTab('book')" title="Core TFSA Sleeve drawdown stop-rule state (docs/CORE_SLEEVE_STOP_RULES.md)">SLEEVE —</span>
         <span id="tb-xregime" class="pill info" style="cursor:pointer" onclick="location.href='/decide?tab=thesis'" title="Cross-asset Macro x Vol x Trend Regime Posture (open Decide Catalyst &amp; Thesis tab)">POSTURE —</span>
@@ -61,7 +61,7 @@ SHELL_BODY = """</style>
       <div class="tool-group">
         <span id="tb-fresh" class="pill info" title="Data freshness vs latest completed NYSE session">Checking freshness…</span>
         <button class="btn good-btn" onclick="scanLiveEtfs('bull_put')">Live ETFs</button>
-        <button class="btn" onclick="openQuickFillModal()">Log Fill</button>
+        <button class="btn" onclick="openQuickFillLog()">Log Fill</button>
         <button class="btn" id="btn-upd-prices" onclick="updatePricesLive(false)">Update prices</button>
         <button class="btn" id="btn-upd-alpha" onclick="refreshAlphaLive()">Update options data</button>
         <button class="btn" id="btn-live-tape" onclick="toggleLiveTape()">Live Tape: OFF</button>
@@ -176,7 +176,7 @@ SHELL_BODY = """</style>
     <div class="grid">
       <div class="card c6">
         <h3>Option-Implied Signals → Trade SHARES <span class="pill warn">WATCHLIST</span></h3>
-        <div class="scroll"><table id="a-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW IV Spread</th><th class="num">Put Smirk</th><th class="num">Net GEX ($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
+        <div class="scroll"><table id="a-skew"><thead><tr><th>Ticker</th><th class="num">Quotes from</th><th class="num">Spot then</th><th class="num">CW IV Spread</th><th class="num">Put Smirk</th><th class="num">Net GEX ($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card c6">
         <h3>Macro Plumbing &amp; Alt-Data <span class="pill info">CONTEXT</span></h3>
@@ -207,7 +207,7 @@ SHELL_BODY = """</style>
       <div class="card c12">
         <h3>
           <span>Portfolio Heat &amp; 3-Bucket P&amp;L Attribution (Edge vs Slippage vs Discipline)</span>
-          <button class="btn good-btn" onclick="openQuickFillModal()">+ Log Real Fill</button>
+          <button class="btn good-btn" onclick="openQuickFillLog()">+ Log Real Fill</button>
         </h3>
         <div id="b-heat-strip" style="margin-bottom:10px"></div>
         <div id="b-attr-strip" class="kpi-grid"></div>
@@ -348,7 +348,7 @@ SHELL_BODY = """</style>
           <label>Dir <select id="sb-dir" class="inp"><option value="BULLISH">BULLISH</option><option value="BEARISH">BEARISH</option><option value="NEUTRAL">NEUTRAL</option></select></label>
           <label>Target <input id="sb-tgt" type="range" min="-25" max="25" value="8" oninput="document.getElementById('sb-tgt-v').textContent=(this.value>=0?'+':'')+this.value+'%'" onchange="runSandbox()"/><span id="sb-tgt-v">+8%</span></label>
           <label>Days <input id="sb-days" type="range" min="7" max="180" value="30" oninput="document.getElementById('sb-days-v').textContent=this.value+'d'" onchange="runSandbox()"/><span id="sb-days-v">30d</span></label>
-          <label>Risk $ <input id="sb-risk" class="inp" style="width:74px" value="300"/></label>
+          <label>Risk $ <input id="sb-risk" class="inp" style="width:74px" value="500"/></label>
           <label>Acct <select id="sb-acct" class="inp" onchange="runSandbox()"><option value="tfsa">TFSA</option><option value="taxable">Taxable</option></select></label>
           <label><input id="sb-owns" type="checkbox" onchange="runSandbox()"/> Own 100sh</label>
           <button class="btn good-btn" onclick="runSandbox()">Run Sandbox</button>
@@ -432,8 +432,8 @@ SHELL_BODY = """</style>
         <div id="oh-pane-chain" style="display:none">
           <div class="form-row">
             <input id="oh-ch-tk" class="inp" style="width:82px" value="SPY" placeholder="Ticker"/>
-            <select id="oh-ch-exp" class="inp" onchange="loadWebChain(false)"><option value="">Default (~35d)</option></select>
-            <select id="oh-ch-band" class="inp" onchange="loadWebChain(false)">
+            <select id="oh-ch-exp" class="inp" onchange="loadWebChain(OH_CHAIN_LIVE)"><option value="">Default (~35d)</option></select>
+            <select id="oh-ch-band" class="inp" onchange="loadWebChain(OH_CHAIN_LIVE)">
               <option value="0.12">±12%</option><option value="0.20">±20%</option><option value="0.0">All</option>
             </select>
             <button class="btn" onclick="loadWebChain(false)">Load Archive</button>
@@ -482,7 +482,7 @@ SHELL_BODY = """</style>
             <div class="c6">
               <div class="subcard">
                 <h4>OCC Surges &amp; Skew/GEX Leaders</h4>
-                <div class="scroll"><table id="oi-skew"><thead><tr><th>Ticker</th><th class="num">Spot</th><th class="num">CW Spread</th><th class="num">Net GEX($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
+                <div class="scroll"><table id="oi-skew"><thead><tr><th>Ticker</th><th class="num">Quotes from</th><th class="num">Spot then</th><th class="num">CW Spread</th><th class="num">Net GEX($M)</th><th>Read</th></tr></thead><tbody></tbody></table></div>
               </div>
             </div>
           </div>
@@ -590,7 +590,7 @@ SHELL_BODY = """</style>
   <div class="modal-box">
     <h3 style="margin-top:0;color:var(--primary)">Close Paper Option Position</h3>
     <div id="co-label" style="margin-bottom:8px"></div>
-    <div class="form-row"><label>Exit Price ($) <input id="co-px" class="inp" style="width:110px" placeholder="0.50"/></label></div>
+    <div class="form-row"><label>Exit Price ($) <input id="co-px" class="inp" style="width:110px" placeholder="per share"/></label></div>
     <div class="form-row">
       <label>Post-Mortem Tag
         <select id="co-tag" class="inp">

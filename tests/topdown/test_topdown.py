@@ -70,10 +70,10 @@ class SectorBoardTests(unittest.TestCase):
         tgt = live_target(self.ohlcv)
         assert tgt is not None
         self.assertEqual({r.etf: r.weight for r in board.rows if r.weight > 0},
-                         {k: round(v, 4) for k, v in tgt.weights.items()})
+                         {k: round(v, 6) for k, v in tgt.weights.items()})
         for r in board.rows:
             self.assertEqual(r.posture == "FAVOR", r.weight > 0)
-        self.assertAlmostEqual(board.sleeve_cash or 0.0, round(tgt.cash, 4))
+        self.assertAlmostEqual(board.sleeve_cash or 0.0, round(tgt.cash, 6))
 
     def test_breadth_counts_members_and_excludes_stale_ones(self) -> None:
         board = build_sector_board(self.ohlcv)

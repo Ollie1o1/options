@@ -20,6 +20,7 @@ from src.own_picks import (
 )
 from src.paths import repo_path
 from .render import make_console
+from src.utils import signed_usd
 
 
 def _load_open_paper_options(db_path: str = "paper_trades.db", limit: int = 25) -> List[Dict[str, Any]]:
@@ -273,5 +274,5 @@ def close_cmd(
         tag_s = f" [{tag_u}]" if tag_u else ""
         click.echo(
             f"✓ Closed pick #{pid} ({match['ticker']}): "
-            f"${entry_px:.2f} -> ${float(price):.2f} ({pnl_pct:+.2f}%, ${pnl_usd:+,.2f}){tag_s}"
+            f"${entry_px:.2f} -> ${float(price):.2f} ({pnl_pct:+.2f}%, {signed_usd(pnl_usd, 2)}){tag_s}"
         )

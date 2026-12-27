@@ -13,6 +13,7 @@ Set at import, before any test module runs.
 """
 import os
 import tempfile
+import uuid
 
 os.environ.setdefault(
     "OPTIONS_CANDIDATE_DB",
@@ -44,6 +45,14 @@ os.environ.setdefault("OPTIONS_INTERIM_LOOKS", "off")
 
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _own_settings_file(tmp_path_factory, monkeypatch):
+    """A test that switches the theme must not save it as the owner's, or change what the next test starts with."""
+    from src import settings
+
+    monkeypatch.setattr(settings, "_SETTINGS_PATH", str(tmp_path_factory.getbasetemp() / f"settings-{uuid.uuid4().hex}.json"))
 
 
 @pytest.fixture(autouse=True)

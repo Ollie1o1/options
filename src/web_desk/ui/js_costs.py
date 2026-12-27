@@ -29,8 +29,9 @@ function paintCostBoard() {
   const rows = (d.rows || []).filter(r => CB.side === 'all' || r.side === CB.side), shown = CB.all ? rows : rows.slice(0, 20);
   const body = shown.map((r, i) => {
     const dir = r.side === 'call' ? 'bull' : 'bear', soon = r.earnings_in_days !== null && r.earnings_in_days <= r.dte;
+    const left = daysLeft(r.expiration, r.dte), due = soon ? Math.max(0, r.earnings_in_days - (r.dte - left)) : 0;
     return `<tr><td class="num muted">${i + 1}</td>
-      <td><b>${esc(r.ticker)}</b> ${r.strike} ${r.side}<br><span class="muted">${esc(r.expiration)}, ${r.dte} days left${soon ? ` · reports in ${r.earnings_in_days} days` : ''}</span></td>
+      <td><b>${esc(r.ticker)}</b> ${r.strike} ${r.side}<br><span class="muted">${esc(r.expiration)}, ${left} day${left === 1 ? '' : 's'} left${soon ? ` · reports in ${due} day${due === 1 ? '' : 's'}` : ''}</span></td>
       <td class="num"><b>${r.side === 'call' ? 'up' : 'down'} ${p1(r.move_frac)}</b><br><span class="muted">to $${r.price_needed.toFixed(2)}</span></td>
       <td class="num">${p1(r.usual_frac)}</td>
       <td class="num"><b>${Math.round(r.ratio * 100)}%</b><div class="cb-bar"><i style="width:${Math.min(100, r.ratio * 100).toFixed(0)}%"></i></div></td>

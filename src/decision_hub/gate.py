@@ -507,7 +507,7 @@ def _build_gate_ladder(
     if is_option_vehicle_id(veh_id):
         mid_opt = float(selected_vehicle.get("mid") or 0.0)
         if mid_opt > 0.0:
-            est_cross = mid_opt + 0.05
+            est_cross = max(0.01, mid_opt - 0.05) if selected_vehicle.get("is_credit") else mid_opt + 0.05
             lad = build_walk_away_ladder(
                 structure=f"{symbol} {selected_vehicle.get('name') or veh_id}",
                 is_credit=bool(selected_vehicle.get("is_credit")),
@@ -924,10 +924,14 @@ def evaluate_prebuy_gate(
         c_st, c_head = "red", f"Cost wall breached ({drag:.0f}% eaten by friction/decay)"
     trading = float(selected_vehicle.get("cost_usd") or 0.0)
     given_up = max(trading, -float(selected_vehicle.get("chop_loss_usd") or 0.0), 0.0)      # what `cost_drag` divides
+    quoted_option = asset_class == "equity" and bool(selected_vehicle.get("opt_type")) and bool(selected_vehicle.get("is_real_quote"))
+    hold_days = max(1, int(round(horizon_days)))
     c_detail = (
-        f"If the price stands still this gives up ${given_up:,.2f}"
+        (f"To compare the choices: with patient limit fills and {hold_days} calendar day{'' if hold_days == 1 else 's'} of decay, "
+         f"standing still gives up ${given_up:,.2f}" if quoted_option else f"If the price stands still this gives up ${given_up:,.2f}")
         + (f" (${trading:,.2f} of it to trade, the rest time decay)" if given_up > trading + 0.005 else "")
         + f"; a 1σ move in its favour makes ${float(selected_vehicle.get('right_1sd_usd') or 0.0):,.2f}."
+        + (" The figures at the top pay the full spread and count from the day of the quote." if quoted_option else "")
     )
     if cheap_vol_short_level == "red":
         c_st = "red"

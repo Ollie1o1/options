@@ -2443,9 +2443,6 @@ class PaperManager:
         """
         config = self._load_config()
         rules = _normalize_exit_rules(config)
-        time_exit_dte = rules["time_exit_dte"]
-        spread_tp = rules["spread"]["tp"]
-        spread_sl = rules["spread"]["sl"]
         try:
             rfr = _get_rfr() if _HAS_RFR else 0.045
         except Exception:

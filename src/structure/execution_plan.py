@@ -5,6 +5,7 @@ high-friction fill across Wealthsimple or IBKR.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -38,6 +39,18 @@ class WalkAwayLadder:
     never_chase_warning: bool
 
 
+def cent_inside(limit: float, mid: float, *, is_credit: bool) -> float:
+    """The last whole cent still inside `limit`: up for a credit, down for a debit, never past the middle.
+
+    Plain rounding could print an abort price that breaks the cap it is named after ($4.132 became $4.13, k = 0.38).
+    """
+    if is_credit:
+        cents = math.ceil(limit * 100.0 - 1e-6) / 100.0
+        return round(min(cents, max(round(mid, 2), round(limit, 2))), 2)
+    cents = math.floor(limit * 100.0 + 1e-6) / 100.0
+    return round(max(cents, min(round(mid, 2), round(limit, 2))), 2)
+
+
 def build_walk_away_ladder(
     *,
     structure: str,
@@ -67,7 +80,7 @@ def build_walk_away_ladder(
         p_25 = float(p_mid) + 0.25 * half
         if ev_view_gross_per_share is None:
             k_cap = float(max_concession_k) if max_concession_k is not None else calibrated_limit_k()
-            p_walk = min(float(p_cross), float(p_mid) + k_cap * half)
+            p_walk = cent_inside(min(float(p_cross), float(p_mid) + k_cap * half), float(p_mid), is_credit=False)
             warn = False
             step2_px = min(p_25, p_walk)
             abort_txt = f"HARD ABORT: Cancel if not filled by ${p_walk:.2f} (k<={k_cap:.2f} spread cap)"
@@ -106,6 +119,8 @@ def build_walk_away_ladder(
         k_note = f"k<={float(max_concession_k):.2f} & <={max_friction_to_credit:.0%} friction"
     p_walk = max(floors)
     warn = p_walk > float(p_mid) or p_cross <= 0
+    if not warn:
+        p_walk = cent_inside(p_walk, float(p_mid), is_credit=True)
     step2_px = max(p_25, p_walk)
     return WalkAwayLadder(
         structure=structure,

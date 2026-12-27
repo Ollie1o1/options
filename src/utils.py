@@ -483,6 +483,13 @@ def format_money(x: Any) -> str:
     except (ValueError, TypeError):
         return "-"
 
+def signed_usd(x: float, digits: int = 0) -> str:
+    """A gain or loss in dollars with its sign before the dollar: ``+$1,234`` or ``-$56``, never ``$-56``."""
+    text = f"{abs(x):,.{digits}f}"
+    zero = not text.strip("0.,")
+    return f"{'-' if x < 0 and not zero else '+'}${text}"
+
+
 def determine_moneyness(row: Any) -> str:
     """Determine if option is ITM, ATM, or OTM based on strike vs underlying."""
     try:

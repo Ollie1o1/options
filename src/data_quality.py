@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import math
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Optional, Tuple
+from datetime import datetime, time, timedelta, timezone
+from typing import Any, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger("data_quality")
 
@@ -146,6 +147,26 @@ def is_trading_day(day) -> bool:
     if day.weekday() >= 5:
         return False
     return day.isoformat() not in _US_MARKET_HOLIDAYS_BY_YEAR.get(day.year, set())
+
+
+def session_of(stamp: Any) -> str:
+    """The session a saved closing value belongs to, as ``YYYY-MM-DD``, or "" when the stamp is unreadable.
+
+    A file written on a Sunday, on a holiday or before the open holds the previous close, so its own date would
+    claim a close that never happened.
+    """
+    raw = str(stamp or "")
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if len(raw) > 10:
+        et = when.astimezone(ZoneInfo("America/New_York")) if when.tzinfo else when
+        when = et - timedelta(days=1) if et.time() < time(9, 30) else et
+    day = when.date()
+    while not is_trading_day(day):
+        day -= timedelta(days=1)
+    return day.isoformat()
 
 
 def is_early_close(day) -> bool:

@@ -963,6 +963,8 @@ def build_chart_read(
                     f"Active {sess_name} window runs {sess_mult:.2f}x typical 4h volatility — AND session odds failed calibration by running too narrow, so pad stops ≥1.25x."
                     if is_hot else
                     f"{sess_name} liquidity window runs quieter ({sess_mult:.2f}x) — fakeouts are common; wait for volume confirmation, and still pad stops since session odds run narrow."
+                    if is_quiet else
+                    f"The next 4 hours usually move about as much as any other ({sess_mult:.2f}x). Still pad stops: session odds run narrow."
                 ),
                 layer="range24h",
             )

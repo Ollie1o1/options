@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from src.data_quality import session_of
 from src.own_picks import close_equity_pick, list_equity_picks, log_equity_pick
 from src.paths import repo_path
 
@@ -144,7 +145,7 @@ def estimate_cash_yield_annual(
         val = raw.get("dgs3mo")
         if val is not None and math.isfinite(float(val)) and 0.0 <= float(val) < 20.0:
             y = float(val) / 100.0
-            as_of = (raw.get("as_of") or {}).get("DGS3MO") or "cached"
+            as_of = session_of((raw.get("as_of") or {}).get("DGS3MO")) or "cached"
             return y, f"{y * 100:.2f}% (3m T-bill {as_of})"
     except (OSError, ValueError, TypeError):
         pass

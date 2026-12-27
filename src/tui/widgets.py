@@ -13,6 +13,7 @@ from src.radar.schema import RadarSnapshot, TickerDossier
 from src.structure.types import DetailedView, VehicleComparison
 from .charts import braille_payoff_and_rnd, braille_price_chart
 from .themes import THEME_ORDER
+from src.utils import signed_usd
 
 
 def vol_label(snap: RadarSnapshot) -> str:
@@ -228,9 +229,15 @@ def format_workbench_visual_markup(
             fit = "[#5ec98d]FITS[/]" if v.capital_at_risk_usd <= view.risk_budget_usd * 1.15 else "[#d6a452]OVER[/]"
             lines.append(
                 f"  {star} {v.vehicle:<18} [{col}]{'█' * bar_w:<14}[/] "
-                f"[{col}]${v.ev_view_net_usd:+7,.0f}[/] · cost {v.friction_pct_of_reward:4.1f}% · {fit}{lock}"
+                f"[{col}]{signed_usd(v.ev_view_net_usd):>8}[/] · cost {v.friction_pct_of_reward:4.1f}% · {fit}{lock}"
             )
     return "\n".join(lines) if lines else "[dim]Run Workbench to visualize vehicle edge & friction.[/dim]"
+
+
+def _form_problem(exc: ValueError) -> str:
+    """What to tell the person about a form that was not saved, without Python's own wording for a blank box."""
+    text = str(exc)
+    return "A number is missing or is not a number." if text.startswith(("could not convert", "invalid literal")) else text
 
 
 class HelpModal(ModalScreen[None]):
@@ -306,7 +313,7 @@ class QuickLogModal(ModalScreen[Optional[Dict[str, Any]]]):
             if tgt_px is not None and tgt_px <= 0:
                 raise ValueError("Target price must be positive.")
         except ValueError as exc:
-            self.query_one("#ql-err", Static).update(f"[#e06c75]{exc}[/]")
+            self.query_one("#ql-err", Static).update(f"[#e06c75]{_form_problem(exc)}[/]")
             return
         self.dismiss(
             {
@@ -345,7 +352,7 @@ class ClosePickModal(ModalScreen[Optional[Dict[str, Any]]]):
         self._pick_id = int(pick_id)
         self._ticker = ticker.upper()
         self._entry_price = float(entry_price)
-        self._exit_default = float(current_price) if current_price and current_price > 0 else float(entry_price)
+        self._exit_default = f"{float(current_price):.2f}" if current_price and current_price > 0 else ""
         self._shares = float(shares)
         self._exit_hint = exit_hint
 
@@ -356,7 +363,7 @@ class ClosePickModal(ModalScreen[Optional[Dict[str, Any]]]):
             )
             if self._exit_hint:
                 yield Static(f"[#d6a452]Signal: {self._exit_hint}[/]")
-            yield Input(value=f"{self._exit_default:.2f}", placeholder="Exit Fill Price", id="cp-price")
+            yield Input(value=self._exit_default, placeholder="Exit Fill Price", id="cp-price")
             yield Select(
                 [
                     ("Plan Worked", "PLAN_WORKED"),
@@ -392,7 +399,7 @@ class ClosePickModal(ModalScreen[Optional[Dict[str, Any]]]):
                 raw_tag = self.query_one("#cp-tag", Select).value
                 tag = str(raw_tag).upper() if raw_tag and str(raw_tag) != "Select.BLANK" else "PLAN_WORKED"
             except ValueError as exc:
-                self.query_one("#cp-err", Static).update(f"[#e06c75]{exc}[/]")
+                self.query_one("#cp-err", Static).update(f"[#e06c75]{_form_problem(exc)}[/]")
                 return
             self.dismiss({"pick_id": self._pick_id, "exit_price": exit_px, "notes": note or None, "close_tag": tag})
 
@@ -406,8 +413,8 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
         ticker: str = "SPY",
         structure: str = "Bull Put",
         side: str = "SELL",
-        limit_price: float = 1.00,
-        bid: Optional[float] = None,
+        limit_price: Optional[float] = None,
+        bid: Optional[float] = None,          # blank when no quote is known; a guess here would count as a measurement
         ask: Optional[float] = None,
     ) -> None:
         super().__init__()
@@ -415,8 +422,7 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
         self._structure = structure
         self._side = side.upper()
         self._limit = limit_price
-        self._bid = max(0.05, limit_price - 0.10) if bid is None else float(bid)
-        self._ask = (limit_price + 0.10) if ask is None else float(ask)
+        self._bid, self._ask = bid, ask
 
     def compose(self) -> ComposeResult:
         with Vertical(id="logfill-dialog"):
@@ -429,9 +435,9 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
             yield Input(value=self._ticker, placeholder="Ticker", id="lf-ticker")
             yield Input(value=self._structure, placeholder="Structure (e.g. Bull Put)", id="lf-structure")
             yield Select([("SELL (Credit)", "SELL"), ("BUY (Debit)", "BUY")], value=self._side, id="lf-side")
-            yield Input(value=f"{self._bid:.2f}", placeholder="Bid (spread: natural credit)", id="lf-bid")
-            yield Input(value=f"{self._ask:.2f}", placeholder="Ask (spread: far side)", id="lf-ask")
-            yield Input(value=f"{self._limit:.2f}", placeholder="Limit Posted", id="lf-limit")
+            yield Input(value="" if self._bid is None else f"{self._bid:.2f}", placeholder="Bid (spread: natural credit)", id="lf-bid")
+            yield Input(value="" if self._ask is None else f"{self._ask:.2f}", placeholder="Ask (spread: far side)", id="lf-ask")
+            yield Input(value="" if self._limit is None else f"{self._limit:.2f}", placeholder="Limit Posted", id="lf-limit")
             yield Input(value="", placeholder="Actual Fill Price (optional, blank = Limit)", id="lf-fill-price")
             yield Input(value="", placeholder="Wait Seconds (optional, e.g. 120)", id="lf-wait-s")
             with Horizontal(id="lf-filled-row"):
@@ -467,9 +473,11 @@ class LogFillModal(ModalScreen[Optional[Dict[str, Any]]]):
                 filled = bool(self.query_one("#lf-filled", Switch).value)
                 note = self.query_one("#lf-note", Input).value.strip()
                 if not tk or bid <= 0 or ask < bid or lim <= 0 or fp <= 0:
-                    raise ValueError("Require ticker, positive bid <= ask, and positive limit/fill.")
-            except ValueError as exc:
-                self.query_one("#lf-err", Static).update(f"[#e06c75]{exc}[/]")
+                    raise ValueError("nothing usable typed")
+            except ValueError:
+                self.query_one("#lf-err", Static).update(
+                    "[#e06c75]Type the ticker, the quoted bid and ask, and your limit as numbers. The bid cannot be above the ask.[/]")
+                self.call_after_refresh(self.query_one("#lf-confirm", Button).scroll_visible, animate=False)
                 return
             self.dismiss(
                 {
@@ -734,9 +742,9 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
         ticker: str = "SPY",
         strategy_name: str = "Bull Put",
         expiration: str = "",
-        strike: float = 100.0,
+        strike: Optional[float] = None,
         opt_type: str = "put",
-        entry_price: float = 1.00,
+        entry_price: Optional[float] = None,
         quantity: float = 1.0,
         long_strike: Optional[float] = None,
         max_loss_usd: Optional[float] = None,
@@ -748,9 +756,9 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
         self._ticker = ticker.upper()
         self._strategy = strategy_name
         self._expiration = expiration
-        self._strike = float(strike)
+        self._strike = strike
         self._opt_type = opt_type.lower()
-        self._entry_price = max(0.05, float(entry_price))
+        self._entry_price = entry_price
         self._quantity = max(1.0, float(quantity))
         self._long_strike = long_strike
         self._max_loss_usd = max_loss_usd
@@ -789,14 +797,14 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
                     id="po-type",
                 )
             with Horizontal(classes="po-row"):
-                yield Input(value=f"{self._strike:g}", placeholder="Primary / Short Strike", id="po-strike")
+                yield Input(value=f"{self._strike:g}" if self._strike else "", placeholder="Primary / Short Strike", id="po-strike")
                 yield Input(
                     value=f"{self._long_strike:g}" if self._long_strike else "",
                     placeholder="Long Wing (optional)",
                     id="po-long-strike",
                 )
             with Horizontal(classes="po-row"):
-                yield Input(value=f"{self._entry_price:.2f}", placeholder="Entry Mid ($/sh)", id="po-price")
+                yield Input(value=f"{self._entry_price:.2f}" if self._entry_price else "", placeholder="Entry Mid ($/sh)", id="po-price")
                 yield Input(value=f"{self._quantity:g}", placeholder="Contracts", id="po-qty")
             yield Static("", id="po-err", classes="modal-error")
             with Horizontal(id="paperopt-buttons"):
@@ -825,7 +833,7 @@ class PaperOptionModal(ModalScreen[Optional[Dict[str, Any]]]):
                 if not tk or not exp or k <= 0 or px <= 0 or qty <= 0:
                     raise ValueError("Ticker, expiration, positive strike, price, and quantity required.")
             except ValueError as exc:
-                self.query_one("#po-err", Static).update(f"[#e06c75]{exc}[/]")
+                self.query_one("#po-err", Static).update(f"[#e06c75]{_form_problem(exc)}[/]")
                 return
             self.dismiss(
                 {
