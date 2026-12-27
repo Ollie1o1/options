@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from src.both_sides_ui import SIDES_CSS, SIDES_JS
 from src.price_chart_ui import PRICE_CHART_CSS, PRICE_CHART_JS
+from src.web_feel import FEEL_CSS, FEEL_JS
 from src.web_nav import NAV_CSS, NAV_JS
 
 SHARED_THEME_KEY = "options-desk-theme"
@@ -1761,8 +1762,8 @@ function renderUnifiedPortfolioHtml(u, opts) {
 }
 // ---- end shared quant UI kit ----
 """.strip()
-UI_KIT_JS = UI_KIT_JS + PRICE_CHART_JS + NAV_JS + SIDES_JS
-SHARED_CSS = SHARED_CSS + PRICE_CHART_CSS + NAV_CSS + SIDES_CSS
+UI_KIT_JS = UI_KIT_JS + FEEL_JS + PRICE_CHART_JS + NAV_JS + SIDES_JS
+SHARED_CSS = SHARED_CSS + FEEL_CSS + PRICE_CHART_CSS + NAV_CSS + SIDES_CSS
 
 
 def theme_js(

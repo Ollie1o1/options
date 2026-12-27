@@ -68,6 +68,8 @@ def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
     return dict(val)
 from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
 
+from src.web_pace import wait_quiet
+
 logger = logging.getLogger("crypto_web")
 
 AUTO_REFRESH_SEC: float = 60.0
@@ -144,6 +146,8 @@ class CryptoWebApp:
 
         def work() -> None:
             try:
+                if not force:       # nobody pressed anything: let the page that is opening have the machine first
+                    wait_quiet(5.0)
                 self.desk.refresh(force=force)
                 self._error = ""
             except DeskError as exc:

@@ -9,6 +9,7 @@ Positive = expensive vs fair surface, negative = cheap.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
@@ -92,6 +93,20 @@ def _enforce_constraints(params: np.ndarray) -> np.ndarray:
 
 def _fit_single_expiry(k: np.ndarray, market_iv: np.ndarray,
                        T: float) -> Tuple[Optional[np.ndarray], float]:
+    """`_fit_uncached`, remembered: the search takes about 0.4 s, always ends in the same place for the same input, and
+    one page asks for the same expiry several times."""
+    k, market_iv = np.asarray(k, dtype=float), np.asarray(market_iv, dtype=float)
+    params, quality = _fit_remembered(k.tobytes(), market_iv.tobytes(), float(T))
+    return (None if params is None else np.array(params)), quality
+
+
+@lru_cache(maxsize=4096)
+def _fit_remembered(k: bytes, market_iv: bytes, T: float) -> Tuple[Optional[Tuple[float, ...]], float]:
+    params, quality = _fit_uncached(np.frombuffer(k, dtype=float), np.frombuffer(market_iv, dtype=float), T)
+    return (None if params is None else tuple(params.tolist())), quality
+
+
+def _fit_uncached(k: np.ndarray, market_iv: np.ndarray, T: float) -> Tuple[Optional[np.ndarray], float]:
     """
     Fit SVI params for one expiration slice.
 

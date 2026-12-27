@@ -9,7 +9,7 @@ SHELL_HEAD = r"""<!doctype html>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Crypto Desk</title>
+<title>Crypto</title>
 <style>
 """
 
@@ -19,7 +19,7 @@ SHELL_BODY = r"""</style>
 <header class="app-header">
   <div class="header-inner">
     <div class="bar">
-      <span class="brand"><span class="brand-mark">◆</span>Options Desk</span>
+      <span class="brand"><!--MARK_CRYPTO-->Crypto Desk</span>
       <!--NAV_SECTIONS-->
       <span class="right">
         <span id="h-age" class="muted" style="font-size:12px" role="status"></span>

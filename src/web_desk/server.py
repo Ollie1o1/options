@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from src.web_chrome import SHARED_CSS
 from src.web_vendor import vendor_asset
+from src import web_pace as pace
 from src.web_desk.builders import (
     build_desk_card,
     build_desk_discover,
@@ -177,6 +178,17 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             return True
 
         def do_GET(self) -> None:
+            if self.path.startswith(("/health", "/now/api/data")):      # background checks, nobody is waiting on these
+                self._get()
+                return
+            with pace.request():
+                self._get()
+
+        def do_POST(self) -> None:
+            with pace.request():
+                self._post()
+
+        def _get(self) -> None:
             if self._crypto("GET") or self._decide("GET") or self._now():
                 return
             parsed = urllib.parse.urlparse(self.path)
@@ -346,7 +358,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             self._send(404, b'{"error":"not found"}', "application/json")
 
-        def do_POST(self) -> None:
+        def _post(self) -> None:
             if self._crypto("POST") or self._decide("POST"):
                 return
             parsed = urllib.parse.urlparse(self.path)

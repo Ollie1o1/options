@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _OVERVIEW_TTL_S = 60.0
 _overview_lock = threading.Lock()
@@ -184,33 +184,46 @@ def build_freshness_banner(
     }
 
 
-def warm_all_surfaces() -> None:
-    """Start parallel background warmers for ALL THREE cockpit surfaces (`/desk`, `/crypto`, `/decide`)."""
-    from src.web_terminal import warm_desk_caches
+def _warm_steps() -> List[Tuple[str, Callable[[], Any]]]:
+    """What is built ahead of need, in the order a person meets it: the front page, the desks behind it, the slow reads."""
+    from src import web_terminal
+    from src.crypto_desk import web as crypto_web
+    from src.decision_hub import web as decide_web
+    from src.now_desk import web as now_web
 
-    warm_desk_caches()
+    def front() -> None:
+        app = now_web.get_app()
+        for build in (app._stocks, app.data, app.positions, app.attention):
+            build()
 
-    def _warm_crypto_all() -> None:
-        try:
-            from src.crypto_desk.web import get_app, warm_levels_map
+    def decide() -> None:
+        hub = decide_web.get_app().hub
+        hub.freshness()
+        hub.finder(asset_filter="all")
 
-            get_app().start_refresh(force=False)
-            warm_levels_map()
-        except Exception:  # noqa: BLE001
-            pass
+    return [
+        ("front page", front),
+        ("crypto scan", lambda: crypto_web.get_app().start_refresh(force=False)),
+        ("stocks today", lambda: web_terminal.build_desk_overview()),
+        ("ideas and checks", decide),
+        ("options intel", lambda: web_terminal.build_desk_options_intel()),
+        ("liquidation map", crypto_web.warm_levels_map),
+    ]
 
-    def _warm_decide() -> None:
-        try:
-            from src.decision_hub.web import get_app as get_decide_app
 
-            hub = get_decide_app().hub
-            hub.freshness()
-            hub.finder(asset_filter="all")
-        except Exception:  # noqa: BLE001
-            pass
+def warm_all_surfaces(*, run_async: Optional[Callable[[Callable[[], None]], None]] = None) -> None:
+    """Build every desk's first screen in the background, one at a time and never while a page is waiting.
 
-    threading.Thread(target=_warm_crypto_all, daemon=True, name="crypto-warm-live").start()
-    threading.Thread(target=_warm_decide, daemon=True, name="decide-warm").start()
+    They used to start together, and because all of them share one process the front page took six seconds to fill."""
+    from src.web_pace import run_quietly, wait_first_request
+
+    def work() -> None:
+        front, *rest = _warm_steps()
+        run_quietly([front])
+        wait_first_request()
+        run_quietly(rest)
+
+    (run_async or (lambda fn: threading.Thread(target=fn, daemon=True, name="web-warm").start()))(work)
 
 
 def ensure_cross_surface_warm(*, origin: str = "desk") -> None:

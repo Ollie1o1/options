@@ -127,9 +127,14 @@ def _load_crypto_daily_series(
     con = _ro_connect(crypto_market_db)
     if con is not None:
         try:
+            # Name the venues and the coin exactly, so the table's index answers: matching UPPER(coin) reads every
+            # candle stored. The only coins not in capitals are the thousand-unit ones (kPEPE).
             rows = con.execute(
-                "SELECT open_time_ms, close FROM perp_candles WHERE UPPER(coin)=? AND interval='1d' AND close > 0 ORDER BY open_time_ms",
-                (c_up,),
+                "WITH RECURSIVE v(x) AS (SELECT MIN(venue) FROM perp_candles UNION ALL "
+                "SELECT (SELECT MIN(venue) FROM perp_candles WHERE venue > v.x) FROM v WHERE v.x IS NOT NULL) "
+                "SELECT open_time_ms, close FROM perp_candles WHERE venue IN (SELECT x FROM v WHERE x IS NOT NULL) "
+                "AND coin IN (?, ?) AND interval='1d' AND close > 0 ORDER BY open_time_ms, rowid",
+                (c_up, "k" + c_up[1:]),
             ).fetchall()
             if rows:
                 dates = [
