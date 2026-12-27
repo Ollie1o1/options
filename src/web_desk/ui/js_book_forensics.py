@@ -79,6 +79,9 @@ async function submitLogPick() {
     chart_read_stance: cr ? cr.stance : '',
     chart_read_interval: cr ? cr.interval : '',
   };
+  if (body.ticker && body.price > 0 && document.getElementById('lg-sh').value.trim() === '0') {
+    setToast('Auto-size gives 0 shares: open trades already use the risk budget. Type a share count to log it anyway.', 'warn'); return;
+  }
   if (!body.ticker || !(body.price > 0) || !(body.shares > 0)) { setToast('Enter valid ticker, price & shares'); return; }
   const resp = await fetch('/desk/api/log-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
@@ -121,13 +124,13 @@ async function confirmClosePick() {
 function openCloseOptModal(eid, ticker, strat, entryPx) {
   CLOSING_OPT_ID = eid;
   document.getElementById('co-label').textContent = `Closing Option #${eid} — ${ticker} ${strat} (Entry $${Number(entryPx||0).toFixed(2)})`;
-  document.getElementById('co-px').value = entryPx != null ? (Number(entryPx) * 0.5).toFixed(2) : '';
+  document.getElementById('co-px').value = '';      // no current price is stored for it, so the exit is typed in
   document.getElementById('close-opt-modal').classList.add('open');
 }
 function hideCloseOptModal() { document.getElementById('close-opt-modal').classList.remove('open'); }
 async function confirmCloseOption() {
-  const px = Number(document.getElementById('co-px').value);
-  if (isNaN(px) || px < 0 || !CLOSING_OPT_ID) { setToast('Enter valid exit price (>= 0)'); return; }
+  const raw = document.getElementById('co-px').value.trim(), px = Number(raw);
+  if (!raw || isNaN(px) || px < 0 || !CLOSING_OPT_ID) { setToast('Type the exit price. Use 0 if it expired worthless.', 'warn'); return; }
   const resp = await fetch('/desk/api/close-option', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ entry_id: CLOSING_OPT_ID, exit_price: px, close_tag: document.getElementById('co-tag').value }),
@@ -135,7 +138,7 @@ async function confirmCloseOption() {
   const d = await resp.json();
   hideCloseOptModal();
   if (d.ok) {
-    setToast(`Closed #${d.entry_id} ${d.ticker}: P&L $${Number(d.pnl_usd||0).toFixed(2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`, 'good');
+    setToast(`Closed #${d.entry_id} ${d.ticker}: P&L ${usd(d.pnl_usd||0, 2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`, 'good');
     await loadAll(false);
   } else setToast('Close option failed: ' + (d.error || ''), 'bad');
 }
@@ -358,6 +361,8 @@ function openQuickFillLog() {
   if (filledCb) filledCb.checked = true;
   const st = document.getElementById('lf-struct');
   if (st) st.value = 'O1 ';
+  const sd = document.getElementById('lf-side');
+  if (sd) sd.value = 'SELL';            // an O1 entry sells the spread; pick BUY when logging an exit
   if (typeof updateLiveFillK === 'function') updateLiveFillK();
   const modal = document.getElementById('ticket-modal');
   if (modal) modal.classList.add('open');
@@ -459,6 +464,10 @@ async function loadUnifiedPortfolio() {
 }
 
 // ── Options Path Forensics Renderer (Tab 4 Book) ──
+/* Share of the best open profit that was kept. A loss after a tiny gain divides to numbers like -1988%. */
+function edgeEff(v) {
+  return v == null ? '—' : Number(v) < -1 ? 'below -100%' : Math.round(Number(v) * 100) + '%';
+}
 function _fmtSignedUsd(v) {
   if (v == null || !isFinite(Number(v))) return '—';
   const n = Number(v);
@@ -533,7 +542,7 @@ function renderOptionsForensicsHtml(of) {
     <div class="pf-kpi"><span>Closed Options</span><b>${of.total_closed}</b><small>${of.reconstructed_count || 0} with archived paths</small></div>
     <div class="pf-kpi"><span>Realized P&amp;L</span><b class="${Number(sum.realized_pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.realized_pnl_usd)}</b><small>ledger closed total</small></div>
     <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${_fmtSignedUsd(sum.median_mfe_usd)}</span> / <span class="bad">${_fmtSignedUsd(sum.median_mae_usd)}</span></b><small>giveback ${sum.giveback_total_usd!=null?'$'+Math.round(sum.giveback_total_usd).toLocaleString():'—'}</small></div>
-    <div class="pf-kpi"><span>Median Edge Eff</span><b>${sum.median_edge_efficiency!=null?Math.round(Number(sum.median_edge_efficiency)*100)+'%':'—'}</b><small>realized / peak MFE</small></div>
+    <div class="pf-kpi"><span>Median Edge Eff</span><b>${edgeEff(sum.median_edge_efficiency)}</b><small>realized / peak MFE</small></div>
     <div class="pf-kpi"><span>50%TP / 21DTE CF Δ</span><b class="${Number(sum.cf_delta_total_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.cf_delta_total_usd)}</b><small>${sum.cf_count||0} trades (${cfTr['50% TP']||0} TP · ${cfTr['21 DTE']||0} 21d)</small></div>
     <div class="pf-kpi"><span>Greek Split (Δ/Θ/V)</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
   </div>`;
@@ -565,7 +574,7 @@ function renderOptionsForensicsHtml(of) {
       <td>${esc(t.entry_date)} → ${esc(t.exit_date)}<br/><span class="muted" style="font-size:10.5px">exp ${esc(t.expiration)}</span></td>
       <td class="num ${Number(t.realized_pnl_usd||0)>=0?'good':'bad'}"><b>${_fmtSignedUsd(t.realized_pnl_usd)}</b></td>
       <td class="num">${t.path_available ? `<span class="bad">${_fmtSignedUsd(t.mae_usd)}</span> / <span class="good">${_fmtSignedUsd(t.mfe_usd)}</span>` : '<span class="muted">—</span>'}</td>
-      <td class="num">${t.edge_efficiency!=null?Math.round(Number(t.edge_efficiency)*100)+'%':'—'}</td>
+      <td class="num">${edgeEff(t.edge_efficiency)}</td>
       <td>${cfTxt}</td>
       <td>${gkTxt}</td>
       <td>${pathCell}</td>
@@ -631,7 +640,7 @@ async function openStageTicket(payload, focusFill = false) {
         biEl.innerHTML = `<b>Whole-Book 1-in-20 Bad Week${esc(crTag)} <span class="pill info">DESCRIPTIVE</span>:</b> ` +
           `-$${Number(bi.before_bad_week_usd||0).toFixed(0)} (${(Number(bi.before_bad_week_pct||0)*100).toFixed(1)}%) → ` +
           `<b>-$${Number(bi.after_bad_week_usd||0).toFixed(0)} (${(Number(bi.after_bad_week_pct||0)*100).toFixed(1)}%)</b> ` +
-          `<span class="${dCls}">(${dUsd>=0?'+':''}$${dUsd.toFixed(0)} marginal)</span>${esc(strPart)}`;
+          `<span class="${dCls}">(${usd(dUsd, 0, true)} marginal)</span>${esc(strPart)}`;
       } else {
         biEl.style.display = 'none';
       }
@@ -693,6 +702,7 @@ async function logStagedWithThesis() {
     setToast(d.ok ? `Logged stock pick #${d.pick_id} (${tk.ticker}) with thesis` : ('Pick log err: ' + (d.error || '')), d.ok ? 'good' : 'bad');
     if (d.ok) { hideTicketModal(); await loadAll(false); }
   } else {
+    if (!(Number(tk.mid) > 0)) { setToast('No price is stored for this trade, so it cannot be logged. Get a live quote first.', 'warn'); return; }
     if (tk.strike == null || !tk.expiration) { setToast('Missing strike/expiration for paper log', 'warn'); return; }
     const qty = Math.max(1, Number((tk.sizing || {}).qty || 1));
     const resp = await fetch('/desk/api/options/paper-log', {
@@ -710,12 +720,6 @@ async function logStagedWithThesis() {
   }
 }
 
-function openQuickFillModal() {
-  openStageTicket({
-    asset_type: 'option', ticker: 'SPY', strategy: 'O1 Bull Put',
-    is_credit: true, tfsa_legal: false, mid_price: 2.50, bid: 2.35, ask: 2.65, max_risk_usd: 1500,
-  }, true);
-}
 function hideTicketModal() { document.getElementById('ticket-modal').classList.remove('open'); }
 function copyStagedTicket() {
   if (!LAST_STAGED_TICKET) return;

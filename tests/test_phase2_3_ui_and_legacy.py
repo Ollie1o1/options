@@ -288,6 +288,13 @@ class TestPhase2TuiCockpit(unittest.IsolatedAsyncioTestCase):
                 # 4. Log Fill Modal (`f`) saves real fill attempt to temp fills.db
                 await pilot.press("f")
                 await pilot.pause()
+                # No quote is known here, so the form opens blank and refuses to save until one is typed in.
+                await pilot.click("#lf-confirm")
+                await pilot.pause()
+                self.assertEqual(provider.get_health()["fills"]["total_attempts"], 0)
+                await pilot.pause(0.5)           # the button ignores a second press while it is still lit
+                for box, value in (("#lf-bid", "2.40"), ("#lf-ask", "2.60"), ("#lf-limit", "2.50")):
+                    app.screen.query_one(box, Input).value = value
                 await pilot.click("#lf-confirm")
                 await pilot.pause()
                 health_after = provider.get_health()

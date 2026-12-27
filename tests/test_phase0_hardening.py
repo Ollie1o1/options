@@ -314,6 +314,10 @@ class TestPhase0TuiPickCloseAndAccountToggle(unittest.IsolatedAsyncioTestCase):
                 # Close the pick via `x` -> ClosePickModal
                 await pilot.press("x")
                 await pilot.pause()
+                # No current price is stored for it, so the exit box is empty and has to be typed.
+                box = app.screen.query_one("#cp-price")
+                self.assertEqual(getattr(box, "value"), "")
+                setattr(box, "value", "101.50")
                 await pilot.click("#cp-confirm")
                 await pilot.pause()
                 picks_after = provider.get_book()["equity_picks"]

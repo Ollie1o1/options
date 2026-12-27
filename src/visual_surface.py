@@ -12,6 +12,7 @@ import shutil
 import numpy as np
 
 from .utils import bs_price, bs_delta, bs_gamma, bs_vega, bs_theta
+from src.utils import signed_usd
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +480,7 @@ def render_surface_braille(price_shocks, iv_shocks, grid_2d, option_desc="", wid
     print(f"  Price shock: {p_lo} <- -> {p_hi}   |   IV shock: {iv_lo} <- -> {iv_hi}")
 
     if surface_type == 'pnl':
-        print(f"  P&L range: ${val_min:+,.2f}  to  ${val_max:+,.2f}")
+        print(f"  P&L range: {signed_usd(val_min, 2)}  to  {signed_usd(val_max, 2)}")
     else:
         print(f"  {surface_type.capitalize()} range: {val_min:+.4f}  to  {val_max:+.4f}")
     print()
@@ -523,7 +524,7 @@ def _print_surface_output(buf, cbuf, screen_w, screen_h, price_shocks, iv_shocks
     print(f"  Price shock: {p_lo} <- -> {p_hi}   |   IV shock: {iv_lo} <- -> {iv_hi}")
 
     if surface_type == 'pnl':
-        print(f"  P&L range: ${val_min:+,.2f}  to  ${val_max:+,.2f}")
+        print(f"  P&L range: {signed_usd(val_min, 2)}  to  {signed_usd(val_max, 2)}")
     else:
         print(f"  {surface_type.capitalize()} range: {val_min:+.4f}  to  {val_max:+.4f}")
     print()
@@ -564,7 +565,7 @@ def _print_legend(val_min, val_max, val_span, surface_type, use_color, use_truec
         val = val_min
         val_hi = val_max
         if surface_type == 'pnl':
-            legend += f"  ${val:+,.0f} to ${val_hi:+,.0f}"
+            legend += f"  {signed_usd(val)} to {signed_usd(val_hi)}"
         else:
             legend += f"  {val:+.4f} to {val_hi:+.4f}"
         print(legend)
@@ -578,7 +579,7 @@ def _print_legend(val_min, val_max, val_span, surface_type, use_color, use_truec
             frac = i / (n_shades - 1)
             val = val_min + frac * val_span
             if surface_type == 'pnl':
-                label = f"${val:+,.0f}"
+                label = signed_usd(val)
                 color = fmt.Colors.GREEN if val > 0 else (fmt.Colors.RED if val < 0 else fmt.Colors.BRIGHT_BLACK)
             else:
                 label = f"{val:+.3f}"
@@ -588,7 +589,7 @@ def _print_legend(val_min, val_max, val_span, surface_type, use_color, use_truec
         print(legend)
     else:
         if surface_type == 'pnl':
-            print(f"  Range: ${val_min:+,.2f} to ${val_max:+,.2f}")
+            print(f"  Range: {signed_usd(val_min, 2)} to {signed_usd(val_max, 2)}")
         else:
             print(f"  Range: {val_min:+.4f} to {val_max:+.4f}")
 

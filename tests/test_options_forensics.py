@@ -334,7 +334,7 @@ def test_thesis_lock_persistence_in_own_picks_fills_and_staging(tmp_path: Path) 
             "bid": 2.40,
             "ask": 2.60,
             "max_risk_usd": 1200.0,
-            "expiration": "2027-02-19",
+            "expiration": (dt.date.today() + dt.timedelta(days=85)).isoformat(),
             "strike": 550.0,
             "long_strike": 525.0,
             "opt_type": "put",

@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from datetime import date
 from typing import Any, Mapping, Optional
+from src.utils import signed_usd
 
 SCHEMA = 1
 VALIDATION = "Descriptive; predictive value not established by this card."
@@ -221,7 +222,7 @@ def build(row: Mapping, ctx: Optional[Mapping] = None) -> dict:
 
     net = number(row.get("ev_per_contract"))
     if net is not None:
-        add("model_ev", "valuation_model", "Model", f"Estimated net EV ${net:+.0f}/contract after modeled costs",
+        add("model_ev", "valuation_model", "Model", f"Estimated net EV {signed_usd(net)}/contract after modeled costs",
             "This depends on the volatility forecast and fill assumptions; positive EV is not verified future profit.",
             "scan pricing and transaction-cost model", None, "model assumptions and contract horizon")
         if net <= 0:

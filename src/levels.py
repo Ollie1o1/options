@@ -90,9 +90,10 @@ def support_resistance_levels(closes: Sequence, current: Optional[float] = None)
     for label, level in candidates:
         pct = level / price - 1.0
         entry = {"label": label, "level": round(level, 2), "pct": round(pct, 4)}
-        if level < price:
+        # Compared in cents: the close that set a 20-day high is not a support under itself.
+        if entry["level"] < round(price, 2):
             supports.append(entry)
-        elif level > price:
+        elif entry["level"] > round(price, 2):
             resistances.append(entry)
     # De-dupe levels that collide within 0.1% (e.g. 20d low == 60d low).
     supports = _dedupe(sorted(supports, key=lambda e: -e["level"]))

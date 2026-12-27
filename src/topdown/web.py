@@ -32,6 +32,7 @@ from .hub import DiscoveryHub
 from .lenses import LENSES, LENS_TAG_MEANING, NULL_LEDGER, LensResult, tags_by_ticker
 from .render import LABEL_MEANING
 from .replay_examples import INTRADAY_DIR, LESSONS, OPRA_DB, load_historical_example
+from src.utils import signed_usd
 
 CHIP_BG = {
     "PROVEN": "#5ec98d", "PROMISING": "#82aad2", "TESTING": "#c678dd", "WATCHLIST": "#d6a452",
@@ -501,7 +502,7 @@ def _render_replay_timeline(
         stock_card, *option_cards = st.columns(len(selected) + 1)
         stock_card.metric("Share price move", f"{move:+.2%}" if move is not None else "Unavailable")
         for card, (mark, outcome) in zip(option_cards, selected):
-            card.metric(f"{mark.expiration} · simulated exit", f"${outcome.net:+,.2f}" if outcome else "Unavailable")
+            card.metric(f"{mark.expiration} · simulated exit", signed_usd(outcome.net, 2) if outcome else "Unavailable")
     if any(mark.day > entry and outcome is not None for mark, outcome in outcomes):
         options_chart = alt.Chart(pd.DataFrame(records)).mark_line(point=True).encode(
             x="Session:T", y=alt.Y("Net (USD):Q", title="Simulated exit gain or loss (USD)"), color="Expiration:N",

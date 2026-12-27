@@ -484,7 +484,7 @@ def build_desk_express(
     import numpy as np
     from src.cli.guide import plain_english_vehicle_verdict
     from src.structure.chain_data import load_chain_for_horizon
-    from src.structure.express import _build_lognormal_density, compare_vehicles
+    from src.structure.express import _build_lognormal_density, compare_vehicles, no_workbench_text, workbench_inputs
     from src.structure.types import DetailedView
     from src.tui.state import DeskDataProvider
 
@@ -493,12 +493,10 @@ def build_desk_express(
     dos = prov.get_dossier(tk, fetch_chain=False)
     if dos.spot is None and allow_live:
         dos = prov.get_dossier(tk, fetch_chain=True, allow_live_spot=True)
-    spot = float(dos.spot) if dos.spot and dos.spot > 0 else 100.0
-    iv = (
-        (dos.atm_iv / 100.0)
-        if dos.atm_iv is not None
-        else ((dos.rv_20_ann / 100.0) if dos.rv_20_ann else 0.25)
-    )
+    spot, iv = workbench_inputs(dos)
+    if spot is None or iv is None:
+        return {"ticker": tk, "spot": spot, "iv_pct": None, "rnd_source": None, "unavailable": True,
+                "verdict": no_workbench_text(tk, spot), "vehicles": [], "curve": {}, "chart_reads": []}
 
     dir_u = str(direction or "BULLISH").upper()
     if dir_u not in ("BULLISH", "BEARISH", "NEUTRAL"):
@@ -518,12 +516,14 @@ def build_desk_express(
         account_type=str(account_type or "tfsa").lower(),
         owns_100_shares=bool(owns_100),
     )
+    payoffs: Dict[str, Any] = {}
     vehicles = compare_vehicles(
         view,
         spot=spot,
         iv=iv,
         chain_db=prov.chain_db,
         allow_live=(allow_live and dos.atm_iv is None),
+        payoffs_out=payoffs,
     )
 
     # Build 41-point price & probability density curve for SVG rendering
@@ -545,71 +545,11 @@ def build_desk_express(
     max_pdf = float(np.max(pdf_vals)) if len(pdf_vals) else 1.0
     pdf_norm = [round(float(v) / max(max_pdf, 1e-12), 4) for v in pdf_vals]
 
-    # Simple share payoff + per-vehicle horizon P&L curves across grid
-    shares_qty = max(0.01, view.risk_budget_usd / max(spot, 1e-6))
-    sgn = -1.0 if dir_u == "BEARISH" else 1.0
-    share_pnl = [round(sgn * (float(px) - spot) * shares_qty, 2) for px in grid]
-
-    vehicle_payoffs: List[List[float]] = []
-    for v in vehicles:
-        vn = str(v.vehicle)
-        max_r = max(1.0, float(v.capital_at_risk_usd or view.risk_budget_usd))
-        max_p = max(1.0, float(v.max_profit_usd or max_r))
-        dd = float(v.delta_dollars or 0.0)
-        th_tot = float(v.theta_per_day_usd or 0.0) * view.horizon_days
-        if vn == "Shares":
-            vehicle_payoffs.append(list(share_pnl))
-        elif "Credit Spread" in vn:
-            # Defined-risk credit spread payoff shape anchored to max profit & max loss
-            curve_v = []
-            for px in grid:
-                pct = (float(px) - spot) / max(spot, 1e-6)
-                if dir_u == "BEARISH":
-                    # Bear call: profits if price stays below +5%, loses above
-                    if pct <= 0.04:
-                        val = max_p
-                    elif pct >= 0.09:
-                        val = -max_r
-                    else:
-                        val = max_p - ((pct - 0.04) / 0.05) * (max_p + max_r)
-                else:
-                    # Bull put: profits if price stays above -5%, loses below
-                    if pct >= -0.04:
-                        val = max_p
-                    elif pct <= -0.09:
-                        val = -max_r
-                    else:
-                        val = max_p - ((-0.04 - pct) / 0.05) * (max_p + max_r)
-                curve_v.append(round(val, 2))
-            vehicle_payoffs.append(curve_v)
-        elif "Covered Call" in vn:
-            # Long 100 shares capped at ~+6% + collected credit
-            cap_px = spot * 1.06
-            credit_est = max(0.0, max_p - 100.0 * (cap_px - spot))
-            vehicle_payoffs.append([
-                round(100.0 * (min(float(px), cap_px) - spot) + credit_est, 2) for px in grid
-            ])
-        elif "Debit Vertical" in vn:
-            curve_v = []
-            for px in grid:
-                pct = (float(px) - spot) / max(spot, 1e-6)
-                dir_pct = -pct if dir_u == "BEARISH" else pct
-                if dir_pct <= 0.0:
-                    val = -max_r
-                elif dir_pct >= 0.08:
-                    val = max_p
-                else:
-                    val = -max_r + (dir_pct / 0.08) * (max_p + max_r)
-                curve_v.append(round(val, 2))
-            vehicle_payoffs.append(curve_v)
-        else:
-            # Convex long option / Deep-ITM LEAPS approximation floored at -max_risk
-            curve_v = []
-            for px in grid:
-                pct = (float(px) - spot) / max(spot, 1e-6)
-                lin = dd * pct + 0.35 * abs(dd) * (pct * pct) * 4.0 + th_tot
-                curve_v.append(round(max(-max_r, lin), 2))
-            vehicle_payoffs.append(curve_v)
+    # Each line is the payoff its own expected value was averaged over, never a redrawn approximation.
+    target_price = round(spot * (1.0 + t_move), 2)
+    vehicle_payoffs = [[round(float(x), 2) for x in payoffs[v.vehicle](grid)] for v in vehicles]
+    pnl_at_target = [round(float(payoffs[v.vehicle]([target_price])[0]), 2) for v in vehicles]
+    share_pnl = next((c for v, c in zip(vehicles, vehicle_payoffs) if v.vehicle == "Shares"), [])
 
     out_express: Dict[str, Any] = {
         "ticker": tk,
@@ -624,7 +564,8 @@ def build_desk_express(
             "pdf_norm": pdf_norm,
             "share_pnl": share_pnl,
             "vehicle_payoffs": vehicle_payoffs,
-            "target_price": round(spot * (1.0 + t_move), 2),
+            "target_price": target_price,
+            "pnl_at_target": pnl_at_target,
         },
     }
     try:
@@ -889,7 +830,9 @@ def run_desk_options_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
     from src.tui.options_engine import OptionLeg, analyze_custom_legs
 
     tk = str(payload.get("ticker") or "SPY").upper().strip()
-    spot = float(payload.get("spot") or 100.0)
+    spot = float(payload.get("spot") or 0.0)
+    if spot <= 0:
+        raise ValueError(f"No price is known for {tk}, so its option legs cannot be valued.")
     days_elapsed = int(payload.get("days_elapsed") or 0)
     iv_shock_pct = float(payload.get("iv_shock_pct") or 0.0)
     raw_legs = payload.get("legs") or []

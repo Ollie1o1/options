@@ -16,6 +16,7 @@ from src.paths import repo_path
 from src.structure.chain_data import load_latest_atm_iv_map
 from .playbooks import TIER_RANK, PlaybookMeta, load_playbooks
 from .scanners import (
+    _next_verified_macro_event,
     _load_latest_rev_breadth,
     _load_recent_post_earnings_crashes,
     _load_upcoming_earnings_map,
@@ -219,6 +220,8 @@ def load_cached_radar(
         cached_as_of = str(snap.ohlcv_as_of or "")[:10]
         if latest_db and (not cached_as_of or latest_db > cached_as_of):
             return None
+    # "NFP 2027-01-08 (14d)" was written when the board was built; count the days again from today.
+    snap.next_macro_event = _next_verified_macro_event()
     # A cached board keeps the VIX it was built with. Take a newer local reading when there is one, so the
     # headline and the morning text never quote an older VIX than the one already on disk.
     try:
@@ -228,7 +231,7 @@ def load_cached_radar(
         if fresh_v is not None and (snap.vix is None or fresh_v[0] > str(snap.vix_as_of or "")[:10]):
             snap.vix_as_of, snap.vix = fresh_v
             snap.vix_3m = None            # the cached 3-month reading belongs to the older day
-            snap.vix_term = "CACHE"
+            snap.vix_term = "UNKNOWN"     # one reading says nothing about the curve
     except Exception:
         pass
     return snap

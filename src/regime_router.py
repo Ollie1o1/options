@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from src.data_quality import session_of
 from src.paths import repo_path
 
 SECTOR_WATCHLIST: Tuple[str, ...] = (
@@ -112,6 +113,7 @@ def _load_macro_inputs(
         "vvix": None,
         "vix_term_ratio": None,
         "vix_term_label": "UNKNOWN",
+        "vix_as_of": None,
         "hy_oas": None,
         "t10y2y": None,
         "dgs10": None,
@@ -136,6 +138,8 @@ def _load_macro_inputs(
             v = _finite(curve.get(k))
             if v is not None:
                 out[k] = round(v, 2)
+        if out["vix"] is not None:
+            out["vix_as_of"] = plumb.vix_curve_as_of or None
         if plumb.vix_term_label and plumb.vix_term_label != "UNKNOWN":
             out["vix_term_label"] = str(plumb.vix_term_label)
         out["fed_net_liquidity_b"] = _finite(plumb.fed_net_liquidity_b)
@@ -156,6 +160,8 @@ def _load_macro_inputs(
 
             mkt = latest_market_context(db_path=str(vpath))
             if isinstance(mkt, dict):
+                if out["vix"] is None and _finite(mkt.get("vix")) is not None:
+                    out["vix_as_of"] = session_of(mkt.get("snap_date")) or None
                 for k in ("vix9d", "vix", "vix3m", "vix6m", "vvix", "hy_oas", "dgs10", "dgs2", "fomc_entropy", "fomc_max_prob"):
                     if out.get(k) is None and _finite(mkt.get(k)) is not None:
                         out[k] = round(float(mkt[k]), 3)
@@ -175,6 +181,8 @@ def _load_macro_inputs(
                         out[k] = round(float(rd[k]), 3)
                 if out.get("vix") is None and _finite(rd.get("vixcls")) is not None:
                     out["vix"] = round(float(rd["vixcls"]), 2)
+                    when = rd.get("as_of") or {}
+                    out["vix_as_of"] = session_of(when.get("VIXCLS") or when.get("VIX")) or None
         except (OSError, ValueError):
             pass
 
@@ -792,6 +800,7 @@ def build_cross_asset_regime(
             "vix6m": macro.get("vix6m"),
             "vix_term_ratio": macro.get("vix_term_ratio"),
             "vix_term_label": macro.get("vix_term_label"),
+            "vix_as_of": macro.get("vix_as_of"),
             "hy_oas": macro.get("hy_oas"),
             "t10y2y": macro.get("t10y2y"),
             "fed_net_liquidity_b": macro.get("fed_net_liquidity_b"),

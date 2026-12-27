@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from src.structure.types import DetailedView, VehicleComparison
+from src.utils import signed_usd
 
 # Unified theme palettes (mirrors src/tui/themes.py + src/formatting.py)
 PALETTES: Dict[str, Dict[str, str]] = {
@@ -429,7 +430,7 @@ def braille_payoff_and_rnd(
     axis = f"${spot*0.80:6.1f}" + " " * max(1, width - 19) + f"▲${spot:5.1f}" + " " * max(1, width - 25) + f"${spot*1.20:6.1f}"
     lines = [title] + rows + ([f"[dim]{axis[:width]}[/]"] if rich else [axis[:width]])
     if vehicle is not None:
-        v_tag = f"Selected: {vehicle.vehicle} · Max Risk ${vehicle.capital_at_risk_usd:,.0f} · View EV ${vehicle.ev_view_net_usd:+,.0f}"
+        v_tag = f"Selected: {vehicle.vehicle} · Max Risk ${vehicle.capital_at_risk_usd:,.0f} · View EV {signed_usd(vehicle.ev_view_net_usd)}"
         lines.append(f"[{pal['primary']}]{v_tag}[/]" if rich else v_tag)
     return "\n".join(lines)
 
@@ -718,7 +719,7 @@ def braille_multileg_payoff(
     )
     out = [hdr]
     for i, ln in enumerate(rows):
-        lbl = f"${hi - pad:+6.0f}" if i == 0 else (f"${lo + pad:+6.0f}" if i == len(rows) - 1 else "    $0" if i == len(rows) // 2 else "       ")
+        lbl = f"{signed_usd(hi - pad):>7}" if i == 0 else (f"{signed_usd(lo + pad):>7}" if i == len(rows) - 1 else "    $0" if i == len(rows) // 2 else "       ")
         out.append(f"[dim]{lbl}[/] │{ln}" if rich else f"{lbl} │{ln}")
     axis = f"        ${prices[0]:6.1f}" + " " * max(1, width - 20) + f"▲${spot:5.1f}" + " " * max(1, width - 25) + f"${prices[-1]:6.1f}"
     out.append(f"[dim]{axis[:width + 8]}[/]" if rich else axis[:width + 8])

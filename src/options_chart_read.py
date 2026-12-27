@@ -20,6 +20,7 @@ import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+from src.utils import signed_usd
 
 EQUITY_TIMEFRAMES: Tuple[Tuple[str, str, Optional[int]], ...] = (
     ("1M", "1M", 21),
@@ -830,7 +831,7 @@ def build_position_heatmap_read(
     abs_th_5d = abs(theta) * 5.0 # $ carry over 5 days
     if abs_v_5pt > max(abs_d_1pct, abs_th_5d) * 1.15 and abs(vega) >= 2.0:
         driver = "Vega-dominant"
-        driver_why = f"A ±5% IV shift moves P&L by ~{_usd(abs_v_5pt)} ({'hurts on vol spike' if vega < 0 else 'hurts on IV crush'}), dominating daily theta (${theta:+.2f}/d)."
+        driver_why = f"A ±5% IV shift moves P&L by ~{_usd(abs_v_5pt)} ({'hurts on vol spike' if vega < 0 else 'hurts on IV crush'}), dominating daily theta ({signed_usd(theta, 2)}/d)."
     elif abs_th_5d > abs_d_1pct * 1.25 and abs(theta) >= 1.0:
         driver = "Theta-harvest" if theta > 0 else "Theta-bleed"
         driver_why = (
@@ -849,7 +850,7 @@ def build_position_heatmap_read(
     factors: List[Dict[str, Any]] = [
         _factor(
             "Primary Greek Driver",
-            f"{driver} · Δ${dd:+.0f} · Θ${theta:+.2f}/d · V${vega:+.1f}",
+            f"{driver} · Δ{signed_usd(dd)} · Θ{signed_usd(theta, 2)}/d · V{signed_usd(vega, 1)}",
             "bullish" if (theta > 0 and not high_fric) else "caution" if (theta < -5 or vega < -15) else "info",
             3,
             "STRUCTURAL",
@@ -973,6 +974,7 @@ def build_sandbox_reads(
     prices = [float(p) for p in (curve.get("prices") or [])]
     pdf = [float(p) for p in (curve.get("pdf_norm") or [])]
     vp_all = curve.get("vehicle_payoffs") or []
+    at_target = curve.get("pnl_at_target") or []
     tgt_px = float(_f(curve.get("target_price"), spot * (1.0 + tgt_move)) or spot)
     vehicles = express.get("vehicles") or []
     rec_veh = next((v for v in vehicles if v.get("recommended")), vehicles[0] if vehicles else None)
@@ -1000,12 +1002,13 @@ def build_sandbox_reads(
             sum(pdf[i] for i in range(min(len(pdf), len(pnl_arr))) if float(pnl_arr[i]) > 0) / max(pdf_sum, 1e-9)
             if (pdf and pnl_arr) else pop_v
         )
-        # P&L at user's target price
-        pnl_at_tgt: Optional[float] = None
-        if prices and pnl_arr and len(prices) == len(pnl_arr):
+        # P&L at user's target price: the exact figure when the builder sent one, else the nearest drawn point
+        pnl_at_tgt: Optional[float] = _f(at_target[idx]) if idx < len(at_target) else None
+        if pnl_at_tgt is None and prices and pnl_arr and len(prices) == len(pnl_arr):
             ti = min(range(len(prices)), key=lambda i: abs(prices[i] - tgt_px))
             pnl_at_tgt = float(pnl_arr[ti])
 
+        own_shares = " from the sold call alone, your 100 shares not included" if vname == "Covered Call" else ""
         factors = [
             _factor(
                 "Target vs Market 1σ Cone",
@@ -1021,7 +1024,7 @@ def build_sandbox_reads(
             ),
             _factor(
                 "Curve Profit Mass vs View EV",
-                f"Mkt Profit Zone {profit_mass * 100:.0f}% · View EV ${ev_net:+.0f} · Win {pop_v * 100:.0f}%",
+                f"Mkt Profit Zone {profit_mass * 100:.0f}% · View EV {signed_usd(ev_net)} · Win {pop_v * 100:.0f}%",
                 "bullish" if ev_net > 0 else "bearish",
                 3,
                 "STRUCTURAL",
@@ -1030,12 +1033,12 @@ def build_sandbox_reads(
             ),
             _factor(
                 "Friction & Carry Drag",
-                f"Fric {fric:.1f}% · Θ ${th_d:+.2f}/day · Δ$ {dd:+.0f}",
+                f"Fric {fric:.1f}% · Θ {signed_usd(th_d, 2)}/day · Δ$ {dd:+.0f}",
                 "caution" if (fric >= 12.0 or th_d <= -4.0) else "bullish",
                 2,
                 "STRUCTURAL",
                 (
-                    f"Bid-ask friction ({fric:.1f}%) and theta bleed (${th_d:+.2f}/d) heavily tax this vehicle over {days}d."
+                    f"Bid-ask friction ({fric:.1f}%) and theta bleed ({signed_usd(th_d, 2)}/d) heavily tax this vehicle over {days}d."
                     if (fric >= 12.0 or th_d <= -4.0) else
                     f"Low friction ({fric:.1f}%) preserves payoff efficiency across your {days}d horizon."
                 ),
@@ -1052,7 +1055,7 @@ def build_sandbox_reads(
             primary = f"{vname} best fits your {direction.lower()} {tgt_move * 100:+.0f}% / {days}d thesis in {acct_lbl} with {_usd(risk_u)} at risk and {fric:.1f}% friction."
         elif ev_net <= 0:
             stance, tone = "NEGATIVE VIEW EV · DO NOT TRADE", "bad"
-            primary = f"Even if your {tgt_move * 100:+.0f}% view is right, {vname} projects negative net EV (${ev_net:+.0f}) after friction/theta. Switch to {rec_veh.get('vehicle') if rec_veh else 'Shares'} or skip."
+            primary = f"Even if your {tgt_move * 100:+.0f}% view is right, {vname} projects negative net EV ({signed_usd(ev_net)}) after friction/theta. Switch to {rec_veh.get('vehicle') if rec_veh else 'Shares'} or skip."
         else:
             stance, tone = f"RUNNER-UP · {vname.upper()}", "info"
             primary = f"{vname} works, but {rec_veh.get('vehicle') if rec_veh else 'the recommended row'} beats it on friction/risk-adjusted EV for this exact view."
@@ -1060,7 +1063,7 @@ def build_sandbox_reads(
         headline = (
             f"For {tk} {direction.lower()} to {_px(tgt_px)} in {days}d ({tgt_sigmas:.1f}σ), {vname} "
             + (f"yields {_usd(pnl_at_tgt)} at target " if pnl_at_tgt is not None else "")
-            + f"with ${ev_net:+.0f} view EV and {profit_mass * 100:.0f}% density in the green."
+            + f"with {signed_usd(ev_net)} view EV and {profit_mass * 100:.0f}% density in the green."
         )
         reads.append({
             "ticker": tk,
@@ -1070,13 +1073,13 @@ def build_sandbox_reads(
             "headline": headline,
             "what_you_see": [
                 f"Blue bell curve = {rnd_src} market-implied terminal probability at {iv_pct:.1f}% IV (1σ = ±{sigma_move * 100:.1f}%).",
-                f"Gold payoff line = {vname} horizon P&L (max risk {_usd(risk_u)}; green shading = profit zone covering ~{profit_mass * 100:.0f}% of market density).",
+                f"Gold payoff line = {vname} horizon P&L{own_shares} (max risk {_usd(risk_u)}; green shading = profit zone covering ~{profit_mass * 100:.0f}% of market density).",
             ],
             "course_of_action": {
                 "primary": primary,
                 "stop_hygiene": f"Budget check: {_usd(risk_u)} risk vs your {_usd(risk_budget)} target budget ({acct_lbl}).",
                 "target_focus": f"Copy the Walk-Away Ticket on the right and work limit fills only (friction {fric:.1f}%).",
-                "invalidation": f"If {tk} does not move toward {_px(tgt_px)} inside {days}d, theta (${th_d:+.2f}/d) erodes option vehicles." if th_d < -0.5 else "",
+                "invalidation": f"If {tk} does not move toward {_px(tgt_px)} inside {days}d, theta ({signed_usd(th_d, 2)}/d) erodes option vehicles." if th_d < -0.5 else "",
             },
             "personal_pills": [
                 {"label": "Vehicle", "value": vname, "tone": "good" if is_rec else ""},

@@ -22,6 +22,7 @@ from .options_engine import (
     analyze_custom_legs,
     describe_cal_pop_for_row,
 )
+from src.utils import signed_usd
 
 OPT_SCAN_COLUMNS = (
     "Badge",
@@ -260,7 +261,7 @@ def format_chain_inspector(
     sk_s = f"{matrix.skew_25d_vp:+.1f}vp" if matrix.skew_25d_vp is not None else "—"
     spr_s = f"{matrix.median_spread_pct:.1f}%" if matrix.median_spread_pct is not None else "—"
     gex_col = "#5ec98d" if matrix.gex_regime == "POSITIVE_GEX" else ("#e06c75" if matrix.gex_regime == "NEGATIVE_GEX" else "dim")
-    gex_s = f"[{gex_col}]${matrix.net_gex_m:+.1f}M ({matrix.gex_regime})[/]" if matrix.net_gex_m is not None else "[dim]—[/]"
+    gex_s = f"[{gex_col}]{signed_usd(matrix.net_gex_m, 1)}M ({matrix.gex_regime})[/]" if matrix.net_gex_m is not None else "[dim]—[/]"
     earn_s = f" · [#e06c75]EARNINGS IN {matrix.earnings_days}d[/]" if (matrix.earnings_days is not None and matrix.earnings_days <= matrix.dte) else ""
 
     lines: List[str] = [
@@ -430,9 +431,9 @@ def fill_options_intel_table(tbl: DataTable, intel: OptionsIntelBundle, *, mode:
             metric = (
                 f"CW {cw:+.1f}vp · Smirk {sm:+.1f}vp"
                 if (cw is not None and sm is not None)
-                else f"GEX ${gx:+.1f}M" if gx is not None else "—"
+                else f"GEX {signed_usd(gx, 1)}M" if gx is not None else "—"
             )
-            gx_s = f"${gx:+.1f}M" if gx is not None else "—"
+            gx_s = f"{signed_usd(gx, 1)}M" if gx is not None else "—"
             lbl = str(s.get("signal_label") or "NEUTRAL")
             col = "#5ec98d" if lbl == "BULL_FLOW_SHARES" else ("#e06c75" if lbl == "CRASH_SMIRK_AVOID" else "dim")
             items.append({"ticker": sym, "feed": "SKEW", "raw": s})

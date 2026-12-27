@@ -672,7 +672,7 @@ function paintSimOutput() {
     <div class="compass">${cmp.pillars.map(x => `<div class="pillar ${esc(x.lean)}" data-tip="${esc(x.detail)}"><div class="ptop"><span>${esc(x.label)}</span><span class="${x.lean === 'long' ? 'lean-long' : x.lean === 'short' ? 'lean-short' : 'muted'}">${esc(x.lean)}</span></div>
       <div class="pval">${esc(x.value)}</div><span class="tag">${esc(tagLbl(x.evidence_tag))}</span></div>`).join('')}</div>${chkHtml}</div>`;
 
-  const gatesTxt = (pl.gates || []).length ? `<p class="liq" style="margin-top:8px">Gates: ${pl.gates.map(g => esc(words(g))).join(' · ')}</p>` : '';
+  const gatesTxt = (pl.gates || []).length ? `<p class="liq" style="margin-top:8px">Gates: ${pl.gates.map(words).join(' · ')}</p>` : '';
   const warnTxt = (pl.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('');
   const mfFlags = (d.micro_flow && Array.isArray(d.micro_flow.flags)) ? d.micro_flow.flags : [];
   const mfHtml = mfFlags.length ? `<div class="lv-pills" style="margin-top:8px">${mfFlags.map(f => `<span class="lv-pill ${f.severity === 'warning' ? 'warn' : ''}">${esc(f.text)}</span>`).join('')}</div>` : '';

@@ -995,23 +995,23 @@ async function stageCryptoFromEval() {
       order_mode: 'maker_alo'
     });
     const t = res.ticket || {};
-    const gates = t.gates || [];
+    const gates = t.gates || [], barred = gates.some(g => g.hard);     // a hard gate has no override
     const gatesHtml = gates.length
-      ? `<div class="notice bad"><b>Crypto Desk gates:</b> ${gates.map(x => esc(words(x))).join(' · ')}</div>`
+      ? `<div class="notice bad"><b>Crypto Desk gates:</b> ${gates.map(g => esc(g.text || g.code)).join(' ')}${barred ? ' This one cannot be opened, even on paper.' : ''}</div>`
       : '<p class="good">All Crypto Desk sizing &amp; risk gates passed.</p>';
     openDlg(`<header><h2 id="dlg-title">Staged ${esc(t.coin || d.symbol)} ${esc(t.side || '')} on Crypto Paper Book</h2><button class="btn" data-x>Close</button></header>
       ${gatesHtml}
       <div class="kpis">
-        <div class="kpi"><span>Entry / Stop</span><b>${px(t.entry_px)} / ${px(t.stop_px)}</b></div>
+        <div class="kpi"><span>Entry / Stop</span><b>${px(t.avg_entry_px)} / ${px(t.stop_px)}</b></div>
         <div class="kpi"><span>Notional / Lev</span><b>${usd(t.notional_usd,0)} @ ${num(t.leverage,2)}x</b></div>
         <div class="kpi"><span>Risk USD</span><b>${usd(t.risk_usd,2)}</b></div>
         <div class="kpi"><span>Liquidation</span><b class="bad">${ok(t.liq_px) ? px(t.liq_px) : 'none'}</b></div>
       </div>
       <p class="muted">Writes only to the Desk paper book (never touches locked shadow/call research books).</p>
       <form id="f-stage-open" data-tid="${esc(t.ticket_id || '')}">
-        ${gates.length ? '<label class="f" style="margin-bottom:10px">Override reason (required when a gate triggered)<input name="reason" required minlength="4" placeholder="Why open despite gate warning?"/></label>' : ''}
+        ${gates.length && !barred ? '<label class="f" style="margin-bottom:10px">Override reason (required when a gate triggered)<input name="reason" required minlength="4" placeholder="Why open despite gate warning?"/></label>' : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          <button class="btn go">Open on Crypto Paper Book</button>
+          ${barred ? '' : '<button class="btn go">Open on Crypto Paper Book</button>'}
           <a class="btn" href="/crypto#tab=book">View Crypto Paper Book</a>
         </div>
         <p class="err" id="dlg-err" role="alert"></p>

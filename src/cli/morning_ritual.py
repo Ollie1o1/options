@@ -20,6 +20,7 @@ from src.cli.guide import plain_english_regime
 from src.equity_playbooks.rebalance import compute_tfsa_rebalance
 from src.profile import estimate_cash_yield_annual, load_profile, rebalance_due_status
 from src.tfsa_tax import compute_tfsa_safety_report
+from src.utils import signed_usd
 
 
 def build_morning_ritual(
@@ -43,7 +44,7 @@ def build_morning_ritual(
         f"{lbl} {vc[k]:.1f}"
         for k, lbl in (("vix9d", "9d"), ("vix", "VIX"), ("vix3m", "3m"), ("vix6m", "6m"))
         if vc.get(k) is not None
-    )
+    ) + (f" (close of {macro.vix_curve_as_of})" if vc and macro.vix_curve_as_of else "")
     fed_str = (
         f"Fed Net Liq ${macro.fed_net_liquidity_b:,.0f}B"
         + (f" (4w {macro.fed_liq_chg_4w_b:+.0f}B)" if macro.fed_liq_chg_4w_b is not None else "")
@@ -84,7 +85,7 @@ def build_morning_ritual(
                 )
             for o in plan.orders:
                 if o.action in ("BUY", "SELL"):
-                    orders_summary.append(f"{o.action} {o.delta_shares:+.2f} {o.ticker} (${o.delta_usd:+,.0f})")
+                    orders_summary.append(f"{o.action} {o.delta_shares:+.2f} {o.ticker} ({signed_usd(o.delta_usd)})")
                 elif o.action == "RESERVE":
                     orders_summary.append(f"HOLD ${o.target_usd:,.0f} in {prof.cash_etf} ({y_lbl})")
         except Exception as exc:

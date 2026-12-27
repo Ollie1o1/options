@@ -9,8 +9,10 @@ from rich.table import Table
 from rich.text import Text
 
 from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
+from src.structure.express import MODELED_PRICE
 from src.structure.types import VehicleComparison
 from src.tui.charts import braille_price_chart, theme_palette
+from src.utils import signed_usd
 
 TIER_STYLE = {
     "VALIDATED": "bold #5ec98d",
@@ -234,14 +236,16 @@ def render_express_table(rows: List[VehicleComparison], *, symbol: str, spot: fl
         ev_m_style = "#5ec98d" if r.ev_mkt_net_usd > 0 else "dim"
         prefix = "★ " if r.recommended else "  "
         note = r.walk_away_label + (f" [{r.caution}]" if r.caution else "")
+        if r.entry_price_context == MODELED_PRICE:
+            note += " · modelled price, no quote"
         tbl.add_row(
             prefix + r.vehicle,
             r.description,
             "Yes" if r.tfsa_legal else "No",
             f"${r.capital_at_risk_usd:,.0f}",
             f"{r.friction_pct_of_reward:.1f}%",
-            Text(f"${r.ev_mkt_net_usd:+,.0f}", style=ev_m_style),
-            Text(f"${r.ev_view_net_usd:+,.0f}", style=ev_v_style),
+            Text(signed_usd(r.ev_mkt_net_usd), style=ev_m_style),
+            Text(signed_usd(r.ev_view_net_usd), style=ev_v_style),
             f"{r.pop_view*100:.0f}%",
             note,
         )

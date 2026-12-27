@@ -10,11 +10,11 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from src.crypto_desk import odds_model as core
+from src.data_quality import session_of
 from src.odds import equity_model as em
 from src.odds.equity_odds import ETFS, EquityOddsError, build_equity_odds
 from src.paths import repo_path
@@ -287,30 +287,12 @@ def refresh_vix_cache(
     return _write_vix_cache(path, day, value, source=source)
 
 
-def _session_of(stamp: Any) -> str:
-    """The session a saved VIX belongs to: a file written on a Sunday, or before the open, holds the previous close."""
-    from src.data_quality import is_trading_day
-
-    raw = str(stamp or "")
-    try:
-        when = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    if len(raw) > 10:
-        et = when.astimezone(ZoneInfo("America/New_York")) if when.tzinfo else when
-        when = et - dt.timedelta(days=1) if et.time() < dt.time(9, 30) else et
-    day = when.date()
-    while not is_trading_day(day):
-        day -= dt.timedelta(days=1)
-    return day.isoformat()
-
-
 def _local_vix_readings(add: Callable[[Any, Any, str], None], *, plumbing_path: str, vol_db: str, rates_path: str) -> None:
     """Every VIX close saved by another job, with its own date. The caller takes the newest, whichever file holds it."""
     try:
         plumb = json.loads(Path(repo_path(plumbing_path)).read_text(encoding="utf-8"))
         curve = plumb.get("vix_curve") if isinstance(plumb.get("vix_curve"), dict) else {}
-        add(_session_of(plumb.get("updated_at") or plumb.get("as_of")), curve.get("vix") or plumb.get("vix_spot"), "macro_plumbing")
+        add(session_of(plumb.get("updated_at") or plumb.get("as_of")), curve.get("vix") or plumb.get("vix_spot"), "macro_plumbing")
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -324,13 +306,13 @@ def _local_vix_readings(add: Callable[[Any, Any, str], None], *, plumbing_path: 
         finally:
             con.close()
         if row:
-            add(_session_of(row[0]), row[1], "vol_context_archive")
+            add(session_of(row[0]), row[1], "vol_context_archive")
     except Exception:  # noqa: BLE001
         pass
     try:
         rates = json.loads(Path(repo_path(rates_path)).read_text(encoding="utf-8"))
         when = rates.get("as_of") or {}
-        add(when.get("VIXCLS") or when.get("VIX"), rates.get("vixcls"), "macro_rates_cache")
+        add(session_of(when.get("VIXCLS") or when.get("VIX")), rates.get("vixcls"), "macro_rates_cache")
     except Exception:  # noqa: BLE001
         pass
 
@@ -347,7 +329,7 @@ def latest_vix() -> Optional[Tuple[str, float]]:
 
             age = time.time() - float(d["fetched"])
             if age < VIX_MAX_AGE_S and (str(d["date"]) >= (completed_session() or "") or age < VIX_RETRY_S):
-                return str(d["date"]), float(d["vix"])
+                return session_of(str(d["date"])[:10]), float(d["vix"])      # older files carried a holiday's date
         return refresh_vix_cache(cache_path=str(path))
     except Exception:                 # noqa: BLE001
         return None

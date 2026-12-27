@@ -11,13 +11,15 @@ _overview_lock = threading.Lock()
 _overview_inflight: Optional[threading.Event] = None
 _overview_cache_ts: float = 0.0
 _overview_cache_data: Optional[Dict[str, Any]] = None
+_overview_changes = 0                  # counts saves, so a page built before one is not kept after it
 _CROSS_WARMED: set[str] = set()
 
 
 def invalidate_desk_overview_cache() -> None:
-    """Drop the in-memory `/desk/api/overview` cache after any price/alpha/profile mutation."""
-    global _overview_cache_ts, _overview_cache_data
+    """Drop the in-memory `/desk/api/overview` cache after anything the page shows was changed."""
+    global _overview_cache_ts, _overview_cache_data, _overview_changes
     with _overview_lock:
+        _overview_changes += 1
         _overview_cache_ts = 0.0
         _overview_cache_data = None
 
@@ -43,14 +45,16 @@ def cached_overview_call(
             if wait_ev is None:
                 my_ev = threading.Event()
                 _overview_inflight = my_ev
+                changes = _overview_changes
                 break
         wait_ev.wait(timeout=30.0)
 
     try:
         data = builder()
         with _overview_lock:
-            _overview_cache_data = data
-            _overview_cache_ts = time.monotonic()
+            if changes == _overview_changes:
+                _overview_cache_data = data
+                _overview_cache_ts = time.monotonic()
         return dict(data)
     finally:
         with _overview_lock:

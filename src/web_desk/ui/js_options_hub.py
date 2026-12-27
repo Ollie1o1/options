@@ -199,11 +199,12 @@ async function loadOptionsIntel() {
       <td class="num">${f.avg_20d_ratio!=null?(Number(f.avg_20d_ratio)*100).toFixed(1)+'%':'—'}</td>
       <td class="num">${f.ratio_z!=null?Number(f.ratio_z).toFixed(2):'—'}</td>
       <td><span class="pill ${f.signal_label==='LOW_SHORT_VOL_ACCUM'?'good':'warn'}">${esc(f.signal_label||'')}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No FINRA Reg SHO cache yet.</td></tr>';
+    const skNew = (d.skew_rows || []).reduce((m, x) => (x.snap_date || '') > m ? x.snap_date : m, '');
     document.querySelector('#oi-skew tbody').innerHTML = (d.skew_rows || []).slice(0, 15).map(x => `<tr class="clickable" onclick="openCard('${esc(x.ticker)}')">
-      <td><b>${esc(x.ticker)}</b></td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
+      <td><b>${esc(x.ticker)}</b></td><td class="num ${x.snap_date && x.snap_date < skNew ? 'warn' : 'muted'}">${esc(x.snap_date||'—')}</td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
       <td class="num ${(x.cw_iv_spread_vp||0)>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?Number(x.cw_iv_spread_vp).toFixed(2)+'vp':'—'}</td>
       <td class="num ${(x.net_gex_m||0)>=0?'good':'bad'}">${x.net_gex_m!=null?Number(x.net_gex_m).toFixed(1):'—'}</td>
-      <td>${esc(x.signal_label||'')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No Skew/GEX rows yet.</td></tr>';
+      <td>${esc(x.signal_label||'')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No Skew/GEX rows yet.</td></tr>';
     setToast('Options Intel loaded');
   } catch (err) {
     setToast('Options Intel error: ' + err);
@@ -260,7 +261,7 @@ function renderOptScanRows() {
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
     <td><span class="tk-sym">${esc(r.ticker)}</span></td>
     <td>${esc(r.strategy)}</td>
-    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc((r.expiration||'').slice(5))}</span> <span class="${dteCls}">(${r.dte}d)</span></td>
+    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc((r.expiration||'').slice(5))}</span> <span class="${dteCls}">(${daysLeft(r.expiration, r.dte)}d)</span></td>
     <td class="mono">${esc(r.strikes_label)}</td>
     <td class="num ${r.is_credit?'good':''}" data-sort="${r.is_credit ? mid : -mid}">${r.is_credit?'+':'-'}$${mid.toFixed(2)}${ror != null ? `<span class="sub-num">${ror.toFixed(1)}% RoR</span>` : ''}</td>
     <td class="num">$${Number(r.walk_away_limit||0).toFixed(2)}</td>
@@ -275,7 +276,7 @@ function hmTip(e, pxPct, ivPct, pnl, riskUsd) {
   const col = pnl >= 0 ? 'var(--good)' : 'var(--bad)';
   const rPct = riskUsd > 0 ? ` (${pnl >= 0 ? '+' : ''}${((pnl / riskUsd) * 100).toFixed(1)}% of risk)` : '';
   hudTip(e, `<div class="ht-h"><span>Spot ${pxPct >= 0 ? '+' : ''}${pxPct}% · IV ${ivPct >= 0 ? '+' : ''}${ivPct}%</span></div>` +
-    `<div class="ht-r"><span>Est. P&amp;L</span><b style="color:${col}">${pnl >= 0 ? '+' : ''}$${Math.round(pnl).toLocaleString()}${esc(rPct)}</b></div>`);
+    `<div class="ht-r"><span>Est. P&amp;L</span><b style="color:${col}">${usd(pnl, 0, true)}${esc(rPct)}</b></div>`);
 }
 
 function renderHeatmapHTML(an, maxRiskUsd = 0) {
@@ -305,7 +306,6 @@ function stageOptScanRow(idx, focusFill = false) {
   const r = (window._OH_VIEW_ROWS || [])[idx];
   if (!r) return;
   const mid = Number(r.mid_price || 0);
-  const half = Math.max(0.02, mid * Number(r.friction_pct || 0.08) * 0.5);
   const legs = r.legs || [];
   const primary = legs.find(l => l.side === 'SELL') || legs[0] || null;
   const wing = legs.find(l => l !== primary) || null;
@@ -318,8 +318,7 @@ function stageOptScanRow(idx, focusFill = false) {
     is_credit: !!r.is_credit,
     tfsa_legal: !!r.tfsa_legal,
     mid_price: mid,
-    bid: Number(Math.max(0.01, mid - half).toFixed(2)),
-    ask: Number((mid + half).toFixed(2)),
+    legs: legs.map(l => ({side: l.side, bid: l.bid, ask: l.ask, qty: l.qty})),
     max_risk_usd: Number(r.max_risk_usd || 0),
     expiration: (r.expiration || '').slice(0, 10),
     strike: primary ? primary.strike : null,
@@ -365,9 +364,9 @@ async function inspectOptRow(idx) {
           return `$${b}${dist}`;
         }).join(', ') || '—';
         greekHtml = `<div class="mchips" style="margin:6px 0 8px">
-          <span class="mchip ${dd>=0?'good':'bad'}"><span>Δ$</span><b>${dd>=0?'+':''}$${Math.round(dd).toLocaleString()}</b></span>
-          <span class="mchip ${th>=0?'good':'bad'}"><span>Θ/d</span><b>${th>=0?'+':''}$${th.toFixed(2)}</b></span>
-          <span class="mchip"><span>Vega</span><b>${vg>=0?'+':''}$${vg.toFixed(2)}</b></span>
+          <span class="mchip ${dd>=0?'good':'bad'}"><span>Δ$</span><b>${usd(dd, 0, true)}</b></span>
+          <span class="mchip ${th>=0?'good':'bad'}"><span>Θ/d</span><b>${usd(th, 2, true)}</b></span>
+          <span class="mchip"><span>Vega</span><b>${usd(vg, 2, true)}</b></span>
           <span class="mchip ${pop>=65?'good':pop>=45?'warn':'bad'}"><span>Mkt Δ-PoP</span><b>${pop}%</b></span>
           <span class="mchip"><span>Breakeven</span><b>${esc(beTxt)}</b></span>
         </div>`;
@@ -399,7 +398,7 @@ async function inspectOptRow(idx) {
         <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
     </div>
-    <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${r.dte}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
+    <p class="muted">Spot $${r.spot} · Exp ${esc(r.expiration)} (${daysLeft(r.expiration, r.dte)}d) · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">TAXABLE ONLY</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
     ${thesisLockHtml}${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 
@@ -434,6 +433,7 @@ async function paperLogWebScan(idx) {
   if (d.ok) await loadAll(false);
 }
 
+let OH_CHAIN_LIVE = false;
 async function loadWebChain(live = false, forceExp = null) {
   const tk = (document.getElementById('oh-ch-tk').value || 'SPY').trim().toUpperCase();
   const exp = forceExp != null ? forceExp : (document.getElementById('oh-ch-exp').value || '');
@@ -449,14 +449,15 @@ async function loadWebChain(live = false, forceExp = null) {
       return;
     }
     OH_CHAIN = d.chain;
+    OH_CHAIN_LIVE = !!live;
     OH_CHAIN_READ = d.chart_read || null;
     OH_LEGS = [];
     const expSel = document.getElementById('oh-ch-exp');
     expSel.innerHTML = (OH_CHAIN.available_expirations || []).map(([e, dt]) =>
-      `<option value="${esc(e)}" ${e === OH_CHAIN.expiration ? 'selected' : ''}>${esc(e)} (${dt}d)</option>`
+      `<option value="${esc(e)}" ${e === OH_CHAIN.expiration ? 'selected' : ''}>${esc(e)} (${daysLeft(e, dt)}d)</option>`
     ).join('');
     document.getElementById('oh-ch-meta').textContent =
-      `${OH_CHAIN.ticker} $${OH_CHAIN.spot} · ATM IV ${OH_CHAIN.atm_iv_pct ?? '—'}% · 1σ ±${OH_CHAIN.expected_move_pct ?? '—'}% · Net GEX $${OH_CHAIN.net_gex_m ?? '—'}M [${OH_CHAIN.source}]`;
+      `${OH_CHAIN.ticker} $${OH_CHAIN.spot} · ATM IV ${OH_CHAIN.atm_iv_pct ?? '—'}% · 1σ ±${OH_CHAIN.expected_move_pct ?? '—'}% · Net GEX ${OH_CHAIN.net_gex_m == null ? '—' : usd(OH_CHAIN.net_gex_m, 1) + 'M'} [${OH_CHAIN.source}]`;
     const chRows = OH_CHAIN.rows || [];
     const spotPx = Number(OH_CHAIN.spot || 0);
     const maxOi = Math.max(1, ...chRows.flatMap(row => [Number(row.call?.open_interest || 0), Number(row.put?.open_interest || 0)]));
@@ -491,7 +492,7 @@ async function loadWebChain(live = false, forceExp = null) {
 
 function gexTip(e, strike, val) {
   const col = val >= 0 ? 'var(--good)' : 'var(--bad)';
-  const lbl = `${val >= 0 ? '+' : ''}$${Number(val).toFixed(1)}M`;
+  const lbl = `${usd(val, 1, true)}M`;
   hudTip(e, `<div class="ht-h"><span>Strike $${strike}</span><span style="color:${col}">${lbl}</span></div>` +
     `<div class="ht-r"><span>Dealer Gamma</span><b>${val >= 0 ? 'Stabilizing (+)' : 'Amplifying (-)'}</b></div>`);
 }
@@ -516,7 +517,7 @@ function renderGexSvg(chain) {
     const bw = Math.max(2, (Math.abs(val) / mx) * halfW);
     const bx = val >= 0 ? midX : midX - bw;
     const col = val >= 0 ? 'var(--good)' : 'var(--bad)';
-    const lbl = `${val >= 0 ? '+' : ''}$${val.toFixed(1)}M`;
+    const lbl = `${usd(val, 1, true)}M`;
     const isSpot = chain.spot && Math.abs(Number(g.strike) - Number(chain.spot)) <= Math.max(1, Number(chain.spot) * 0.005);
     return `<g onmousemove="gexTip(event,${Number(g.strike)},${val})" onmouseleave="hudTip(null)">
       <text x="${pL-6}" y="${y+12}" text-anchor="end" font-size="9.5" fill="${isSpot?'var(--amber)':'var(--ink)'}" font-weight="${isSpot?700:400}">$${g.strike}</text>
@@ -616,7 +617,6 @@ function stageWebLeg(rowIdx, optType, side) {
 function stageWebChainLegs() {
   const an = window._OH_LAST_ANALYSIS;
   if (!an || !OH_CHAIN) return;
-  const half = Math.max(0.02, Math.abs(Number(an.net_mid || 0) - Number(an.net_cross || an.net_mid || 0)));
   const primary = OH_LEGS.find(l => l.side === 'SELL') || OH_LEGS[0] || null;
   const wing = OH_LEGS.find(l => l !== primary) || null;
   const cr = window._OH_LAST_READ || OH_CHAIN_READ || null;
@@ -628,8 +628,7 @@ function stageWebChainLegs() {
     is_credit: !!an.is_credit,
     tfsa_legal: !!an.tfsa_legal,
     mid_price: Number(an.net_mid || 0),
-    bid: Number(Math.max(0.01, Number(an.net_mid || 0) - half).toFixed(2)),
-    ask: Number((Number(an.net_mid || 0) + half).toFixed(2)),
+    legs: OH_LEGS.map(l => ({side: l.side, bid: l.bid, ask: l.ask, qty: l.qty})),
     max_risk_usd: Number(an.max_risk_usd || 0),
     expiration: (OH_CHAIN.expiration || '').slice(0, 10),
     strike: primary ? primary.strike : null,
@@ -704,8 +703,8 @@ async function analyzeWebLegs() {
       </span>
     </div>
     <div style="margin:6px 0">${legLines}</div>
-    <p class="muted" style="font-size:12px">Net ${an.is_credit?'Credit':'Debit'} <b>$${an.net_mid}</b> · Fric ${(an.friction_pct*100).toFixed(1)}% · Risk $${Number(an.max_risk_usd).toLocaleString()} · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')||'—'}<br>
-    Δ$ ${an.delta_dollars} · Θ/d $${an.theta_per_day_usd} · Vega $${an.vega_per_1pct_usd} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}%</p>
+    <p class="muted" style="font-size:12px">Net ${an.is_credit?'Credit':'Debit'} <b>${usd(an.net_mid, 2)}</b> · Fric ${(an.friction_pct*100).toFixed(1)}% · Risk $${Number(an.max_risk_usd).toLocaleString()} · BE ${(an.breakevens||[]).map(b=>'$'+b).join(', ')||'—'}<br>
+    Δ$ ${usd(an.delta_dollars)} · Θ/d ${usd(an.theta_per_day_usd, 2)} · Vega ${usd(an.vega_per_1pct_usd, 2)} · Mkt Δ-PoP ${Math.round(an.pop_mkt*100)}%</p>
     ${chThesisHtml}
     ${renderHeatmapHTML(an)}
     <pre class="mono-pre" style="margin-top:6px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.abort_label)}</pre>

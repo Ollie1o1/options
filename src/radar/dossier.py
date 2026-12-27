@@ -251,8 +251,6 @@ def build_dossier(
     next_macro = _next_verified_macro_event()
     kalshi_macro = load_kalshi_macro_pulse(predmarkets_db=predmarkets_db)
     if cached is not None:
-        if cached.next_macro_event and cached.next_macro_event != "none":
-            next_macro = cached.next_macro_event
         if not kalshi_macro and cached.kalshi_macro:
             kalshi_macro = list(cached.kalshi_macro)
         active_signals = [o for o in cached.opportunities if o.ticker == sym]

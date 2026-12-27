@@ -24,8 +24,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from src.crypto_desk.profile import DEFAULT_CRYPTO_PROFILE_PATH, load_crypto_profile
 from src.fill_experiment import DEFAULT_FILLS_DB, O1_MIN_FILLS, is_o1_structure
 from src.own_picks import OWN_PICKS_DB
+from src.utils import is_short_position
 from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile
+from src.utils import signed_usd
 
 TILT_WINDOW_MS: int = 4 * 3_600 * 1_000          # 4 hours after a closed loss
 COOLDOWN_CONSEC_LOSSES: int = 2
@@ -204,8 +206,7 @@ def _load_closed_records(
                         xpx_o = _safe_float(r.get("exit_price"))
                         qty = _safe_float(r.get("quantity")) or 1.0
                         if epx_o is not None and xpx_o is not None:
-                            strat_l = str(r.get("strategy_name") or "").lower()
-                            is_cr = any(w in strat_l for w in ("credit", "bull put", "bear call", "short", "covered"))
+                            is_cr = is_short_position(str(r.get("strategy_name") or ""))
                             pnl_opt = (epx_o - xpx_o) * 100.0 * qty if is_cr else (xpx_o - epx_o) * 100.0 * qty
                     if pnl_opt is None:
                         continue
@@ -744,7 +745,7 @@ def build_weekly_review(
         )
     if tilt_detector["tilt_entries"]["count"] > 0:
         takeaways.append(
-            f"Detected {tilt_detector['tilt_entries']['count']} post-loss entry(s) within 4h of a loss (P&L ${tilt_detector['tilt_entries']['total_pnl_usd']:+,.0f})."
+            f"Detected {tilt_detector['tilt_entries']['count']} post-loss entry(s) within 4h of a loss (P&L {signed_usd(tilt_detector['tilt_entries']['total_pnl_usd'])})."
         )
     if breaks_audit["total_violations"] > 0:
         takeaways.append(
@@ -752,7 +753,7 @@ def build_weekly_review(
         )
     if ovr_st["count"] > 0 and adh_st["count"] > 0:
         takeaways.append(
-            f"Chart Read adherence P&L ${adh_st['total_pnl_usd']:+,.0f} (n={adh_st['count']}) vs override ${ovr_st['total_pnl_usd']:+,.0f} (n={ovr_st['count']})."
+            f"Chart Read adherence P&L {signed_usd(adh_st['total_pnl_usd'])} (n={adh_st['count']}) vs override {signed_usd(ovr_st['total_pnl_usd'])} (n={ovr_st['count']})."
         )
     if not takeaways:
         takeaways.append(

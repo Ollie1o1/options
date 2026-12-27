@@ -426,6 +426,7 @@ class TestBoardRendering(unittest.TestCase):
 
     def test_a_shipped_model_puts_its_line_on_the_board(self):
         df = _planted(beta=2.0)
+        df["dte"] = np.random.default_rng(2).uniform(20, 60, len(df))   # the row's 45 days must be a tenor it saw
         model = pc.fit(df, features=list(pc.DEFAULT_FEATURES))
         oos = pc.walk_forward(df, seed_n=300, step=50)
         rel = pc.reliability(oos)

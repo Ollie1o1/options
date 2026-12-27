@@ -23,6 +23,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from src.data_quality import session_of
 from src.paths import repo_path
 
 DEFAULT_PLUMBING_CACHE = "data/macro_plumbing.json"
@@ -104,6 +105,7 @@ class MacroPlumbingSnapshot:
     updated_at: str = ""
     vix_curve: Dict[str, Optional[float]] = field(default_factory=dict)  # vix9d, vix, vix3m, vix6m
     vix_term_label: str = "UNKNOWN"
+    vix_curve_as_of: str = ""   # the session the curve closed on, never the time it was saved
     fed_net_liquidity_b: Optional[float] = None
     fed_liq_chg_4w_b: Optional[float] = None
     fed_liq_chg_13w_b: Optional[float] = None
@@ -121,6 +123,7 @@ class MacroPlumbingSnapshot:
             updated_at=str(raw.get("updated_at") or ""),
             vix_curve=dict(raw.get("vix_curve") or {}),
             vix_term_label=str(raw.get("vix_term_label") or "UNKNOWN"),
+            vix_curve_as_of=str(raw.get("vix_curve_as_of") or session_of(raw.get("updated_at"))),
             fed_net_liquidity_b=raw.get("fed_net_liquidity_b"),
             fed_liq_chg_4w_b=raw.get("fed_liq_chg_4w_b"),
             fed_liq_chg_13w_b=raw.get("fed_liq_chg_13w_b"),
@@ -515,7 +518,7 @@ def _read_fresh_rates_vix(*, max_age_days: int = 7) -> Optional[Tuple[str, float
             v_raw = val_fn(raw)
             if v_raw is None:
                 continue
-            d = _parse_csv_date(str(d_raw or ""))
+            d = _parse_csv_date(session_of(str(d_raw or "")[:10]))   # files saved on a holiday carried its date
             if d is None or (today - d).days > max_age_days:
                 continue
             v = float(v_raw)
@@ -550,6 +553,7 @@ def load_macro_plumbing(cache_path: str = DEFAULT_PLUMBING_CACHE) -> MacroPlumbi
             snap.vix_curve["vix"] = v_val
             if not snap.updated_at:
                 snap.updated_at = d_str
+            snap.vix_curve_as_of = snap.vix_curve_as_of or d_str
     if snap.vix_curve.get("vix") is not None and snap.vix_curve.get("vix3m") is not None:
         snap.vix_term_label = (
             "BACKWARDATION"
@@ -590,6 +594,7 @@ def refresh_macro_plumbing(
     prior = load_macro_plumbing(cache_path=cache_path)
     get = fetcher or _fetch_text
     snap = MacroPlumbingSnapshot(updated_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    snap.vix_curve_as_of = session_of(snap.updated_at)
 
     # 1. CBOE 4-point VIX curve (with yfinance ^VIX* fallback when CBOE CDN returns 403)
     for key, cname in (("vix9d", "VIX9D"), ("vix", "VIX"), ("vix3m", "VIX3M"), ("vix6m", "VIX6M")):
@@ -611,6 +616,7 @@ def refresh_macro_plumbing(
     for k in ("vix9d", "vix", "vix3m", "vix6m"):
         if snap.vix_curve.get(k) is None and prior.vix_curve.get(k) is not None:
             snap.vix_curve[k] = prior.vix_curve[k]
+            snap.vix_curve_as_of = prior.vix_curve_as_of  # a curve with one older point is only as new as that point
     if snap.vix_curve.get("vix") is not None and snap.vix_curve.get("vix3m") is not None:
         snap.vix_term_label = (
             "BACKWARDATION"

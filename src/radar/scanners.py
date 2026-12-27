@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from src.data_quality import session_of
 from src.equity_playbooks.backtest import load_equity_ohlcv
 from src.equity_playbooks.indicators import (
     bad_jump_mask,
@@ -31,6 +32,7 @@ from src.structure.chain_data import load_archived_chain_slice
 from src.structure.execution_plan import build_walk_away_ladder
 from .playbooks import PlaybookMeta
 from .schema import FRICTION_UNKNOWN, Opportunity
+from src.utils import signed_usd
 
 OUTLOOK_ETFS = [
     "XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLY", "XLB", "XLU", "XLRE",
@@ -385,8 +387,8 @@ def load_open_exposure_map(
             con = sqlite3.connect(f"file:{full_own}?mode=ro", uri=True)
             try:
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if "equity_picks" in tables:
-                    for (tk,) in con.execute("SELECT ticker FROM equity_picks WHERE status = 'OPEN'").fetchall():
+                if "picks" in tables:
+                    for (tk,) in con.execute("SELECT ticker FROM picks WHERE status = 'OPEN'").fetchall():
                         _add(tk, "own_pick")
             finally:
                 con.close()
@@ -487,7 +489,7 @@ def scan_vol_managed_outlook(
             {
                 "ticker": sym,
                 "rank": rank,
-                "target_weight": round(w, 4),
+                "target_weight": round(w, 6),       # dollars and shares are sized from this
                 "vol_scale": round(tgt.scale, 3),
                 "basket_rv20": None if tgt.basket_rv20 is None else round(tgt.basket_rv20, 4),
                 "spy_rv20": None if spy_rv20 is None else round(spy_rv20, 4),
@@ -526,7 +528,7 @@ def scan_vol_managed_outlook(
                     },
                 )
             )
-    cash_w = round(tgt.cash, 4)
+    cash_w = round(tgt.cash, 6)
     if cash_w > 0.005:
         core_alloc.append(
             {
@@ -892,7 +894,7 @@ def scan_cached_etf_bear_calls(
         scan_day = str(r.get("ts") or "")[:10]
         cr_str = f" · cr ${float(prem):.2f}" if prem is not None and float(prem) > 0 else ""
         ev_net = r.get("ev_net")
-        ev_str = f" · EV ${float(ev_net):+.0f}" if ev_net is not None else ""
+        ev_str = f" · EV {signed_usd(float(ev_net))}" if ev_net is not None else ""
         opps.append(
             Opportunity(
                 ticker=sym,
@@ -1117,9 +1119,9 @@ def scan_covered_call_holdings(
             con = sqlite3.connect(f"file:{full_own}?mode=ro", uri=True)
             try:
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if "equity_picks" in tables:
+                if "picks" in tables:
                     for tk, sh, px in con.execute(
-                        "SELECT ticker, shares, entry_price FROM equity_picks WHERE status = 'OPEN' AND side = 'LONG'"
+                        "SELECT ticker, shares, entry_price FROM picks WHERE status = 'OPEN' AND side = 'LONG'"
                     ).fetchall():
                         sh_f = float(sh or 0.0)
                         px_f = float(px or 0.0)
@@ -1429,33 +1431,30 @@ def compute_regime_header(
     try:
         from src.topdown.macro import load_fred_cache, vol_regime
 
-        candidates: List[Tuple[str, float, Optional[float], str]] = []
+        candidates: List[Tuple[str, float, Optional[float]]] = []
         vr = vol_regime()
         if vr.get("vix") is not None and not vr.get("stale"):
             candidates.append((
                 str(vr.get("as_of") or "")[:10],
                 round(float(vr["vix"]), 2),
                 round(float(vr["vix3m"]), 2) if vr.get("vix3m") is not None else None,
-                str(vr.get("term") or "UNKNOWN"),
             ))
         fred_cache = load_fred_cache()
         vix_obs = (fred_cache.get("VIXCLS") or {}).get("obs") or []
         if vix_obs:
             vd, vv = vix_obs[-1]
             if vv is not None and math.isfinite(float(vv)):
-                candidates.append((str(vd)[:10], round(float(vv), 2), None, "FRED"))
-        for rel_path, date_fn, val_fn, lbl in (
+                candidates.append((str(vd)[:10], round(float(vv), 2), None))
+        for rel_path, date_fn, val_fn in (
             (
                 "data/macro_rates_cache.json",
                 lambda d: (d.get("as_of") or {}).get("VIXCLS") or (d.get("as_of") or {}).get("VIX"),
                 lambda d: d.get("vixcls"),
-                "CACHE",
             ),
             (
                 "data/odds_cache/vix_latest.json",
                 lambda d: d.get("date"),
                 lambda d: d.get("vix"),
-                "CACHE",
             ),
         ):
             fp = repo_path(rel_path)
@@ -1466,16 +1465,17 @@ def compute_regime_header(
                     vd_raw = date_fn(raw_v)
                     vv_raw = val_fn(raw_v)
                     if vd_raw and vv_raw is not None and math.isfinite(float(vv_raw)) and float(vv_raw) > 0:
-                        candidates.append((str(vd_raw)[:10], round(float(vv_raw), 2), None, lbl))
+                        candidates.append((session_of(str(vd_raw)[:10]), round(float(vv_raw), 2), None))
                 except Exception:
                     pass
         if candidates:
             # Prefer newest observation date; on ties prefer a source with VIX3M term structure.
             candidates.sort(key=lambda c: (c[0], 1 if c[2] is not None else 0))
-            best_d, best_v, best_3m, best_term = candidates[-1]
+            best_d, best_v, best_3m = candidates[-1]
             vix = best_v
             vix_3m = best_3m
-            vix_term = best_term
+            if best_3m is not None:       # only the archived daily history knows the shape of the curve
+                vix_term = str(vr.get("term") or "UNKNOWN")
             vix_as_of = best_d or None
     except Exception:
         pass

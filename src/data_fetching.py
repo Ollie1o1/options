@@ -339,7 +339,7 @@ SECTOR_MAP: Dict[str, str] = {
     # ── XLY — Consumer Discretionary ─────────────────────────────────────────
     "AMZN": "XLY", "TSLA": "XLY", "HD": "XLY", "MCD": "XLY", "NKE": "XLY",
     "SBUX": "XLY", "TGT": "XLY", "LOW": "XLY", "GM": "XLY", "F": "XLY",
-    "BKNG": "XLY", "ABNB": "XLY", "UBER": "XLY", "DRI": "XLY", "YUM": "XLY",
+    "BKNG": "XLY", "ABNB": "XLY", "DRI": "XLY", "YUM": "XLY",
     "RCL": "XLY", "CCL": "XLY", "MGM": "XLY", "WYNN": "XLY", "LVS": "XLY",
     "DKNG": "XLY", "ETSY": "XLY", "ROST": "XLY", "TJX": "XLY", "BBY": "XLY",
     "EXPE": "XLY", "LYFT": "XLY", "DASH": "XLY",

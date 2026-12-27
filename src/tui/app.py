@@ -11,7 +11,6 @@ Tabs:
 """
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any, Dict, List, Optional, Tuple
 
 from rich.text import Text
@@ -36,6 +35,8 @@ from textual.widgets import (
 from src.cli.guide import TIER_PLAIN, plain_english_action_plan, plain_english_vehicle_verdict
 from src.radar.engine import merge_confluence
 from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
+from src.structure.express import MODELED_PRICE, no_workbench_text, workbench_inputs
+from src.structure.staging import package_quote
 from src.structure.types import DetailedView, VehicleComparison
 from .discover import (
     LENS_OPTIONS,
@@ -90,6 +91,7 @@ from .widgets import (
     format_ribbon_markup,
     format_workbench_visual_markup,
 )
+from src.utils import signed_usd
 
 SORT_MODES = ("tier", "confluence", "friction", "ticker")
 
@@ -611,13 +613,16 @@ class DeskApp(App[None]):
                 dos = self.provider.get_dossier(sym, fetch_chain=True)
         self.query_one("#wb-left", Static).update(format_dossier_markup(dos))
 
-        spot = dos.spot if dos.spot is not None else 100.0
+        spot, iv = workbench_inputs(dos)
+        if spot is None or iv is None:
+            self.focused_spot = spot or 0.0          # never the previous ticker's price
+            self._last_vehicles, self._selected_vehicle_idx, self._wb_last_dos, self._wb_last_view = [], 0, dos, None
+            self.query_one("#wb-verdict-box", Static).update(f"[bold]{no_workbench_text(sym, spot)}[/]")
+            self.query_one("#wb-vehicles-table", DataTable).clear()
+            for box in ("#wb-ladder-box", "#wb-visual-box"):
+                self.query_one(box, Static).update("")
+            return
         self.focused_spot = spot
-        iv = (
-            (dos.atm_iv / 100.0)
-            if dos.atm_iv is not None
-            else ((dos.rv_20_ann / 100.0) if dos.rv_20_ann else 0.25)
-        )
 
         dir_val = str(self.query_one("#wb-dir-select", Select).value or "BULLISH")
         raw_t = self.query_one("#wb-target-input", Input).value.strip().rstrip("%")
@@ -671,8 +676,8 @@ class DeskApp(App[None]):
                 "Yes" if v.tfsa_legal else "No",
                 f"${v.capital_at_risk_usd:,.0f}",
                 f"{v.friction_pct_of_reward:.1f}%",
-                f"${v.ev_mkt_net_usd:+,.0f}",
-                f"${v.ev_view_net_usd:+,.0f}",
+                signed_usd(v.ev_mkt_net_usd),
+                signed_usd(v.ev_view_net_usd),
                 f"{v.pop_view*100:.0f}%",
                 key=str(idx),
             )
@@ -709,8 +714,10 @@ class DeskApp(App[None]):
             self.query_one("#wb-ladder-box", Static).update(
                 f"[bold]Execution Ticket & 3-Step Walk-Away Ladder ({v.vehicle})[/] · {tfsa_tag}\n"
                 f"{step_lines}\n"
-                f"  Delta $: ${v.delta_dollars:+,.0f} · Theta/day: ${v.theta_per_day_usd:+.2f}"
+                f"  Delta $: {signed_usd(v.delta_dollars)} · Theta/day: {signed_usd(v.theta_per_day_usd, 2)}"
                 + (f" · [#d6a452]{v.caution}[/]" if v.caution else "")
+                + (f"\n  {v.entry_price_context}" + (": get a live quote first" if v.entry_price_context == MODELED_PRICE else "")
+                   if v.entry_price_context else "")
             )
         except NoMatches:
             pass
@@ -776,7 +783,7 @@ class DeskApp(App[None]):
         mc = book.get("mistake_costs") or {}
         if mc.get("by_tag"):
             tag_parts = [
-                f"{r['tag']}: ${r['pnl_usd']:+,.0f} ({r['count']}x, {r['win_rate_pct']:.0f}%W)"
+                f"{r['tag']}: {signed_usd(r['pnl_usd'])} ({r['count']}x, {r['win_rate_pct']:.0f}%W)"
                 for r in mc["by_tag"][:4]
             ]
             lines.append("[bold]POST-MORTEM TAGS:[/] " + " · ".join(tag_parts))
@@ -877,7 +884,7 @@ class DeskApp(App[None]):
             mc = (bk.get("mistake_costs") or {}).get("by_tag") or []
             if mc:
                 mc_line = "[bold]POST-MORTEM MISTAKE COSTS:[/] " + " · ".join(
-                    f"{r['tag']} ${r['pnl_usd']:+,.0f} ({r['count']}x)" for r in mc[:4]
+                    f"{r['tag']} {signed_usd(r['pnl_usd'])} ({r['count']}x)" for r in mc[:4]
                 )
         except Exception:
             pass
@@ -1797,7 +1804,7 @@ class DeskApp(App[None]):
                         friction_pct=an.friction_pct,
                         max_risk_usd=an.max_risk_usd,
                         tfsa_legal=an.tfsa_legal,
-                        greeks_line=f"Δ$ `{an.delta_dollars:+,.0f}` · Θ/d `${an.theta_per_day_usd:+.2f}` · Mkt PoP `{an.pop_mkt*100:.0f}%` · BE `{be_s}`",
+                        greeks_line=f"Δ$ `{an.delta_dollars:+,.0f}` · Θ/d `{signed_usd(an.theta_per_day_usd, 2)}` · Mkt PoP `{an.pop_mkt*100:.0f}%` · BE `{be_s}`",
                         ladder_lines=(an.ladder.step1_label, an.ladder.step2_label, an.ladder.abort_label),
                     )
                     label = f"{mat.ticker} {an.structure_name}"
@@ -1808,7 +1815,7 @@ class DeskApp(App[None]):
                     if r.legs and r.spot > 0:
                         an = analyze_custom_legs(r.ticker, r.spot, r.legs, days_elapsed=self._days_elapsed, iv_shock_pct=self._iv_shock_pct)
                         be_s = ", ".join(f"${b:.2f}" for b in an.breakevens) or "—"
-                        greeks_s = f"Δ$ `{an.delta_dollars:+,.0f}` · Θ/d `${an.theta_per_day_usd:+.2f}` · Mkt PoP `{an.pop_mkt*100:.0f}%` · BE `{be_s}`"
+                        greeks_s = f"Δ$ `{an.delta_dollars:+,.0f}` · Θ/d `{signed_usd(an.theta_per_day_usd, 2)}` · Mkt PoP `{an.pop_mkt*100:.0f}%` · BE `{be_s}`"
                     embed = build_option_ticket_embed(
                         r.ticker,
                         r.strategy,
@@ -2019,7 +2026,7 @@ class DeskApp(App[None]):
             ord_s = f"{o.delta_shares:+.4g}" if o.action in ("BUY", "SELL") else ("SGOV" if o.action == "RESERVE" else "—")
             lines.append(
                 f"{o.action:<8} {o.ticker:<10} {o.target_weight_pct:5.1f}% {o.current_weight_pct:5.1f}% "
-                f"{o.drift_pct:+6.1f}% {ord_s:>10} ${o.delta_usd:+10,.2f}"
+                f"{o.drift_pct:+6.1f}% {ord_s:>10} {signed_usd(o.delta_usd, 2):>11}"
             )
 
         def _after_reb(res: Optional[Dict[str, Any]]) -> None:
@@ -2162,10 +2169,10 @@ class DeskApp(App[None]):
         tk = self.focused_ticker or "SPY"
         strat = "Bull Put"
         exp = ""
-        strike = round(self.focused_spot or 100.0, 1)
+        strike: Optional[float] = None          # blank until a real contract is selected
         long_strike: Optional[float] = None
         opt_type = "put"
-        price = 1.00
+        price: Optional[float] = None
         max_loss: Optional[float] = None
         iv: Optional[float] = None
         delta: Optional[float] = None
@@ -2210,15 +2217,11 @@ class DeskApp(App[None]):
             v = self._last_vehicles[self._selected_vehicle_idx]
             strat = "Bull Put" if "Credit" in v.vehicle else ("Long Call" if (self._wb_last_view and self._wb_last_view.direction != "BEARISH") else "Long Put")
             opt_type = "put" if "Put" in strat else "call"
-            dte = self._wb_last_view.horizon_days if self._wb_last_view else 35
-            exp = (dt.date.today() + dt.timedelta(days=dte)).isoformat()
             price = max(0.05, round((v.max_profit_usd if "Credit" in v.vehicle else v.capital_at_risk_usd) / 100.0, 2))
             max_loss = v.capital_at_risk_usd
+            warn = "Estimate from the Workbench: type the listed expiration, strike and price."
             if not v.tfsa_legal:
-                warn = "TAXABLE account only (CRA TFSA ban on spreads)."
-
-        if not exp:
-            exp = (dt.date.today() + dt.timedelta(days=45)).isoformat()
+                warn += " TAXABLE account only (CRA TFSA ban on spreads)."
 
         def _after_paper(res: Optional[Dict[str, Any]]) -> None:
             if not res:
@@ -2328,8 +2331,7 @@ class DeskApp(App[None]):
 
             mat = self._opt_chain
             an = analyze_custom_legs(mat.ticker, mat.spot, self._opt_staged_legs)
-            mid = max(0.05, float(an.net_mid))
-            half = max(0.02, abs(float(an.net_mid) - float(an.net_cross)))
+            q_bid, q_ask = package_quote(self._opt_staged_legs, is_credit=an.is_credit)
             is_o1 = mat.ticker == "SPY" and "bull put" in an.structure_name.lower() and 60 <= mat.dte <= 120
             strikes_s = "/".join(f"{lg.strike:g}{lg.opt_type[0].upper()}" for lg in self._opt_staged_legs)
             struct_lbl = f"{'O1 ' if is_o1 else ''}{an.structure_name} {strikes_s} {mat.expiration}"
@@ -2338,13 +2340,13 @@ class DeskApp(App[None]):
                 structure=struct_lbl[:52],
                 side="SELL" if an.is_credit else "BUY",
                 limit_price=round(an.ladder.p_mid, 2),
-                bid=max(0.01, round(mid - half, 2)),
-                ask=round(mid + half, 2),
+                bid=q_bid,
+                ask=q_ask,
             )
         elif active_tab == "options" and self._opt_selected_scan is not None:
             r = self._opt_selected_scan
             mid = max(0.05, float(r.mid_price))
-            half = max(0.02, round(mid * float(r.friction_pct or 0.08) * 0.5, 2))
+            q_bid, q_ask = package_quote(r.legs, is_credit=r.is_credit)
             is_o1 = r.ticker == "SPY" and r.strategy_key == "bull_put" and 60 <= int(r.dte) <= 120
             struct_lbl = f"{'O1 ' if is_o1 else ''}{r.strategy} {r.strikes_label} {r.expiration}"
             modal = LogFillModal(
@@ -2352,22 +2354,17 @@ class DeskApp(App[None]):
                 structure=struct_lbl[:52],
                 side="SELL" if r.is_credit else "BUY",
                 limit_price=round(float(r.walk_away_limit or mid), 2),
-                bid=max(0.01, round(mid - half, 2)),
-                ask=round(mid + half, 2),
+                bid=q_bid,
+                ask=q_ask,
             )
         elif active_tab == "workbench" and self._last_vehicles and 0 <= self._selected_vehicle_idx < len(self._last_vehicles):
             v = self._last_vehicles[self._selected_vehicle_idx]
             is_credit = v.vehicle in ("Wide Credit Spread", "Covered Call")
-            est_px = max(0.05, round((v.max_profit_usd if is_credit else v.capital_at_risk_usd) / 100.0, 2))
-            est_half = max(0.02, round(v.friction_usd / 200.0, 2))
             struct_lbl = f"O1 {v.description}" if v.vehicle == "Wide Credit Spread" else v.vehicle
             modal = LogFillModal(
                 ticker=self.focused_ticker,
                 structure=struct_lbl[:48],
                 side="SELL" if is_credit else "BUY",
-                limit_price=est_px,
-                bid=max(0.01, round(est_px - est_half, 2)),
-                ask=round(est_px + est_half, 2),
             )
         else:
             modal = LogFillModal(ticker=self.focused_ticker, structure="Bull Put", side="SELL")

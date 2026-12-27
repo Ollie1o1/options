@@ -301,6 +301,8 @@ class DeskDataProvider:
         from src.paper_manager import PaperManager
 
         mgr = PaperManager(db_path=repo_path(self.paper_db))
+        # The playbook's label says neither sold nor put; the ledger's name for this trade is a bull put.
+        strategy_name = strategy_name.replace("Wide Spread", "Wide Bull Put")
         payload: Dict[str, Any] = {
             "ticker": ticker.upper().strip(),
             "strategy_name": strategy_name,

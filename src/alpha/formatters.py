@@ -9,6 +9,7 @@ from src.alpha.options_for_shares import scan_option_signals_for_shares
 from src.alpha.premortem import build_premortem
 from src.radar.dossier import build_dossier
 from src.tui.charts import vix_curve_strip
+from src.utils import signed_usd
 
 
 def format_macro_text(snap=None, *, rich: bool = False) -> str:
@@ -21,7 +22,7 @@ def format_macro_text(snap=None, *, rich: bool = False) -> str:
             vix3m=vc.get("vix3m"),
             vix6m=vc.get("vix6m"),
             rich=rich,
-        ),
+        ) + (f"  (close of {m.vix_curve_as_of})" if vc and m.vix_curve_as_of else ""),
     ]
     if m.fed_net_liquidity_b is not None:
         c4 = f"{m.fed_liq_chg_4w_b:+.1f}B (4w)" if m.fed_liq_chg_4w_b is not None else ""
@@ -59,7 +60,7 @@ def format_alpha_screen(cmd: str, *, ticker: str = "SPY") -> Tuple[str, str]:
         for r in rows[:25]:
             cw = f"{r.cw_iv_spread_vp:+.2f}vp" if r.cw_iv_spread_vp is not None else "—"
             sm = f"{r.put_smirk_vp:+.2f}vp" if r.put_smirk_vp is not None else "—"
-            gx = f"${r.net_gex_m:+.1f}M" if r.net_gex_m is not None else "—"
+            gx = f"{signed_usd(r.net_gex_m, 1)}M" if r.net_gex_m is not None else "—"
             col = "#5ec98d" if r.signal_label == "BULL_FLOW_SHARES" else ("#e06c75" if r.signal_label == "CRASH_SMIRK_AVOID" else "#8b949e")
             lines.append(f"{r.ticker:<7} ${r.spot:7.2f} {cw:>10} {sm:>10} {gx:>10} [{col}]{r.signal_label}[/]")
         if not rows:

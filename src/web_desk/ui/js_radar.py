@@ -108,7 +108,10 @@ async function pollLiveQuotes() {
   } catch {}
 }
 
+const sbModeled = v => v.entry_price_context === 'Modeled option price';
+let SB_RUN = 0;
 async function runSandbox() {
+  const run = ++SB_RUN;
   const tk = document.getElementById('sb-tk').value.trim().toUpperCase() || 'SPY';
   const dir = document.getElementById('sb-dir').value;
   const tgt = document.getElementById('sb-tgt').value;
@@ -121,16 +124,25 @@ async function runSandbox() {
     const url = `/desk/api/express?ticker=${encodeURIComponent(tk)}&dir=${dir}&target=${tgt}&days=${days}&risk=${risk}&account=${acct}&owns=${owns}`;
     const resp = await fetch(url);
     const d = await resp.json();
-    document.getElementById('sb-meta').textContent = `${d.ticker} $${Number(d.spot||0).toFixed(2)} · IV ${d.iv_pct}% · RND: ${d.rnd_source}`;
+    if (run !== SB_RUN) return;        // a newer run, with other settings, is on its way
+    if (d.error) throw new Error(d.error);
+    document.getElementById('sb-meta').textContent = d.unavailable ? d.ticker : `${d.ticker} $${Number(d.spot||0).toFixed(2)} · IV ${d.iv_pct}% · RND: ${d.rnd_source}`;
     document.getElementById('sb-verdict').textContent = d.verdict || '';
+    if (d.unavailable) {
+      window._SB_DATA = null; window._SB_ROWS = []; LAST_TICKET_TEXT = '';
+      for (const id of ['sb-svg', 'sb-chart-read', 'sb-ticket']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
+      document.querySelector('#sb-table tbody').innerHTML = '';
+      setToast(`Nothing to compare for ${d.ticker}`, 'warn');
+      return;
+    }
     document.getElementById('sb-svg').innerHTML = renderSandboxSVG(d);
     const rows = d.vehicles || [];
     document.querySelector('#sb-table tbody').innerHTML = rows.map((v, i) => `<tr class="clickable" onclick="showTicket(${i})">
-      <td>${v.recommended ? '★ ' : ''}<b>${esc(v.vehicle)}</b><div class="muted" style="font-size:11px">${esc(v.description)}</div></td>
+      <td>${v.recommended ? '★ ' : ''}<b>${esc(v.vehicle)}</b><div class="muted" style="font-size:11px">${esc(v.description)}</div>${sbModeled(v) ? '<div class="warn" style="font-size:11px">Modelled price, no option quote</div>' : ''}</td>
       <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'OK':'TAX'}</td>
       <td class="num">$${Number(v.capital_at_risk_usd||0).toLocaleString()}</td>
       <td class="num">${Number(v.friction_pct_of_reward||0).toFixed(1)}%</td>
-      <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">$${Number(v.ev_view_net_usd||0).toFixed(0)}</td>
+      <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">${usd(v.ev_view_net_usd||0)}</td>
       <td class="num">${(Number(v.pop_view||0)*100).toFixed(0)}%</td></tr>`).join('');
     window._SB_DATA = d;
     window._SB_ROWS = rows;
@@ -154,9 +166,10 @@ function showTicket(idx) {
   const lines = [
     `ORDER TICKET // ${v.vehicle} (${v.tfsa_legal ? 'TFSA LEGAL' : 'TAXABLE ONLY'})`,
     `Plan: ${v.description}`,
+    ...(sbModeled(v) ? ['PRICE IS MODELLED, NOT QUOTED: get a live quote before you order'] : v.entry_price_context ? [v.entry_price_context] : []),
     `Max Risk: $${Number(v.capital_at_risk_usd||0).toLocaleString()} · Friction: ${Number(v.friction_pct_of_reward||0).toFixed(1)}%`,
     ...(v.walk_away_steps && v.walk_away_steps.length ? v.walk_away_steps : [v.walk_away_label || '']),
-    `Delta $: $${Number(v.delta_dollars||0).toFixed(0)} · Theta/day: $${Number(v.theta_per_day_usd||0).toFixed(2)}`,
+    `Delta $: ${usd(v.delta_dollars||0)} · Theta/day: ${usd(v.theta_per_day_usd||0, 2)}`,
     ...(v.caution ? ['CAUTION: ' + v.caution] : []),
   ];
   LAST_TICKET_TEXT = lines.join('\\n');
@@ -195,7 +208,7 @@ function renderSandboxSVG(d, vehIdx = 0) {
   window._SB_SVG_STATE = { px, pdf, pnl, spot: Number(d.spot || 0), vehName, W, H, pL, pR, pT, pB, loX, hiX, minP, maxP };
   return `<div class="svg-legend">
       <span style="color:var(--info)"><i style="background:var(--info)"></i>Market Density (${esc(d.rnd_source)})</span>
-      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L ($${Math.round(minP)} to $${Math.round(maxP)})</span>
+      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L (${usd(minP)} to ${usd(maxP)})</span>
       <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
     </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="sbHover(event,this)" onmouseleave="sbLeave(this)">
     <polygon points="${areaPts}" fill="var(--info)" opacity="0.18"/>
@@ -207,9 +220,9 @@ function renderSandboxSVG(d, vehIdx = 0) {
     <line x1="${xSpot}" y1="${pT}" x2="${xSpot}" y2="${H-pB}" stroke="var(--muted)" stroke-dasharray="3,3"/>
     <line x1="${xTgt}" y1="${pT}" x2="${xTgt}" y2="${H-pB}" stroke="var(--good)" stroke-width="1.6"/>
     <polyline points="${pnlPts}" fill="none" stroke="var(--primary)" stroke-width="2.4" stroke-linejoin="round"/>
-    <text x="${pL-6}" y="${pT+4}" text-anchor="end" fill="var(--good)" font-size="9.5">+$${Math.round(maxP)}</text>
-    <text x="${pL-6}" y="${(y0N+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">$0</text>
-    <text x="${pL-6}" y="${H-pB+3}" text-anchor="end" fill="var(--bad)" font-size="9.5">-$${Math.abs(Math.round(minP))}</text>
+    <text x="${pL-6}" y="${pT+4}" text-anchor="end" fill="var(--good)" font-size="9.5">${usd(maxP, 0, true)}</text>
+    ${y0N - pT > 14 && H - pB - y0N > 12 ? `<text x="${pL-6}" y="${(y0N+3).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="9.5">$0</text>` : ''}
+    <text x="${pL-6}" y="${H-pB+3}" text-anchor="end" fill="var(--bad)" font-size="9.5">${usd(minP)}</text>
     <text x="${pL}" y="${H-8}" text-anchor="start" fill="var(--muted)" font-size="9.5">$${Number(loX).toFixed(0)}</text>
     <text x="${W-pR}" y="${H-8}" text-anchor="end" fill="var(--muted)" font-size="9.5">$${Number(hiX).toFixed(0)}</text>
     <text x="${xSpot}" y="${pT-6}" text-anchor="${spotAnchor}" fill="var(--muted)" font-size="10">Spot $${d.spot}</text>
@@ -234,7 +247,7 @@ function sbHover(e, svg) {
   const move = st.spot > 0 ? ((price / st.spot - 1) * 100) : 0;
   const pCol = v >= 0 ? 'var(--good)' : 'var(--bad)';
   hudTip(e, `<div class="ht-h"><span>$${Number(price).toFixed(2)}</span><span class="${move>=0?'good':'bad'}">${move>=0?'+':''}${move.toFixed(1)}%</span></div>` +
-    `<div class="ht-r"><span>${esc(st.vehName)} P&amp;L</span><b style="color:${pCol}">${v>=0?'+':''}$${Math.round(v).toLocaleString()}</b></div>` +
+    `<div class="ht-r"><span>${esc(st.vehName)} P&amp;L</span><b style="color:${pCol}">${usd(v, 0, true)}</b></div>` +
     `<div class="ht-r"><span>Rel. Density</span><b>${(den*100).toFixed(0)}%</b></div>`);
 }
 function sbLeave(svg) {
@@ -677,12 +690,11 @@ function stageRadarOpp(idx) {
       asset_type: 'option',
       ticker: o.ticker,
       strategy: o.playbook_label || 'Bull Put',
+      direction: o.direction || '',
       spot: Number(ex.spot || 0),
       is_credit: true,
       tfsa_legal: false,
-      mid_price: Number(ex.credit_mid || 0),
-      bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
-      ask: Number(ex.credit_mid || 0) + 0.05,
+      ...creditQuote(ex.credit_mid, ex.credit_cross),
       max_risk_usd: Number(ex.max_risk_usd || 0),
       expiration: ex.expiration || '',
       strike: ex.short_strike ?? null,
@@ -714,12 +726,11 @@ function stageLiveEtf(idx) {
     asset_type: 'option',
     ticker: o.ticker,
     strategy: o.playbook_label || 'O1 Bull Put',
+    direction: o.direction || '',
     spot: Number(ex.spot || 0),
     is_credit: true,
     tfsa_legal: false,
-    mid_price: Number(ex.credit_mid || 0),
-    bid: Number(ex.credit_cross || ex.walk_away_limit || Math.max(0.05, Number(ex.credit_mid || 0) - 0.05)),
-    ask: Number(ex.credit_mid || 0) + 0.05,
+    ...creditQuote(ex.credit_mid, ex.credit_cross),
     max_risk_usd: Number(ex.max_risk_usd || 0),
     expiration: ex.expiration || '',
     strike: ex.short_strike ?? null,
@@ -733,17 +744,13 @@ function stageLiveEtf(idx) {
 function stageBestActionDte(idx) {
   const r = (STATE?.best_action?.dte_rows || [])[idx];
   if (!r || !r.ticker) return;
-  const mid = Number(r.credit_mid || 0);
-  const lim = Number(r.limit_k035 || Math.max(0.05, mid - 0.05));
   openStageTicket({
     asset_type: 'option',
     ticker: r.ticker,
     strategy: r.bucket_key === '60_120D' ? 'O1 Bull Put' : 'Bull Put',
     is_credit: true,
     tfsa_legal: false,
-    mid_price: mid,
-    bid: lim,
-    ask: mid + Math.max(0.02, mid - lim),
+    ...creditQuote(r.credit_mid, r.credit_cross),
     max_risk_usd: Number(r.max_risk_usd || 0),
     expiration: r.expiration || '',
     strikes_label: r.strikes || '',

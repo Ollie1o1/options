@@ -4,7 +4,7 @@ Five filters, each recording WHY it rejected something - the user learns the
 logic instead of obeying a number.
 """
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .execution_plan import build_walk_away_ladder, format_ladder_lines
 from .types import (BEARISH_STRUCTURES, BULLISH_STRUCTURES, CREDIT_STRUCTURES,
@@ -165,6 +165,22 @@ def _bs_px_delta(spot: float, strike: float, t_years: float, r: float, sigma: fl
     return (max(0.01, px), delta, theta_yr / 365.0)
 
 
+MODELED_PRICE = "Modeled option price"
+
+
+def workbench_inputs(dos: Any) -> Tuple[Optional[float], Optional[float]]:
+    """The price and yearly volatility a comparison starts from; None for either one that is not known."""
+    spot = float(dos.spot) if dos.spot and dos.spot > 0 else None
+    vol = dos.atm_iv if dos.atm_iv is not None else (dos.rv_20_ann or None)
+    return spot, (float(vol) / 100.0 if vol else None)
+
+
+def no_workbench_text(ticker: str, spot: Optional[float]) -> str:
+    if spot is None:
+        return f"No price found for {ticker}, so nothing can be compared. Check the ticker, or update prices."
+    return f"{ticker} is at ${spot:,.2f}, but there are too few prices and no option quotes to measure how much it moves, so nothing can be compared."
+
+
 def compare_vehicles(
     view: DetailedView,
     *,
@@ -176,6 +192,7 @@ def compare_vehicles(
     chain_db: Optional[str] = None,
     allow_live: bool = False,
     chain_slices: Optional[Dict[str, Any]] = None,
+    payoffs_out: Optional[Dict[str, Callable[[Any], Any]]] = None,
 ) -> List[VehicleComparison]:
     """Compare Shares, Deep-ITM LEAPS, Debit Vertical, Wide 60-120d Credit Spread,
     Covered Call (if 100 sh owned), and Single Option side-by-side under Probability Lab RND.
@@ -184,6 +201,10 @@ def compare_vehicles(
     structures are priced from **real listed option quotes** (real bid/ask spreads,
     real IVs, and Breeden-Litzenberger SVI RND) with graceful fallback to Black-Scholes
     when a specific tenor/strike is absent from the chain.
+
+    `payoffs_out`, when given, is filled with one function per vehicle name: the dollar result at a stock
+    price, bought or sold at the crossing price. It is the payoff the expected values below average over, so a
+    chart drawn from it bottoms out at `capital_at_risk_usd` and never disagrees with the table.
     """
     import numpy as np
     from src.probability_lab.view import apply_view
@@ -239,6 +260,10 @@ def compare_vehicles(
     is_tfsa = str(view.account_type).lower() == "tfsa"
     results: List[VehicleComparison] = []
 
+    def _keep(name: str, payoff: Callable[[Any], Any], entry_cost: float) -> None:
+        if payoffs_out is not None:
+            payoffs_out[name] = lambda prices: payoff(np.asarray(prices, dtype=float)) - entry_cost
+
     def _round_strike(x: float) -> float:
         step = 1.0 if spot < 50 else (2.5 if spot < 150 else 5.0)
         return round(x / step) * step
@@ -258,6 +283,7 @@ def compare_vehicles(
             clipped = np.maximum(raw, -stop_dist)
             return shares * clipped
 
+        _keep("Shares", _sh_payoff, fric / 2.0)
         ev_mkt = q_mkt.expected_payoff(_sh_payoff) - fric
         ev_view = q_view.expected_payoff(_sh_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_sh_payoff, fric)
@@ -307,7 +333,7 @@ def compare_vehicles(
             leaps_dte_lbl = f"{sl_leaps.dte}d"
             leaps_src_note = f" [{sl_leaps.source}]"
         else:
-            entry_context = "Modeled option price"
+            entry_context = MODELED_PRICE
             k_leaps = _round_strike(target_k_leaps)
             t_leaps = 270.0 / 365.0
             px, dl, th = _bs_px_delta(spot, k_leaps, t_leaps, r, eff_iv, ot)
@@ -325,6 +351,7 @@ def compare_vehicles(
             rem_tv = time_val * np.sqrt(t_rem / t_leaps) * np.exp(-0.5 * ((K - k_leaps) / (0.35 * spot)) ** 2)
             return 100.0 * ((intr + rem_tv) - px)
 
+        _keep("Deep-ITM LEAPS", _leaps_payoff, fric / 2.0)
         ev_mkt = q_mkt.expected_payoff(_leaps_payoff) - fric
         ev_view = q_view.expected_payoff(_leaps_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_leaps_payoff, fric)
@@ -388,7 +415,7 @@ def compare_vehicles(
             th_s = real_s.theta if real_s.theta is not None else th_s_bs
             dv_dte_lbl = f"{sl_horizon.dte}d"
         else:
-            entry_context = "Modeled option price"
+            entry_context = MODELED_PRICE
             k_long = _round_strike(target_kl)
             k_short = _round_strike(target_ks)
             if abs(k_short - k_long) < 1.0:
@@ -412,6 +439,7 @@ def compare_vehicles(
                 val = np.clip(k_long - K, 0.0, width)
             return 100.0 * (val - debit_mid)
 
+        _keep("Debit Vertical", _dv_payoff, 100.0 * (p_cross - debit_mid))
         ev_mkt = q_mkt.expected_payoff(_dv_payoff) - fric
         ev_view = q_view.expected_payoff(_dv_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_dv_payoff, fric)
@@ -521,7 +549,7 @@ def compare_vehicles(
         q_cr_mkt = sl_wide.rnd_density if sl_wide.rnd_density is not None else _build_lognormal_density(spot, sl_wide.atm_iv or eff_iv, t_cr, r)
         cr_dte_lbl = f"{sl_wide.dte}d"
     else:
-        entry_context = "Modeled option price"
+        entry_context = MODELED_PRICE
         t_cr = max(90.0 / 365.0, t_h)
         k_sh = _round_strike(target_ksh)
         k_lg = _round_strike(k_sh + (-0.05 * spot if ot_cr == "put" else 0.05 * spot))
@@ -550,6 +578,7 @@ def compare_vehicles(
             loss = np.clip(K - k_sh, 0.0, w_cr)
         return 100.0 * (cr_mid - loss)
 
+    _keep("Wide Credit Spread", _cr_payoff, 100.0 * (cr_mid - cr_cross))
     ev_mkt_cr = q_cr_mkt.expected_payoff(_cr_payoff) - fric_cr
     ev_view_cr = q_cr_view.expected_payoff(_cr_payoff) - fric_cr
     pop_cr = q_cr_view.prob_payoff_exceeds(_cr_payoff, fric_cr)
@@ -609,7 +638,7 @@ def compare_vehicles(
             q_cc_mkt = sl_cc.rnd_density if sl_cc.rnd_density is not None else _build_lognormal_density(spot, sl_cc.atm_iv or eff_iv, t_cc, r)
             cc_dte_lbl = f"{sl_cc.dte}d"
         else:
-            entry_context = "Modeled option price"
+            entry_context = MODELED_PRICE
             k_cc = _round_strike(spot * 1.05)
             t_cc = 45.0 / 365.0
             p_cc, d_cc, th_cc = _bs_px_delta(spot, k_cc, t_cc, r, eff_iv, "call")
@@ -624,6 +653,7 @@ def compare_vehicles(
         def _cc_payoff(K: np.ndarray) -> np.ndarray:
             return 100.0 * (p_cc - np.maximum(K - k_cc, 0.0))
 
+        _keep("Covered Call", _cc_payoff, 100.0 * (p_cc - cc_cross))
         ev_mkt_cc = q_cc_mkt.expected_payoff(_cc_payoff) - fric_cc
         ev_view_cc = q_cc_view.expected_payoff(_cc_payoff) - fric_cc
         pop_cc = q_cc_view.prob_payoff_exceeds(_cc_payoff, fric_cc)
@@ -674,7 +704,7 @@ def compare_vehicles(
             th_o = real_o.theta if real_o.theta is not None else th_o_bs
             so_dte_lbl = f"{sl_horizon.dte}d"
         else:
-            entry_context = "Modeled option price"
+            entry_context = MODELED_PRICE
             k_opt = _round_strike(target_ko)
             t_opt = max(35.0 / 365.0, t_h)
             p_o, d_o, th_o = _bs_px_delta(spot, k_opt, t_opt, r, eff_iv, ot)
@@ -689,6 +719,7 @@ def compare_vehicles(
             intr = np.maximum(K - k_opt, 0.0) if ot == "call" else np.maximum(k_opt - K, 0.0)
             return 100.0 * (intr - p_o)
 
+        _keep("Single Option", _so_payoff, 100.0 * (p_cross_o - p_o))
         ev_mkt_o = q_mkt.expected_payoff(_so_payoff) - fric_o
         ev_view_o = q_view.expected_payoff(_so_payoff) - fric_o
         pop_o = q_view.prob_payoff_exceeds(_so_payoff, fric_o)

@@ -181,7 +181,7 @@ def build_sector_board(ohlcv: OhlcvMap, *, stale_days: int = 5) -> SectorBoard:
     spy: np.ndarray = cols["SPY"][: t + 1]
     spy21, spy63 = _ret(spy, 21), _ret(spy, 63)
     board = SectorBoard(
-        as_of=tgt.as_of, sleeve_scale=round(tgt.scale, 3), sleeve_cash=round(tgt.cash, 4),
+        as_of=tgt.as_of, sleeve_scale=round(tgt.scale, 3), sleeve_cash=round(tgt.cash, 6),
         basket_rv20=None if tgt.basket_rv20 is None else round(tgt.basket_rv20, 4),
         excluded=dict(tgt.excluded), target=tgt,
     )
@@ -202,7 +202,7 @@ def build_sector_board(ohlcv: OhlcvMap, *, stale_days: int = 5) -> SectorBoard:
             score=None if not r else round(float(r["score"]), 3),
             direction=str(r.get("direction", "—")),
             conviction=None if not r else int(r["conviction"]),
-            posture=posture, weight=round(tgt.weights.get(etf, 0.0), 4),
+            posture=posture, weight=round(tgt.weights.get(etf, 0.0), 6),
             drivers=str(r.get("drivers", "")),
         )
         if etf in cols:

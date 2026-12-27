@@ -130,34 +130,53 @@ def _lognormal_pdf(K: np.ndarray, S: float, sigma: float, T: float,
     return pdf
 
 
+def _priced_by_parity(density: Density, S: float, T: float, r: float, atm: float) -> bool:
+    """Whether the density's mean sits on the forward, as it must when it comes from tradable prices.
+
+    The room given is 1% of spot plus a tenth of one standard move: enough for dividends and a coarse grid.
+    """
+    room = 0.01 + 0.1 * atm * float(np.sqrt(max(T, 0.0)))
+    return abs(density.mean() / S - float(np.exp(r * T))) <= room
+
+
 def rnd_from_smile(strikes, ivs, T: float, S: float, r: float,
                    confidence_out: Optional[dict] = None,
                    lo: float = _LO, hi: float = _HI,
-                   grid_n: int = _GRID_N) -> Density:
+                   grid_n: int = _GRID_N, check_mean: bool = True) -> Density:
     """Build the RND from a smile. Falls back to an ATM-lognormal (flagged)
-    when the SVI fit fails on a thin/short slice. Never raises on bad slices."""
+    when the SVI fit fails on a thin/short slice. Never raises on bad slices.
+
+    With `check_mean`, a curve whose mean is off the forward is rebuilt with the volatility held flat beyond the
+    quoted strikes, and replaced by the lognormal when that does not repair it. Past the last quoted strike the SVI
+    wing is a guess, and a steep one piles probability onto prices nothing was quoted for (QQQ at 29 days priced
+    its calls $47 too high). The crypto surface runs its own arbitrage checks and passes False.
+    """
     if not (np.isfinite(lo) and np.isfinite(hi) and lo > 0.0 and hi > lo):
         raise ValueError(f"Invalid RND grid bounds: lo={lo!r}, hi={hi!r} (require 0 < lo < hi)")
     n_pts = max(10, int(grid_n))
     K = np.linspace(lo * S, hi * S, n_pts)
     params = fit_svi_slice(strikes, ivs, T, S)
-    if params is not None:
-        k = np.log(K / S)
-        iv = np.clip(params.iv(k), 1e-3, None)
-        C = np.asarray(bs_call(S, K, T, r, iv), dtype=float)
-        d2 = np.gradient(np.gradient(C, K), K)
-        raw = np.exp(r * T) * d2
-        try:
-            pdf = _normalize(K, raw)
-            if confidence_out is not None:
-                confidence_out["source"] = "svi"
-                confidence_out["fit_quality"] = params.fit_quality
-            return Density(K, pdf)
-        except ValueError:
-            pass  # fall through to lognormal
     strikes = np.asarray(strikes, dtype=float)
     ivs = np.asarray(ivs, dtype=float)
     atm = float(ivs[np.argmin(np.abs(strikes - S))]) if len(ivs) else 0.3
+    if params is not None:
+        k = np.log(K / S)
+        quoted = np.log(strikes[strikes > 0] / S)
+        for wings, k_used in (("svi", k), ("flat", np.clip(k, quoted.min(), quoted.max()))):
+            iv = np.clip(params.iv(k_used), 1e-3, None)
+            C = np.asarray(bs_call(S, K, T, r, iv), dtype=float)
+            d2 = np.gradient(np.gradient(C, K), K)
+            try:
+                density = Density(K, _normalize(K, np.exp(r * T) * d2))
+            except ValueError:
+                continue
+            if not check_mean or _priced_by_parity(density, S, T, r, atm):
+                if confidence_out is not None:
+                    confidence_out["source"] = "svi"
+                    confidence_out["wings"] = wings
+                    confidence_out["fit_quality"] = params.fit_quality
+                return density
+            # else: try the flat wings, then fall through to the lognormal
     pdf = _normalize(K, _lognormal_pdf(K, S, atm, T, r))
     if confidence_out is not None:
         confidence_out["source"] = "lognormal_fallback"

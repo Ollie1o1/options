@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from src.utils import signed_usd
 
 # Ensure repo root is on sys.path when invoked via `streamlit run src/dashboard.py`
 _ROOT = str(Path(__file__).resolve().parent.parent)
@@ -188,7 +189,7 @@ def build_vehicle_edge_figure(vehicles: List[VehicleComparison], risk_budget: fl
                 x=evs,
                 orientation="h",
                 marker_color=colors,
-                text=[f"${e:+,.0f} (cost {v.friction_pct_of_reward:.1f}%)" for e, v in zip(evs, vehicles)],
+                text=[f"{signed_usd(e)} (cost {v.friction_pct_of_reward:.1f}%)" for e, v in zip(evs, vehicles)],
                 textposition="auto",
                 name="Net EV (Your View)",
             )
@@ -278,8 +279,8 @@ def render_shares_comparison(st: Any, provider: DeskDataProvider, dos_wb: Ticker
                     "TFSA": "Yes" if v.tfsa_legal else "No",
                     "Modeled risk $": f"${v.capital_at_risk_usd:,.0f}",
                     "Spread %": f"{v.friction_pct_of_reward:.1f}%",
-                    "Market EV": f"${v.ev_mkt_net_usd:+,.0f}",
-                    "Your View EV": f"${v.ev_view_net_usd:+,.0f}",
+                    "Market EV": signed_usd(v.ev_mkt_net_usd),
+                    "Your View EV": signed_usd(v.ev_view_net_usd),
                     "Modeled win odds": f"{v.pop_view*100:.0f}%",
                     "Walk-Away Limit": v.walk_away_label,
                 }
@@ -530,7 +531,7 @@ def render_main(*, scenario_book_db: str = BOOK_DB) -> None:
                             "Target %": f"{o.target_weight_pct:.1f}%",
                             "Spot": f"${o.spot:.2f}" if o.ticker != "CASH/SGOV" else "—",
                             "Order Sh": f"{o.delta_shares:+.4g}" if o.action in ("BUY", "SELL") else "—",
-                            "Delta $": f"${o.delta_usd:+,.2f}",
+                            "Delta $": signed_usd(o.delta_usd, 2),
                         }
                         for o in plan.orders
                     ]

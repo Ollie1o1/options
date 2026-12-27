@@ -196,6 +196,23 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'g') location.href = '/guide#stocks';
 });
 
+/* Days from today to an expiry. A stored row counts them from the evening its quote was taken. */
+function daysLeft(day, fallback) {
+  const t = Date.parse(String(day || '').slice(0, 10) + 'T00:00:00Z'), n = new Date();
+  return isFinite(t) ? Math.max(0, Math.round((t - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5)) : fallback;
+}
+/* A credit spread's own quote: the bid is what crossing brings in, the ask is as far on the other side of the middle.
+   Blank when the crossing price is not known. A limit is not a quote, and Test O1 measures fills from these two. */
+function creditQuote(mid, cross) {
+  const m = Number(mid || 0), c = Number(cross || 0), real = m > 0 && c > 0 && c <= m;
+  return {mid_price: m, bid: real ? Number(c.toFixed(2)) : null, ask: real ? Number((2 * m - c).toFixed(2)) : null};
+}
+/* Dollars with the sign first: -$1,623, never $-1,623. `plus` also marks gains with a +. */
+function usd(v, d = 0, plus = false) {
+  if (v == null || v === '' || !isFinite(Number(v))) return '—';
+  const n = Number(v), t = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+  return (n < 0 && /[1-9]/.test(t) ? '-' : plus ? '+' : '') + '$' + t;
+}
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
@@ -275,6 +292,15 @@ function _ritualTone(st) {
   return 'info';
 }
 
+/* Older saved boards kept the name of the file here instead of the curve's shape. */
+const vixTerm = (s, none) => ['CONTANGO', 'BACKWARDATION'].includes(s.vix_term) ? s.vix_term : none;
+/* The curve is saved less often than the VIX beside it, so it says which close it is from. */
+function vixCurveBlock(mp, s, none) {
+  const svg = typeof vixCurveSvg === 'function' ? vixCurveSvg(mp.vix_curve || {}, mp.vix_term_label || s.vix_term) : '';
+  if (!svg) return none;
+  const day = mp.vix_curve_as_of || '', old = day && s.vix_as_of && day < s.vix_as_of;
+  return svg + `<div class="${old ? 'warn' : 'muted'}" style="font-size:10.5px;text-align:right">Curve ${day ? 'from the ' + esc(day) + ' close' : 'has no date saved'}</div>`;
+}
 function renderMorningRitual() {
   if (!STATE) return;
   const mr = STATE.morning_ritual || {};
@@ -336,8 +362,7 @@ function renderMorningRitual() {
     const spyChg = Number(s.spy_chg_1d_pct || 0);
     const spyCol = spyChg >= 0 ? 'var(--good)' : 'var(--bad)';
     const spySpark = typeof sparkSvg === 'function' ? sparkSvg(STATE.spy_spark || [], {w: 108, h: 30}) : '';
-    const vixSvg = typeof vixCurveSvg === 'function' ? vixCurveSvg(vc, mp.vix_term_label || s.vix_term) : '';
-    const vixTermLbl = mp.vix_term_label || s.vix_term || '—';
+    const vixTermLbl = mp.vix_term_label || vixTerm(s, '—');
     const vixCls = String(vixTermLbl).toUpperCase().includes('BACKWARD') ? 'bad' : (String(vixTermLbl).toUpperCase().includes('CONTANGO') ? 'good' : 'warn');
     const liqB = mp.fed_net_liquidity_b != null ? `$${(Number(mp.fed_net_liquidity_b)/1000).toFixed(2)}T` : '—';
     const liq4w = mp.fed_liq_chg_4w_b != null ? `${Number(mp.fed_liq_chg_4w_b)>=0?'+':''}${Number(mp.fed_liq_chg_4w_b).toFixed(0)}B` : '';
@@ -366,7 +391,7 @@ function renderMorningRitual() {
             <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
             <div class="pulse-sub"><span>Fed Liq ${esc(liqB)}</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">${esc(liq4w)}</span>` : ''}</div>
           </div>
-          <div style="flex:1;max-width:160px">${vixSvg || '<span class="muted" style="font-size:10.5px">No curve</span>'}</div>
+          <div style="flex:1;max-width:160px">${vixCurveBlock(mp, s, '<span class="muted" style="font-size:10.5px">No curve</span>')}</div>
         </div>
       </div>
       <div class="pulse-tile">
@@ -458,7 +483,7 @@ function renderMorningRitual() {
       }).join('');
       const actOrders = (reb.orders || []).filter(o => o.action === 'BUY' || o.action === 'SELL');
       const ordHtml = actOrders.length
-        ? `<div class="tag-wrap" style="margin-top:6px"><span class="muted" style="font-size:11px">Pending orders:</span>${actOrders.map(o => `<span class="mtag ${o.action==='BUY'?'good':'bad'}">${esc(o.action)} ${o.delta_shares} ${esc(o.ticker)} ($${Math.abs(Number(o.delta_usd||0)).toFixed(0)})</span>`).join('')}</div>`
+        ? `<div class="tag-wrap" style="margin-top:6px"><span class="muted" style="font-size:11px">Pending orders:</span>${actOrders.map(o => `<span class="mtag ${o.action==='BUY'?'good':'bad'}">${esc(o.action)} ${o.delta_shares} ${esc(o.ticker)} (${usd(Math.abs(Number(o.delta_usd||0)))})</span>`).join('')}</div>`
         : '';
       return `<div class="ritual-step-body">
         ${segs ? `<div class="ritual-alloc-bar">${segs}</div><div class="mchips">${leg}</div>` : ''}
@@ -500,7 +525,7 @@ function renderMorningRitual() {
       return `<div class="ritual-step-body" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <input id="r-pm-tk" class="inp" style="width:110px" value="${esc(defTk)}" placeholder="Ticker" onkeydown="if(event.key==='Enter')openCard(this.value.trim().toUpperCase())"/>
         <button class="btn good-btn" onclick="openCard((document.getElementById('r-pm-tk')?.value||'SPY').trim().toUpperCase())">Run Evidence &amp; Pre-Mortem →</button>
-        <button class="btn" onclick="openQuickFillModal()">Log Real Fill</button>
+        <button class="btn" onclick="openQuickFillLog()">Log Real Fill</button>
         <button class="btn" style="margin-left:auto" onclick="showTab('lab')">Check Mission Lab</button>
       </div>`;
     }
@@ -552,7 +577,7 @@ async function loadAll(refresh = false) {
   spyEl.classList.toggle('warn', spyStale);
   spyEl.title = spyStale ? `From the last saved scan (${s.ohlcv_as_of}); prices through ${latestBar} are on disk. Click REFRESH to rescan.` : `Close of ${s.ohlcv_as_of || 'unknown session'}`;
   const vixEl = document.getElementById('tb-vix');
-  vixEl.textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${s.vix_term||''}${asOfTag(s.vix_as_of)}`;
+  vixEl.textContent = `VIX ${s.vix!=null?Number(s.vix).toFixed(1):'—'} ${vixTerm(s, '')}${asOfTag(s.vix_as_of)}`;
   const vixStale = !!(s.vix_as_of && latestBar && s.vix_as_of < latestBar);
   vixEl.classList.toggle('warn', vixStale);
   vixEl.title = vixStale ? `VIX reading from ${s.vix_as_of}; newer prices are on disk.` : `VIX as of ${s.vix_as_of || 'unknown'}`;
@@ -571,7 +596,7 @@ async function loadAll(refresh = false) {
   const ht = STATE.portfolio_heat || {};
   const tbHeat = document.getElementById('tb-heat');
   if (tbHeat && ht.heat_cap_usd != null) {
-    tbHeat.textContent = `STOCK HEAT $${Number(ht.total_heat_usd||0).toFixed(0)}/${Number(ht.heat_cap_usd||0).toFixed(0)} (${Number(ht.heat_pct||0).toFixed(1)}%)`;
+    tbHeat.textContent = `STOCK HEAT ${Number(ht.heat_pct||0).toFixed(1)}%/${Number(ht.heat_cap_pct||10).toFixed(0)}% · ${usd(ht.total_heat_usd||0)} of ${usd(ht.heat_cap_usd||0)}`;
     tbHeat.className = 'pill ' + (ht.status === 'OVER_CAP' ? 'bad' : ht.status === 'ELEVATED' ? 'warn' : 'good');
   }
   const sg = STATE.sleeve_guard || STATE.rebalance?.sleeve_guard || {};
@@ -650,11 +675,10 @@ async function loadAll(refresh = false) {
   // [1] Market & Vol Telemetry Strip (SPY 30d tape, CBOE VIX Term Structure, Liquidity & Heat)
   const mp = STATE.alpha?.macro_plumbing || {};
   const vc = mp.vix_curve || {};
-  const vixSvg = typeof vixCurveSvg === 'function' ? vixCurveSvg(vc, mp.vix_term_label || s.vix_term) : '';
   const spyChg = Number(s.spy_chg_1d_pct || 0);
   const spyCol = spyChg >= 0 ? 'var(--good)' : 'var(--bad)';
   const spySpark = typeof sparkSvg === 'function' ? sparkSvg(STATE.spy_spark || [], {w: 138, h: 36}) : '';
-  const vixTermLbl = mp.vix_term_label || s.vix_term || '—';
+  const vixTermLbl = mp.vix_term_label || vixTerm(s, '—');
   const vixTermCls = String(vixTermLbl).toUpperCase().includes('BACKWARD') ? 'bad' : (String(vixTermLbl).toUpperCase().includes('CONTANGO') ? 'good' : 'warn');
   const hPctMini = Math.min(100, Math.round((Number(ht.heat_pct||0) / Math.max(1, Number(ht.heat_cap_pct||10))) * 100));
   const liqB = mp.fed_net_liquidity_b != null ? `$${(Number(mp.fed_net_liquidity_b)/1000).toFixed(2)}T` : null;
@@ -677,9 +701,9 @@ async function loadAll(refresh = false) {
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
-            <div class="pulse-sub"><span>${vc.vix3m ? '3M ' + Number(vc.vix3m).toFixed(1) : 'Spot VIX'}</span><span>${esc(s.vix_as_of || '')}</span></div>
+            <div class="pulse-sub"><span>30-day VIX</span><span>${esc(s.vix_as_of || '')}</span></div>
           </div>
-          <div style="flex:1;max-width:210px">${vixSvg || '<span class="muted" style="font-size:11px">Run Update options data for 9D/3M/6M curve</span>'}</div>
+          <div style="flex:1;max-width:210px">${vixCurveBlock(mp, s, '<span class="muted" style="font-size:11px">Run Update options data for 9D/3M/6M curve</span>')}</div>
         </div>
       </div>
       <div class="pulse-tile">
@@ -767,13 +791,15 @@ async function loadAll(refresh = false) {
 
   // [3] Alpha Labs
   const alpha = STATE.alpha || {};
+  const skNew = (alpha.skew_signals || []).reduce((m, x) => (x.snap_date || '') > m ? x.snap_date : m, '');
   document.querySelector('#a-skew tbody').innerHTML = (alpha.skew_signals || []).slice(0, 12).map(x => `<tr class="clickable" onclick="openCard('${esc(x.ticker)}')">
-    <td><b>${esc(x.ticker)}</b></td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
+    <td><b>${esc(x.ticker)}</b></td><td class="num ${x.snap_date && x.snap_date < skNew ? 'warn' : 'muted'}">${esc(x.snap_date||'—')}</td><td class="num">$${Number(x.spot||0).toFixed(2)}</td>
     <td class="num ${x.cw_iv_spread_vp>=0?'good':'bad'}">${x.cw_iv_spread_vp!=null?x.cw_iv_spread_vp.toFixed(2)+'vp':'—'}</td>
     <td class="num">${x.put_smirk_vp!=null?x.put_smirk_vp.toFixed(2)+'vp':'—'}</td>
     <td class="num ${x.net_gex_m>=0?'good':'bad'}">${x.net_gex_m!=null?x.net_gex_m.toFixed(1):'—'}</td>
-    <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Click Update options data above to archive live option chains.</td></tr>';
-  const macroVisual = vixSvg ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${vixSvg}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
+    <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Click Update options data above to archive live option chains.</td></tr>';
+  const curveBlock = vixCurveBlock(mp, s, '');
+  const macroVisual = curveBlock ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${curveBlock}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
   document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click Update options data to populate macro plumbing.')}</pre>`;
   document.querySelector('#a-occ tbody').innerHTML = (alpha.occ_uoa || []).slice(0, 12).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol)}')">
     <td><b>${esc(u.symbol)}</b></td><td class="num">${Number(u.total_vol||0).toLocaleString()}</td>
@@ -840,17 +866,17 @@ async function loadAll(refresh = false) {
   document.getElementById('b-attr-strip').innerHTML = `
     <div class="subcard">
       <div class="muted" style="font-size:11px">1. STRATEGY EDGE (Stocks + Closed Opts)</div>
-      <div style="font-size:15px;font-weight:700" class="${(bEdge.pnl_usd||0)>=0?'good':'bad'}">$${Number(bEdge.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bEdge.trades||0} trades${bEdge.win_rate_pct!=null?' · '+bEdge.win_rate_pct+'% win':''})</span></div>
-      <div class="muted" style="font-size:11px">Closed Paper Opts: ${attr.closed_options_count||0} ($${Number(attr.closed_options_pnl_usd||0).toFixed(0)})</div>
+      <div style="font-size:15px;font-weight:700" class="${(bEdge.pnl_usd||0)>=0?'good':'bad'}">${usd(bEdge.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bEdge.trades||0} trades${bEdge.win_rate_pct!=null?' · '+bEdge.win_rate_pct+'% win':''})</span></div>
+      <div class="muted" style="font-size:11px">Closed Paper Opts: ${attr.closed_options_count||0} (${usd(attr.closed_options_pnl_usd||0)})</div>
     </div>
     <div class="subcard">
       <div class="muted" style="font-size:11px">2. EXECUTION SLIPPAGE (k &amp; BAD_FILL)</div>
-      <div style="font-size:15px;font-weight:700" class="${(bSlip.pnl_usd||0)>=0?'good':'bad'}">$${Number(bSlip.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bSlip.fill_attempts||0} fills logged)</span></div>
+      <div style="font-size:15px;font-weight:700" class="${(bSlip.pnl_usd||0)>=0?'good':'bad'}">${usd(bSlip.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bSlip.fill_attempts||0} fills logged)</span></div>
       <div class="muted" style="font-size:11px">${esc(bSlip.o1_progress_line || 'Log real limit fills to calibrate k <= 0.35')}</div>
     </div>
     <div class="subcard">
       <div class="muted" style="font-size:11px">3. DISCIPLINE LEAKS (BROKE_RULES)</div>
-      <div style="font-size:15px;font-weight:700" class="${(bDisc.pnl_usd||0)>=0?'good':'bad'}">$${Number(bDisc.pnl_usd||0).toFixed(0)} <span class="muted" style="font-size:11px">(${bDisc.trades||0} trades)</span></div>
+      <div style="font-size:15px;font-weight:700" class="${(bDisc.pnl_usd||0)>=0?'good':'bad'}">${usd(bDisc.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bDisc.trades||0} trades)</span></div>
       <div class="muted" style="font-size:11px">Target: $0 unforced rule-break drag</div>
     </div>`;
 
@@ -921,9 +947,12 @@ async function loadAll(refresh = false) {
   const coreEl = document.getElementById('b-core-holdings');
   if (coreEl) coreEl.innerHTML = coreHoldingsEditorHtml(pf.core_holdings || {});
   if (!SB_INIT_DONE) {
-    if (pf.risk_budget_usd) document.getElementById('sb-risk').value = String(pf.risk_budget_usd);
-    if (pf.account_type) document.getElementById('sb-acct').value = String(pf.account_type).toLowerCase();
+    const sbRisk = document.getElementById('sb-risk'), sbAcct = document.getElementById('sb-acct'), before = sbRisk.value + sbAcct.value;
+    if (pf.risk_budget_usd) sbRisk.value = String(pf.risk_budget_usd);
+    if (pf.account_type) sbAcct.value = String(pf.account_type).toLowerCase();
     SB_INIT_DONE = true;
+    // Payoff opened from a link runs before the profile arrives; run it again so the figures match the boxes.
+    if (typeof SB_RUN !== 'undefined' && SB_RUN > 0 && sbRisk.value + sbAcct.value !== before) runSandbox();
   }
 
   const reb = STATE.rebalance || {};
@@ -933,7 +962,7 @@ async function loadAll(refresh = false) {
   const rebSgNote = rebSgSt === 'PAUSE' ? ' · PAUSE: drawdown limit exceeded' : (rebSgSt === 'REVIEW' ? ' · REVIEW: no new capital until reviewed' : '');
   document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><span class="pill ${rebSgCls}" style="margin-right:6px">SLEEVE: ${esc(rebSgSt)}</span><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}${esc(rebSgNote)}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
     `<div class="scroll"><table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
-    (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">$${Number(o.delta_usd||0).toFixed(0)}</td></tr>`).join('') + '</tbody></table></div>';
+    (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">${usd(o.delta_usd||0)}</td></tr>`).join('') + '</tbody></table></div>';
 
   // [5] Lab LEDs, Capture Health, Mistakes & Playbooks
   const pipes = STATE.health?.pipes || {};
@@ -956,7 +985,7 @@ async function loadAll(refresh = false) {
     <td><b>${esc(m.tag)}</b></td><td class="num">${m.count}</td>
     <td class="num">${Number(m.win_rate_pct||0).toFixed(0)}%</td>
     <td class="num ${m.avg_ret_pct>=0?'good':'bad'}">${m.avg_ret_pct>=0?'+':''}${Number(m.avg_ret_pct||0).toFixed(1)}%</td>
-    <td class="num ${m.pnl_usd>=0?'good':'bad'}">$${Number(m.pnl_usd||0).toFixed(0)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Close picks with Post-Mortem tags to measure mistake costs.</td></tr>';
+    <td class="num ${m.pnl_usd>=0?'good':'bad'}">${usd(m.pnl_usd||0)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Close picks with Post-Mortem tags to measure mistake costs.</td></tr>';
   document.getElementById('l-clocks').innerHTML = (STATE.health?.readouts || []).map(r => `<p style="margin:6px 0">⏱ ${esc(r)}</p>`).join('');
   document.querySelector('#l-playbooks tbody').innerHTML = (STATE.playbooks || []).map(p => `<tr>
     <td><span class="pill ${p.evidence_tier==='VALIDATED'?'good':p.evidence_tier==='LEAD'?'info':'warn'}">${esc(p.evidence_tier)}</span></td>
