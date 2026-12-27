@@ -28,7 +28,7 @@ _last_end = 0.0
 _load_lock = threading.Lock()
 _loaded = False
 # Entry points; each brings in what it is built on. A module a page first loads inside a function belongs here when others
-# import it too (tests/test_web_pace.py asks every page at once and looks for code loaded late).
+# import it too (tests/test_ui_polish_20261227.py checks that every name here exists).
 ENGINES: Tuple[str, ...] = (
     "src.alpha", "src.now_desk.web", "src.now_desk.ui", "src.decision_hub.web", "src.decision_hub.web_page",
     "src.decision_hub.guide_page", "src.crypto_desk.web", "src.crypto_desk.web_page", "src.web_terminal",
