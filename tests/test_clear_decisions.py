@@ -111,10 +111,10 @@ def test_decide_reads_the_same_state_as_the_desk_and_never_calls_an_unread_one_o
     from src.profit_loop import build_profit_loop
 
     monkeypatch.setattr(cs, "core_sleeve_state", lambda prof=None, **_k: {**_plan(), "sleeve_guard": {"state": "OK"}})
-    assert "REBAL DUE" in json.dumps(build_profit_loop())
+    assert "trades are due" in json.dumps(build_profit_loop())
     monkeypatch.setattr(cs, "core_sleeve_state", lambda prof=None, **_k: {})
     text = json.dumps(build_profit_loop())
-    assert "On Target" not in text and "NOT CHECKED" in text
+    assert "on target" not in text and "NOT CHECKED" in text and "not checked" in text
 
 
 # ── The Ghost Race stops before the sleeve's locked period ────────────────

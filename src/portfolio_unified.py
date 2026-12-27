@@ -129,11 +129,13 @@ def _load_crypto_daily_series(
         try:
             # Name the venues and the coin exactly, so the table's index answers: matching UPPER(coin) reads every
             # candle stored. The only coins not in capitals are the thousand-unit ones (kPEPE).
-            rows = con.execute(
-                "WITH RECURSIVE v(x) AS (SELECT MIN(venue) FROM perp_candles UNION ALL "
+            by_venue = "" if not any(r[1] == "venue" for r in con.execute("PRAGMA table_info(perp_candles)")) else (
+                "venue IN (WITH RECURSIVE v(x) AS (SELECT MIN(venue) FROM perp_candles UNION ALL "
                 "SELECT (SELECT MIN(venue) FROM perp_candles WHERE venue > v.x) FROM v WHERE v.x IS NOT NULL) "
-                "SELECT open_time_ms, close FROM perp_candles WHERE venue IN (SELECT x FROM v WHERE x IS NOT NULL) "
-                "AND coin IN (?, ?) AND interval='1d' AND close > 0 ORDER BY open_time_ms, rowid",
+                "SELECT x FROM v WHERE x IS NOT NULL) AND ")
+            rows = con.execute(
+                f"SELECT open_time_ms, close FROM perp_candles WHERE {by_venue}coin IN (?, ?) AND interval='1d' AND close > 0 "
+                "ORDER BY open_time_ms, rowid",
                 (c_up, "k" + c_up[1:]),
             ).fetchall()
             if rows:

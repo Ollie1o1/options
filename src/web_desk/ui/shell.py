@@ -199,7 +199,7 @@ SHELL_BODY = """</style>
     <div class="grid">
       <div class="card c12">
         <h3>
-          <span>Portfolio Heat &amp; 3-Bucket P&amp;L Attribution (Edge vs Slippage vs Discipline)</span>
+          <span>Risk in use, and where your results came from</span>
           <button class="btn good-btn" onclick="openQuickFillLog()">Log a fill</button>
         </h3>
         <div id="b-heat-strip" style="margin-bottom:10px"></div>
@@ -207,8 +207,8 @@ SHELL_BODY = """</style>
       </div>
       <div class="card c12" id="b-unified-card">
         <h3>
-          <span>Unified Cross-Desk Portfolio Greeks &amp; Joint Crisis Stress Test</span>
-          <span id="b-unified-meta" class="sub-note">TFSA Core + Equity Picks + Options (BS) + Crypto Paper / HL Wallet</span>
+          <span>All your risk in one place, and what a crash would do</span>
+          <span id="b-unified-meta" class="sub-note">TFSA Core + Equity Picks + Options + Crypto Paper / HL Wallet</span>
         </h3>
         <div id="b-unified"><span class="muted">Adding up every open position…</span></div>
       </div>
@@ -276,7 +276,7 @@ SHELL_BODY = """</style>
       </div>
       <div class="card c12" id="b-exec-coach-card">
         <h3>
-          <span>Execution Edge Coach (H4 OPRA Timing · Realized Limit k vs 0.35 O1 Hurdle)</span>
+          <span>How well your orders fill</span>
           <span id="b-ec-meta" class="sub-note">data/fills.db</span>
         </h3>
         <div id="b-o1-sprint"></div>
@@ -294,7 +294,7 @@ SHELL_BODY = """</style>
     <div class="grid">
       <div class="card c12" id="l-mission-control-card">
         <h3>
-          <span>Locked-Study Mission Control · 2027 Unlock Readiness (Counts &amp; Capture Health ONLY)</span>
+          <span>Running studies: is the data arriving?</span>
           <span style="display:flex;align-items:center;gap:8px">
             <span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
             <button class="btn" onclick="loadMissionControl(true)">Check again</button>
@@ -313,7 +313,7 @@ SHELL_BODY = """</style>
       <div class="card c6">
         <h3>What each kind of mistake cost</h3>
         <div class="scroll"><table id="l-mistakes"><thead><tr><th>Tag</th><th class="num">Trades</th><th class="num">Win%</th><th class="num">Avg Ret</th><th class="num">Net $</th></tr></thead><tbody></tbody></table></div>
-        <h3 style="margin-top:16px">Preregistered Experiment Clocks</h3>
+        <h3 style="margin-top:16px">When each study can be read</h3>
         <div id="l-clocks"></div>
       </div>
       <div class="card c6">
@@ -502,7 +502,7 @@ SHELL_BODY = """</style>
     <div class="grid">
       <div class="card c12">
         <h3>
-          <span>Broad Market Discovery (11 Evidence Lenses &amp; Full 800+ Stock/ETF Screener)</span>
+          <span>Every liquid stock and ETF</span>
           <span>
             <button class="btn active" id="disc-btn-screen" onclick="showDiscSub('screen')">All stocks</button>
             <button class="btn" id="disc-btn-lenses" onclick="showDiscSub('lenses')">11 tested lenses</button>

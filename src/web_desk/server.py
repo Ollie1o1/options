@@ -413,6 +413,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
     class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
         allow_reuse_address = True
         daemon_threads = True
+        request_queue_size = 128      # the standard 5 refuses connections when a page asks for several things at a busy moment
 
     srv = _ReusableThreadingHTTPServer((host, int(port)), _Handler)
     try:

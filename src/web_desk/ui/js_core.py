@@ -337,14 +337,14 @@ function renderMorningRitual() {
       grade === 'REBALANCE_DUE' ? `<button class="btn go" onclick="showTab('book')">Review TFSA Rebalance →</button>` : '',
       clean0 ? `<button class="btn good-btn" onclick="openCard('${esc(clean0.ticker)}')">Inspect ${esc(clean0.ticker)}</button>` : '',
       `<button class="btn" onclick="scanLiveEtfs('bull_put')">Scan ETF spreads</button>`,
-      `<button class="btn" onclick="showTab('discover');loadDiscover(false)">Discovery 800+</button>`,
+      `<button class="btn" onclick="showTab('discover');loadDiscover(false)">Discover 800+</button>`,
     ].filter(Boolean).join('');
     heroEl.innerHTML = `<div class="ritual-hero tone-${heroTone}">
       <div class="ritual-hero-top">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em">60-Second Morning Ritual</span>
+          <span class="muted" style="font-size:11px;font-weight:700;">Morning check</span>
           <span id="r-grade" class="pill ${heroTone}">${esc(grade.replace(/_/g, ' '))}</span>
-          ${s.next_macro_event ? `<span class="mtag info">Next Macro: ${esc(s.next_macro_event)}</span>` : ''}
+          ${s.next_macro_event ? `<span class="mtag info">Next: ${esc(plainEvent(s.next_macro_event))}</span>` : ''}
         </div>
         <div class="btn-pair">${quickCtas}</div>
       </div>
@@ -380,7 +380,7 @@ function renderMorningRitual() {
     const o1Line = STATE.best_action?.o1_fill_meter || STATE.attribution?.execution_slippage?.o1_progress_line || '';
     kpiEl.innerHTML = `<div class="ritual-kpis">
       <div class="pulse-tile">
-        <div class="pulse-head"><span>SPY · 30d Tape</span><span class="pill ${_ritualTone(s.regime_posture)}">${esc(s.regime_posture || '—')}</span></div>
+        <div class="pulse-head"><span>SPY, last 30 days</span><span class="pill ${_ritualTone(s.regime_posture)}">${esc(s.regime_posture || '—')}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${s.spy_last != null ? '$' + Number(s.spy_last).toFixed(2) : '—'}</div>
@@ -390,7 +390,7 @@ function renderMorningRitual() {
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>VIX Curve &amp; Liquidity</span><span class="pill ${vixCls}">${esc(vixTermLbl)}</span></div>
+        <div class="pulse-head"><span>VIX by time ahead</span><span class="pill ${vixCls}">${esc(vixTermLbl)}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
@@ -400,7 +400,7 @@ function renderMorningRitual() {
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Book Heat &amp; Exec Clock</span><span class="pill ${ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info')}">${esc(ew.flag || ew.window || 'OK')}</span></div>
+        <div class="pulse-head"><span>Your risk, and the options market</span><span class="pill ${ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info')}">${esc(ew.flag || ew.window || 'OK')}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${Number(ht.heat_pct||0).toFixed(1)}% <span class="muted" style="font-size:12px">/ ${Number(ht.heat_cap_pct||10)}%</span></div>
@@ -410,11 +410,11 @@ function renderMorningRitual() {
         <div class="bar-wrap"><div class="bar-fill" style="width:${hPct}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Guards &amp; Freshness</span><span class="pill ${fCls}">${esc(fb.level || 'CHECK')}</span></div>
+        <div class="pulse-head"><span>Safety checks and data</span><span class="pill ${fCls}">${esc(fb.level || 'CHECK')}</span></div>
         <div class="pulse-main">
           <div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px">
-              <span class="pill ${sgCls}">SLEEVE: ${esc(sgSt)}</span>
+              <span class="pill ${sgCls}">Core sleeve: ${esc(plainWord(sgSt))}</span>
               <span class="pill ${_ritualTone(sf.cra_status === 'SAFE_INVESTOR' ? 'OK' : 'WARN')}">${esc(sf.cra_status || 'SAFE')}</span>
             </div>
             <div class="pulse-sub"><span>${esc(o1Line || fb.badge || 'All systems nominal')}</span></div>
@@ -439,15 +439,15 @@ function renderMorningRitual() {
       const avHtml = avoidSecs.map(r => `<span class="mtag bad" style="cursor:pointer" onclick="openCard('${esc(r.etf)}')">${esc(r.etf)} ${r.rs_63d_pct!=null?Number(r.rs_63d_pct).toFixed(1)+'%':''}</span>`).join('');
       return `<div class="ritual-step-body">
         <div class="mchips">
-          ${xr.posture ? `<span class="mchip"><span>Posture</span><b>${esc(String(xr.posture).replace(/_/g,' '))}</b></span>` : ''}
+          ${xr.posture ? `<span class="mchip"><span>Backdrop</span><b>${esc(plainWord(xr.posture))}</b></span>` : ''}
           ${vc.vix9d != null ? `<span class="mchip"><span>VIX9D</span><b>${Number(vc.vix9d).toFixed(1)}</b></span>` : ''}
           ${vc.vix3m != null ? `<span class="mchip"><span>VIX3M</span><b>${Number(vc.vix3m).toFixed(1)}</b></span>` : ''}
-          ${s.next_macro_event ? `<span class="mchip warn"><span>Next Event</span><b>${esc(s.next_macro_event)}</b></span>` : ''}
+          ${s.next_macro_event ? `<span class="mchip warn"><span>Next event</span><b>${esc(plainEvent(s.next_macro_event))}</b></span>` : ''}
         </div>
         ${(favHtml || avHtml) ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:11.5px">
-          ${favHtml ? `<span class="muted">FAVOR:</span><span class="tag-wrap">${favHtml}</span>` : ''}
-          ${avHtml ? `<span class="muted" style="margin-left:4px">AVOID:</span><span class="tag-wrap">${avHtml}</span>` : ''}
-          <button class="btn" style="margin-left:auto" onclick="showTab('sectors')">Open Sectors &amp; RRG →</button>
+          ${favHtml ? `<span class="muted">Strong sectors</span><span class="tag-wrap">${favHtml}</span>` : ''}
+          ${avHtml ? `<span class="muted" style="margin-left:4px">Weak sectors</span><span class="tag-wrap">${avHtml}</span>` : ''}
+          <button class="btn" style="margin-left:auto" onclick="showTab('sectors')">Open Sectors</button>
         </div>` : ''}
       </div>`;
     }
@@ -472,7 +472,7 @@ function renderMorningRitual() {
       return `<div class="ritual-step-body">
         ${alertsHtml}
         ${rowsHtml ? `<div class="scroll"><table class="no-sort"><thead><tr><th>Position</th><th>Playbook</th><th class="num">Entry / Risk</th><th class="num">P&amp;L / Qty</th><th>Status</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : ''}
-        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn" onclick="showTab('book')">Open Full Book &amp; Exits →</button></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn" onclick="showTab('book')">Open Picks and trades</button></div>
       </div>`;
     }
     if (st.step === 3) {
@@ -497,7 +497,7 @@ function renderMorningRitual() {
           <span class="mchip"><span>YTD Trades</span><b>${sf.trades_ytd ?? 0}</b></span>
           <span class="mchip"><span>15% Div Drag</span><b>$${Number(sf.total_tax_drag_usd_yr||0).toFixed(0)}/yr</b></span>
           ${sf.room_remaining_cad != null ? `<span class="mchip good"><span>TFSA Room</span><b>$${Number(sf.room_remaining_cad).toLocaleString()} CAD</b></span>` : ''}
-          <button class="btn" style="margin-left:auto" onclick="showTab('book')">Open Rebalance &amp; TFSA →</button>
+          <button class="btn" style="margin-left:auto" onclick="showTab('book')">Open the core sleeve</button>
         </div>
       </div>`;
     }
@@ -507,7 +507,7 @@ function renderMorningRitual() {
         return `<div class="ritual-step-body" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span class="muted" style="font-size:12px">No zero-flag PROVEN/LEAD setups right now — patience is an edge.</span>
           <span class="btn-pair">
-            <button class="btn" onclick="showTab('discover');loadDiscover(false)">Browse Discovery 800+</button>
+            <button class="btn" onclick="showTab('discover');loadDiscover(false)">Browse Discover 800+</button>
             <button class="btn" onclick="showTab('options');loadOptionsScan(false)">Options Hub</button>
           </span>
         </div>`;
@@ -529,9 +529,9 @@ function renderMorningRitual() {
       const defTk = (mr.clean_setups && mr.clean_setups[0]?.ticker) || 'SPY';
       return `<div class="ritual-step-body" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <input id="r-pm-tk" class="inp" style="width:110px" value="${esc(defTk)}" placeholder="Ticker" onkeydown="if(event.key==='Enter')openCard(this.value.trim().toUpperCase())"/>
-        <button class="btn good-btn" onclick="openCard((document.getElementById('r-pm-tk')?.value||'SPY').trim().toUpperCase())">Run Evidence &amp; Pre-Mortem →</button>
+        <button class="btn good-btn" onclick="openCard((document.getElementById('r-pm-tk')?.value||'SPY').trim().toUpperCase())">Check the evidence</button>
         <button class="btn" onclick="openQuickFillLog()">Log a fill</button>
-        <button class="btn" style="margin-left:auto" onclick="showTab('lab')">Check Mission Lab</button>
+        <button class="btn" style="margin-left:auto" onclick="showTab('lab')">Open Studies</button>
       </div>`;
     }
     return '';
@@ -628,7 +628,7 @@ async function loadAll(refresh = false) {
     plEl.innerHTML = plCards.map(c => {
       const cls = c.status === 'OK' ? 'good' : (c.status === 'WARN' ? 'warn' : 'info');
       return `<div class="subcard" style="padding:8px 10px">
-        <div class="subcard-head" style="margin-bottom:2px"><span class="muted" style="font-size:11px;font-weight:700">${esc(c.title)}</span><span class="pill ${cls}">${esc(c.status)}</span></div>
+        <div class="subcard-head" style="margin-bottom:2px"><span class="muted" style="font-size:11px;font-weight:700">${esc(c.title)}</span>${c.status === 'INFO' ? '' : `<span class="pill ${cls}">${c.status === 'WARN' ? 'Look' : 'OK'}</span>`}</div>
         <div style="font-weight:700;font-size:13px;color:var(--ink-strong)">${esc(c.headline)}</div>
         <div class="muted" style="font-size:11px;margin-top:2px">${esc(c.subline)}</div>
       </div>`;
@@ -653,31 +653,31 @@ async function loadAll(refresh = false) {
   if (pulseEl) {
     pulseEl.innerHTML = `
       <div class="pulse-tile">
-        <div class="pulse-head"><span>SPY Tape · 30d</span><span class="pill ${s.regime_posture==='RISK_ON'?'good':s.regime_posture==='RISK_OFF'?'bad':'warn'}">${esc(s.regime_posture || '—')}</span></div>
+        <div class="pulse-head"><span>SPY, last 30 days</span><span class="pill ${s.regime_posture==='RISK_ON'?'good':s.regime_posture==='RISK_OFF'?'bad':'warn'}">${esc(s.regime_posture || '—')}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${s.spy_last != null ? '$' + Number(s.spy_last).toFixed(2) : '—'}</div>
-            <div class="pulse-sub"><span style="color:${spyCol};font-weight:700">${spyChg>=0?'+':''}${spyChg.toFixed(2)}% 1d</span><span>As of ${esc(s.ohlcv_as_of || '—')}</span></div>
+            <div class="pulse-sub"><span style="color:${spyCol};font-weight:700">${spyChg>=0?'+':''}${spyChg.toFixed(2)}% on the day</span><span>${esc(s.ohlcv_as_of || '—')}</span></div>
           </div>
           <div>${spySpark}</div>
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>CBOE VIX Term Curve</span><span class="pill ${vixTermCls}">${esc(vixTermLbl)}</span></div>
+        <div class="pulse-head"><span>VIX by time ahead</span><span class="pill ${vixTermCls}">${esc(vixTermLbl)}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${s.vix != null ? Number(s.vix).toFixed(1) : '—'}</div>
             <div class="pulse-sub"><span>30-day VIX</span><span>${esc(s.vix_as_of || '')}</span></div>
           </div>
-          <div style="flex:1;max-width:210px">${vixCurveBlock(mp, s, '<span class="muted" style="font-size:11px">Run Update options data for 9D/3M/6M curve</span>')}</div>
+          <div style="flex:1;max-width:210px">${vixCurveBlock(mp, s, '<span class="muted" style="font-size:11px">Press Update options data for the other dates</span>')}</div>
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Liquidity &amp; Book Heat</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
+        <div class="pulse-head"><span>Money in the system, and your risk</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${liqB ? esc(liqB) : ('$' + Number(ht.remaining_heat_usd||0).toFixed(0))}</div>
-            <div class="pulse-sub">${liqB ? `<span>Fed Net Liq</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">4w ${esc(liq4w)}</span>` : ''}` : `<span>Heat room left</span><span>${esc(STATE.profile?.cash_etf||'SGOV')} ${esc(STATE.cash_yield_label||'')}</span>`}</div>
+            <div class="pulse-sub">${liqB ? `<span>Fed net liquidity</span>${liq4w ? `<span class="${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}">4w ${esc(liq4w)}</span>` : ''}` : `<span>Risk you can still add</span><span>${esc(STATE.profile?.cash_etf||'SGOV')} ${esc(STATE.cash_yield_label||'')}</span>`}</div>
           </div>
         </div>
         <div class="bar-wrap"><div class="bar-fill" style="width:${hPctMini}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
@@ -748,7 +748,7 @@ async function loadAll(refresh = false) {
     const sp = typeof sparkSvg === 'function' ? sparkSvg(r.spark_21d || [], {w: 58, h: 18}) : '';
     return `<tr class="clickable" onclick="openCard('${esc(r.etf)}')">
     <td>${r.rank}</td><td><b>${esc(r.etf)}</b></td><td class="spark-box">${sp || '—'}</td><td>${esc(r.name)}</td>
-    <td class="${r.posture==='FAVOR'?'good':r.posture==='AVOID'?'bad':'muted'}">${esc(r.posture)}</td>
+    <td class="${r.posture==='FAVOR'?'good':r.posture==='AVOID'?'bad':'muted'}">${esc({FAVOR: 'Strong', AVOID: 'Weak', NEUTRAL: 'Neutral'}[r.posture] || r.posture)}</td>
     <td class="num">${(Number(r.weight||0)*100).toFixed(0)}%</td>
     <td class="num ${r.rs_21d_pct>=0?'good':'bad'}">${r.rs_21d_pct!=null?Number(r.rs_21d_pct).toFixed(1)+'%':'—'}</td>
     <td class="num ${rs63!=null?(rs63>=0?'good cbar':'bad cbar'):''}" style="--p:${barP}%;--cbar-c:${barC}">${rs63!=null?rs63.toFixed(1)+'%':'—'}</td>
@@ -765,7 +765,7 @@ async function loadAll(refresh = false) {
     <td class="num ${x.net_gex_m>=0?'good':'bad'}">${x.net_gex_m!=null?x.net_gex_m.toFixed(1):'—'}</td>
     <td>${esc(x.signal_label)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Click Update options data above to archive live option chains.</td></tr>';
   const curveBlock = vixCurveBlock(mp, s, '');
-  const macroVisual = curveBlock ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${curveBlock}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed Net Liq</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
+  const macroVisual = curveBlock ? `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:210px">${curveBlock}</div><div class="mchips">${liqB?`<span class="mchip"><span>Fed net liquidity</span><b>${esc(liqB)}</b></span>`:''}${liq4w?`<span class="mchip ${Number(mp.fed_liq_chg_4w_b)>=0?'good':'bad'}"><span>4w Δ</span><b>${esc(liq4w)}</b></span>`:''}<span class="mchip ${vixTermCls}"><span>VIX Curve</span><b>${esc(vixTermLbl)}</b></span></div></div>` : '';
   document.getElementById('a-macro').innerHTML = macroVisual + `<pre class="mono-pre">${esc(alpha.macro_text || 'Click Update options data to populate macro plumbing.')}</pre>`;
   document.querySelector('#a-occ tbody').innerHTML = (alpha.occ_uoa || []).slice(0, 12).map(u => `<tr class="clickable" onclick="openCard('${esc(u.symbol)}')">
     <td><b>${esc(u.symbol)}</b></td><td class="num">${Number(u.total_vol||0).toLocaleString()}</td>
@@ -831,17 +831,17 @@ async function loadAll(refresh = false) {
   const bEdge = attr.strategy_edge || {}, bSlip = attr.execution_slippage || {}, bDisc = attr.discipline_leaks || {};
   document.getElementById('b-attr-strip').innerHTML = `
     <div class="subcard">
-      <div class="muted" style="font-size:11px">1. STRATEGY EDGE (Stocks + Closed Opts)</div>
+      <div class="muted" style="font-size:11px">From the ideas themselves (stocks and closed options)</div>
       <div style="font-size:15px;font-weight:700" class="${(bEdge.pnl_usd||0)>=0?'good':'bad'}">${usd(bEdge.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bEdge.trades||0} trades${bEdge.win_rate_pct!=null?' · '+bEdge.win_rate_pct+'% win':''})</span></div>
       <div class="muted" style="font-size:11px">Closed Paper Opts: ${attr.closed_options_count||0} (${usd(attr.closed_options_pnl_usd||0)})</div>
     </div>
     <div class="subcard">
-      <div class="muted" style="font-size:11px">2. EXECUTION SLIPPAGE (k &amp; BAD_FILL)</div>
+      <div class="muted" style="font-size:11px">Lost to poor fills</div>
       <div style="font-size:15px;font-weight:700" class="${(bSlip.pnl_usd||0)>=0?'good':'bad'}">${usd(bSlip.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bSlip.fill_attempts||0} fills logged)</span></div>
       <div class="muted" style="font-size:11px">${esc(bSlip.o1_progress_line || 'Log real limit fills to calibrate k <= 0.35')}</div>
     </div>
     <div class="subcard">
-      <div class="muted" style="font-size:11px">3. DISCIPLINE LEAKS (BROKE_RULES)</div>
+      <div class="muted" style="font-size:11px">Lost to broken rules</div>
       <div style="font-size:15px;font-weight:700" class="${(bDisc.pnl_usd||0)>=0?'good':'bad'}">${usd(bDisc.pnl_usd||0)} <span class="muted" style="font-size:11px">(${bDisc.trades||0} trades)</span></div>
       <div class="muted" style="font-size:11px">Target: $0 unforced rule-break drag</div>
     </div>`;
@@ -926,7 +926,7 @@ async function loadAll(refresh = false) {
   const rebSgSt = String(rebSg.state || 'WAITING').toUpperCase();
   const rebSgCls = rebSgSt === 'OK' ? 'good' : (rebSgSt === 'PAUSE' ? 'bad' : (rebSgSt === 'REVIEW' ? 'warn' : 'info'));
   const rebSgNote = rebSgSt === 'PAUSE' ? ' · PAUSE: drawdown limit exceeded' : (rebSgSt === 'REVIEW' ? ' · REVIEW: no new capital until reviewed' : '');
-  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><span class="pill ${rebSgCls}" style="margin-right:6px">SLEEVE: ${esc(rebSgSt)}</span><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}${esc(rebSgNote)}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Apply &amp; Save Rebalance</button></div>` +
+  document.getElementById('b-rebal').innerHTML = `<div class="rebal-head"><div><span class="pill ${rebSgCls}" style="margin-right:6px">SLEEVE: ${esc(rebSgSt)}</span><b>${esc(reb.due_message||'')}</b><div class="muted" style="font-size:12px">Account $${Number(reb.account_usd||0).toLocaleString()} USD · ${esc(STATE.profile?.cash_etf||'SGOV')} reserve $${Number(reb.estimated_cash_after_usd||0).toLocaleString()}${esc(rebSgNote)}</div></div><button class="btn good-btn" onclick="applyRebalanceWeb()">Save the rebalance</button></div>` +
     `<div class="scroll"><table><thead><tr><th>Action</th><th>ETF</th><th class="num">Order Sh</th><th class="num">Delta $</th></tr></thead><tbody>` +
     (reb.orders||[]).map(o => `<tr><td class="${o.action==='BUY'?'good':o.action==='SELL'?'bad':'muted'}">${esc(o.action)}</td><td><b>${esc(o.ticker)}</b></td><td class="num">${o.delta_shares||0}</td><td class="num">${usd(o.delta_usd||0)}</td></tr>`).join('') + '</tbody></table></div>';
 

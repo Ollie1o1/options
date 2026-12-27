@@ -174,7 +174,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
-td.num, td.n, .kpi b, .badge, .pill, .tier, .tag, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
+td.num, td.n, .kpi b, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
 .mchip b, input, select, svg text, dd, code, kbd {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -510,7 +510,6 @@ th {
   font-family: var(--font-ui);
   font-weight: 600;
   font-size: 11px;
-  text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 7px 10px 7px 0;
   border-bottom: 1px solid var(--line);
@@ -793,7 +792,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   margin-bottom: 6px;
 }
 .cr-kicker {
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; 
   color: var(--muted);
 }
 .cr-stance {
@@ -866,7 +865,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   border-radius: 6px; padding: 8px 10px; min-width: 0;
 }
 .cr-col-h {
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.055em;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.055em;
   color: var(--muted); margin: 0 0 5px; display: flex; justify-content: space-between; align-items: center;
 }
 .cr-list { margin: 0; padding-left: 15px; font-size: 12px; color: var(--ink); line-height: 1.45; }
@@ -882,7 +881,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 }
 .cr-fac-wrap summary {
   cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em;
   color: var(--muted); user-select: none; padding: 2px 0;
 }
 .cr-fac-wrap summary::-webkit-details-marker { display: none; }
@@ -937,7 +936,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 .thesis-lock-row {
@@ -978,7 +976,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 .pf-kpi span {
   display: block;
   font-size: 10px;
-  text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
 }
@@ -1137,7 +1134,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   font-variant-numeric: tabular-nums;
 }
-.up-shock-tbl th { text-align: right; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.up-shock-tbl th { text-align: right; color: var(--muted); font-size: 10.5px; letter-spacing: 0.04em; }
 .up-shock-tbl th:first-child, .up-shock-tbl td:first-child { text-align: left; }
 .up-shock-tbl td { text-align: right; font-family: var(--font-mono); }
 .up-shock-tbl td:first-child { font-family: var(--font-sans); font-weight: 600; color: var(--strong); }
@@ -1688,7 +1685,7 @@ function renderUnifiedPortfolioHtml(u, opts) {
     <div class="pf-kpi"><span>Net Vega$ / 1% IV</span><b class="${_upCls(g.vega_1pct_usd)}">${_upUsd(g.vega_1pct_usd, true)}</b><small>Options surface sensitivity</small></div>
     <div class="pf-kpi"><span>Net Gamma$ / 1%</span><b class="${_upCls(g.gamma_1pct_usd)}">${_upUsd(g.gamma_1pct_usd, true)}</b><small>Δ$ shift per +1% spot move</small></div>
     <div class="pf-kpi"><span>Combined Heat</span><b class="${st === 'hot' ? 'bad' : st === 'elevated' ? 'warn' : 'good'}">${typeof h.combined_heat_pct === 'number' ? h.combined_heat_pct.toFixed(1) : '0.0'}% / ${typeof h.cap_pct === 'number' ? h.cap_pct.toFixed(0) : '10'}%</b><small>${_upUsd(h.combined_risk_usd, false)} corr-adj vs ${_upUsd(h.naive_sum_risk_usd, false)} naive</small></div>
-    <div class="pf-kpi"><span>Total Capital Base</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
+    <div class="pf-kpi"><span>Capital counted</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
   </div>`;
 
   const corrStrip = `<div class="up-corr-strip">
@@ -1730,7 +1727,7 @@ function renderUnifiedPortfolioHtml(u, opts) {
   }).join('');
 
   const shockTable = `<div style="overflow-x:auto"><table class="up-shock-tbl">
-    <thead><tr><th>Joint Crisis Scenario</th><th>TFSA Core</th><th>Eq Picks</th><th>Options (BS)</th><th>Crypto</th><th>Total Shock P&amp;L</th></tr></thead>
+    <thead><tr><th>If this happens</th><th>TFSA Core</th><th>Eq Picks</th><th>Options</th><th>Crypto</th><th>All together</th></tr></thead>
     <tbody>${shockRows}</tbody>
   </table></div>`;
 

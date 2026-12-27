@@ -528,7 +528,7 @@ const sd = p0.price < btc.price ? 'long' : 'short';
 S.levels.pick = { ...p0, side: sd };
 const insp = ctx.levelInspectorCard(btc);
 checkClean(insp, 'inspector');
-if (!insp.includes('Test in Trade Lab')) throw new Error('inspector missing Trade Lab CTA');
+if (!insp.includes('Test in Trade lab')) throw new Error('inspector missing Trade lab CTA');
 
 S.levels.pick = null;
 S.levels.result = sparse;

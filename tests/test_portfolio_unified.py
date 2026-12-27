@@ -324,7 +324,7 @@ def test_decide_http_route_and_node_ui_for_both_pages(tmp_path: Path, monkeypatc
     for tok in ('id="h-xheat"', 'unified-portfolio', 'renderUnifiedPortfolioHtml', 'paintUnifiedHeatBadge'):
         assert tok in DECIDE_HTML, f"Missing {tok} in DECIDE_HTML"
         assert tok in TERMINAL_HTML, f"Missing {tok} in TERMINAL_HTML"
-    assert 'id="tb-xheat"' in TERMINAL_HTML and 'id="b-unified"' in TERMINAL_HTML
+    assert 'id="b-unified"' in TERMINAL_HTML
 
     node = shutil.which("node")
     if node is None:
@@ -360,11 +360,11 @@ vm.runInContext(src + '\n;globalThis.__S = S;', ctx);
 ctx.__S.unifiedPortfolio = u;
 ctx.paintUnifiedHeatBadge(byId['h-xheat'] || (byId['h-xheat'] = fakeEl()), u);
 const html = ctx.unifiedPortfolioCardHtml();
-for (const tok of ['Unified Cross-Desk Portfolio Greeks', 'SPY-Beta Net Δ$', 'Net Θ$ / Day', 'Net Vega$ / 1% IV', 'Net Gamma$ / 1%', 'SPY -7% / VIX +15 / BTC -15%', 'SPY +5% / VIX -4 / BTC +12%', 'BTC–SPY Corr']) {
+for (const tok of ['All your risk in one place', 'SPY-Beta Net Δ$', 'Net Θ$ / Day', 'Net Vega$ / 1% IV', 'Net Gamma$ / 1%', 'SPY -7% / VIX +15 / BTC -15%', 'SPY +5% / VIX -4 / BTC +12%', 'BTC–SPY Corr']) {
   if (!html.includes(tok)) throw new Error('/decide unified card missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in /decide unified card');
-if (!byId['h-xheat'].textContent.includes('X-HEAT')) throw new Error('/decide header badge not updated');
+if (!/^All risk [\d.]+%, limit \d+%$/.test(byId['h-xheat'].textContent)) throw new Error('/decide header badge not updated');
 console.log('decide_ok');
 """
     dr = tmp_path / "run_decide.js"
@@ -403,8 +403,7 @@ for (const tok of ['SPY-Beta Net Δ$', 'SPY -3% / VIX +5 / BTC -7%', 'SPY -7% / 
   if (!html.includes(tok)) throw new Error('/desk unified card missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in /desk unified card');
-if (!byId['h-xheat'].textContent.includes('X-HEAT')) throw new Error('/desk h-xheat not updated');
-if (!byId['tb-xheat'].textContent.includes('X-HEAT')) throw new Error('/desk tb-xheat not updated');
+if (!/^All risk [\d.]+%, limit \d+%$/.test(byId['h-xheat'].textContent)) throw new Error('/desk h-xheat not updated');
 console.log('desk_ok');
 """
     dk = tmp_path / "run_desk.js"

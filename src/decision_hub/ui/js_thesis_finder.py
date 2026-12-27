@@ -155,7 +155,7 @@ function unifiedPortfolioCardHtml() {
     : (typeof renderUnifiedPortfolioHtml === 'function' ? renderUnifiedPortfolioHtml(u) : '<p class="muted">Loading…</p>');
   return `<div class="c12 box" id="unified-portfolio-card">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <h2 style="margin:0">Unified Cross-Desk Portfolio Greeks &amp; Joint Crisis Stress Test</h2>
+      <h2 style="margin:0">All your risk in one place, and what a crash would do</h2>
       <span class="badge b-blue">TFSA + PICKS + OPTIONS + CRYPTO</span>
       <span class="muted mono" style="margin-left:auto;font-size:12px">${meta}</span>
     </div>
@@ -223,7 +223,7 @@ function thesisCardHtml(tc, idx, isCustom) {
         <span class="badge ${rp.unpriced_label === 'CHEAP VOL / UNPRICED' ? 'b-green' : 'b-muted'}">${esc(rp.unpriced_label || '')} · ${esc(ivTxt)}</span>
         <span class="muted mono">${ok(rp.ret_5d_pct) ? (rp.ret_5d_pct >= 0 ? '+' : '') + num(rp.ret_5d_pct,1) + '% 5d' : ''}</span>
         <span class="muted" style="flex:1 1 160px">${esc(rp.rationale || '')}${rp.flow_note ? ' · ' + esc(rp.flow_note) : ''}</span>
-        <button type="button" class="btn" data-reval="${esc(rPayload)}">Evaluate →</button>
+        <button type="button" class="btn" data-reval="${esc(rPayload)}">Check this idea</button>
       </div>`;
     }).join('')}
   </div>` : '';
@@ -238,7 +238,7 @@ function thesisCardHtml(tc, idx, isCustom) {
         <span class="badge b-blue">${esc(words(tc.trigger_type || ''))}</span>
         <span class="badge ${stanceCls}">${esc(words(stance))}${mvmTxt ? ' · ' + esc(mvmTxt) : ''}</span>
       </div>
-      <button type="button" class="btn go" data-teval="${esc(tKey)}">Evaluate &amp; Gate →</button>
+      <button type="button" class="btn go" data-teval="${esc(tKey)}">Check this idea</button>
     </div>
     <div style="font-weight:700;color:var(--strong)">${esc(tc.title)} <span class="muted mono" style="font-weight:400;font-size:11.5px">${ok(tc.ref_px) ? px(tc.ref_px) + ' · ' : ''}${esc(tc.direction)} · ${tc.horizon_days || 14}d${tc.narrative_source === 'ai' ? ' · AI polished' : ''}</span></div>
     <div style="font-size:12.5px">${esc(tc.what_changed)}</div>
@@ -289,7 +289,7 @@ function regimeMiniStripHtml() {
     <span class="badge ${_postureBadgeClass(p)}">${esc(words(p))}</span>
     <b style="color:var(--strong);font-size:12.5px">${esc(reg.headline || '')}</b>
     <span class="muted" style="font-size:12px">Options ${ok(optPb.size_multiplier) ? num(optPb.size_multiplier,2) + 'x' : ''} · Crypto ${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x' : ''} · ${nTh} thesis card${nTh === 1 ? '' : 's'} · ${nPb} event playbook${nPb === 1 ? '' : 's'}</span>
-    <button type="button" class="btn go" data-tab="thesis" style="margin-left:auto">Open Catalyst &amp; Thesis Desk →</button>
+    <button type="button" class="btn go" data-tab="thesis" style="margin-left:auto">Open News and catalysts</button>
   </div>`;
 }
 
@@ -306,7 +306,7 @@ function renderThesisTab() {
   ];
   const formBox = `<div class="c12 box">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-      <h2 style="margin:0">Plan Any News, Political or Macro Thesis</h2>
+      <h2 style="margin:0">Turn a news idea into a plan</h2>
       <span class="badge b-amber">UNTESTED · PAPER ONLY</span>
       <span class="muted" style="font-size:12px">Maps transmission, checks what options/funding already priced in, finds unpriced 2nd-order ripples &amp; builds a 3-branch If-Then plan.</span>
     </div>
@@ -320,7 +320,7 @@ function renderThesisTab() {
         <option value="neutral_vol" ${S.thesisDir === 'neutral_vol' ? 'selected' : ''}>Harvest Vol</option>
       </select>
       <label class="chk-inline" title="Optional OpenRouter AI narrative polish on top of verified numbers"><input type="checkbox" name="use_ai" ${S.thesisAi ? 'checked' : ''}/> AI polish</label>
-      <button type="submit" class="btn go" ${S.thesisBusy ? 'disabled' : ''}>${S.thesisBusy ? 'Planning…' : 'Plan Thesis'}</button>
+      <button type="submit" class="btn go" ${S.thesisBusy ? 'disabled' : ''}>${S.thesisBusy ? 'Planning…' : 'Make a plan'}</button>
     </form>
     <div class="prompt-chips">
       <span class="muted" style="font-size:11px;align-self:center">Try:</span>
@@ -368,7 +368,7 @@ function renderThesisTab() {
   el.innerHTML = `<div class="grid">
     <div class="c12 box" id="thesis-radar-card">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-        <h2 style="margin:0">Cross-Asset Regime Posture &amp; Direction Playbook</h2>
+        <h2 style="margin:0">The backdrop, and what suits it</h2>
         <span class="badge ${_postureBadgeClass(reg.posture)}">${esc(words(reg.posture))}</span>
         <span class="badge b-muted">CONTEXT · UNCHECKED</span>
         <span class="muted mono" style="margin-left:auto;font-size:11.5px">As of ${esc(reg.as_of || '')} · ${esc(logTxt)}</span>
@@ -392,7 +392,7 @@ function renderThesisTab() {
     ${formBox}
     <div class="c12">
       <div class="finder-bar" style="margin-bottom:10px">
-        <h2 style="margin:0">Active Catalyst Theses (${filtered.length})</h2>
+        <h2 style="margin:0">News ideas being followed (${filtered.length})</h2>
         <div class="seg" role="group" aria-label="Catalyst trigger filter">${fBtns}</div>
       </div>
       ${cardsHtml}
@@ -400,7 +400,7 @@ function renderThesisTab() {
     ${playbooks.length ? `<div class="c12 box">
       <details ${hasImminent ? 'open' : ''}>
         <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h2 style="margin:0;display:inline">Upcoming Binary Event If-Then Playbooks (${playbooks.length})</h2>
+          <h2 style="margin:0;display:inline">Plans for dated events (${playbooks.length})</h2>
           ${hasImminent ? '<span class="badge b-amber">IMMINENT &lt;= 7D</span>' : '<span class="badge b-muted">NEXT 14D</span>'}
           <span class="muted" style="font-size:12px;margin-left:auto">Pre-commit all 3 branches calmly before the release</span>
         </summary>
@@ -408,14 +408,14 @@ function renderThesisTab() {
       </details>
     </div>` : ''}
     <div class="c6 box">
-      <h2>Forced-Flow Convergence &amp; Crypto Unlocks</h2>
+      <h2>Forced buying and selling, and coin unlocks</h2>
       ${(fflows.length || unlocks.length) ? `<div class="ripple-list">
-        ${fflows.slice(0, 6).map(ff => `<div class="ripple-row"><b class="mono">${esc(ff.symbol)}</b><span class="${ff.direction==='bull'?'good':'bad'}">${esc(String(ff.direction||'').toUpperCase())}</span><span class="badge b-blue">${ff.convergence_count || 1} src</span><span class="muted" style="flex:1 1 170px">${esc((ff.signals || []).join(' · '))}</span><button type="button" class="btn" data-reval="${esc(ff.symbol + '|equity|' + (ff.direction || 'bull') + '|21')}">Evaluate →</button></div>`).join('')}
-        ${unlocks.slice(0, 5).map(ul => `<div class="ripple-row"><b class="mono">${esc(ul.coin)}</b><span class="badge ${ul.phase==='POST_UNLOCK_RELIEF'?'b-green':'b-amber'}">${esc(words(ul.phase))}</span><span class="muted mono">${esc(ul.unlock_date || '')} (${ul.days_away >= 0 ? '+' : ''}${ul.days_away}d)</span><span class="muted" style="flex:1 1 160px">${esc(ul.summary || '')}</span><button type="button" class="btn" data-reval="${esc(ul.coin + '|crypto|' + (ul.direction || 'bull') + '|14')}">Evaluate →</button></div>`).join('')}
+        ${fflows.slice(0, 6).map(ff => `<div class="ripple-row"><b class="mono">${esc(ff.symbol)}</b><span class="${ff.direction==='bull'?'good':'bad'}">${esc(String(ff.direction||'').toUpperCase())}</span><span class="badge b-blue">${ff.convergence_count || 1} src</span><span class="muted" style="flex:1 1 170px">${esc((ff.signals || []).join(' · '))}</span><button type="button" class="btn" data-reval="${esc(ff.symbol + '|equity|' + (ff.direction || 'bull') + '|21')}">Check this idea</button></div>`).join('')}
+        ${unlocks.slice(0, 5).map(ul => `<div class="ripple-row"><b class="mono">${esc(ul.coin)}</b><span class="badge ${ul.phase==='POST_UNLOCK_RELIEF'?'b-green':'b-amber'}">${esc(words(ul.phase))}</span><span class="muted mono">${esc(ul.unlock_date || '')} (${ul.days_away >= 0 ? '+' : ''}${ul.days_away}d)</span><span class="muted" style="flex:1 1 160px">${esc(ul.summary || '')}</span><button type="button" class="btn" data-reval="${esc(ul.coin + '|crypto|' + (ul.direction || 'bull') + '|14')}">Check this idea</button></div>`).join('')}
       </div>` : '<p class="muted">No active EDGAR 13D/spinoff, OCC UOA, FINRA block, or discrete crypto cliff unlock in the current window.</p>'}
     </div>
     <div class="c6 box">
-      <h2>Forward-Log Accountability (${audit ? (audit.graded_count || 0) : 0} matured · ${audit ? (audit.pending_count || 0) : 0} pending)</h2>
+      <h2>How past ideas turned out (${audit ? (audit.graded_count || 0) : 0} matured · ${audit ? (audit.pending_count || 0) : 0} pending)</h2>
       <p class="muted" style="font-size:12px;margin-top:0">${esc((audit && audit.diagnostic) || 'Auto-logs every generated thesis snapshot for honest post-horizon grading.')}</p>
       ${audit && (audit.by_trigger || []).length ? `<div class="scroll"><table><thead><tr><th>Trigger Type</th><th class="n">Matured</th><th class="n">Hit Rate</th><th class="n">Avg Move</th><th>Verdict</th></tr></thead><tbody>
         ${audit.by_trigger.map(b => `<tr><td>${esc(words(b.key))}</td><td class="n">${b.n}</td><td class="n">${pct(b.hit_rate,0)}</td><td class="n ${sgn(b.avg_ret_pct)}">${b.avg_ret_pct >= 0 ? '+' : ''}${num(b.avg_ret_pct,2)}%</td><td><span class="badge ${b.verdict.startsWith('KEEP')?'b-green':(b.verdict.startsWith('REVIEW')?'b-red':'b-muted')}">${esc(b.verdict)}</span></td></tr>`).join('')}
@@ -469,7 +469,7 @@ function finderCard(it, tierCls) {
         <span class="badge ${bCls}">${esc(it.badge)}</span>
         <span class="muted" style="font-size:12px">${esc(it.asset_class)} · ${esc(it.direction)}</span>
       </div>
-      <button class="btn go" data-eval="${esc(payload)}">Evaluate →</button>
+      <button class="btn go" data-eval="${esc(payload)}">Check this idea</button>
     </div>
     ${tapeHtml}
     <div><b style="color:var(--strong)">${esc(it.headline)}</b></div>
@@ -483,14 +483,11 @@ function profitLoopStripHtml(pl) {
   const cards = (pl && Array.isArray(pl.cards)) ? pl.cards : [];
   if (!cards.length) return '';
   return `<div class="box" style="margin-bottom:10px;padding:10px 12px">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-      <b style="color:var(--strong);font-size:12px;text-transform:uppercase;letter-spacing:.4px">Profit Loop</b>
-      <span class="muted" style="font-size:11px">Core TFSA · O1 Fills · Crypto Trend · Next Unlock (counts only)</span>
-    </div>
+    <h2 style="margin:0 0 8px">Where each plan stands</h2>
     <div class="kpis kpis-4">${cards.map(c => {
       const bCls = c.status === 'OK' ? 'b-green' : (c.status === 'WARN' ? 'b-amber' : 'b-blue');
       return `<div class="kpi" style="text-align:left">
-        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>${esc(c.title)}</span><span class="badge ${bCls}">${esc(c.status)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>${esc(c.title)}</span>${c.status === 'INFO' ? '' : `<span class="badge ${bCls}">${c.status === 'WARN' ? 'Look' : 'OK'}</span>`}</div>
         <b style="font-size:13px;display:block;margin-top:3px">${esc(c.headline)}</b>
         <div class="muted" style="font-size:11px;margin-top:2px;font-weight:400">${esc(c.subline)}</div>
       </div>`;

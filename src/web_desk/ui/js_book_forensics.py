@@ -239,9 +239,9 @@ function renderDeskExecutionCoach(ec) {
     </div>
     <div class="pf-kpis">
       <div class="pf-kpi"><span>Realized Median k</span><b class="${kCls}">${medK}</b><small>Mean ${meanK} vs ${Number(okA.hurdle_k || 0.35).toFixed(2)} O1 hurdle</small></div>
-      <div class="pf-kpi"><span>Options Limit Fill Rate</span><b>${fr}</b><small>${okA.n_filled || 0} filled / ${okA.n_attempts || 0} attempts</small></div>
+      <div class="pf-kpi"><span>Option limit orders filled</span><b>${fr}</b><small>${okA.n_filled || 0} filled / ${okA.n_attempts || 0} attempts</small></div>
       <div class="pf-kpi"><span>Within k &lt;= 0.35</span><b class="${kCls}">${inH}</b><small>${esc(okA.status || 'COLLECTING')}</small></div>
-      <div class="pf-kpi"><span>Crypto Maker ALO Fill%</span><b>${crFr}</b><small>${cm.maker_orders_filled || 0} filled · ${cm.maker_orders_missed || 0} missed · saved $${Number(cm.estimated_fee_saved_usd || 0).toFixed(2)}</small></div>
+      <div class="pf-kpi"><span>Resting crypto orders filled</span><b>${crFr}</b><small>${cm.maker_orders_filled || 0} filled · ${cm.maker_orders_missed || 0} missed · saved $${Number(cm.estimated_fee_saved_usd || 0).toFixed(2)}</small></div>
     </div>
     <p class="muted" style="font-size:12px;margin:4px 0">${esc(okA.coaching_note || '')}</p>
     ${winTbl}`;
@@ -385,7 +385,7 @@ function coreHoldingsEditorHtml(h) {
       <tbody id="core-rows">${rows.map(([tk, sh]) => coreRowHtml(tk, sh)).join('')}</tbody></table>
     <div class="form-row" style="margin-top:6px">
       <button type="button" class="btn" onclick="addCoreRow()">+ Add row</button>
-      <button type="button" class="btn go" onclick="saveCoreHoldings()">Save Core Holdings</button>
+      <button type="button" class="btn go" onclick="saveCoreHoldings()">Save core holdings</button>
     </div>
   </div>`;
 }
@@ -535,13 +535,13 @@ function renderOptionsForensicsHtml(of) {
     <div class="pf-kpi"><span>Closed Options</span><b>${of.total_closed}</b><small>${of.reconstructed_count || 0} with archived paths</small></div>
     <div class="pf-kpi"><span>Realized P&amp;L</span><b class="${Number(sum.realized_pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.realized_pnl_usd)}</b><small>ledger closed total</small></div>
     <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${_fmtSignedUsd(sum.median_mfe_usd)}</span> / <span class="bad">${_fmtSignedUsd(sum.median_mae_usd)}</span></b><small>giveback ${sum.giveback_total_usd!=null?'$'+Math.round(sum.giveback_total_usd).toLocaleString():'—'}</small></div>
-    <div class="pf-kpi"><span>Median Edge Eff</span><b>${edgeEff(sum.median_edge_efficiency)}</b><small>realized / peak MFE</small></div>
+    <div class="pf-kpi"><span>Share of the best point kept</span><b>${edgeEff(sum.median_edge_efficiency)}</b><small>realized / peak MFE</small></div>
     <div class="pf-kpi"><span>50%TP / 21DTE CF Δ</span><b class="${Number(sum.cf_delta_total_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.cf_delta_total_usd)}</b><small>${sum.cf_count||0} trades (${cfTr['50% TP']||0} TP · ${cfTr['21 DTE']||0} 21d)</small></div>
-    <div class="pf-kpi"><span>Greek Split (Δ/Θ/V)</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
+    <div class="pf-kpi"><span>Price, time, volatility</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
   </div>`;
   const charts = `<div class="pf-charts">
-    <div class="pf-chart-box"><h3><span>Approximate Δ / Γ / Θ / Vega Split</span><span class="muted" style="font-size:11px">USD</span></h3>${renderOptionsGreeksSvg(sum)}</div>
-    <div class="pf-chart-box"><h3><span>Closed Trade MAE vs MFE</span><span class="muted" style="font-size:11px">drawdown vs peak</span></h3>${renderOptionsMaeMfeSvg(trades)}</div>
+    <div class="pf-chart-box"><h3><span>Where the money came from: price, time, volatility</span><span class="muted" style="font-size:11px">USD</span></h3>${renderOptionsGreeksSvg(sum)}</div>
+    <div class="pf-chart-box"><h3><span>Worst and best point of each closed trade</span><span class="muted" style="font-size:11px">drawdown vs peak</span></h3>${renderOptionsMaeMfeSvg(trades)}</div>
   </div>`;
   const rowsHtml = trades.slice(0, 40).map(t => {
     const cf = t.counterfactual || {};
@@ -574,7 +574,7 @@ function renderOptionsForensicsHtml(of) {
     </tr>`;
   }).join('');
   return `${covNote}${kpis}${charts}
-    <div class="scroll"><table id="b-opt-forensics-tbl"><thead><tr><th>ID</th><th>Trade</th><th>Window</th><th class="num">Realized</th><th class="num">MAE / MFE</th><th class="num">Eff</th><th>50%TP / 21DTE CF</th><th>Δ / Θ / Vega</th><th>Path &amp; Thesis</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+    <div class="scroll"><table id="b-opt-forensics-tbl"><thead><tr><th>ID</th><th>Trade</th><th>Window</th><th class="num">Realized</th><th class="num">MAE / MFE</th><th class="num">Eff</th><th>50%TP / 21DTE CF</th><th>Δ / Θ / Vega</th><th>Path and idea</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
 }
 
 // ── Unified Trade Staging Modal & Real Fill Logger ──

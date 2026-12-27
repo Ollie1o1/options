@@ -67,7 +67,7 @@ function coinOut(o) {
       <div class="box">${coinLevels(r)}</div>
       <div class="box" id="coin-moves">${coinMoves(r)}</div>
       <div class="box"><h2>Who holds it</h2>${positioningCard(r)}</div>
-      <div class="box"><h2>More on ${esc(r.coin)}</h2><div class="lv-acts" style="margin:0;flex-wrap:wrap"><button class="btn" data-levels="${esc(r.coin)}">All levels</button>${COIN_ODDS.includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">Full odds</button>` : ''}<button class="btn" data-sim="${esc(r.coin)}">Trade lab</button><button class="btn" data-coin="${esc(r.coin)}">Funding &amp; signals</button></div></div>
+      <div class="box"><h2>More on ${esc(r.coin)}</h2><div class="lv-acts" style="margin:0;flex-wrap:wrap"><button class="btn" data-levels="${esc(r.coin)}">All levels</button>${COIN_ODDS.includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">Full odds</button>` : ''}<button class="btn" data-sim="${esc(r.coin)}">Trade lab</button><button class="btn" data-coin="${esc(r.coin)}">Funding and signals</button></div></div>
     </div>
     ${r.both_sides ? `<div class="c12 box" id="coin-sides">${sidesPanel(r.both_sides)}</div>` : ''}</div>`;
 }
@@ -76,7 +76,7 @@ function renderCoin() {
   $('tab-levels').innerHTML = '';
   if (!$('f-coin')) $('tab-coin').innerHTML = '<div class="box" style="padding:10px 14px"><form id="f-coin" class="lv-chips"></form></div><div id="coin-out" style="margin-top:12px"></div>';
   $('f-coin').innerHTML = `${chips.map(c => `<button type="button" class="btn${o.coin === c ? ' on' : ''}" data-coinpage="${esc(c)}">${esc(c)}</button>`).join('')}
-    <input name="coin" list="coin-list" placeholder="Any Hyperliquid coin" aria-label="Coin" style="max-width:190px"/><datalist id="coin-list">${held.map(c => `<option value="${esc(c)}">`).join('')}</datalist><button class="btn go">Show</button>`;
+    <input name="coin" list="coin-list" placeholder="Any Hyperliquid coin" aria-label="Coin" required autocomplete="off" style="max-width:190px"/><datalist id="coin-list">${held.map(c => `<option value="${esc(c)}">`).join('')}</datalist><button class="btn go">Show</button>`;
   $('coin-out').innerHTML = coinOut(o);
   mountLevelsChart();
   if (o.result && o.result.coin === o.coin) loadCoinMoves(o.coin);

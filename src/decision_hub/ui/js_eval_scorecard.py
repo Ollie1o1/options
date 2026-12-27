@@ -525,7 +525,7 @@ function paintEvalResult() {
         : '';
       obSub = `${hazBox}${aloBox}<p class="muted" style="font-size:12px">${esc(ob.honest_note || '')}</p>`;
     }
-    crHtml = `<div class="c12 box"><h2>Crypto Trade Lab &amp; L2 Order Book snapshot</h2>
+    crHtml = `<div class="c12 box"><h2>Crypto Trade lab &amp; L2 Order Book snapshot</h2>
       <div class="kpis">
         <div class="kpi"><span>MC zero-drift Target / Stop</span><b>${pct(mc.p_target,0)} / ${pct(mc.p_stop,0)}</b></div>
         <div class="kpi"><span>MC zero-drift EV</span><b class="${sgn(mc.ev_usd)}">${susd(mc.ev_usd,2)}</b></div>
@@ -534,7 +534,7 @@ function paintEvalResult() {
       </div>
       ${obSub}
       ${(cs.mirror_highlights||[]).map(h => `<p class="muted">• ${esc(h)}</p>`).join('')}
-      <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade Lab →</a></p></div>`;
+      <p style="margin-top:6px"><a class="btn" href="/crypto#tab=trade">Open full Crypto Trade lab →</a></p></div>`;
   }
 
   const ho = d.history_odds || {};
@@ -682,10 +682,10 @@ function weeklyReviewCardHtml() {
   const days = S.weeklyDays;
   const seg = `<div class="seg" role="group" aria-label="Review window">${[[7,'7d'],[30,'30d'],[0,'All']].map(([d,l]) => `<button type="button" class="${days===d?'on':''}" data-wrdays="${d}">${l}</button>`).join('')}</div>`;
   if (!wr) {
-    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>${seg}</div><p class="muted busy" style="margin:8px 0 0">Analyzing closed trades &amp; plans across both desks…</p></div>`;
+    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Your week, and habits to watch</h2>${seg}</div><p class="muted busy" style="margin:8px 0 0">Analyzing closed trades &amp; plans across both desks…</p></div>`;
   }
   if (wr.error) {
-    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>${seg}</div><p class="err">${esc(wr.error)}</p></div>`;
+    return `<div class="c12 box" id="weekly-review-card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Your week, and habits to watch</h2>${seg}</div><p class="err">${esc(wr.error)}</p></div>`;
   }
   const m = wr.matrix_2x2 || {};
   const dw = m.deserved_win || {}, dl = m.disciplined_loss || {}, lw = m.lucky_win || {}, sl = m.self_inflicted_loss || {};
@@ -716,15 +716,15 @@ function weeklyReviewCardHtml() {
 
   return `<div class="c12 box" id="weekly-review-card">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-      <h2 style="margin:0">Weekly Automated Quant Review &amp; Behavioral Tilt Guard</h2>
+      <h2 style="margin:0">Your week, and habits to watch</h2>
       <span class="badge b-blue">${esc(wr.window_label || '')} · ${wr.total_closed || 0} closed</span>
       <span style="margin-left:auto">${seg}</span>
     </div>
     ${cdBanner}
     <div class="pf-kpis" style="margin-top:8px">
-      <div class="pf-kpi"><span>Good Process Rate</span><b class="${ok(m.good_process_rate)&&m.good_process_rate>=75?'good':'warn'}">${ok(m.good_process_rate)?num(m.good_process_rate,0)+'%':na}</b><small>${wr.total_closed||0} trades/plans · net ${susd(wr.total_pnl_usd,0)}</small></div>
-      <div class="pf-kpi"><span>Post-Loss Tilt (&lt;4h)</span><b class="${(te.count||0)>0?'bad':'good'}">${te.count||0} entries</b><small>Tilt ${susd(te.total_pnl_usd,0)} vs Calm ${susd(ce.total_pnl_usd,0)} (${ce.count||0})</small></div>
-      <div class="pf-kpi"><span>Chart Read Adhere vs Override</span><b class="${sgn(cr.adherence_pnl_edge_usd)}">${susd(adh.total_pnl_usd,0)} vs ${susd(ovr.total_pnl_usd,0)}</b><small>Adhered n=${adh.count||0} · Overrode n=${ovr.count||0} · Untagged ${cr.untagged_count||0}</small></div>
+      <div class="pf-kpi"><span>Trades that followed the plan</span><b class="${ok(m.good_process_rate)&&m.good_process_rate>=75?'good':'warn'}">${ok(m.good_process_rate)?num(m.good_process_rate,0)+'%':na}</b><small>${wr.total_closed||0} trades/plans · net ${susd(wr.total_pnl_usd,0)}</small></div>
+      <div class="pf-kpi"><span>New trades within 4 hours of a loss</span><b class="${(te.count||0)>0?'bad':'good'}">${te.count||0} entries</b><small>Tilt ${susd(te.total_pnl_usd,0)} vs Calm ${susd(ce.total_pnl_usd,0)} (${ce.count||0})</small></div>
+      <div class="pf-kpi"><span>Followed the chart read, or not</span><b class="${sgn(cr.adherence_pnl_edge_usd)}">${susd(adh.total_pnl_usd,0)} vs ${susd(ovr.total_pnl_usd,0)}</b><small>Adhered n=${adh.count||0} · Overrode n=${ovr.count||0} · Untagged ${cr.untagged_count||0}</small></div>
       <div class="pf-kpi"><span>BREAKS Stop Traps</span><b class="${(brk.total_violations||0)>0?'bad':'good'}">${brk.total_violations||0}</b><small>${brk.plan_violations||0} plans · ${brk.replay_violations||0} replay reps</small></div>
       <div class="pf-kpi"><span>BROKE_RULES Cost</span><b class="${(br.dollar_cost_usd||0)>0?'bad':'good'}">-${usd(br.dollar_cost_usd||0,0)}</b><small>${br.count||0} trades (${num(br.pct_of_trades,0)}%) · net ${susd(br.net_pnl_usd,0)}</small></div>
     </div>
@@ -771,7 +771,7 @@ function renderScorecard() {
     const bestVeh = ps.best_vehicle ? `${words(ps.best_vehicle.key)} (${num(ps.best_vehicle.avg_r,2)}R, n=${ps.best_vehicle.n}${ps.best_vehicle.provisional ? ', prov.' : ''})` : 'need closed trades';
     sprintCard = `<div class="c12 box">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <h2 style="margin:0">30-Trade Paper Proof Sprint</h2>
+        <h2 style="margin:0">30 paper trades before real money</h2>
         <span class="badge ${sbCls}">${esc(words(ps.status))}</span>
         <span class="muted" style="margin-left:auto">${ps.closed_trades} / ${ps.target_trades} closed (${ps.paper_closed_trades || 0} paper · ${ps.live_closed_trades || 0} live)</span>
       </div>
@@ -818,14 +818,14 @@ function renderScorecard() {
   const vgCls = g => g === 'CAPTURED_EDGE' || g === 'VOL_CARRY_WIN' ? 'vg-good' : (g === 'VEHICLE_LEAK' || g === 'RISK_OVERSHOOT' ? 'vg-bad' : 'vg-warn');
   const tvCard = tv ? `<div class="c12 box">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <h2 style="margin:0">Thesis Accuracy vs. Vehicle Execution (Two-Layer Grading)</h2>
+      <h2 style="margin:0">Was the idea right, and was the trade right?</h2>
       <span class="badge ${tv.vehicle_leak_count > 0 ? 'b-red' : 'b-blue'}">${tv.n_graded || 0} graded · ${tv.vehicle_leak_count || 0} vehicle leak(s)</span>
     </div>
     <div class="kpis">
       <div class="kpi"><span>Direction hit rate</span><b>${ok(tv.thesis_hit_rate) ? pct(tv.thesis_hit_rate,0) + ' (' + (tv.n_right || 0) + '/' + (tv.n_directional || 0) + ')' : na}</b></div>
       <div class="kpi"><span>Capture when right</span><b class="${ok(tv.capture_rate_when_right) && tv.capture_rate_when_right >= 0.75 ? 'good' : 'amber'}">${ok(tv.capture_rate_when_right) ? pct(tv.capture_rate_when_right,0) : na}</b></div>
-      <div class="kpi"><span>Vehicle leaks (right dir, lost $)</span><b class="${tv.vehicle_leak_count > 0 ? 'bad' : 'good'}">${tv.vehicle_leak_count || 0} (${susd(tv.vehicle_leak_usd || 0, 0)})</b></div>
-      <div class="kpi"><span>Risk overshoots (&gt; 1R loss)</span><b class="${tv.risk_overshoot_count > 0 ? 'bad' : 'good'}">${tv.risk_overshoot_count || 0}</b></div>
+      <div class="kpi"><span>Right idea, lost money</span><b class="${tv.vehicle_leak_count > 0 ? 'bad' : 'good'}">${tv.vehicle_leak_count || 0} (${susd(tv.vehicle_leak_usd || 0, 0)})</b></div>
+      <div class="kpi"><span>Lost more than planned</span><b class="${tv.risk_overshoot_count > 0 ? 'bad' : 'good'}">${tv.risk_overshoot_count || 0}</b></div>
     </div>
     <p class="muted">${esc(tv.diagnostic || '')}</p>
     <p class="muted" style="font-size:11.5px;margin-top:4px"><b>Vehicle Leak</b> = underlying moved in your direction, but IV crush, DTE decay, tight noise stop, or perp funding turned it into a loss.</p>
@@ -838,16 +838,16 @@ function renderScorecard() {
     ${tvCard}
     <div class="c12 box">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <h2 style="margin:0">Manage what I own — Open decisions (${j.open.length})</h2>
+        <h2 style="margin:0">Open decisions (${j.open.length})</h2>
         <span class="muted">${openAlerts.length ? openAlerts.length + ' active alert(s)' : 'No urgent alerts'}</span>
         <button type="button" class="btn" id="b-notify-preview" style="margin-left:auto">Preview / Send Alerts</button>
       </div>
       ${openRowsHtml}
     </div>
-    <div class="c12 box"><h2>Personal process &amp; edge scorecard</h2>
+    <div class="c12 box"><h2>Your score</h2>
       <div class="kpis">
         <div class="kpi"><span>Open / Closed</span><b>${sc.open_count} / ${sc.closed_count}</b></div>
-        <div class="kpi"><span>Avg Process Score</span><b class="${ok(pr.avg_all_pct)&&pr.avg_all_pct>=75?'good':'amber'}">${ok(pr.avg_all_pct)?num(pr.avg_all_pct,0)+'%':na}</b></div>
+        <div class="kpi"><span>Average plan score</span><b class="${ok(pr.avg_all_pct)&&pr.avg_all_pct>=75?'good':'amber'}">${ok(pr.avg_all_pct)?num(pr.avg_all_pct,0)+'%':na}</b></div>
         <div class="kpi"><span>Disciplined losses</span><b>${pr.disciplined_losses}</b></div>
         <div class="kpi"><span>Win rate / Avg R</span><b>${pct(ov.win_rate,0)} / ${ok(ov.avg_r)?num(ov.avg_r,2)+'R':na}</b></div>
         <div class="kpi"><span>Total PnL</span><b class="${sgn(ov.total_pnl_usd)}">${susd(ov.total_pnl_usd,2)}</b></div>
@@ -855,10 +855,10 @@ function renderScorecard() {
       </div>
       <p class="muted">${esc(cal.note)} (${cal.n_calibrated}/${cal.min_n} calibrated predictions logged.)</p>
     </div>
-    ${breakdownTable('By Source (System vs Your Idea)', sc.by_source)}
-    ${breakdownTable('By Thesis Type (Policy / Vol / Drift / Trend)', sc.by_thesis_type || [])}
-    ${breakdownTable('By Conviction (1 / 2 / 3)', sc.by_conviction)}
-    ${breakdownTable('By Thesis Tag', sc.by_thesis_tag)}
+    ${breakdownTable('System ideas against yours', sc.by_source)}
+    ${breakdownTable('By kind of idea', sc.by_thesis_type || [])}
+    ${breakdownTable('By how sure you were', sc.by_conviction)}
+    ${breakdownTable('By tag', sc.by_thesis_tag)}
     ${breakdownTable('By Vehicle', sc.by_vehicle)}
     <div class="c12 box"><h2>Closed decisions (${j.closed.length})</h2>${!j.closed.length ? '<p class="muted">Closed decisions and lessons appear here.</p>' : `<div class="scroll"><table><thead><tr><th>Symbol</th><th>Vehicle</th><th>Source</th><th class="n">PnL</th><th class="n">R</th><th class="n">Process</th><th>Thesis vs. Vehicle</th><th>Lesson</th></tr></thead><tbody>
       ${j.closed.map(r => {
@@ -1051,7 +1051,7 @@ JS_COMMAND_PALETTE = r"""const CMD_DEFAULTS = [
   {q:'BTC 7d', desc:'Evaluate Bitcoin 7-day odds & L2 hazards'},
   {q:'ETH 7d', desc:'Evaluate Ethereum 7-day odds & leverage'},
   {q:'book', desc:'Jump to Cross-Asset Whole-Book 1-in-20 Bad Week'},
-  {q:'stress', desc:'Jump to Unified Cross-Desk Portfolio Greeks & Joint Crisis Stress Test'},
+  {q:'stress', desc:'What a crash would do to everything you hold'},
   {q:'thesis', desc:'Jump to Macro Regime Router & Catalyst Thesis Planner'},
   {q:'desk', desc:'Stocks today'},
   {q:'crypto', desc:'Crypto today'},

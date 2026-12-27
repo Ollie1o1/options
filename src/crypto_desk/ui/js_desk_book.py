@@ -84,12 +84,12 @@ function renderDesk(s) {
     return `<div class="major-card"><div class="major-top"><div class="major-px"><span class="name" style="font-size:14.5px">${esc(sym)}</span>
       ${row ? `<b class="mono" style="color:var(--strong);font-size:15px">${px(row.px)}</b><span class="mono ${sgn(row.ret)}">${spct(row.ret)}</span>` : '<span class="muted">not in universe</span>'}</div>
       ${sp}</div>
-      <div class="major-acts"><button class="btn go" data-sim="${sym}">Trade Lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-levels="${sym}">Levels</button><button class="btn" data-coin="${sym}">Coin call</button>${row ? `<span class="muted mono" style="margin-left:auto;font-size:11.5px">funding ${spct(row.funding_apr,0)}/yr</span>` : ''}</div></div>`;
+      <div class="major-acts"><button class="btn go" data-sim="${sym}">Trade lab</button><button class="btn" data-odds="${sym}">Odds</button><button class="btn" data-levels="${sym}">Levels</button><button class="btn" data-coin="${sym}">Coin call</button>${row ? `<span class="muted mono" style="margin-left:auto;font-size:11.5px">funding ${spct(row.funding_apr,0)}/yr</span>` : ''}</div></div>`;
   }).join('');
   const swCnt = S.levels.sweeps && S.levels.sweeps.result && Array.isArray(S.levels.sweeps.result.setups) ? S.levels.sweeps.result.setups.length : 0;
   const swDeskBadge = swCnt > 0
     ? `<button type="button" class="lv-pill warn" data-tab="levels" title="Jump to Levels &amp; Sweep Radar">⚡ ${swCnt} live sweep${swCnt > 1 ? 's' : ''} (${esc(swTier(S.levels.sweeps.result.setups))}) →</button>`
-    : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Levels &amp; Sweep Radar">Levels &amp; Sweep Radar →</button>`;
+    : `<button type="button" class="lv-pill" data-tab="levels" title="Jump to Levels &amp; Sweep Radar">Open Levels</button>`;
   const bets = [...hr.longs, ...hr.shorts], span = f => { const v = bets.map(f).filter(ok); if (!v.length) return null; const a = pct(Math.min(...v),0), z = pct(Math.max(...v),0); return a === z ? a : `${a} to ${z}`; };
   const hrOdds = bets.length ? `in 72 hours ${span(b=>b.p_target_72h)} reach the target and ${span(b=>b.p_liq_72h)} are liquidated` : 'none listed';
   $('tab-desk').innerHTML = `<div class="grid">
@@ -98,9 +98,9 @@ function renderDesk(s) {
     ${meter('Open risk against the heat budget', b.open_risk_usd, b.heat_limit_usd, `${usd(b.open_risk_usd)} of ${usd(b.heat_limit_usd)}`)}
     ${meter('Total exposure', b.gross_usd, b.equity_usd*b.max_gross_leverage, `${num(b.gross_leverage,2)}x of ${num(b.max_gross_leverage,0)}x equity`)}
     ${meter("Today's loss against the daily limit", Math.max(0,-b.daily_pnl_usd), b.daily_limit_usd, `${susd(b.daily_pnl_usd,2)} (stops at -${usd(b.daily_limit_usd)})`)}
-    ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade Lab</button> to model an idea of your own.</p>`}</div>
+    ${pos || `<p class="muted">No open positions. Open <button class="link" data-tab="trade">Trade lab</button> to model an idea of your own.</p>`}</div>
   <div class="c4 box"><h2>Needs attention</h2>${al || '<p class="muted">Nothing needs you right now.</p>'}</div>
-  <div class="c12 box"><div class="lv-head"><h2>Majors — Coin call &amp; Trade Lab</h2>${swDeskBadge}</div><p class="muted">Open Coin call for the trend lean and its size, or Trade Lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
+  <div class="c12 box"><div class="lv-head"><h2>Bitcoin, ETH and Solana</h2>${swDeskBadge}</div><p class="muted">Open Coin call for the trend lean and its size, or Trade lab to model Long vs Short probabilities.</p><div class="cardset">${majors}</div></div>
   <div class="c8 box"><h2>Decision board</h2>
     <p><b>${esc(dec.headline)}</b> <span class="muted">${esc(m.gate.text)}</span></p>
     ${decOn.map(decRow).join('')}
@@ -126,7 +126,7 @@ function renderDesk(s) {
       const rC = ok(c.ret) && c.ret >= 0 ? 'var(--good)' : 'var(--warn)';
       const fP = ok(c.funding_apr) ? Math.min(100, Math.round(Math.abs(c.funding_apr) * 140)) : 0;
       const fC = ok(c.funding_apr) && c.funding_apr >= 0 ? 'var(--amber)' : 'var(--blue)';
-      return `<tr class="row"><td>${coinBtn(c.coin)}</td><td class="spark-box">${sp}</td><td class="n">${px(c.px)}</td><td class="n ${ok(c.ret)?'cbar ':''}${sgn(c.ret)}" style="--p:${rP}%;--cbar-c:${rC}">${spct(c.ret)}</td><td class="n ${ok(c.funding_apr)?'cbar':''}" style="--p:${fP}%;--cbar-c:${fC}">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade Lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`;
+      return `<tr class="row"><td>${coinBtn(c.coin)}</td><td class="spark-box">${sp}</td><td class="n">${px(c.px)}</td><td class="n ${ok(c.ret)?'cbar ':''}${sgn(c.ret)}" style="--p:${rP}%;--cbar-c:${rC}">${spct(c.ret)}</td><td class="n ${ok(c.funding_apr)?'cbar':''}" style="--p:${fP}%;--cbar-c:${fC}">${spct(c.funding_apr,0)}</td><td class="n">${big(c.volume)}</td><td class="n">${big(c.oi)}</td><td class="n">${c.max_leverage}x</td><td>${c.spot?'on Hyperliquid':'<span class="muted">none</span>'}</td><td class="n"><button class="btn go" data-sim="${esc(c.coin)}">Trade lab</button> <button class="btn" data-coin="${esc(c.coin)}">Plan</button></td></tr>`;
     }).join('')}
     </tbody></table></div></div>
   <div class="c12 box"><h2>Data feeds</h2><div class="pipes">${s.pipes.map(x=>`<span class="${esc(x.status)}" data-tip="${esc((x.detail||x.status)+(ok(x.age_sec)&&x.age_sec>1?', '+Math.round(x.age_sec)+'s old':''))}">${esc(x.name)}</span>`).join('')}</div></div>
@@ -264,12 +264,12 @@ function planScatterSvg(plans) {
 function planJournalSection() {
   const st = S.plans || {}, d = st.data, filt = st.filter || 'all';
   const headActs = `<div class="lv-acts">
-    <button type="button" class="btn" data-plansrefresh="1">${st.loading ? 'Refreshing…' : 'Refresh &amp; resolve'}</button>
-    <button type="button" class="btn" data-tab="levels">Log plan in Levels →</button>
+    <button type="button" class="btn" data-plansrefresh="1">${st.loading ? 'Refreshing…' : 'Update results'}</button>
+    <button type="button" class="btn" data-tab="levels">Add a plan in Levels</button>
   </div>`;
-  if (st.loading && !d) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><p class="muted" role="status">Loading &amp; resolving paper plans…</p>`;
-  if (st.error) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><div class="notice bad">${esc(st.error)}</div>`;
-  if (!d) return `<div class="lv-head"><h2>Paper plan journal &amp; path forensics</h2>${headActs}</div><p class="muted">Click Refresh &amp; resolve to load your logged paper plans.</p>`;
+  if (st.loading && !d) return `<div class="lv-head"><h2>Paper plans and how they went</h2>${headActs}</div><p class="muted" role="status">Loading &amp; resolving paper plans…</p>`;
+  if (st.error) return `<div class="lv-head"><h2>Paper plans and how they went</h2>${headActs}</div><div class="notice bad">${esc(st.error)}</div>`;
+  if (!d) return `<div class="lv-head"><h2>Paper plans and how they went</h2>${headActs}</div><p class="muted">Click Update results to load your logged paper plans.</p>`;
   const plans = Array.isArray(d.plans) ? d.plans : [];
   const cal = d.calibration || {};
   const f = d.forensics || {};
@@ -286,9 +286,9 @@ function planJournalSection() {
   const fBtn = (k, lbl, n) => `<button type="button" class="btn${filt === k ? ' active' : ''}" data-plansfilter="${k}">${lbl} (${n})</button>`;
   const kpis = `<div class="pf-kpis">
     <div class="pf-kpi"><span>Plans Logged</span><b>${f.total ?? plans.length}</b><small>${f.open ?? 0} open · ${f.resolved ?? 0} resolved · ${f.unfilled ?? 0} unfilled</small></div>
-    <div class="pf-kpi"><span>Mean Realized R</span><b class="${sgn(f.mean_r)}">${fmtSignedR(f.mean_r)}</b><small>${f.targets ?? 0} target · ${f.stops ?? 0} stop · ${f.time_exits ?? 0} time</small></div>
+    <div class="pf-kpi"><span>Average result, in risk units</span><b class="${sgn(f.mean_r)}">${fmtSignedR(f.mean_r)}</b><small>${f.targets ?? 0} target · ${f.stops ?? 0} stop · ${f.time_exits ?? 0} time</small></div>
     <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${fmtSignedR(f.median_mfe_r)}</span> / <span class="bad">${fmtSignedR(f.median_mae_r)}</span></b><small>path n=${f.n_with_path ?? 0}</small></div>
-    <div class="pf-kpi"><span>Median Edge Eff</span><b class="${sgn(f.median_edge_efficiency)}">${pct(f.median_edge_efficiency, 0)}</b><small>realized R / MFE</small></div>
+    <div class="pf-kpi"><span>Share of the best point kept</span><b class="${sgn(f.median_edge_efficiency)}">${pct(f.median_edge_efficiency, 0)}</b><small>realized R / MFE</small></div>
     <div class="pf-kpi"><span>Win MAE / Loss MFE</span><b>${fmtSignedR(f.winners_median_mae_r)} / ${fmtSignedR(f.losers_median_mfe_r)}</b><small>stop heat vs giveback</small></div>
     <div class="pf-kpi"><span>Median Fill / Hold</span><b>${fmtDurMin(f.median_time_to_fill_min)} / ${fmtDurMin(f.median_hold_min)}</b><small>15m candle resolution</small></div>
   </div>`;
@@ -320,7 +320,7 @@ function planJournalSection() {
           <td class="n muted">${dur}</td>
           <td>${ctxParts.length ? ctxParts.join(' ') : '<span class="muted">—</span>'}</td></tr>`;
       }).join('')}</tbody></table></div>`;
-  return `<div class="lv-head" style="margin-bottom:8px"><h2>Paper plan journal &amp; path forensics${d.resolved_now ? ` <span class="pill good">+${d.resolved_now} resolved</span>` : ''}</h2>${headActs}</div>
+  return `<div class="lv-head" style="margin-bottom:8px"><h2>Paper plans and how they went${d.resolved_now ? ` <span class="pill good">+${d.resolved_now} resolved</span>` : ''}</h2>${headActs}</div>
     ${kpis}
     <div class="pf-charts">
       <div class="pf-chart-box"><h3><span>Calibration Reliability</span><span class="muted" style="font-size:11px">predicted vs actual</span></h3>${planCalSvg(cal)}</div>
@@ -356,22 +356,22 @@ async function loadPlans(force) {
 }
 function cryptoExecCoachSection() {
   const ec = (S.execCoach && S.execCoach.data) || null;
-  if (!ec) return '<div class="lv-head"><h2>Execution Edge Coach · Maker ALO vs Missed-Fill Audit</h2></div><p class="muted">Loading crypto maker fill audit…</p>';
+  if (!ec) return '<div class="lv-head"><h2>How well your orders fill</h2></div><p class="muted">Loading crypto maker fill audit…</p>';
   const st = String(ec.status || 'COLLECTING');
   const sev = st === 'HIGH_MISS_RATE' ? 'sev-danger' : st === 'TAKER_HEAVY' ? 'sev-warn' : st === 'HEALTHY' ? 'sev-optimal' : 'sev-info';
   const mfr = ok(ec.maker_fill_rate) ? pct(ec.maker_fill_rate, 0) : na;
   const msh = ok(ec.maker_share) ? pct(ec.maker_share, 0) : na;
   const pfr = ok(ec.plan_fill_rate) ? pct(ec.plan_fill_rate, 0) : na;
   const ttf = ok(ec.plan_median_ttf_min) ? num(ec.plan_median_ttf_min, 0) + 'm' : na;
-  return `<div class="lv-head"><h2>Execution Edge Coach · Maker ALO vs Missed-Fill Audit</h2><span class="tier ${st === 'HEALTHY' ? 'LEAD' : st === 'COLLECTING' ? 'NONE' : 'SPECULATIVE'}">${esc(st.replace(/_/g, ' '))}</span></div>
+  return `<div class="lv-head"><h2>How well your orders fill</h2><span class="tier ${st === 'HEALTHY' ? 'LEAD' : st === 'COLLECTING' ? 'NONE' : 'SPECULATIVE'}">${esc(st.replace(/_/g, ' '))}</span></div>
     <div class="ec-banner ${sev}">
       <div class="ec-banner-head"><span>${esc(ec.coaching_note || '')}</span></div>
     </div>
     <div class="pf-kpis">
       <div class="pf-kpi"><span>Maker ALO Fill Rate</span><b class="${ok(ec.maker_fill_rate) && ec.maker_fill_rate < 0.45 ? 'bad' : 'good'}">${mfr}</b><small>${ec.maker_orders_filled || 0} filled · ${ec.maker_orders_missed || 0} missed · ${ec.maker_orders_resting || 0} resting</small></div>
       <div class="pf-kpi"><span>Maker Share of Desk</span><b>${msh}</b><small>${ec.desk_positions_maker || 0} maker · ${ec.desk_positions_taker || 0} taker</small></div>
-      <div class="pf-kpi"><span>Est. Entry Fees Saved</span><b class="good">${usd(ec.estimated_fee_saved_usd || 0, 2)}</b><small>vs crossing taker spread</small></div>
-      <div class="pf-kpi"><span>Plan Journal Fill Rate</span><b>${pfr}</b><small>${ec.plan_unfilled_count || 0} unfilled / ${ec.plan_total_resolved || 0} resolved · med TTF ${ttf}</small></div>
+      <div class="pf-kpi"><span>Entry fees saved, estimate</span><b class="good">${usd(ec.estimated_fee_saved_usd || 0, 2)}</b><small>vs crossing taker spread</small></div>
+      <div class="pf-kpi"><span>Plans that filled</span><b>${pfr}</b><small>${ec.plan_unfilled_count || 0} unfilled / ${ec.plan_total_resolved || 0} resolved · med TTF ${ttf}</small></div>
     </div>`;
 }
 function paintCryptoExecCoach() {
@@ -420,7 +420,7 @@ function renderLab(s) {
   <p class="muted" style="margin-top:10px">Never enter a private key or seed phrase. The desk refuses them.</p><button class="btn go">Save settings</button> <span id="prof-msg" class="muted" role="status"></span></form></div></div>`;
   if (S.tab==='lab') s.scoreboard.forEach((r,i) => r.tested && chart('ch-b'+i, {kind:'bar', h:130, zero:true, series:[{name:r.label, pts:(r.blocks||[]).map((q,j)=>[j,q[1]])}], yf:v=>num(v,1)+'%', label:r.label+' net return by test block', tip:(q,j)=>`${new Date(r.blocks[j][0]).toISOString().slice(0,10)}: ${num(q[1],2)}%`}));
 }
-/* ── Trade Lab: multi-model directional & leverage simulator ─────────── */
+/* ── Trade lab: multi-model directional & leverage simulator ─────────── */
 let simTimer = null;
 function renderDistRail(id, plan, dist, viewTilted, ob) {
   const el = $(id); if (!el || !plan || !ok(plan.entry_px)) return;

@@ -26,6 +26,27 @@ WORDS: Dict[str, str] = {
     "NFP": "Jobs report", "CPI": "Inflation (CPI)", "PCE": "Inflation (PCE)", "FOMC": "Fed decision", "GDP": "GDP",
 }
 
+# Codes as they appear inside sentences, tables and tags. Kept apart from WORDS, whose answers complete a named fact
+# ("Risk appetite: On"). A code with an underscore that is not listed is written out in lower case.
+SCREEN_WORDS: Dict[str, str] = {
+    "RISK_ON": "Risk on", "RISK_OFF": "Risk off", "EXEC_AFTER_HOURS_INDICATIVE": "Market closed", "AFTER_HOURS": "After hours",
+    "TAXABLE_ONLY": "Taxable account only", "LIMIT_ONLY_NO_MKT": "Limit orders only", "OPTIMAL_OPRA_WINDOW": "Best time for option orders",
+    "TESTED_ON_SPY_ONLY": "Tested on SPY only",
+    "STUDY5A_11YR_CLOSED": "Failed an 11-year test", "VM_OUTLOOK_TOP3": "Core sleeve", "VM_OUTLOOK": "Core sleeve",
+    "FAVOR_SEC": "Strong sector", "NEAR_52W_HIGH": "Near 52-week high", "BELOW_200D": "Below 200-day average",
+    "HOT_FLOW": "Unusual flow", "NEAR_PULLBACK": "Near a pullback", "GAP_ALERT": "Gap in the data",
+    "NOT_CONFIGURED": "Not set up", "NOT_SET_UP": "Not set up", "WAITING_DATA": "Waiting for data",
+    "SAFE_INVESTOR": "Trades like an investor", "WATCH_CADENCE": "Trading often", "HIGH_TURNOVER_RISK": "Trading very often",
+    "BULL_FLOW_SHARES": "Bullish flow, shares", "LOW_SHORT_VOL_ACCUM": "Low short volume", "HIGH_SHORT_VOL": "High short volume",
+    "GUIDANCE_8K": "Guidance (8-K)", "GUIDANCE_RAISE_8K": "Raised guidance (8-K)", "SUPPLY_CHAIN_10K": "Supply chain (10-K)",
+    "SPINOFF_FORM10": "Spin-off (Form 10)", "CRASH_SMIRK_AVOID": "Crash protection is dear, avoid",
+    "PEAD_AND_REVISIONS": "Earnings drift and revisions", "SCREENER_POP_FORWARD": "Screener win chance, forward",
+    "UNCHECKED": "Not checked", "UNTESTED": "Not tested", "VALIDATED": "Passed its test", "PROVEN": "Tested",
+    "CONTEXT": "Context only", "COLLECTING": "Collecting data", "PAPER ONLY": "Paper only", "DESCRIPTIVE": "Describes only",
+    # what history found at a price level (crypto Levels, Coin page)
+    "SELECTIVE GREEN LIGHT": "Go ahead, selectively", "DRAW": "Reached more often", "BREAKS": "Breaks more often", "LEAD": "Promising", "FAILED": "Failed its test",
+}
+
 WORDS_CSS = r"""
 /* ── Facts at the top of a page: a quiet name, a clear value ── */
 .top-fact { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12.5px; white-space: nowrap; color: var(--ink); }
@@ -37,7 +58,7 @@ WORDS_CSS = r"""
 .top-fact.clickable:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .ctx-row.top-facts { align-items: baseline; gap: 6px 22px; }
 .up-badge { font-family: var(--font-ui); letter-spacing: 0; text-transform: none; }
-@media (max-width: 720px) { .top-fact { white-space: normal; } }
+@media (max-width: 720px) { .top-fact { white-space: normal; } #weather-bar { white-space: normal; } #weather-bar > * { flex-shrink: 1; } }
 """
 
 WORDS_JS = r"""
@@ -76,6 +97,55 @@ function setFact(id, text, tone, title) {
 const _wEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const factHtml = (name, value, tone, title) =>
   `<span class="top-fact"${title ? ` title="${_wEsc(title)}"` : ''}><small>${_wEsc(name)}</small><b class="${tone || ''}">${_wEsc(value)}</b></span>`;
-""".replace("__WORDS__", json.dumps(WORDS))
+/* Engine codes inside a text: every CODE_LIKE_THIS, and [TAGS] after a sentence. `tag` is a small label on its own, where
+   a single word in capitals is a code too. Files (RESULT_..., PREREG_...) keep their names; so does anything of five
+   letters or fewer, which may be a ticker. */
+const SCREEN_WORDS = __SCREEN__;
+const SMALL_WORDS = new Set('AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE'.split(' '));
+const _wLow = s => s.charAt(0) + s.slice(1).toLowerCase();
+function wordsIn(text, tag) {
+  let s = String(text);
+  if (!/[A-Z]{3}|[A-Z]_[A-Z0-9]/.test(s)) return s;
+  s = s.replace(/\[(CONTEXT|UNCHECKED|UNTESTED|VALIDATED|TESTED|PROVEN|PROMISING|COLLECTING)\]/g, (m, c) => '(' + (SCREEN_WORDS[c] || c).toLowerCase() + ')');
+  s = s.replace(/\bWING_([\d.]+)PCT_NOT_5\b/g, 'Wing $1% wide, not 5%');
+  s = s.replace(/\b(?!(?:RESULT|PREREG|AMENDMENT|DECISION|HANDOFF)_)[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b(?!\.)/g, c => SCREEN_WORDS[c] || _wLow(c.replace(/_/g, ' ')));
+  s = s.replace(/\bFAILED (?=(?:its|their|a|the|at)\b)/g, 'failed ');
+  if (/[a-z]/.test(s)) s = s.replace(/\bFAILED\b/g, 'failed its test');
+  if (!tag && (/[a-z]/.test(s) || !/[A-Z]{6}/.test(s))) return s;      // a heading or label wholly in capitals counts as one
+  return s.split(' · ').map(part => {
+    const t = part.trim();
+    const known = SCREEN_WORDS[t] || WORDS[t.replace(/ /g, '_')];
+    if (known) return part.replace(t, known);
+    if (/[a-z]/.test(t)) return part;
+    const low = part.replace(/\b[A-Z]+\b/g, c => c.length > 5 || SMALL_WORDS.has(c) ? c.toLowerCase() : c), i = low.search(/[a-z]/i);
+    return i < 0 ? low : low.slice(0, i) + low.charAt(i).toUpperCase() + low.slice(i + 1);
+  }).join(' · ');
+}
+(function _plainScreen() {
+  if (typeof MutationObserver === 'undefined' || typeof NodeFilter === 'undefined' || !document.body) return;
+  const isTag = p => /(^|\s)(pill|badge|sig-pill|ev-tag|tag|tier)(\s|$)/.test(p.className || '');
+  const one = n => {
+    const p = n.parentElement;
+    if (!p || p.closest('script,style,code,pre,textarea,[data-raw],[contenteditable]')) return;
+    const w = wordsIn(n.data, isTag(p));
+    if (w !== n.data) n.data = w;
+    if (!/`[^`]+`/.test(w)) return;
+    const f = document.createDocumentFragment();                          // `a command` is set as one
+    w.split(/`([^`]+)`/).forEach((t, i) => { if (!t) return; const e = i % 2 ? document.createElement('code') : null; if (e) e.textContent = t; f.append(e || t); });
+    n.replaceWith(f);
+  };
+  const all = root => {
+    if (root.nodeType === 3) return one(root);
+    if (root.nodeType !== 1) return;
+    const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
+    for (let n = it.nextNode(); n; n = it.nextNode()) found.push(n);       // first the list: a changed text ends the walk
+    found.forEach(one);
+  };
+  all(document.body);
+  /* Runs before the browser draws, so a code is never seen. */
+  new MutationObserver(list => list.forEach(m => m.type === 'characterData' ? one(m.target) : m.addedNodes.forEach(all)))
+    .observe(document.body, { childList: true, characterData: true, subtree: true });
+})();
+""".replace("__WORDS__", json.dumps(WORDS)).replace("__SCREEN__", json.dumps(SCREEN_WORDS))
 
-__all__ = ["WORDS", "WORDS_CSS", "WORDS_JS"]
+__all__ = ["SCREEN_WORDS", "WORDS", "WORDS_CSS", "WORDS_JS"]

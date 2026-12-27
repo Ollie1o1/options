@@ -73,7 +73,7 @@ def test_desk_sprint_bar_and_markout_modal_render_counts_only(tmp_path: Path) ->
     out = _node(tmp_path, TERMINAL_HTML, SPRINT, r"""
 vm.runInContext(src, ctx);
 const bar = ctx.o1SprintBarHtml(data);
-for (const tok of ['O1 20-Fill Sprint', '3 / 20 fills', '17 to go', '2 pending markouts', 'Quick-Log Fill']) {
+for (const tok of ['O1 20-Fill Sprint', '3 / 20 fills', '17 to go', '2 pending markouts', 'Log a fill']) {
   if (!bar.includes(tok)) throw new Error('sprint bar missing ' + tok);
 }
 ctx.renderMarkoutList(data);
@@ -99,7 +99,7 @@ def test_desk_core_holdings_editor_renders_rows_and_an_add_line(tmp_path: Path) 
     out = _node(tmp_path, TERMINAL_HTML, {"VTI": 12.5, "VXUS": 4}, r"""
 vm.runInContext(src, ctx);
 const html = ctx.coreHoldingsEditorHtml(data);
-for (const tok of ['Core Holdings', 'VTI', '12.5', 'VXUS', 'Add row', 'Save Core Holdings', 'SPY-beta']) {
+for (const tok of ['Core Holdings', 'VTI', '12.5', 'VXUS', 'Add row', 'Save core holdings', 'SPY-beta']) {
   if (!html.includes(tok)) throw new Error('core holdings editor missing ' + tok);
 }
 const none = ctx.coreHoldingsEditorHtml({});

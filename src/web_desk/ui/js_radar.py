@@ -362,8 +362,8 @@ function setCardTimeframe(tf) {
   const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
   if (readEl) {
     const acts = `<button type="button" class="btn good-btn" onclick="stageActiveCardStock()">Stage Shares</button>` +
-      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
-      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">Inspect Option Chain</button>`;
+      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Payoff</button>` +
+      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">See the option chain</button>`;
     readEl.innerHTML = read ? renderChartReadCard(read, {
       title: 'Personalized Chart Read',
       activeIv: key,
@@ -398,7 +398,7 @@ function stageActiveCardStock() {
 async function openCard(ticker) {
   const seq = ++_cardSeq;
   showTab('card');
-  document.getElementById('c-title').innerHTML = `EVIDENCE CARD // ${esc(ticker)}`;
+  document.getElementById('c-title').innerHTML = `Ticker card: ${esc(ticker)}`;
   document.getElementById('c-body').innerHTML = `<div class="card"><h3><span>Price</span></h3>${pcSkeleton(400, 'Loading ' + ticker + '…')}</div>`;
   try {
     const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
@@ -428,7 +428,7 @@ async function openCard(ticker) {
         </div>
         ${d.both_sides ? `<div class="card c12" id="c-sides">${sidesPanel(d.both_sides)}</div>` : ''}
         <div class="card c6">
-          <h3>Verdict &amp; Structure <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Sandbox</button></h3>
+          <h3>The answer, and how to trade it <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Payoff</button></h3>
           <p><span class="pill ${d.verdict_style === 'green' ? 'good' : d.verdict_style === 'red' ? 'bad' : 'warn'}">${esc(d.verdict)}</span>
           <b>${esc(ticker)}</b> $${Number(dos.spot || 0).toFixed(2)} ${flags}</p>
           <ul>${(d.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}${(d.warnings || []).map(w => `<li class="warn">⚠ ${esc(w)}</li>`).join('')}</ul>
@@ -834,12 +834,12 @@ document.addEventListener('click', e => {
 
 const _BROAD_PRESET_LABELS = {
   all: 'All',
-  favor_leaders: 'FAVOR Leaders',
+  favor_leaders: 'Strong sectors',
   pullbacks: 'Pullbacks',
-  hot_flow: 'Hot Flow',
-  near_high: 'Near 52wH',
-  oversold: 'RSI(2)≤15',
-  options: 'Has Options',
+  hot_flow: 'Unusual flow',
+  near_high: 'Near 52-week high',
+  oversold: 'Oversold',
+  options: 'Has option quotes',
   etfs: 'ETFs',
 };
 

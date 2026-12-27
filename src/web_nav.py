@@ -343,8 +343,9 @@ function dsDraw() {
 /* Once the notice has scrolled away, a small button in the header still says it is there. */
 let dsSeen = true, dsWatch = null;
 function dsChip(n, act) {
+  if (typeof IntersectionObserver !== 'function') return;
   const bar = document.querySelector('.bar .right'), el = document.getElementById('data-strip');
-  if (!bar || !bar.prepend || !el || typeof IntersectionObserver !== 'function') return;
+  if (!bar || !el) return;
   let chip = document.getElementById('ds-chip');
   if (!chip) {
     chip = document.createElement('button');

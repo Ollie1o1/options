@@ -370,7 +370,7 @@ async function inspectOptRow(idx) {
           <span class="mchip ${pop>=65?'good':pop>=45?'warn':'bad'}"><span>Mkt Δ-PoP</span><b>${pop}%</b></span>
           <span class="mchip"><span>Breakeven</span><b>${esc(beTxt)}</b></span>
         </div>`;
-        heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">2D Price × IV Risk Surface ($)</h4>` + renderHeatmapHTML(an, r.max_risk_usd);
+        heatHtml = `<h4 style="margin:8px 0 4px;color:var(--primary)">Result by price and volatility, $</h4>` + renderHeatmapHTML(an, r.max_risk_usd);
         ladHtml = `<pre class="mono-pre" style="margin-top:8px;font-size:11px">${esc(an.ladder.step1_label)}\\n${esc(an.ladder.step2_label)}\\n${esc(an.ladder.abort_label)}</pre>`;
         if (d.chart_read) {
           LAST_SCAN_READ = { ticker: r.ticker, read: d.chart_read };

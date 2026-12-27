@@ -246,7 +246,7 @@ ctx.planLog().then(() => {
   };
   S.plans.filter = 'all';
   const jHtml = ctx.planJournalSection();
-  for (const tok of ['Paper plan journal', 'Calibration Reliability', 'MAE vs MFE Path Scatter', '1R stop', 'SWEEP_RECLAIM', 'LONG PULLBACK', 'Reclaim PDL', '2 / 20']) {
+  for (const tok of ['Paper plans and how they went', 'Calibration Reliability', 'MAE vs MFE Path Scatter', '1R stop', 'SWEEP_RECLAIM', 'LONG PULLBACK', 'Reclaim PDL', '2 / 20']) {
     if (!jHtml.includes(tok)) throw new Error('planJournalSection missing ' + tok);
   }
   if (/NaN|undefined/.test(jHtml)) throw new Error('NaN/undefined in planJournalSection: ' + jHtml.match(/.{40}(NaN|undefined).{40}/));

@@ -39,6 +39,7 @@ body { background-repeat: no-repeat; }
 .ctl output { color: var(--strong); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
 .ctl.grow { flex: 1 1 170px; max-width: 280px; }
 .ctl input, .ctl select { width: 100%; }
+@media (max-width: 720px) { .ctl.grow { max-width: none; } }
 .ctl input[type="range"] { height: var(--ctrl-h, 32px); }
 .ctl.check { flex-direction: row; align-items: center; min-height: var(--ctrl-h, 32px); color: var(--ink); gap: 7px; }
 .ctl.check input { width: auto; }

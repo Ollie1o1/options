@@ -432,7 +432,7 @@ class TestPhase4StagingAndWebTerminal(unittest.TestCase):
             'id="close-opt-modal"',
             'value="surface"',
             'value="covered_call"',
-            "Flow &amp; Vol Intel",
+            "Flow and volatility",
         ):
             self.assertIn(marker, TERMINAL_HTML)
 
