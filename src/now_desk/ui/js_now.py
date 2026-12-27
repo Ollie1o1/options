@@ -48,7 +48,7 @@ function drawTodo(d) {
 function drawStocks(d) {
   const orders = (d.orders || []).length && ['START', 'REBALANCE'].includes(d.state)
     ? `<table><tbody>${d.orders.map(o => `<tr><td><b>${esc(o.action === 'BUY' ? 'Buy' : 'Sell')} ${esc(o.ticker)}</b></td><td class="num">${o.shares.toFixed(2)} shares</td><td class="num">${usd(o.usd)}</td></tr>`).join('')}</tbody></table>${d.cash_text ? `<p class="muted">${esc(d.cash_text)}</p>` : ''}` : '';
-  return head('Stocks &amp; options today', 'Tested rule · prices to ' + (d.as_of || 'unknown'))
+  return head(mkIcon('stocks') + 'Stocks &amp; options today', 'Tested rule · prices to ' + (d.as_of || 'unknown'))
     + `<p class="answer">${esc(d.headline)}</p><p>${esc(d.why)}</p>${orders}`
     + `<p class="muted">${esc(d.window.text)}</p>`
     + `<details class="more"><summary>What this rule has done, and what it costs you</summary><p>${esc(d.history)}</p>${d.cost ? `<p>${esc(d.cost.text)}</p>` : ''}</details>`
@@ -57,7 +57,7 @@ function drawStocks(d) {
 function drawCrypto(d) {
   const when = d.live ? 'live, ' + agoText(d.as_of_ms) : d.refreshing ? 'saved daily bars; live scan running' : 'saved daily bars';
   const calls = (d.calls || []).map(c => `<div class="call"><p class="answer">${esc(c.headline)}</p><p>${esc(c.why)}</p>${c.change ? `<p class="muted">${esc(c.change)}</p>` : ''}</div>`).join('');
-  return head('Crypto today', 'Tested rule, on paper · ' + when) + calls
+  return head(mkIcon('crypto') + 'Crypto today', 'Tested rule, on paper · ' + when) + calls
     + (d.error ? `<p class="muted">Live scan: ${esc(d.error)}</p>` : '')
     + `<div class="links"><a class="btn" href="/crypto#tab=desk">Crypto today</a><a class="btn" href="/crypto#tab=coin&coin=BTC">BTC page</a><a class="btn" href="/crypto#tab=coin&coin=ETH">ETH page</a></div>`;
 }

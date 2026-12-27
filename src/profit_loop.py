@@ -11,6 +11,8 @@ import datetime as dt
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
+from src.crypto_desk.pricing import HL_PERP_TIER0_MAKER, HL_PERP_TIER0_TAKER
+
 ET = ZoneInfo("America/New_York")
 
 
@@ -38,7 +40,6 @@ def build_profit_loop(
     )
     win = options_execution_window_guidance(now_et=now_et)
     h4_open = str(win.get("window") or "") == "OPTIMAL_OPRA_WINDOW"
-    h4_label = "OPEN" if h4_open else str(win.get("window") or "CLOSED").replace("_", " ")
 
     # 1. Core TFSA Sleeve
     # Decide passes nothing, so it reads the same state the desk does. A state that could not be read is "not
@@ -65,16 +66,16 @@ def build_profit_loop(
     ex_div_n = len(reb.get("ex_div_warnings") or [])
     fx_tag = str(fx.get("mode") or ("Wealthsimple USD ($10/mo)" if fx.get("ws_usd_account") else "CAD FX 1.5%/leg"))
     annual_sav = float(fx.get("annual_savings_usd") or 0.0)
-    sav_note = f"saves ~${annual_sav:,.0f}/yr" if annual_sav >= 0 else f"breakeven ${float(fx.get('breakeven_monthly_turnover_usd') or 667):,.0f}/mo"
+    sav_note = f"saves about ${annual_sav:,.0f} a year" if annual_sav >= 0 else f"pays for itself above ${float(fx.get('breakeven_monthly_turnover_usd') or 667):,.0f} of trades a month"
     tfsa_status = "WARN" if (sg_state in ("REVIEW", "PAUSE") or due_flag) else ("OK" if checked else "INFO")
     tfsa_card = {
         "id": "tfsa_core",
-        "title": "1. Core TFSA (VM_OUTLOOK_TOP3)",
-        "headline": f"${prof.tfsa_usd:,.0f} · Guard {sg_state}" + (" · REBAL DUE" if due_flag else (" · On Target" if checked else " · Drift not checked")),
+        "title": "Core sleeve in the TFSA",
+        "headline": f"${prof.tfsa_usd:,.0f}, " + ("trades are due" if due_flag else ("on target" if checked else "not checked")),
         "subline": (
-            f"{fx_tag} ({sav_note})"
-            + (f" · {ex_div_n} ex-div WHT note" if ex_div_n else "")
-            + " · Optional 30% Cross-Asset Diversifier VALIDATED"
+            f"Stop rule: {sg_state.lower() if sg_state != 'OK' else 'OK'}. {fx_tag}, {sav_note}."
+            + (f" {ex_div_n} dividend tax note{'s' if ex_div_n != 1 else ''}." if ex_div_n else "")
+            + " A 30% mix of other assets passed its test and is optional."
         ),
         "status": tfsa_status,
         "sleeve_guard_state": sg_state,
@@ -93,11 +94,11 @@ def build_profit_loop(
     o1_status = "OK" if h4_open else "INFO"
     o1_card = {
         "id": "o1_spy",
-        "title": "2. O1 SPY Spreads (k <= 0.35)",
-        "headline": f"{fills_n}/{fills_target} Real Fills · H4 {h4_label}",
+        "title": "SPY put spreads (O1), on paper",
+        "headline": f"{fills_n} of {fills_target} real fills logged",
         "subline": (
-            f"O1 paper {o1_closed}/{o1_need} closed wks (counts only) · "
-            + ("Peak liquidity OPEN now" if h4_open else "Wait for 11:30-13:30 / 15:15-15:50 ET H4 window")
+            f"{o1_closed} of {o1_need} paper weeks closed. Limit orders only, k at most 0.35. "
+            + ("Option spreads are at their tightest now." if h4_open else "Option spreads are tightest 11:30 to 13:30 and 15:15 to 15:50 New York time.")
         ),
         "status": o1_status,
         "real_fills": fills_n,
@@ -112,9 +113,9 @@ def build_profit_loop(
     tr_need = int(tr_paper.get("needed_weeks") or 12)
     crypto_card = {
         "id": "crypto_trend",
-        "title": "3. Crypto Trend (BTC/ETH Paper)",
-        "headline": f"{tr_weeks}/{tr_need} Paper Wks · Maker-Only Discipline",
-        "subline": "Long-only trend paper clock (counts only) · Limit maker 0.015% vs taker 0.045% RT",
+        "title": "Crypto trend (BTC and ETH), on paper",
+        "headline": f"{tr_weeks} of {tr_need} paper weeks",
+        "subline": f"Long only. A resting order costs {HL_PERP_TIER0_MAKER:.3%} each way, crossing the spread {HL_PERP_TIER0_TAKER:.3%}.",
         "status": "OK" if tr_weeks >= tr_need else "INFO",
         "completed_weeks": tr_weeks,
         "target_weeks": tr_need,
@@ -127,7 +128,7 @@ def build_profit_loop(
     srv = sc.get("server") or {}
     srv_deployed = bool(srv.get("deployed"))
     if snaps >= snaps_req:
-        est_note = f"2027-01-15 revisions ready ({snaps}/{snaps_req} 21d snaps)"
+        est_note = f"All {snaps_req} estimate snapshots are stored."
     else:
         spaced_dates = est.get("spaced_dates") or []
         next_elig = ""
@@ -137,15 +138,15 @@ def build_profit_loop(
             except ValueError:
                 next_elig = ""
         est_note = (
-            f"2027-01-15 needs {snaps_req - snaps} more snap ({snaps}/{snaps_req}"
-            + (f", next >= {next_elig})" if next_elig else ")")
+            f"{snaps} of {snaps_req} estimate snapshots stored"
+            + (f"; the next one counts from {next_elig}." if next_elig else ".")
         )
     srv_status = "OK" if (srv_deployed and snaps >= snaps_req) else "WARN"
     unlock_card = {
         "id": "next_unlock_server",
-        "title": "4. Next Unlock & Server",
-        "headline": f"2027-01-15 PEAD/Rev · {'Server LIVE' if srv_deployed else 'Pre-Server (Local)'}",
-        "subline": f"{est_note} · Run `opt lab server-check` before deploy",
+        "title": "Next study result",
+        "headline": "Earnings drift and revisions, 2027-01-15",
+        "subline": f"{est_note} " + ("The server records it." if srv_deployed else "Recording runs on this computer; there is no server yet."),
         "status": srv_status,
         "next_unlock_date": "2027-01-15",
         "estimates_spaced_snapshots": snaps,

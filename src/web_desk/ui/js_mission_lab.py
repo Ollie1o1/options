@@ -51,7 +51,7 @@ function renderMissionControl(mc) {
     <div class="pf-kpi"><span>Locked Studies</span><b>${sm.total_locked || 0}</b><small>${sm.healthy_count || 0} capture healthy · ${sm.quiet_count || 0} quiet · ${sm.waiting_count || 0} waiting</small></div>
     <div class="pf-kpi"><span>Next Unlock</span><b class="warn">${esc(sm.next_unlock_date || '—')} (${esc(nxtDays)})</b><small>${esc(sm.next_unlock_label || '')}</small></div>
     <div class="pf-kpi"><span>&gt;24h Gap Alerts</span><b class="${(sm.gap_alert_count || 0) > 0 ? 'bad' : 'good'}">${sm.gap_alert_count || 0}</b><small>${sm.missing_count || 0} missing archive(s)</small></div>
-    <div class="pf-kpi"><span>Read Scripts Dry-Run</span><b class="${sm.dry_run_verified_count === sm.total_locked ? 'good' : 'warn'}">${sm.dry_run_verified_count || 0} / ${sm.total_locked || 0}</b><small>Import &amp; signature verified (zero outcomes read)</small></div>
+    <div class="pf-kpi"><span>Result scripts tested</span><b class="${sm.dry_run_verified_count === sm.total_locked ? 'good' : 'warn'}">${sm.dry_run_verified_count || 0} / ${sm.total_locked || 0}</b><small>Import &amp; signature verified (zero outcomes read)</small></div>
   </div>`;
 
   const guard = `<div class="mc-guard"><b>LOCKED-STUDY GUARDRAIL:</b> ${esc(mc.guardrail_notice || '')}</div>`;
@@ -87,17 +87,17 @@ function renderMissionControl(mc) {
   }).join('');
 
   box.innerHTML = guard + kpis + renderCloudRecorderStrip(mc.cloud_recorder) + alertHtml +
-    `<div class="scroll"><table><thead><tr><th>Unlock Date</th><th>Locked Study</th><th class="num">Captured Rows</th><th>Last Capture</th><th>Capture Health</th><th>Read Script Dry-Run</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    `<div class="scroll"><table><thead><tr><th>Unlock Date</th><th>Locked Study</th><th class="num">Captured Rows</th><th>Last Capture</th><th>Capture Health</th><th>Result script</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 async function loadMissionControl(force) {
   try {
     const mc = await apiFetch('/desk/api/mission-control?verify=1');
     renderMissionControl(mc);
-    if (force) setToast('Re-verified all locked study capture counts & read scripts (zero outcomes read)', 'good');
+    if (force) setToast('Every study checked again. No results were read.', 'good');
   } catch (err) {
     const box = document.getElementById('l-mission-control');
-    if (box) box.innerHTML = `<p class="muted">Mission control unavailable (${esc(err?.message || err)}).</p>`;
+    if (box) box.innerHTML = `<p class="muted">Mission control unavailable (${esc(whyText(err))}).</p>`;
   }
 }
 

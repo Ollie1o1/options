@@ -147,7 +147,8 @@ def _build_desk_overview_uncached(
         return race.to_dict() if race is not None else {}
 
     # Run independent local SQLite/analysis sections concurrently (cuts cold wall-clock ~3-4x)
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    # Two at a time: this is computing, not waiting, and six threads took 1.9 s where two take 1.1 s.
+    with ThreadPoolExecutor(max_workers=2) as pool:
         f_hub = pool.submit(_safe_call, _build_hub_block, ([], {}, {}, []))
         f_cap = pool.submit(_safe_call, _build_capture_health, {})
         f_health = pool.submit(_safe_call, prov.get_health, {})
@@ -483,7 +484,7 @@ def build_desk_express(
     """Compute interactive Payoff + SVI Probability Sandbox payload for one ticker/view."""
     import numpy as np
     from src.cli.guide import plain_english_vehicle_verdict
-    from src.structure.chain_data import load_chain_for_horizon
+    from src.structure.chain_data import load_chain_for_horizon, quotes_fit_price
     from src.structure.express import _build_lognormal_density, compare_vehicles, no_workbench_text, workbench_inputs
     from src.structure.types import DetailedView
     from src.tui.state import DeskDataProvider
@@ -535,6 +536,11 @@ def build_desk_express(
         allow_live=(allow_live and dos.atm_iv is None),
         build_rnd=True,
     )
+    quote_note = ""
+    if sl is not None and not quotes_fit_price(sl, spot):
+        quote_note = (f"The stored option quotes are from {sl.snap_date}, when {tk} was ${sl.spot:,.2f}. It is ${spot:,.2f} now, so those "
+                      "prices no longer apply. Option prices below are worked out from volatility, not quoted: check them with your broker.")
+        sl = None
     dens = sl.rnd_density if (sl is not None and sl.rnd_density is not None) else _build_lognormal_density(spot, iv, view.horizon_days / 365.0)
     rnd_source = sl.rnd_source if (sl is not None and sl.rnd_density is not None) else "lognormal"
 
@@ -556,6 +562,7 @@ def build_desk_express(
         "spot": round(spot, 2),
         "iv_pct": round(iv * 100.0, 1),
         "rnd_source": rnd_source,
+        "quote_note": quote_note,
         "view": asdict(view),
         "verdict": plain_english_vehicle_verdict(vehicles, view),
         "vehicles": [asdict(v) for v in vehicles],
@@ -873,9 +880,21 @@ def run_desk_options_analyze(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def run_desk_paper_log_option(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Log a paper option or spread straight into `paper_trades.db` from Web Cockpit."""
+    from src.structure.chain_data import old_quote_note
     from src.tui.state import DeskDataProvider
 
     prov = DeskDataProvider()
+    # A trade opened at a price from another market starts with a gain or loss nobody made.
+    if payload.get("stored_quote"):
+        note = old_quote_note(
+            str(payload["ticker"]),
+            quoted_at=float(payload["quote_spot"]) if payload.get("quote_spot") not in (None, "") else None,
+            quote_day=str(payload["quote_day"]) if payload.get("quote_day") not in (None, "") else None,
+            iv=float(payload["entry_iv"]) if payload.get("entry_iv") not in (None, "") else None,
+            ohlcv_db=prov.ohlcv_db,
+        )
+        if note:
+            return {"ok": False, "error": note}
     ok = prov.log_paper_option(
         ticker=str(payload["ticker"]).upper().strip(),
         strategy_name=str(payload["strategy_name"]),

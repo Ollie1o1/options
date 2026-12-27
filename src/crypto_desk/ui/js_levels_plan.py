@@ -92,7 +92,7 @@ function planResultHtml(c) {
     <p style="font-size:12.5px;margin:0 0 6px"><b>${esc(c.verdict || '')}</b></p>
     <p class="muted" style="font-size:11px;margin:0 0 6px">${esc(pv.fees || '')}; excludes ${esc(pv.excluded || '')}. Seed ${esc(pv.seed)} · ${esc(pv.n_paths)} paths · ${esc(when)}. Paper only.</p>
     ${thesisBox}
-    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button>${S.levels.planLogged ? '<button type="button" class="btn" data-openjournal="1">View in Book →</button>' : ''}<button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade Lab</button></div>`;
+    <div class="lv-acts"><button type="button" class="btn go" data-planlog="1">${S.levels.planLogged ? 'Logged ✓' : 'Log paper plan'}</button>${S.levels.planLogged ? '<button type="button" class="btn" data-openjournal="1">View in Book →</button>' : ''}<button type="button" class="btn" data-planexport="json">Export JSON</button><button type="button" class="btn" data-planexport="csv">Export CSV</button><button type="button" class="btn" data-sim="${esc(i.coin)}|${esc(i.side)}|${stopPct}">Open in Trade lab</button></div>`;
 }
 function planBox(r) {
   const p = S.levels.plan;
@@ -102,8 +102,8 @@ function planBox(r) {
   const field = (name, label, ph) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" value="${esc(p[name] ?? '')}" placeholder="${esc(ph)}"/></label>`;
   const res = S.levels.planRes;
   const pTot = S.plans && S.plans.data && Array.isArray(S.plans.data.plans) ? S.plans.data.plans.length : null;
-  const jLbl = pTot !== null ? `Journal (${pTot}) →` : 'Plan journal →';
-  return `<div class="lv-insp-head"><h2>Trade card · target before stop</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><button type="button" class="btn" data-openjournal="1" title="View logged paper plans, calibration &amp; MAE/MFE forensics in Tab 5 Book">${jLbl}</button><span class="lv-pill">paper only</span></div></div>
+  const jLbl = pTot !== null ? `Journal (${pTot}) →` : 'Your plans';
+  return `<div class="lv-insp-head"><h2>Target before stop: the odds</h2><div class="lv-acts"><button type="button" class="btn" data-plansuggest="1" title="Place a long and a short plan by what history measured about lines">Suggest plans</button><button type="button" class="btn" data-openjournal="1" title="View logged paper plans, calibration &amp; MAE/MFE forensics in Tab 5 Book">${jLbl}</button><span class="lv-pill">paper only</span></div></div>
     ${suggestHtml()}
     <p class="muted" style="font-size:11.5px;margin:0 0 6px">Set a stop and a target from the lines (or type them; Shift+S / Shift+T use the clicked ladder line). The card shows the no-edge odds, the fee break-even and what history measured for this kind of line.</p>
     <div class="lv-pl-h">Lines by evidence</div><div class="lv-pl-list">${rows || '<p class="muted">No lines within reach.</p>'}</div>
@@ -268,7 +268,7 @@ function planCard(r) {
   const stopArg = ok(p.stop_frac) && p.stop_frac * 100 <= 20 ? `|${(p.stop_frac * 100).toFixed(1)}` : '';
   const acts = [];
   if (['waiting', 'in_zone'].includes(p.state)) {
-    acts.push(`<button class="btn go" data-sim="${esc(r.coin)}|${esc(p.side)}${stopArg}">Test in Trade Lab</button>`);
+    acts.push(`<button class="btn go" data-sim="${esc(r.coin)}|${esc(p.side)}${stopArg}">Test in Trade lab</button>`);
     if (['BTC', 'ETH', 'SOL'].includes(r.coin)) acts.push(`<button class="btn" data-lvodds="${esc(r.coin)}|${esc(p.side)}|${p.stop}|${p.target}">7d Odds</button>`);
   }
   return `<div class="lv-pills" style="margin-top:0">${tier(p.tier)}<span class="lv-pill">${esc(words(p.state))}</span></div>
@@ -343,7 +343,7 @@ function positioningCard(r) {
   const [divTxt, divCls] = divMap[pos.divergence] || ['Cohorts balanced', ''];
   const pzs = pos.pain_zones || [];
   const painHtml = pzs.length
-    ? `<div style="margin-top:8px"><div class="muted" style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em">Trapped underwater entries (click to inspect)</div><div class="lv-pain-chips">${pzs.map(z => {
+    ? `<div style="margin-top:8px"><div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.03em">Trapped underwater entries (click to inspect)</div><div class="lv-pain-chips">${pzs.map(z => {
         const col = z.side === 'long' ? 'var(--long)' : 'var(--short)';
         const lbl = `Trapped ${z.side === 'long' ? 'longs' : 'shorts'}`;
         const tipTxt = `${kbig(z.value_usd)} underwater ${z.side === 'long' ? 'longs (breakeven supply above)' : 'shorts (breakeven cover below)'} near ${axp(z.px)} (${spct(z.dist_frac, 1)}${ok(z.p_touch) ? ', ' + pct(z.p_touch, 0) + ' 7d touch' : ''})`;
@@ -375,7 +375,7 @@ function sweepsCard(r) {
         <dt>Size (${num(item.risk_pct, 2)}%) · safe lev</dt><dd>${esc(kbig(item.notional_usd))} · ${levTxt}</dd>
       </dl>
       ${(confs || cauts) ? `<div class="lv-pills">${confs}${cauts}</div>` : ''}
-      <div class="lv-acts" style="margin-top:6px"><button class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Test in Trade Lab</button>${oddsBtn}</div>
+      <div class="lv-acts" style="margin-top:6px"><button class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Test in Trade lab</button>${oddsBtn}</div>
     </div>`;
   }).join('');
   return `${badge}${items}`;
@@ -399,7 +399,7 @@ function sweepsRadar(o) {
   return `<div class="lv-radar"><b style="color:var(--strong)">Live 15m/1h sweeps across majors</b> <span class="muted">(${esc(swTier(list))} · 0.5% cap)</span><div class="lv-pills" style="margin-top:6px">${list.map(item => {
     const sym = item.coin, sd = item.side;
     const stopArg = ok(item.stop_frac) && item.stop_frac * 100 <= 20 ? `|${(item.stop_frac * 100).toFixed(1)}` : '';
-    return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade Lab</button>`;
+    return `<button type="button" class="btn" data-lvcoin="${esc(sym)}"><span class="lean-${esc(sd)}">${esc(sym)} ${esc(sd)}</span> ${esc(item.interval)} · stop ${pct(item.stop_frac, 1)} · ${ok(item.max_safe_leverage) ? num(item.max_safe_leverage, 1) + 'x safe' : 'low lev'}</button><button type="button" class="btn go" data-sim="${esc(sym)}|${esc(sd)}${stopArg}">Trade lab</button>`;
   }).join('')}</div></div>`;
 }
 function microFlowStrip(r) {
@@ -582,7 +582,7 @@ function levelsOut(o) {
   if (o.error) return `<div class="notice bad">${esc(o.error)}</div>`;
   const r = o.result; if (!r) return '<p class="muted">Pick a coin.</p>';
   const ev = r.evidence || {}, fwd = r.forward, h2 = ev.h2 || {};
-  const headActs = `<div class="lv-acts"><button class="btn go" data-sim="${esc(r.coin)}">Open in Trade Lab</button>${['BTC', 'ETH', 'SOL'].includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">7d Odds</button>` : ''}</div>`;
+  const headActs = `<div class="lv-acts"><button class="btn go" data-sim="${esc(r.coin)}">Open in Trade lab</button>${['BTC', 'ETH', 'SOL'].includes(r.coin) ? `<button class="btn" data-odds="${esc(r.coin)}">7d Odds</button>` : ''}</div>`;
   const saysOpen = S.levels.drawers.says ? ' open' : '';
   const testedOpen = S.levels.drawers.tested ? ' open' : '';
   return `<div class="grid">
@@ -605,11 +605,11 @@ function levelsOut(o) {
     </div>
     <div class="c4 lv-stack">
       <div class="box" id="lv-plan">${planBox(r)}</div>
-      <div class="box"><h2>Daily Pullback Plan</h2>${planCard(r)}</div>
+      <div class="box"><h2>Daily pullback plan</h2>${planCard(r)}</div>
     </div>
-    <div class="c4 box"><h2>Session Vol &amp; Leverage (4h–48h)</h2>${intradayOddsCard(r)}</div>
+    <div class="c4 box"><h2>Moves and leverage, next 4 to 48 hours</h2>${intradayOddsCard(r)}</div>
     <div class="c4 box"><h2>Deribit GEX Profile</h2>${gexCard(r)}</div>
-    <div class="c4 box"><h2>HL Positioning &amp; Pain</h2>${positioningCard(r)}</div>
+    <div class="c4 box"><h2>Who is positioned where on Hyperliquid</h2>${positioningCard(r)}</div>
     <details class="c12 box lv-drawer" id="lv-dr-says"${saysOpen}>
       <summary><span class="lv-drawer-t"><b>What it says</b> <span class="muted" style="font-weight:400;font-size:12px">(${(r.lines || []).length} notes · plain-language digest)</span></span>
         <span class="lv-dr-badges"><span class="lv-pill">touch odds: ${esc((r.odds || {}).label || 'unavailable')}</span><span class="lv-pill">no direction forecast</span><span class="lv-pill">paper only</span></span></summary>
@@ -645,9 +645,9 @@ function renderLevels() {
   if (!$('f-levels')) {
     $('tab-coin').innerHTML = '';
     $('tab-levels').innerHTML = `<div class="grid"><div class="c12 box" style="padding:10px 14px">
-      <div class="lv-head" style="margin-bottom:6px"><h2>Levels &amp; Trade Map</h2><span id="levels-radar-pill">${sweepRadarPill(o)}</span></div>
+      <div class="lv-head" style="margin-bottom:6px"><h2>Price levels and plans</h2><span id="levels-radar-pill">${sweepRadarPill(o)}</span></div>
       <form id="f-levels" class="lv-chips">${chips.map(c => `<button type="button" class="btn${o.coin === c ? ' on' : ''}" data-lvcoin="${c}">${c}</button>`).join('')}
-        <input name="coin" placeholder="any Hyperliquid coin" value="${chips.includes(o.coin) ? '' : esc(o.coin)}" style="max-width:170px"/><button class="btn go">Show</button>
+        <input name="coin" placeholder="Any Hyperliquid coin" aria-label="Coin" autocomplete="off" required value="${chips.includes(o.coin) ? '' : esc(o.coin)}" style="max-width:170px"/><button class="btn go">Show</button>
         <span class="muted" style="font-size:11.5px;margin-left:6px">Measured lines, HL liquidations &amp; paper trade cards · never forecasts direction</span>
         <button type="button" class="btn" data-lvsweeps="1" style="margin-left:auto">Scan majors for sweeps</button></form>
       <div id="levels-radar">${sweepsRadar(o)}</div>
@@ -704,5 +704,5 @@ async function runLevels() {
   paintLevels();
   if (o.result && o.result.liq && o.result.liq.status === 'reading') pollLevels();
 }
-/* ── Tab 9: Blind Historical Bar-Replay Gym ───────────────────────────── */
+/* ── Tab 9: Practise on past charts ───────────────────────────── */
 """

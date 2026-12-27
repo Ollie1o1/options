@@ -406,7 +406,7 @@ def test_decide_web_thesis_endpoints_and_probability_labels_and_cli(tmp_path: Pa
     assert 'id="tab-thesis"' in DECIDE_HTML
     assert 'data-tab="thesis"' in DECIDE_HTML
     assert 'id="f-thesis-plan"' in DECIDE_HTML
-    assert "Thesis Accuracy vs. Vehicle Execution" in DECIDE_HTML
+    assert "Was the idea right, and was the trade right?" in DECIDE_HTML
     assert "underlying_exit_px" in DECIDE_HTML
 
     # CLI `opt thesis`

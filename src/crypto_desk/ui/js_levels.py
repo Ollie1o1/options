@@ -434,7 +434,7 @@ function lvChartReadHtml(o) {
   const actBtns = setups.map(s =>
     `<button type="button" class="btn" data-crsetup="${esc(s.side)}" title="Stop ${esc(axp(s.stop))} (${esc(s.stop_note)}) · Target ${esc(axp(s.target))} (${esc(s.target_note)})">Load ${s.side === 'long' ? 'Long' : 'Short'} Draft (${num(s.r_multiple, 1)}R)</button>`
   );
-  actBtns.push(`<button type="button" class="btn go" data-sim="${esc(r.coin)}">Trade Lab</button>`);
+  actBtns.push(`<button type="button" class="btn go" data-sim="${esc(r.coin)}">Trade lab</button>`);
   return renderChartReadCard(read, {
     title: o.view === 'ladder' ? 'Ladder & Structure Read' : 'Personalized Chart Read',
     activeIv: iv,
@@ -576,7 +576,7 @@ function ladderSvg(r, layerOverride) {
       `<line x1="${X0}" x2="${X0 + 10}" y1="${y80b.toFixed(1)}" y2="${y80b.toFixed(1)}" stroke="var(--blue)" stroke-opacity=".75"/>`;
   }
 
-  /* 2. Daily Pullback Plan risk band & lines */
+  /* 2. Daily pullback plan risk band & lines */
   if (plan) {
     g += `<rect x="${X0}" y="${Math.min(Yc(plan.limit), Yc(plan.stop)).toFixed(1)}" width="${LX - X0}" height="${Math.abs(Yc(plan.limit) - Yc(plan.stop)).toFixed(1)}" fill="var(--risk)" fill-opacity=".45"/>`;
     [[plan.limit, 'var(--amber)', 'Pullback entry'], [plan.stop, 'var(--strong)', 'Pullback stop'], [plan.target, 'var(--good)', 'Pullback target']].forEach(([v, c, lbl]) => {
@@ -791,7 +791,7 @@ function levelsBento(r) {
       : `vol ${num(io.vol_regime_ratio, 2)}x baseline`;
   }
 
-  /* 2. Deribit GEX Regime */
+  /* 2. Option dealers (Deribit) */
   let t2Cls = '', t2Val = 'Unavailable', t2Sub = 'BTC · ETH · SOL only';
   if (gx) {
     const exp = gx.next_expiry || {};
@@ -848,7 +848,7 @@ function levelsBento(r) {
     t4Sub = fBits.join(' · ') || 'No acute trap flagged';
   }
 
-  /* 5. Actionable Now */
+  /* 5. Live now */
   let t5Cls = '', t5Val = 'No Live Setup', t5Sub = 'No sweep · no pullback', simArg = esc(r.coin);
   if (sws.length) {
     const s0 = sws[0];
@@ -868,11 +868,11 @@ function levelsBento(r) {
   }
 
   return `<div class="c12 lv-bento">
-    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Session &amp; Noise Floor</span><span class="muted">${esc(ioTag(r.intraday_odds))}</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
-    <div class="lv-kpi ${t2Cls}"><div class="lv-kpi-k"><span>Deribit GEX Regime</span><span class="muted">EST. SIGN</span></div><div class="lv-kpi-v">${esc(t2Val)}</div><div class="lv-kpi-s">${esc(t2Sub)}</div></div>
+    <div class="lv-kpi ${t1Cls}"><div class="lv-kpi-k"><span>Usual move this session</span><span class="muted">${esc(ioTag(r.intraday_odds))}</span></div><div class="lv-kpi-v">${esc(t1Val)}</div><div class="lv-kpi-s">${esc(t1Sub)}</div></div>
+    <div class="lv-kpi ${t2Cls}"><div class="lv-kpi-k"><span>Option dealers (Deribit)</span><span class="muted">EST. SIGN</span></div><div class="lv-kpi-v">${esc(t2Val)}</div><div class="lv-kpi-s">${esc(t2Sub)}</div></div>
     <div class="lv-kpi ${t3Cls}"><div class="lv-kpi-k"><span>HL Positioning</span><span class="muted">UNCHECKED</span></div><div class="lv-kpi-v">${esc(t3Val)}</div><div class="lv-kpi-s">${esc(t3Sub)}</div></div>
     <div class="lv-kpi ${t4Cls}"><div class="lv-kpi-k"><span>Intraday Flow</span><span class="muted">PERP/SPOT</span></div><div class="lv-kpi-v">${esc(t4Val)}</div><div class="lv-kpi-s">${esc(t4Sub)}</div></div>
-    <div class="lv-kpi ${t5Cls}"><div class="lv-kpi-k"><span>Actionable Now</span><button type="button" class="btn go" style="min-height:22px;padding:1px 8px;font-size:11px" data-sim="${simArg}">Trade Lab</button></div><div class="lv-kpi-v">${esc(t5Val)}</div><div class="lv-kpi-s">${esc(t5Sub)}</div></div>
+    <div class="lv-kpi ${t5Cls}"><div class="lv-kpi-k"><span>Live now</span><button type="button" class="btn go" style="min-height:22px;padding:1px 8px;font-size:11px" data-sim="${simArg}">Trade lab</button></div><div class="lv-kpi-v">${esc(t5Val)}</div><div class="lv-kpi-s">${esc(t5Sub)}</div></div>
   </div>`;
 }
 function levelInspectorCard(r) {
@@ -887,7 +887,7 @@ function levelInspectorCard(r) {
     if (nearHi) qBtns.push(`<button type="button" class="btn" data-lvraw="${nearHi.price}|Level|${esc(nearHi.label)}|${ok(nearHi.p_touch) ? nearHi.p_touch : ''}">High ${esc(axp(nearHi.price))}</button>`);
     if (pw && ok(pw.px)) qBtns.push(`<button type="button" class="btn" data-lvraw="${pw.px}|GEX|Deribit Put Wall|">Put Wall ${esc(axp(pw.px))}</button>`);
     else if (cw && ok(cw.px)) qBtns.push(`<button type="button" class="btn" data-lvraw="${cw.px}|GEX|Deribit Call Wall|">Call Wall ${esc(axp(cw.px))}</button>`);
-    return `<div class="lv-insp-head"><h2>Stop &amp; Level Inspector</h2><span class="lv-pill">click ladder</span></div>
+    return `<div class="lv-insp-head"><h2>Check a stop or a level</h2><span class="lv-pill">click ladder</span></div>
       <p class="muted" style="margin-bottom:8px">Click any level, GEX wall, book wall, pain zone, or liquidation cluster on the price ladder to measure distance, 4h/24h wick-hit risk, and safe leverage.</p>
       ${qBtns.length ? `<div class="lv-acts">${qBtns.join('')}</div>` : ''}`;
   }
@@ -910,7 +910,7 @@ function levelInspectorCard(r) {
     ? `<button type="button" class="btn" data-lvodds="${esc(r.coin)}|${esc(side)}|${pick.price}|">7d Odds</button>` : '';
 
   return `<div class="lv-insp-head">
-      <h2>Stop &amp; Level Inspector</h2>
+      <h2>Check a stop or a level</h2>
       <div class="lv-acts"><span class="lv-pill info">${esc(pick.kind || 'Level')}</span><button type="button" class="btn" style="min-height:24px;padding:1px 7px" data-lvclear="1" title="Clear selection">✕</button></div>
     </div>
     <div style="font-size:12.5px;margin-bottom:4px"><b style="color:var(--strong)">${esc(pick.label || 'Selected price')}</b> · <span class="mono" style="color:var(--amber);font-weight:700">${esc(px(pick.price))}</span></div>
@@ -921,7 +921,7 @@ function levelInspectorCard(r) {
       <div class="lv-insp-cell"><span>${ok(pick.p_touch) ? '7d touch (Odds)' : ok(pick.usd) ? 'Size at level' : 'Risk source'}</span><b>${ok(pick.p_touch) ? pct(pick.p_touch, 0) : ok(pick.usd) ? esc(kbig(pick.usd)) : esc(pTag)}</b></div>
     </div>
     <p class="muted" style="font-size:11.5px;margin-bottom:8px">${ok(p24) ? (p24 >= 0.40 ? 'Inside ordinary 24h wick noise' : p24 <= 0.20 ? 'Outside 20%-noise 24h wick floor' : 'Moderate 24h wick-touch risk') + ` (${esc(pTag)} · ${esc(ioWord(r.intraday_odds))}).` : 'Pick a level away from NOW to inspect stop odds.'}</p>
-    <div class="lv-acts"><button type="button" class="btn" data-lvplanpick="stop" title="Shift+S">Use as stop</button><button type="button" class="btn" data-lvplanpick="target" title="Shift+T">Use as target</button><button type="button" class="btn go" data-sim="${simArg}">Test in Trade Lab</button>${oddsBtn}</div>`;
+    <div class="lv-acts"><button type="button" class="btn" data-lvplanpick="stop" title="Shift+S">Use as stop</button><button type="button" class="btn" data-lvplanpick="target" title="Shift+T">Use as target</button><button type="button" class="btn go" data-sim="${simArg}">Test in Trade lab</button>${oddsBtn}</div>`;
 }
 /* ── Trade card: target before stop vs geometry and the fee break-even (paper only) ── */
 /* Session odds verdict (docs/RESULT_CRYPTO_SESSION_ODDS_20261210.md), read from the model's own evidence field */

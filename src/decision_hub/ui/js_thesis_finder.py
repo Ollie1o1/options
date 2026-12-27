@@ -8,32 +8,18 @@ JS_THESIS_FINDER = r"""function renderFreshness() {
   const el = $('freshness-bar'); if (!el) return;
   const f = S.freshness;
   if (!f) { el.innerHTML = '<span class="muted">Checking data freshness…</span>'; return; }
-  const eq = f.equity_ohlcv || {}, ch = f.chain_archive || {}, cr = f.crypto_snapshot || {};
-  const dot = st => `<span class="fdot f-${esc(st || 'empty')}"></span>`;
-  const eqTxt = eq.last_date ? `${eq.last_date} (${eq.symbols || (f.coverage && f.coverage.tickers) || '?'} sym)` : 'empty';
-  const chTxt = ch.last_date ? `${ch.last_date} (${ch.symbols || 0} sym)` : 'empty';
-  let crTxt = 'not scanned yet';
-  if (cr.status === 'refreshing') crTxt = 'refreshing…';
-  else if (cr.asof_ms) {
-    const mins = ok(cr.age_sec) ? Math.round(cr.age_sec / 60) : 0;
-    crTxt = `${mins < 1 ? 'live' : mins + 'm ago'} (${cr.universe_count || 0} coins)`;
-  }
-  const dis = S.refreshingData ? 'disabled' : '';
-  const v = f.verdict || {}, cov = v.coverage || {};
-  const needEq = v.level ? !!v.prices_need_update : eq.status !== 'ok';
-  const needCh = v.level ? !!v.alpha_need_update : ch.status !== 'ok';
+  /* Dates only. What is old, why, and its button are in the notice under the tabs. */
+  const eq = f.equity_ohlcv || {}, ch = f.chain_archive || {}, cr = f.crypto_snapshot || {}, v = f.verdict || {}, cov = v.coverage || {};
+  const mins = ok(cr.age_sec) ? Math.round(cr.age_sec / 60) : 0;
+  const crTxt = cr.status === 'refreshing' ? 'being scanned' : !cr.asof_ms ? 'not scanned yet' : mins < 1 ? 'live' : mins + ' min ago';
   const needCr = cr.status !== 'ok' && cr.status !== 'refreshing';
-  const fBadge = `<span class="badge ${v.level === 'FRESH' ? 'b-green' : v.level === 'STALE' ? 'b-red' : 'b-amber'}" title="${esc(v.detail || '')}">${esc(v.badge || 'CHECK DATES')}</span>`;
-  el.innerHTML = `
-    ${fBadge}
-    <span title="${esc(v.detail || '')}">${dot(needEq ? 'stale' : 'ok')}<b>Prices:</b> ${esc(eqTxt)}${cov.behind ? ` · ${esc(cov.behind)} of ${esc(cov.tickers)} behind` : ''}</span>
-    <span>${dot(needCh ? 'stale' : 'ok')}<b>Option chains:</b> ${esc(chTxt)}</span>
-    <span>${dot(cr.status)}<b>Crypto:</b> ${esc(crTxt)}</span>
-    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-      <button type="button" class="btn ${needCr ? 'go' : ''}" data-dref="crypto" ${dis}>${S.refreshingData ? 'Refreshing…' : (needCr ? 'Refresh Crypto' : 'Crypto Fresh')}</button>
-      ${needEq ? '<button type="button" class="btn go" data-ds="prices">Update prices</button>' : ''}
-      ${needCh ? '<button type="button" class="btn go" data-ds="options">Update options data</button>' : ''}
-    </span>`;
+  const old = (need, st) => (v.level ? need : st !== 'ok') ? 'warn' : '';
+  el.innerHTML = factHtml('Stock prices', eq.last_date ? plainDay(eq.last_date) : 'none stored', old(v.prices_need_update, eq.status),
+      `${eq.symbols || cov.tickers || 0} stocks${cov.behind ? `, ${cov.behind} of ${cov.tickers} behind` : ''}. ${v.detail || ''}`)
+    + factHtml('Option quotes', ch.last_date ? plainDay(ch.last_date) : 'none stored', old(v.alpha_need_update, ch.status), `${ch.symbols || 0} stocks with stored option quotes`)
+    + factHtml('Crypto', crTxt, needCr ? 'warn' : '', `${cr.universe_count || 0} coins`)
+    + (S.optWindow ? factHtml('Options market', plainWord(S.optWindow)) : '')
+    + (needCr || S.refreshingData ? `<button type="button" class="btn" data-dref="crypto" ${S.refreshingData ? 'disabled aria-busy="true"' : ''}>${S.refreshingData ? 'Scanning crypto…' : 'Scan crypto now'}</button>` : '');
 }
 
 async function loadFreshness() {
@@ -80,23 +66,13 @@ function renderCalendar() {
   if (!c) { el.innerHTML = ''; return; }
   const evs = (c.events || []).slice(0, 7);
   const mkt = c.market_vol || null;
-  const pills = evs.map(e => {
-    const d = Number(e.days_away);
-    const when = d <= 0 ? 'TODAY' : `T-${d}d`;
-    let extra = '';
-    if (e.kind === 'FOMC' && mkt && ok(mkt.fomc_max_prob)) extra = ` · ${Math.round(mkt.fomc_max_prob * 100)}%`;
-    const cls = e.category === 'macro' ? 'macro' : 'struct';
-    return `<span class="cal-pill ${cls}" title="${esc(e.label)} on ${esc(e.date)}"><b>${esc(when)}</b> ${esc(e.kind)} ${esc(String(e.date).slice(5))}${esc(extra)}</span>`;
-  }).join('');
-  const chips = [];
-  if (mkt && ok(mkt.vix9d) && ok(mkt.vix3m)) {
-    const inv = mkt.vix9d > mkt.vix3m;
-    chips.push(`<span class="cal-pill ${inv ? 'stress' : ''}" title="CBOE VIX term structure (VIX9D / VIX / VIX3M)">VIX9D/3M ${num(mkt.vix9d,1)}/${num(mkt.vix3m,1)}${inv ? ' INV' : ''}</span>`);
-  }
-  if (mkt && ok(mkt.hy_oas)) {
-    chips.push(`<span class="cal-pill ${mkt.hy_oas >= 5 ? 'stress' : ''}" title="ICE BofA US High Yield OAS">HY OAS ${num(mkt.hy_oas,2)}%</span>`);
-  }
-  el.innerHTML = `<span class="muted" style="font-weight:700">14d Calendar:</span> ${pills || '<span class="muted">No major macro/expiry prints in next 14d</span>'}${chips.length ? `<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${chips.join('')}</span>` : ''}`;
+  el.innerHTML = '<small class="muted">Next 14 days</small>' + (evs.map(e => {
+    const odds = e.kind === 'FOMC' && mkt && ok(mkt.fomc_max_prob) ? `, ${Math.round(mkt.fomc_max_prob * 100)}% on the likeliest outcome` : '';
+    return factHtml(plainWord(e.kind), plainDays(e.days_away), Number(e.days_away) <= 1 ? 'warn' : '', `${e.label} on ${e.date}${odds}`);
+  }).join('') || '<span class="muted">No big releases or expiries</span>')
+    + (mkt && ok(mkt.vix9d) && ok(mkt.vix3m) ? factHtml('VIX, 9 days against 3 months', `${num(mkt.vix9d, 1)} / ${num(mkt.vix3m, 1)}`, mkt.vix9d > mkt.vix3m ? 'bad' : '',
+      mkt.vix9d > mkt.vix3m ? 'Short-term fear is above the longer term, a sign of stress' : 'Short-term fear is below the longer term, as usual') : '')
+    + (mkt && ok(mkt.hy_oas) ? factHtml('Junk bond spread', `${num(mkt.hy_oas, 2)}%`, mkt.hy_oas >= 5 ? 'bad' : '', 'What weak companies pay to borrow, above the government') : '');
 }
 
 async function loadCalendar() {
@@ -179,7 +155,7 @@ function unifiedPortfolioCardHtml() {
     : (typeof renderUnifiedPortfolioHtml === 'function' ? renderUnifiedPortfolioHtml(u) : '<p class="muted">Loading…</p>');
   return `<div class="c12 box" id="unified-portfolio-card">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <h2 style="margin:0">Unified Cross-Desk Portfolio Greeks &amp; Joint Crisis Stress Test</h2>
+      <h2 style="margin:0">All your risk in one place, and what a crash would do</h2>
       <span class="badge b-blue">TFSA + PICKS + OPTIONS + CRYPTO</span>
       <span class="muted mono" style="margin-left:auto;font-size:12px">${meta}</span>
     </div>
@@ -247,7 +223,7 @@ function thesisCardHtml(tc, idx, isCustom) {
         <span class="badge ${rp.unpriced_label === 'CHEAP VOL / UNPRICED' ? 'b-green' : 'b-muted'}">${esc(rp.unpriced_label || '')} · ${esc(ivTxt)}</span>
         <span class="muted mono">${ok(rp.ret_5d_pct) ? (rp.ret_5d_pct >= 0 ? '+' : '') + num(rp.ret_5d_pct,1) + '% 5d' : ''}</span>
         <span class="muted" style="flex:1 1 160px">${esc(rp.rationale || '')}${rp.flow_note ? ' · ' + esc(rp.flow_note) : ''}</span>
-        <button type="button" class="btn" data-reval="${esc(rPayload)}">Evaluate →</button>
+        <button type="button" class="btn" data-reval="${esc(rPayload)}">Check this idea</button>
       </div>`;
     }).join('')}
   </div>` : '';
@@ -262,7 +238,7 @@ function thesisCardHtml(tc, idx, isCustom) {
         <span class="badge b-blue">${esc(words(tc.trigger_type || ''))}</span>
         <span class="badge ${stanceCls}">${esc(words(stance))}${mvmTxt ? ' · ' + esc(mvmTxt) : ''}</span>
       </div>
-      <button type="button" class="btn go" data-teval="${esc(tKey)}">Evaluate &amp; Gate →</button>
+      <button type="button" class="btn go" data-teval="${esc(tKey)}">Check this idea</button>
     </div>
     <div style="font-weight:700;color:var(--strong)">${esc(tc.title)} <span class="muted mono" style="font-weight:400;font-size:11.5px">${ok(tc.ref_px) ? px(tc.ref_px) + ' · ' : ''}${esc(tc.direction)} · ${tc.horizon_days || 14}d${tc.narrative_source === 'ai' ? ' · AI polished' : ''}</span></div>
     <div style="font-size:12.5px">${esc(tc.what_changed)}</div>
@@ -313,7 +289,7 @@ function regimeMiniStripHtml() {
     <span class="badge ${_postureBadgeClass(p)}">${esc(words(p))}</span>
     <b style="color:var(--strong);font-size:12.5px">${esc(reg.headline || '')}</b>
     <span class="muted" style="font-size:12px">Options ${ok(optPb.size_multiplier) ? num(optPb.size_multiplier,2) + 'x' : ''} · Crypto ${ok(crPb.size_multiplier) ? num(crPb.size_multiplier,2) + 'x' : ''} · ${nTh} thesis card${nTh === 1 ? '' : 's'} · ${nPb} event playbook${nPb === 1 ? '' : 's'}</span>
-    <button type="button" class="btn go" data-tab="thesis" style="margin-left:auto">Open Catalyst &amp; Thesis Desk →</button>
+    <button type="button" class="btn go" data-tab="thesis" style="margin-left:auto">Open News and catalysts</button>
   </div>`;
 }
 
@@ -330,7 +306,7 @@ function renderThesisTab() {
   ];
   const formBox = `<div class="c12 box">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-      <h2 style="margin:0">Plan Any News, Political or Macro Thesis</h2>
+      <h2 style="margin:0">Turn a news idea into a plan</h2>
       <span class="badge b-amber">UNTESTED · PAPER ONLY</span>
       <span class="muted" style="font-size:12px">Maps transmission, checks what options/funding already priced in, finds unpriced 2nd-order ripples &amp; builds a 3-branch If-Then plan.</span>
     </div>
@@ -344,7 +320,7 @@ function renderThesisTab() {
         <option value="neutral_vol" ${S.thesisDir === 'neutral_vol' ? 'selected' : ''}>Harvest Vol</option>
       </select>
       <label class="chk-inline" title="Optional OpenRouter AI narrative polish on top of verified numbers"><input type="checkbox" name="use_ai" ${S.thesisAi ? 'checked' : ''}/> AI polish</label>
-      <button type="submit" class="btn go" ${S.thesisBusy ? 'disabled' : ''}>${S.thesisBusy ? 'Planning…' : 'Plan Thesis'}</button>
+      <button type="submit" class="btn go" ${S.thesisBusy ? 'disabled' : ''}>${S.thesisBusy ? 'Planning…' : 'Make a plan'}</button>
     </form>
     <div class="prompt-chips">
       <span class="muted" style="font-size:11px;align-self:center">Try:</span>
@@ -392,7 +368,7 @@ function renderThesisTab() {
   el.innerHTML = `<div class="grid">
     <div class="c12 box" id="thesis-radar-card">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-        <h2 style="margin:0">Cross-Asset Regime Posture &amp; Direction Playbook</h2>
+        <h2 style="margin:0">The backdrop, and what suits it</h2>
         <span class="badge ${_postureBadgeClass(reg.posture)}">${esc(words(reg.posture))}</span>
         <span class="badge b-muted">CONTEXT · UNCHECKED</span>
         <span class="muted mono" style="margin-left:auto;font-size:11.5px">As of ${esc(reg.as_of || '')} · ${esc(logTxt)}</span>
@@ -416,7 +392,7 @@ function renderThesisTab() {
     ${formBox}
     <div class="c12">
       <div class="finder-bar" style="margin-bottom:10px">
-        <h2 style="margin:0">Active Catalyst Theses (${filtered.length})</h2>
+        <h2 style="margin:0">News ideas being followed (${filtered.length})</h2>
         <div class="seg" role="group" aria-label="Catalyst trigger filter">${fBtns}</div>
       </div>
       ${cardsHtml}
@@ -424,7 +400,7 @@ function renderThesisTab() {
     ${playbooks.length ? `<div class="c12 box">
       <details ${hasImminent ? 'open' : ''}>
         <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h2 style="margin:0;display:inline">Upcoming Binary Event If-Then Playbooks (${playbooks.length})</h2>
+          <h2 style="margin:0;display:inline">Plans for dated events (${playbooks.length})</h2>
           ${hasImminent ? '<span class="badge b-amber">IMMINENT &lt;= 7D</span>' : '<span class="badge b-muted">NEXT 14D</span>'}
           <span class="muted" style="font-size:12px;margin-left:auto">Pre-commit all 3 branches calmly before the release</span>
         </summary>
@@ -432,14 +408,14 @@ function renderThesisTab() {
       </details>
     </div>` : ''}
     <div class="c6 box">
-      <h2>Forced-Flow Convergence &amp; Crypto Unlocks</h2>
+      <h2>Forced buying and selling, and coin unlocks</h2>
       ${(fflows.length || unlocks.length) ? `<div class="ripple-list">
-        ${fflows.slice(0, 6).map(ff => `<div class="ripple-row"><b class="mono">${esc(ff.symbol)}</b><span class="${ff.direction==='bull'?'good':'bad'}">${esc(String(ff.direction||'').toUpperCase())}</span><span class="badge b-blue">${ff.convergence_count || 1} src</span><span class="muted" style="flex:1 1 170px">${esc((ff.signals || []).join(' · '))}</span><button type="button" class="btn" data-reval="${esc(ff.symbol + '|equity|' + (ff.direction || 'bull') + '|21')}">Evaluate →</button></div>`).join('')}
-        ${unlocks.slice(0, 5).map(ul => `<div class="ripple-row"><b class="mono">${esc(ul.coin)}</b><span class="badge ${ul.phase==='POST_UNLOCK_RELIEF'?'b-green':'b-amber'}">${esc(words(ul.phase))}</span><span class="muted mono">${esc(ul.unlock_date || '')} (${ul.days_away >= 0 ? '+' : ''}${ul.days_away}d)</span><span class="muted" style="flex:1 1 160px">${esc(ul.summary || '')}</span><button type="button" class="btn" data-reval="${esc(ul.coin + '|crypto|' + (ul.direction || 'bull') + '|14')}">Evaluate →</button></div>`).join('')}
+        ${fflows.slice(0, 6).map(ff => `<div class="ripple-row"><b class="mono">${esc(ff.symbol)}</b><span class="${ff.direction==='bull'?'good':'bad'}">${esc(String(ff.direction||'').toUpperCase())}</span><span class="badge b-blue">${ff.convergence_count || 1} src</span><span class="muted" style="flex:1 1 170px">${esc((ff.signals || []).join(' · '))}</span><button type="button" class="btn" data-reval="${esc(ff.symbol + '|equity|' + (ff.direction || 'bull') + '|21')}">Check this idea</button></div>`).join('')}
+        ${unlocks.slice(0, 5).map(ul => `<div class="ripple-row"><b class="mono">${esc(ul.coin)}</b><span class="badge ${ul.phase==='POST_UNLOCK_RELIEF'?'b-green':'b-amber'}">${esc(words(ul.phase))}</span><span class="muted mono">${esc(ul.unlock_date || '')} (${ul.days_away >= 0 ? '+' : ''}${ul.days_away}d)</span><span class="muted" style="flex:1 1 160px">${esc(ul.summary || '')}</span><button type="button" class="btn" data-reval="${esc(ul.coin + '|crypto|' + (ul.direction || 'bull') + '|14')}">Check this idea</button></div>`).join('')}
       </div>` : '<p class="muted">No active EDGAR 13D/spinoff, OCC UOA, FINRA block, or discrete crypto cliff unlock in the current window.</p>'}
     </div>
     <div class="c6 box">
-      <h2>Forward-Log Accountability (${audit ? (audit.graded_count || 0) : 0} matured · ${audit ? (audit.pending_count || 0) : 0} pending)</h2>
+      <h2>How past ideas turned out (${audit ? (audit.graded_count || 0) : 0} matured · ${audit ? (audit.pending_count || 0) : 0} pending)</h2>
       <p class="muted" style="font-size:12px;margin-top:0">${esc((audit && audit.diagnostic) || 'Auto-logs every generated thesis snapshot for honest post-horizon grading.')}</p>
       ${audit && (audit.by_trigger || []).length ? `<div class="scroll"><table><thead><tr><th>Trigger Type</th><th class="n">Matured</th><th class="n">Hit Rate</th><th class="n">Avg Move</th><th>Verdict</th></tr></thead><tbody>
         ${audit.by_trigger.map(b => `<tr><td>${esc(words(b.key))}</td><td class="n">${b.n}</td><td class="n">${pct(b.hit_rate,0)}</td><td class="n ${sgn(b.avg_ret_pct)}">${b.avg_ret_pct >= 0 ? '+' : ''}${num(b.avg_ret_pct,2)}%</td><td><span class="badge ${b.verdict.startsWith('KEEP')?'b-green':(b.verdict.startsWith('REVIEW')?'b-red':'b-muted')}">${esc(b.verdict)}</span></td></tr>`).join('')}
@@ -486,14 +462,14 @@ function finderCard(it, tierCls) {
     ? `<div class="item-tape"><div class="item-px">${ok(it.ref_px) ? `<b style="color:var(--strong)">${px(it.ref_px)}</b>` : ''}${r20}</div>${spSvg}</div>`
     : '';
   const chips = metricChipsHtml(String(it.headline || '') + ' ' + String(it.why || ''));
-  return `<div class="item ${tierCls}">
+  return `<div class="item ${tierCls}" data-mk="${it.asset_class === 'crypto' ? 'crypto' : 'stocks'}">
     <div class="top">
       <div class="item-meta">
-        <b class="mono" style="color:var(--strong);font-size:14.5px">${esc(it.symbol)}</b>
+        <b class="mono" style="color:var(--strong);font-size:14.5px">${mkIcon(it.asset_class)}${esc(it.symbol)}</b>
         <span class="badge ${bCls}">${esc(it.badge)}</span>
         <span class="muted" style="font-size:12px">${esc(it.asset_class)} · ${esc(it.direction)}</span>
       </div>
-      <button class="btn go" data-eval="${esc(payload)}">Evaluate →</button>
+      <button class="btn go" data-eval="${esc(payload)}">Check this idea</button>
     </div>
     ${tapeHtml}
     <div><b style="color:var(--strong)">${esc(it.headline)}</b></div>
@@ -507,14 +483,11 @@ function profitLoopStripHtml(pl) {
   const cards = (pl && Array.isArray(pl.cards)) ? pl.cards : [];
   if (!cards.length) return '';
   return `<div class="box" style="margin-bottom:10px;padding:10px 12px">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-      <b style="color:var(--strong);font-size:12px;text-transform:uppercase;letter-spacing:.4px">Profit Loop</b>
-      <span class="muted" style="font-size:11px">Core TFSA · O1 Fills · Crypto Trend · Next Unlock (counts only)</span>
-    </div>
+    <h2 style="margin:0 0 8px">Where each plan stands</h2>
     <div class="kpis kpis-4">${cards.map(c => {
       const bCls = c.status === 'OK' ? 'b-green' : (c.status === 'WARN' ? 'b-amber' : 'b-blue');
       return `<div class="kpi" style="text-align:left">
-        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>${esc(c.title)}</span><span class="badge ${bCls}">${esc(c.status)}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>${esc(c.title)}</span>${c.status === 'INFO' ? '' : `<span class="badge ${bCls}">${c.status === 'WARN' ? 'Look' : 'OK'}</span>`}</div>
         <b style="font-size:13px;display:block;margin-top:3px">${esc(c.headline)}</b>
         <div class="muted" style="font-size:11px;margin-top:2px;font-weight:400">${esc(c.subline)}</div>
       </div>`;
@@ -526,18 +499,18 @@ function renderFinder() {
   const d = S.finder;
   const filtBar = `<div class="finder-bar">
     <div class="seg" role="group" aria-label="Asset filter">
-      ${[['all','All assets'],['equity','Stocks & Options'],['crypto','Crypto']].map(([k,l]) => `<button type="button" class="${S.assetFilter===k?'on':''}" data-af="${k}">${l}</button>`).join('')}
+      ${[['all','Both markets'],['equity','Stocks & options'],['crypto','Crypto']].map(([k,l]) => `<button type="button" class="${S.assetFilter===k?'on':''}" data-af="${k}">${l}</button>`).join('')}
     </div>
-    <span class="muted mono" style="margin-left:auto;font-size:12px">${d ? `Tier 1: ${d.counts.tier1} · Tier 2: ${d.counts.tier2} · On Deck: ${d.counts.tier3}` : 'Loading opportunities…'}</span>
+    <span class="muted mono" style="margin-left:auto;font-size:12px">${d ? `${d.counts.tier1} tested, ${d.counts.tier2} unproven, ${d.counts.tier3} close` : 'Loading opportunities…'}</span>
   </div>`;
   if (!d) { $('tab-finder').innerHTML = filtBar + '<p class="muted busy">Scanning cached equity lenses and crypto desk…</p>'; return; }
   const w = d.execution_window || {};
-  if (w.window) $('h-win').textContent = 'Options window: ' + String(w.window).replace(/_/g, ' ').toLowerCase();
+  if (w.window && S.optWindow !== w.window) { S.optWindow = w.window; renderFreshness(); }
   const sec = (title, sub, rows, cls, empty) => `<div class="c12"><h2>${title}</h2><p class="muted">${sub}</p>${rows.length ? `<div class="cardset">${rows.map(r => finderCard(r, cls)).join('')}</div>` : `<p class="muted">${empty}</p>`}</div>`;
   $('tab-finder').innerHTML = profitLoopStripHtml(d.profit_loop) + regimeMiniStripHtml() + filtBar + `<div class="grid">
-    ${sec('Tier 1 — Tested', 'Only sources whose registered test is VALIDATED or LEAD in the research ledger, on fresh data.', d.tier1_proven, 't1', 'No Tier 1 setups active right now (normal outside rebalance / trend windows).')}
-    ${sec('Tier 2 — Unproven', 'Multi-lens or multi-pillar confluence, or a source whose registered test failed. No measured edge — the Pre-Buy Gate keeps these PAPER ONLY.', d.tier2_confluence, 't2', 'No multi-lens confluence setups right now.')}
-    ${sec('Tier 3 — On deck (1 trigger away)', 'Wait for timing, liquidity, or confirmation instead of forcing an entry.', d.tier3_on_deck, 't3', 'Nothing on deck right now.')}
+    ${sec('Tested', 'From sources that passed, or led in, a registered test, on fresh data.', d.tier1_proven, 't1', 'Nothing tested is active right now, which is normal between rebalance dates.')}
+    ${sec('Unproven', 'Several signs agree, or the source failed its test. No measured edge, so the check before buying keeps these on paper.', d.tier2_confluence, 't2', 'Nothing has several signs agreeing right now.')}
+    ${sec('One step away', 'Waiting for timing, liquidity or confirmation. Do not force an entry.', d.tier3_on_deck, 't3', 'Nothing is close right now.')}
     ${unifiedPortfolioCardHtml()}
     ${bookRiskCardHtml()}
     <div class="c12"><p class="muted">${esc(d.honest_note)}</p></div>

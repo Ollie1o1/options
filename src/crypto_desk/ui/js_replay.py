@@ -51,7 +51,7 @@ function replayStatsHtml(st) {
   const kpis = `<div class="pf-kpis">
     <div class="pf-kpi"><span>Total Reps</span><b>${st.total_reps || 0}</b><small>${st.trade_reps || 0} trades · ${st.pass_reps || 0} pass</small></div>
     <div class="pf-kpi"><span>Win Rate</span><b>${pct(st.win_rate, 0)}</b><small>Mean R ${fmtSignedR(st.mean_realized_r)}</small></div>
-    <div class="pf-kpi"><span>Skill Alpha (All)</span><b class="${sgn(st.mean_skill_alpha_r)}">${fmtSignedR(st.mean_skill_alpha_r)}</b><small>realized − zero-edge E[R]</small></div>
+    <div class="pf-kpi"><span>Skill, all rounds</span><b class="${sgn(st.mean_skill_alpha_r)}">${fmtSignedR(st.mean_skill_alpha_r)}</b><small>realized − zero-edge E[R]</small></div>
     <div class="pf-kpi"><span>Rolling 20 Reps</span><b class="${sgn(r20.mean_skill_alpha_r)}">${fmtSignedR(r20.mean_skill_alpha_r)}</b><small>${r20.n || 0}/20${r20.ready ? ' · ' + pct(r20.win_rate, 0) + ' win' : ' building'}</small></div>
     <div class="pf-kpi"><span>Rolling 50 Reps</span><b class="${sgn(r50.mean_skill_alpha_r)}">${fmtSignedR(r50.mean_skill_alpha_r)}</b><small>${r50.n || 0}/50${r50.ready ? ' · ' + pct(r50.win_rate, 0) + ' win' : ' building'}</small></div>
     <div class="pf-kpi"><span>BREAKS Stop Traps</span><b class="${(st.breaks_trap_rate || 0) > 0.2 ? 'bad' : 'good'}">${pct(st.breaks_trap_rate, 0)}</b><small>Med MAE ${fmtSignedR(st.median_mae_r)} · MFE ${fmtSignedR(st.median_mfe_r)}</small></div>
@@ -70,11 +70,11 @@ function replayStatsHtml(st) {
         <td class="n"><span class="bad">${fmtSignedR(r.mae_r)}</span> / <span class="good">${fmtSignedR(r.mfe_r)}</span></td>
         <td class="n muted">${ok(r.fee_drag_r) ? num(r.fee_drag_r, 2) + 'R' : na}</td>
         <td>${r.breaks_stop_trap ? '<span class="pill bad">BREAKS TRAP</span>' : '<span class="muted">Clean</span>'}</td></tr>`).join('')}</tbody></table></div>`;
-  return `<div class="lv-head" style="margin-bottom:8px"><h2>Rolling Skill Alpha &amp; Gym History</h2>${spark ? `<span title="Cumulative Skill Alpha (R)">${spark}</span>` : ''}</div>${kpis}${tbl}`;
+  return `<div class="lv-head" style="margin-bottom:8px"><h2>Your results so far</h2>${spark ? `<span title="Cumulative Skill Alpha (R)">${spark}</span>` : ''}</div>${kpis}${tbl}`;
 }
 function replayControlHtml(rp) {
   const sess = rp.session;
-  if (!sess) return '<p class="muted">Click <b>New Blind Rep</b> to load a masked historical window (zero lookahead).</p>';
+  if (!sess) return '<p class="muted">Click <b>New practice chart</b> to load a masked historical window (zero lookahead).</p>';
   if (rp.resolved && rp.grading) {
     const g = rp.grading, rev = rp.reveal || {};
     const passHtml = g.status === 'pass'
@@ -134,15 +134,15 @@ function renderReplay() {
   $('tab-replay').innerHTML = `<div class="grid">
     <div class="c12 box" style="padding:10px 14px">
       <div class="lv-head">
-        <h2>Blind Historical Bar-Replay Gym <span class="muted" style="font-weight:400;font-size:12px">· non-locked Binance intraday windows · zero lookahead</span></h2>
-        <div class="lv-acts">${ivBtns}<button type="button" class="btn go" data-rnew="1">${rp.loading ? 'Sampling…' : 'New Blind Rep'}</button></div>
+        <h2>Practise on past charts <span class="muted" style="font-weight:400;font-size:12px">· non-locked Binance intraday windows · zero lookahead</span></h2>
+        <div class="lv-acts">${ivBtns}<button type="button" class="btn go" data-rnew="1">${rp.loading ? 'Sampling…' : 'New practice chart'}</button></div>
       </div>
       ${rp.error ? `<div class="notice bad" style="margin-top:6px">${esc(rp.error)}</div>` : ''}
     </div>
     <div class="c8 lv-stack">
       <div class="box">
-        <div class="lv-head"><h2>${sess ? `${esc(sess.alias)} · ${esc(sess.interval.toUpperCase())} (Masked Clock)` : 'Masked Price Chart'}</h2><span class="lv-pill">${rp.resolved && rp.reveal ? esc(rp.reveal.coin + ' · ' + rp.reveal.asof_utc) : 'future bars hidden'}</span></div>
-        <div id="rp-pc">${sess ? '' : '<p class="muted">Click <b>New Blind Rep</b> to sample a masked historical setup.</p>'}</div>
+        <div class="lv-head"><h2>${sess ? `${esc(sess.alias)} · ${esc(sess.interval.toUpperCase())} (Masked Clock)` : 'Price, with the date hidden'}</h2><span class="lv-pill">${rp.resolved && rp.reveal ? esc(rp.reveal.coin + ' · ' + rp.reveal.asof_utc) : 'future bars hidden'}</span></div>
+        <div id="rp-pc">${sess ? '' : '<p class="muted">Click <b>New practice chart</b> to sample a masked historical setup.</p>'}</div>
       </div>
       ${sess && sess.chart_read ? `<div class="box">${renderChartReadCard(sess.chart_read, { title: 'As-Of Chart Read (Zero Lookahead)', factorsOpen: false })}</div>` : ''}
     </div>
@@ -205,8 +205,8 @@ JS_COMMAND_PALETTE = r"""const CRYPTO_CMDS = [
   {q:'odds BTC', desc:'BTC 7-day calibrated odds & fan cone'},
   {q:'odds ETH', desc:'ETH 7-day calibrated odds & fan cone'},
   {q:'odds SOL', desc:'SOL 7-day odds & crowding flags'},
-  {q:'trade BTC', desc:'Open BTC in Trade Lab simulator'},
-  {q:'trade ETH', desc:'Open ETH in Trade Lab simulator'},
+  {q:'trade BTC', desc:'Open BTC in Trade lab simulator'},
+  {q:'trade ETH', desc:'Open ETH in Trade lab simulator'},
   {q:'decide', desc:'Find an idea or check one'},
   {q:'desk', desc:'Stocks today'},
   {q:'guide', desc:'How each screen works'},

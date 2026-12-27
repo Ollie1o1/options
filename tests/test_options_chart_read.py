@@ -224,7 +224,7 @@ ctx.__set(payload.card, payload.chain, payload.chain_read);
 // 1. Evidence card timeframe switching renders personalized read for 3M
 ctx.setCardTimeframe('3M');
 const cardHtml = byId['c-chart-read'].innerHTML;
-for (const tok of ['Personalized Chart Read', '3M', 'What You\'re Seeing', 'Best Course of Action', 'Open in Sandbox', 'Inspect Option Chain']) {
+for (const tok of ['Personalized Chart Read', '3M', 'What You\'re Seeing', 'Best Course of Action', 'Open in Payoff', 'See the option chain']) {
   if (!cardHtml.includes(tok)) throw new Error('Evidence card read missing: ' + tok);
 }
 if (/NaN|undefined/.test(cardHtml)) throw new Error('NaN/undefined in card chart read');

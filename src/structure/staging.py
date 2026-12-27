@@ -321,6 +321,13 @@ def build_trade_staging_ticket(
                     "msg": f"O1 circuit breaker tripped: {o1_v.get('reason', 'realized k > 0.35')}.",
                 })
 
+        if payload.get("stored_quote"):
+            from src.structure.chain_data import old_quote_note
+
+            old = old_quote_note(ticker, quoted_at=spot or None, quote_day=payload.get("quote_day") or None, ohlcv_db=ohlcv_db)
+            if old:
+                gates.insert(0, {"level": "RED", "code": "OLD_OPTION_PRICE", "msg": old})
+
     # 3. Pre-Mortem kill-switches & auto-attached Chart Read stance (local cache, zero network)
     cr_stance = str(payload.get("chart_read_stance") or "").strip()[:80]
     cr_interval = str(payload.get("chart_read_interval") or "").strip()[:16]
@@ -551,7 +558,7 @@ def build_trade_staging_ticket(
                             con_c = sqlite3.connect(f"file:{ch_path}?mode=ro", uri=True, timeout=5.0)
                             try:
                                 row_iv = con_c.execute(
-                                    "SELECT iv FROM chain_snapshots WHERE UPPER(symbol)=? AND iv > 0.02 AND iv < 4.0 "
+                                    "SELECT iv FROM chain_snapshots WHERE symbol=? AND iv > 0.02 AND iv < 4.0 "
                                     "AND spot > 0 ORDER BY snap_date DESC, ABS(strike - spot) ASC LIMIT 1",
                                     (ticker,),
                                 ).fetchone()

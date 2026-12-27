@@ -14,8 +14,8 @@ JS_BOOK_ENTRY = """async function saveProfileWeb() {
   };
   const resp = await fetch('/desk/api/profile', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
-  if (d.ok) { setToast('Saved TFSA profile!', 'good'); await loadAll(false); }
-  else setToast('Profile error: ' + (d.error || ''), 'bad');
+  if (d.ok) { setToast('Profile saved', 'good'); await loadAll(false); }
+  else setToast('Could not save the profile: ' + whyText(d.error));
 }
 
 function autoSizePickShares() {
@@ -39,7 +39,7 @@ async function applyRebalanceWeb() {
   const resp = await fetch('/desk/api/rebalance-apply', { method: 'POST' });
   const d = await resp.json();
   if (d.ok) { setToast(`Rebalance saved (${d.last_rebalance_date})`, 'good'); await loadAll(false); }
-  else setToast('Rebalance save error: ' + (d.error || ''), 'bad');
+  else setToast('Could not save the rebalance: ' + whyText(d.error));
 }
 
 function activePickChartRead(ticker) {
@@ -57,9 +57,9 @@ function syncPickChartReadBadge() {
   const cr = activePickChartRead(tk);
   if (cr) {
     const tone = String(cr.tone || 'info').replace(/[^a-z]/g, '') || 'info';
-    badge.innerHTML = `<span class="cr-stance tone-${tone}" title="Auto-attached from Evidence Card">${esc(cr.interval)} · ${esc(cr.stance)}</span>`;
+    badge.innerHTML = `<span class="cr-stance tone-${tone}" title="Attached from the Ticker card">${esc(cr.interval)} · ${esc(cr.stance)}</span>`;
   } else {
-    badge.innerHTML = '<span class="muted">Chart Read auto-attaches from Evidence Card</span>';
+    badge.innerHTML = '<span class="muted">The chart read attaches itself from the Ticker card</span>';
   }
 }
 
@@ -82,7 +82,7 @@ async function submitLogPick() {
   if (body.ticker && body.price > 0 && document.getElementById('lg-sh').value.trim() === '0') {
     setToast('Auto-size gives 0 shares: open trades already use the risk budget. Type a share count to log it anyway.', 'warn'); return;
   }
-  if (!body.ticker || !(body.price > 0) || !(body.shares > 0)) { setToast('Enter valid ticker, price & shares'); return; }
+  if (!body.ticker || !(body.price > 0) || !(body.shares > 0)) { setToast('Type a ticker, a price and a number of shares', 'warn'); return; }
   const resp = await fetch('/desk/api/log-pick', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const d = await resp.json();
   if (d.ok) {
@@ -94,7 +94,7 @@ async function submitLogPick() {
     if (document.getElementById('lg-setup')) document.getElementById('lg-setup').value = '';
     syncPickChartReadBadge();
     await loadAll(false);
-  } else setToast('Log error: ' + (d.error || 'failed'), 'bad');
+  } else setToast('Could not log the trade: ' + whyText(d.error));
 }
 
 function openCloseModal(pid, ticker, curPx) {
@@ -107,7 +107,7 @@ function openCloseModal(pid, ticker, curPx) {
 function hideCloseModal() { document.getElementById('close-modal').classList.remove('open'); }
 async function confirmClosePick() {
   const px = Number(document.getElementById('cm-px').value);
-  if (!(px > 0) || !CLOSING_PICK_ID) { setToast('Enter valid exit price'); return; }
+  if (!(px > 0) || !CLOSING_PICK_ID) { setToast('Type the exit price', 'warn'); return; }
   const body = {
     pick_id: CLOSING_PICK_ID,
     exit_price: px,
@@ -118,7 +118,7 @@ async function confirmClosePick() {
   const d = await resp.json();
   hideCloseModal();
   if (d.ok) { setToast(`Closed #${d.pick_id} [${d.close_tag}]`, 'good'); await loadAll(false); }
-  else setToast('Close failed: ' + (d.error || ''), 'bad');
+  else setToast('Could not close the trade: ' + whyText(d.error));
 }
 
 function openCloseOptModal(eid, ticker, strat, entryPx) {
@@ -140,7 +140,7 @@ async function confirmCloseOption() {
   if (d.ok) {
     setToast(`Closed #${d.entry_id} ${d.ticker}: P&L ${usd(d.pnl_usd||0, 2)} (${Number(d.pnl_pct||0).toFixed(1)}%)`, 'good');
     await loadAll(false);
-  } else setToast('Close option failed: ' + (d.error || ''), 'bad');
+  } else setToast('Could not close the option trade: ' + whyText(d.error));
 }
 
 async function handleWsFile(file) {
@@ -155,7 +155,7 @@ async function handleWsFile(file) {
   if (d.ok) {
     setToast(`Imported ${file.name}: ${d.core_updates} core, ${d.picks_logged} logged, ${d.picks_closed || 0} closed (${d.skipped_duplicates} dupes)`, 'good');
     await loadAll(false);
-  } else setToast('CSV import error: ' + (d.error || ''), 'bad');
+  } else setToast('Could not import the file: ' + whyText(d.error));
 }
 (function wireDrop() {
   const dz = document.getElementById('ws-drop');
@@ -231,17 +231,17 @@ function renderDeskExecutionCoach(ec) {
   const inH = okA.pct_within_hurdle != null ? Math.round(okA.pct_within_hurdle * 100) + '%' : '—';
   const kCls = okA.status === 'BEAT_HURDLE' ? 'good' : okA.status === 'OVER_HURDLE' ? 'bad' : okA.status === 'AT_HURDLE' ? 'warn' : '';
   const winRows = (okA.by_window_et || []).map(w => `<tr><td>${esc(w.window)}</td><td class="num">${w.filled}/${w.attempts}</td><td class="num">${w.fill_rate!=null?Math.round(w.fill_rate*100)+'%':'—'}</td><td class="num ${w.median_k!=null?(w.median_k<=0.35?'good':'bad'):''}">${w.median_k!=null?Number(w.median_k).toFixed(2):'—'}</td></tr>`).join('');
-  const winTbl = winRows ? `<div class="scroll" style="margin-top:8px"><table><thead><tr><th>ET Execution Window</th><th class="num">Filled / Att</th><th class="num">Fill%</th><th class="num">Median k</th></tr></thead><tbody>${winRows}</tbody></table></div>` : '';
+  const winTbl = winRows ? `<div class="scroll" style="margin-top:8px"><table><thead><tr><th>Time of day (ET)</th><th class="num">Filled / tried</th><th class="num">Filled</th><th class="num">Typical k</th></tr></thead><tbody>${winRows}</tbody></table></div>` : '';
   const crFr = cm.maker_fill_rate != null ? Math.round(cm.maker_fill_rate * 100) + '%' : '—';
   box.innerHTML = `<div class="ec-banner ${sev}">
       <div class="ec-banner-head"><span>${esc(h4.headline || '')}</span><span class="pill ${h4.severity==='danger'?'bad':h4.severity==='warn'?'warn':h4.severity==='optimal'?'good':'info'}">${esc(h4.spread_hint || '')}</span></div>
       <div>${esc(h4.detail || '')}</div>
     </div>
     <div class="pf-kpis">
-      <div class="pf-kpi"><span>Realized Median k</span><b class="${kCls}">${medK}</b><small>Mean ${meanK} vs ${Number(okA.hurdle_k || 0.35).toFixed(2)} O1 hurdle</small></div>
-      <div class="pf-kpi"><span>Options Limit Fill Rate</span><b>${fr}</b><small>${okA.n_filled || 0} filled / ${okA.n_attempts || 0} attempts</small></div>
-      <div class="pf-kpi"><span>Within k &lt;= 0.35</span><b class="${kCls}">${inH}</b><small>${esc(okA.status || 'COLLECTING')}</small></div>
-      <div class="pf-kpi"><span>Crypto Maker ALO Fill%</span><b>${crFr}</b><small>${cm.maker_orders_filled || 0} filled · ${cm.maker_orders_missed || 0} missed · saved $${Number(cm.estimated_fee_saved_usd || 0).toFixed(2)}</small></div>
+      <div class="pf-kpi"><span title="0 is a fill at the middle price, 1 is a fill at the market price">Price given up, typical fill (k)</span><b class="${kCls}">${medK}</b><small>Average ${meanK}. Aim for ${Number(okA.hurdle_k || 0.35).toFixed(2)} or less</small></div>
+      <div class="pf-kpi"><span>Option limit orders filled</span><b>${fr}</b><small>${okA.n_filled || 0} of ${okA.n_attempts || 0} tries</small></div>
+      <div class="pf-kpi"><span>Fills at k ${Number(okA.hurdle_k || 0.35).toFixed(2)} or better</span><b class="${kCls}">${inH}</b><small>${esc(okA.status || 'COLLECTING')}</small></div>
+      <div class="pf-kpi"><span>Resting crypto orders filled</span><b>${crFr}</b><small>${cm.maker_orders_filled || 0} filled · ${cm.maker_orders_missed || 0} missed · saved $${Number(cm.estimated_fee_saved_usd || 0).toFixed(2)}</small></div>
     </div>
     <p class="muted" style="font-size:12px;margin:4px 0">${esc(okA.coaching_note || '')}</p>
     ${winTbl}`;
@@ -259,7 +259,7 @@ function o1SprintBarHtml(sp) {
       <span class="muted">${left} to go · ${Number(sp.attempts || 0)} attempts</span>
       <span class="o1-sprint-actions">
         <button type="button" class="btn" onclick="openMarkoutModal()"><span class="pill ${pend ? 'warn' : 'good'}">${pend} pending markout${pend === 1 ? '' : 's'}</span></button>
-        <button type="button" class="btn" onclick="openQuickFillLog()">Quick-Log Fill</button>
+        <button type="button" class="btn" onclick="openQuickFillLog()">Log a fill</button>
       </span></div>
     <div class="o1-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${tgt}" aria-valuenow="${n}"><span style="width:${pct}%"></span></div>
     <div class="muted" style="font-size:11px">${esc(sp.note || '')}</div>
@@ -306,7 +306,7 @@ async function openMarkoutModal() {
     renderMarkoutList(d);
     renderO1SprintTargets(d.o1_sprint);
   } catch (err) {
-    if (box) box.innerHTML = `<p class="muted">Pending markouts unavailable (${esc(err?.message || err)}).</p>`;
+    if (box) box.innerHTML = `<p class="muted">Pending markouts unavailable (${esc(whyText(err))}).</p>`;
   }
 }
 
@@ -342,7 +342,7 @@ function openQuickFillLog() {
   // A quick-logged fill is its own order: drop the last staged ticket so its Chart Read and thesis are not attached.
   LAST_STAGED_OBJ = null;
   const title = document.getElementById('tm-title');
-  if (title) title.textContent = 'Quick-Log Real Fill Attempt';
+  if (title) title.textContent = 'Log a real fill';
   for (const id of ['tm-gates', 'tm-sizing', 'tm-ladder', 'tm-o1-status']) {
     const el = document.getElementById(id);
     if (el) { el.innerHTML = ''; el.textContent = ''; }
@@ -385,7 +385,7 @@ function coreHoldingsEditorHtml(h) {
       <tbody id="core-rows">${rows.map(([tk, sh]) => coreRowHtml(tk, sh)).join('')}</tbody></table>
     <div class="form-row" style="margin-top:6px">
       <button type="button" class="btn" onclick="addCoreRow()">+ Add row</button>
-      <button type="button" class="btn go" onclick="saveCoreHoldings()">Save Core Holdings</button>
+      <button type="button" class="btn go" onclick="saveCoreHoldings()">Save core holdings</button>
     </div>
   </div>`;
 }
@@ -422,7 +422,7 @@ async function loadExecutionCoach() {
     renderDeskExecutionCoach(ec);
   } catch (err) {
     const box = document.getElementById('b-exec-coach');
-    if (box) box.innerHTML = `<p class="muted">Execution coach unavailable (${esc(err?.message || err)}).</p>`;
+    if (box) box.innerHTML = `<p class="muted">Execution coach unavailable (${esc(whyText(err))}).</p>`;
   }
 }
 
@@ -437,13 +437,6 @@ function renderDeskUnifiedPortfolio(u) {
   UNIFIED_PORTFOLIO = u;
   const hBadge = document.getElementById('h-xheat');
   if (hBadge && typeof paintUnifiedHeatBadge === 'function') paintUnifiedHeatBadge(hBadge, u);
-  const tbBadge = document.getElementById('tb-xheat');
-  if (tbBadge && u && u.heat) {
-    const st = String(u.heat.status || 'COOL').toUpperCase();
-    tbBadge.textContent = u.heat.badge_text || 'X-HEAT —';
-    tbBadge.className = 'pill ' + (st === 'HOT' ? 'bad' : st === 'ELEVATED' ? 'warn' : st === 'NORMAL' ? 'info' : 'good');
-    tbBadge.title = hBadge ? hBadge.title : '';
-  }
   const meta = document.getElementById('b-unified-meta');
   if (meta && u && u.asof) {
     meta.textContent = `${u.total_positions || 0} open across desks · as of ${u.asof}`;
@@ -459,7 +452,7 @@ async function loadUnifiedPortfolio() {
     renderDeskUnifiedPortfolio(u);
   } catch (err) {
     const box = document.getElementById('b-unified');
-    if (box) box.innerHTML = `<p class="muted">Unified cross-desk portfolio unavailable (${esc(err?.message || err)}).</p>`;
+    if (box) box.innerHTML = `<p class="muted">Unified cross-desk portfolio unavailable (${esc(whyText(err))}).</p>`;
   }
 }
 
@@ -542,13 +535,13 @@ function renderOptionsForensicsHtml(of) {
     <div class="pf-kpi"><span>Closed Options</span><b>${of.total_closed}</b><small>${of.reconstructed_count || 0} with archived paths</small></div>
     <div class="pf-kpi"><span>Realized P&amp;L</span><b class="${Number(sum.realized_pnl_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.realized_pnl_usd)}</b><small>ledger closed total</small></div>
     <div class="pf-kpi"><span>Median MFE / MAE</span><b><span class="good">${_fmtSignedUsd(sum.median_mfe_usd)}</span> / <span class="bad">${_fmtSignedUsd(sum.median_mae_usd)}</span></b><small>giveback ${sum.giveback_total_usd!=null?'$'+Math.round(sum.giveback_total_usd).toLocaleString():'—'}</small></div>
-    <div class="pf-kpi"><span>Median Edge Eff</span><b>${edgeEff(sum.median_edge_efficiency)}</b><small>realized / peak MFE</small></div>
+    <div class="pf-kpi"><span>Share of the best point kept</span><b>${edgeEff(sum.median_edge_efficiency)}</b><small>realized / peak MFE</small></div>
     <div class="pf-kpi"><span>50%TP / 21DTE CF Δ</span><b class="${Number(sum.cf_delta_total_usd||0)>=0?'good':'bad'}">${_fmtSignedUsd(sum.cf_delta_total_usd)}</b><small>${sum.cf_count||0} trades (${cfTr['50% TP']||0} TP · ${cfTr['21 DTE']||0} 21d)</small></div>
-    <div class="pf-kpi"><span>Greek Split (Δ/Θ/V)</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
+    <div class="pf-kpi"><span>Price, time, volatility</span><b>${sum.greeks_count>0?`${_fmtSignedUsd(sum.total_delta_usd)} / ${_fmtSignedUsd(sum.total_theta_usd)} / ${_fmtSignedUsd(sum.total_vega_usd)}`:'—'}</b><small>${sum.greeks_count||0} attributed trades</small></div>
   </div>`;
   const charts = `<div class="pf-charts">
-    <div class="pf-chart-box"><h3><span>Approximate Δ / Γ / Θ / Vega Split</span><span class="muted" style="font-size:11px">USD</span></h3>${renderOptionsGreeksSvg(sum)}</div>
-    <div class="pf-chart-box"><h3><span>Closed Trade MAE vs MFE</span><span class="muted" style="font-size:11px">drawdown vs peak</span></h3>${renderOptionsMaeMfeSvg(trades)}</div>
+    <div class="pf-chart-box"><h3><span>Where the money came from: price, time, volatility</span><span class="muted" style="font-size:11px">USD</span></h3>${renderOptionsGreeksSvg(sum)}</div>
+    <div class="pf-chart-box"><h3><span>Worst and best point of each closed trade</span><span class="muted" style="font-size:11px">drawdown vs peak</span></h3>${renderOptionsMaeMfeSvg(trades)}</div>
   </div>`;
   const rowsHtml = trades.slice(0, 40).map(t => {
     const cf = t.counterfactual || {};
@@ -581,18 +574,18 @@ function renderOptionsForensicsHtml(of) {
     </tr>`;
   }).join('');
   return `${covNote}${kpis}${charts}
-    <div class="scroll"><table id="b-opt-forensics-tbl"><thead><tr><th>ID</th><th>Trade</th><th>Window</th><th class="num">Realized</th><th class="num">MAE / MFE</th><th class="num">Eff</th><th>50%TP / 21DTE CF</th><th>Δ / Θ / Vega</th><th>Path &amp; Thesis</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+    <div class="scroll"><table id="b-opt-forensics-tbl"><thead><tr><th>ID</th><th>Trade</th><th>Window</th><th class="num">Realized</th><th class="num">MAE / MFE</th><th class="num">Eff</th><th>50%TP / 21DTE CF</th><th>Δ / Θ / Vega</th><th>Path and idea</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
 }
 
 // ── Unified Trade Staging Modal & Real Fill Logger ──
 async function openStageTicket(payload, focusFill = false) {
-  setToast(`Staging ticket for ${payload.ticker || ''}…`);
+  setToast(`Preparing the order for ${payload.ticker || ''}…`);
   try {
     const resp = await fetch('/desk/api/stage-ticket', {
       method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
     });
     const d = await resp.json();
-    if (!d.ok || !d.ticket) { setToast('Stage error: ' + (d.error || '')); return; }
+    if (!d.ok || !d.ticket) { setToast('Could not prepare the order: ' + whyText(d.error)); return; }
     const tk = d.ticket;
     LAST_STAGED_OBJ = { ticket: tk, request: payload };
     document.getElementById('tm-title').textContent = `Stage Ticket // ${tk.ticker} ${tk.strategy} (${tk.tfsa_legal ? 'TFSA OK' : 'TAXABLE ONLY'})`;
@@ -669,9 +662,9 @@ async function openStageTicket(payload, focusFill = false) {
     updateLiveFillK();
     document.getElementById('ticket-modal').classList.add('open');
     if (focusFill) document.getElementById('lf-fill').focus();
-    setToast(`Staged ${tk.ticker}`);
+    setToast(`Order for ${tk.ticker} is ready to copy`);
   } catch (err) {
-    setToast('Stage ticket error: ' + err);
+    setToast('Could not prepare the order: ' + whyText(err));
   }
 }
 
@@ -699,11 +692,11 @@ async function logStagedWithThesis() {
       body: JSON.stringify({ ticker: tk.ticker, price: px, shares: sh, stop_price: stopPx, playbook_id: pb, ...meta }),
     });
     const d = await resp.json();
-    setToast(d.ok ? `Logged stock pick #${d.pick_id} (${tk.ticker}) with thesis` : ('Pick log err: ' + (d.error || '')), d.ok ? 'good' : 'bad');
+    setToast(d.ok ? `Trade #${d.pick_id} logged: ${tk.ticker}` : ('Not logged. ' + whyText(d.error)), d.ok ? 'good' : 'bad');
     if (d.ok) { hideTicketModal(); await loadAll(false); }
   } else {
     if (!(Number(tk.mid) > 0)) { setToast('No price is stored for this trade, so it cannot be logged. Get a live quote first.', 'warn'); return; }
-    if (tk.strike == null || !tk.expiration) { setToast('Missing strike/expiration for paper log', 'warn'); return; }
+    if (tk.strike == null || !tk.expiration) { setToast('This order has no strike or date, so it cannot be logged', 'warn'); return; }
     const qty = Math.max(1, Number((tk.sizing || {}).qty || 1));
     const resp = await fetch('/desk/api/options/paper-log', {
       method: 'POST', headers: {'Content-Type':'application/json'},
@@ -712,10 +705,11 @@ async function logStagedWithThesis() {
         strike: tk.strike, long_strike: tk.long_strike ?? null, opt_type: tk.opt_type || 'put',
         entry_price: tk.mid, quantity: qty, max_loss_usd: (tk.sizing || {}).risk_per_contract_usd ?? null,
         entry_iv: tk.entry_iv ?? null, entry_delta: tk.entry_delta ?? null, ...meta,
+        stored_quote: !!(LAST_STAGED_OBJ?.request || {}).stored_quote, quote_spot: tk.spot ?? null, quote_day: (LAST_STAGED_OBJ?.request || {}).quote_day ?? null,
       }),
     });
     const d = await resp.json();
-    setToast(d.ok ? `Paper-logged ${tk.ticker} ${tk.strategy} with thesis` : ('Paper log err: ' + (d.error || '')), d.ok ? 'good' : 'bad');
+    setToast(d.ok ? `Paper trade logged: ${tk.ticker} ${tk.strategy}` : ('Not logged. ' + whyText(d.error)), d.ok ? 'good' : 'bad');
     if (d.ok) { hideTicketModal(); await loadAll(false); }
   }
 }
@@ -723,7 +717,7 @@ async function logStagedWithThesis() {
 function hideTicketModal() { document.getElementById('ticket-modal').classList.remove('open'); }
 function copyStagedTicket() {
   if (!LAST_STAGED_TICKET) return;
-  navigator.clipboard?.writeText(LAST_STAGED_TICKET).then(() => setToast('Broker ticket copied!', 'good')).catch(() => setToast('Copy blocked', 'warn'));
+  navigator.clipboard?.writeText(LAST_STAGED_TICKET).then(() => setToast('Order copied', 'good')).catch(() => setToast('The browser blocked the copy. Select the text and press Ctrl+C.', 'warn'));
 }
 function updateLiveFillK() {
   const side = document.getElementById('lf-side').value;
@@ -778,7 +772,7 @@ async function quickLogFill(filled) {
     ...currentStagedThesisMeta(),
   };
   if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
-    setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
+    setToast('Type the ticker, bid, ask and limit price', 'warn'); return;
   }
   const resp = await fetch('/desk/api/log-fill', {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
@@ -790,7 +784,7 @@ async function quickLogFill(filled) {
     if (stEl) stEl.textContent = `Logged #${d.fill_id} (${filled ? 'FILLED' : 'ABORTED'}, k=${Number(d.realized_k||0).toFixed(2)})`;
     setToast(`Fill #${d.fill_id} saved (${filled ? 'FILLED' : 'ABORTED'}, k=${Number(d.realized_k||0).toFixed(2)})`, filled ? 'good' : 'warn');
     await loadAll(false);
-  } else setToast('Log fill error: ' + (d.error || ''), 'bad');
+  } else setToast('Could not log the fill: ' + whyText(d.error));
 }
 
 async function submitRealFill() {
@@ -809,7 +803,7 @@ async function submitRealFill() {
     ...currentStagedThesisMeta(),
   };
   if (!body.ticker || isNaN(body.bid) || isNaN(body.ask) || isNaN(body.limit_posted)) {
-    setToast('Fill in Ticker, Bid, Ask, and Limit price'); return;
+    setToast('Type the ticker, bid, ask and limit price', 'warn'); return;
   }
   const resp = await fetch('/desk/api/log-fill', {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
@@ -819,7 +813,7 @@ async function submitRealFill() {
     hideTicketModal();
     setToast(`Fill #${d.fill_id} saved (k=${Number(d.realized_k||0).toFixed(2)}) · ${d.o1_progress_line || ''}`, 'good');
     await loadAll(false);
-  } else setToast('Log fill error: ' + (d.error || ''), 'bad');
+  } else setToast('Could not log the fill: ' + whyText(d.error));
 }
 
 """

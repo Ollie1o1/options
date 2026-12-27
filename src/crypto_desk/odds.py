@@ -199,6 +199,26 @@ def _band_px(paths: om.Paths, price: float) -> Dict[str, Tuple[float, float]]:
     return out
 
 
+def _regime(returns: np.ndarray, fit: om.GarchFit) -> Dict[str, Any]:
+    """How wild this week is, against the last four years."""
+    return {"vol_daily": fit.daily_vol_next, "vol_daily_usual": fit.daily_vol_long_run,
+            "vol_annual": math.sqrt(fit.s2_next * 365.0), "vol_annual_usual": math.sqrt(fit.var_mean * 365.0),
+            "calmer_than": float(np.mean(om.conditional_variance(returns, fit) > fit.s2_next)), "fit_fallback": fit.fallback}
+
+
+def _returns_for(coin: str, daily: pd.DataFrame, now_ms: int) -> np.ndarray:
+    returns = om.history_returns(daily, now_ms)
+    if len(returns) < om.MIN_RETURNS:
+        raise OddsError(f"{coin} needs {om.MIN_RETURNS} days of history; {len(returns)} are available.")
+    return returns
+
+
+def coin_regime(coin: str, daily: pd.DataFrame, *, now_ms: int) -> Dict[str, Any]:
+    """The `regime` part of `build_odds` alone: price history is all it needs, no live price and no option chain."""
+    returns = _returns_for(coin.upper(), daily, now_ms)
+    return _regime(returns, om.fit_garch(returns))
+
+
 def build_odds(
     coin: str, daily: pd.DataFrame, *, price: float, now_ms: int, horizon_days: int = TESTED_DAYS,
     side: Optional[str] = None, leverage: Optional[float] = None, stop_px: Optional[float] = None,
@@ -213,16 +233,13 @@ def build_odds(
     days = int(horizon_days)
     if days < 1 or days > max(HORIZONS):
         raise OddsError(f"Horizon must be 1 to {max(HORIZONS)} days.")
-    returns = om.history_returns(daily, now_ms)
-    if len(returns) < om.MIN_RETURNS:
-        raise OddsError(f"{coin} needs {om.MIN_RETURNS} days of history; {len(returns)} are available.")
+    returns = _returns_for(coin, daily, now_ms)
     fit = om.fit_garch(returns)
     seed = om.seed_for(coin, now_ms // om.DAY_MS * om.DAY_MS)
     paths = om.simulate(fit, days, n_paths=n_paths, seed=seed)
 
-    # How wild this week is, against the last four years
-    hist_var = om.conditional_variance(returns, fit)
-    calmer_than = float(np.mean(hist_var > fit.s2_next))
+    regime = _regime(returns, fit)
+    calmer_than = float(regime["calmer_than"])
     end = paths.close[:, -1]
     typical = float(np.std(np.exp(end) - 1.0))
     usual = math.sqrt(fit.var_mean * days)
@@ -269,9 +286,7 @@ def build_odds(
                   "usual_move": usual},
         "tape": tape,
         "fan": fan,
-        "regime": {"vol_daily": fit.daily_vol_next, "vol_daily_usual": fit.daily_vol_long_run,
-                   "vol_annual": math.sqrt(fit.s2_next * 365.0), "vol_annual_usual": math.sqrt(fit.var_mean * 365.0),
-                   "calmer_than": calmer_than, "fit_fallback": fit.fallback},
+        "regime": regime,
         "evidence": evidence(coin, days, ledger),
         "market": dict(market) if market else None,
     }

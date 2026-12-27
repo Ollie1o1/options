@@ -68,6 +68,8 @@ def _cached_weather(key: str, build: Any) -> Dict[str, Any]:
     return dict(val)
 from src.crypto_desk.profile import CryptoProfile, assert_no_secret_fields, save_crypto_profile
 
+from src.web_pace import wait_quiet
+
 logger = logging.getLogger("crypto_web")
 
 AUTO_REFRESH_SEC: float = 60.0
@@ -144,6 +146,8 @@ class CryptoWebApp:
 
         def work() -> None:
             try:
+                if not force:       # nobody pressed anything: let the page that is opening have the machine first
+                    wait_quiet(5.0)
                 self.desk.refresh(force=force)
                 self._error = ""
             except DeskError as exc:
@@ -309,7 +313,7 @@ class CryptoWebApp:
 
         lines = []
         for coin in ("BTC", "ETH"):
-            r = self.desk.coin_odds(coin)["regime"]
+            r = self.desk.coin_regime(coin)
             calm = float(r["calmer_than"])
             lines.append(f"{coin}: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
                          f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(calm)}.")

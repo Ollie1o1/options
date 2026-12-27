@@ -5,7 +5,7 @@ Fragments of the one compiled `TERMINAL_HTML` (`src/web_desk/ui/__init__.py`); o
 from __future__ import annotations
 
 JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
-  setToast('Scanning live 60-120d ETF spreads…');
+  setToast('Scanning fund spreads, 60 to 120 days out. About ten seconds…');
   showTab('today');
   try {
     const resp = await fetch('/desk/api/live-options?side=' + encodeURIComponent(side));
@@ -33,45 +33,45 @@ JS_LIVE_SANDBOX = """async function scanLiveEtfs(side = 'bull_put') {
     }).join('') || '<tr><td colspan="10" class="muted">0 live ETF spreads cleared <=25% spread cost right now.</td></tr>';
     const skipPairs = Object.entries(skipped).map(([k,v]) => `<b>${esc(k)}</b>: ${esc(v)}`);
     document.getElementById('t-live-skipped').innerHTML = skipPairs.length ? 'Not shown: ' + skipPairs.join(' · ') : '';
-    setToast(`Live ETFs: ${opps.length} found`);
+    setToast(`${opps.length} fund spread${opps.length === 1 ? '' : 's'} found`);
   } catch (err) {
-    setToast('Live ETF error: ' + err);
+    setToast('Could not scan the funds: ' + whyText(err));
   }
 }
 
 async function updatePricesLive(expand = false) {
-  if (BUSY_OPS.prices) { setToast('Price update already running…'); return; }
+  if (BUSY_OPS.prices) { setToast('Prices are already being updated'); return; }
   BUSY_OPS.prices = true;
-  setToast(expand ? 'Expanding OHLCV universe to 800+ liquid stocks & ETFs (may take ~1-2 min)…' : 'Updating daily OHLCV prices & FRED…');
+  setToast(expand ? 'Fetching prices for all 800 stocks. One to two minutes…' : 'Updating prices. About half a minute…');
   try {
     const d = await apiFetch('/desk/api/update-prices', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({expand: !!expand})
     });
     const r = d.result || {};
-    setToast(`Prices ${expand ? 'expanded' : 'updated'} (${r.updated || 0} new / ${r.symbols || 0} syms)`);
+    setToast(r.updated ? `Prices updated: ${r.updated} of ${r.symbols || 0} symbols had something new` : `Prices were already up to date (${r.symbols || 0} symbols)`, 'good');
     DISCOVER_DATA = null;
     await loadAll(true);
     if (document.getElementById('tab-discover')?.classList.contains('active')) await loadDiscover(true);
   } catch (err) {
-    setToast('Price update failed: ' + (err?.message || err));
+    setToast('Could not update prices: ' + whyText(err));
   } finally {
     BUSY_OPS.prices = false;
   }
 }
 
 async function refreshAlphaLive() {
-  if (BUSY_OPS.alpha) { setToast('Alpha refresh already running…'); return; }
+  if (BUSY_OPS.alpha) { setToast('Options data is already being updated'); return; }
   BUSY_OPS.alpha = true;
-  setToast('Refreshing Macro VIX, EDGAR, Earnings, OCC, FINRA & 60+ Hotlist Option Chains…');
+  setToast('Updating option quotes, filings, earnings dates and VIX. A minute or two…');
   try {
     const d = await apiFetch('/desk/api/alpha/refresh', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({chain_limit: 60, include_hotlist: true})
     });
-    setToast(`Alpha refreshed: chains ${d.chains?.archived ?? 0}/${d.chains?.requested ?? 60}, earn ${d.earnings?.saved ?? 0}, EDGAR ${d.edgar?.saved ?? 0}, FINRA ${d.finra?.regsho_saved ?? 0}`);
+    setToast(`Options data updated: quotes for ${d.chains?.archived ?? 0} of ${d.chains?.requested ?? 60} tickers, ${d.earnings?.saved ?? 0} earnings dates, ${d.edgar?.saved ?? 0} filings`, 'good');
     DISCOVER_DATA = null;
     await loadAll(true);
   } catch (err) {
-    setToast('Alpha refresh failed: ' + (err?.message || err));
+    setToast('Could not update options data: ' + whyText(err));
   } finally {
     BUSY_OPS.alpha = false;
   }
@@ -82,12 +82,12 @@ function toggleLiveTape() {
   if (LIVE_TAPE_TIMER) {
     clearInterval(LIVE_TAPE_TIMER);
     LIVE_TAPE_TIMER = null;
-    btn.textContent = 'LIVE TAPE: OFF';
+    btn.textContent = 'Live prices: off';
     btn.classList.remove('active');
-    setToast('Live tape stopped');
+    setToast('Live prices stopped');
     return;
   }
-  btn.textContent = 'LIVE TAPE: ON';
+  btn.textContent = 'Live prices: on';
   btn.classList.add('active');
   pollLiveQuotes();
   LIVE_TAPE_TIMER = setInterval(pollLiveQuotes, 60000);
@@ -101,15 +101,27 @@ async function pollLiveQuotes() {
     const d = await resp.json();
     const q = d.quotes || {};
     if (q.SPY) {
-      const chg = q.SPY.chg_1d_pct != null ? ` (${q.SPY.chg_1d_pct>=0?'+':''}${q.SPY.chg_1d_pct.toFixed(1)}%)` : '';
-      document.getElementById('tb-spy').textContent = `SPY $${q.SPY.price.toFixed(2)}${chg}`;
+      const chg = q.SPY.chg_1d_pct != null ? ` ${q.SPY.chg_1d_pct>=0?'+':''}${q.SPY.chg_1d_pct.toFixed(1)}%` : '';
+      setFact('tb-spy', `$${q.SPY.price.toFixed(2)}${chg}`, (q.SPY.chg_1d_pct || 0) >= 0 ? 'good' : 'bad', 'Live, fetched just now');
     }
-    setToast('Live quotes polled @ ' + new Date().toLocaleTimeString());
+    setToast('Live prices read at ' + new Date().toLocaleTimeString());
   } catch {}
 }
 
 const sbModeled = v => v.entry_price_context === 'Modeled option price';
-let SB_RUN = 0;
+let SB_RUN = 0, SB_BUSY = false, SB_AGAIN = false;
+/* The sliders answer while they move: the label at once, the comparison as fast as the server can follow the hand. */
+function sbLive() {
+  const t = +document.getElementById('sb-tgt').value;
+  document.getElementById('sb-tgt-v').textContent = (t >= 0 ? '+' : '') + t + '%';
+  document.getElementById('sb-days-v').textContent = document.getElementById('sb-days').value + ' days';
+  SB_AGAIN = true;
+  if (!SB_BUSY) sbFollow();
+}
+async function sbFollow() {
+  SB_BUSY = true;
+  try { while (SB_AGAIN) { SB_AGAIN = false; await runSandbox(); } } finally { SB_BUSY = false; }
+}
 async function runSandbox() {
   const run = ++SB_RUN;
   const tk = document.getElementById('sb-tk').value.trim().toUpperCase() || 'SPY';
@@ -119,15 +131,15 @@ async function runSandbox() {
   const risk = document.getElementById('sb-risk').value || '500';
   const acct = document.getElementById('sb-acct').value;
   const owns = document.getElementById('sb-owns').checked ? '1' : '0';
-  setToast(`Running sandbox for ${tk}…`);
   try {
     const url = `/desk/api/express?ticker=${encodeURIComponent(tk)}&dir=${dir}&target=${tgt}&days=${days}&risk=${risk}&account=${acct}&owns=${owns}`;
     const resp = await fetch(url);
     const d = await resp.json();
     if (run !== SB_RUN) return;        // a newer run, with other settings, is on its way
     if (d.error) throw new Error(d.error);
-    document.getElementById('sb-meta').textContent = d.unavailable ? d.ticker : `${d.ticker} $${Number(d.spot||0).toFixed(2)} · IV ${d.iv_pct}% · RND: ${d.rnd_source}`;
-    document.getElementById('sb-verdict').textContent = d.verdict || '';
+    document.getElementById('sb-meta').textContent = d.unavailable ? d.ticker : `${d.ticker} at $${Number(d.spot||0).toFixed(2)}. Options expect about ${d.iv_pct}% movement a year.`;
+    document.getElementById('sb-verdict').textContent = String(d.verdict || '').replace(/^BEST CHOICE( FOR THIS VIEW)?:/, 'Best choice for this view:').replace('HARD ABORT:', 'Walk away:');
+    document.getElementById('sb-note').innerHTML = d.quote_note ? `<div class="notice">${esc(d.quote_note)}</div>` : '';
     if (d.unavailable) {
       window._SB_DATA = null; window._SB_ROWS = []; LAST_TICKET_TEXT = '';
       for (const id of ['sb-svg', 'sb-chart-read', 'sb-ticket']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -139,8 +151,8 @@ async function runSandbox() {
     const rows = d.vehicles || [];
     document.querySelector('#sb-table tbody').innerHTML = rows.map((v, i) => `<tr class="clickable" onclick="showTicket(${i})">
       <td>${v.recommended ? '★ ' : ''}<b>${esc(v.vehicle)}</b><div class="muted" style="font-size:11px">${esc(v.description)}</div>${sbModeled(v) ? '<div class="warn" style="font-size:11px">Modelled price, no option quote</div>' : ''}</td>
-      <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'OK':'TAX'}</td>
-      <td class="num">$${Number(v.capital_at_risk_usd||0).toLocaleString()}</td>
+      <td class="${v.tfsa_legal?'good':'warn'}">${v.tfsa_legal?'Allowed':'Taxable only'}</td>
+      <td class="num ${v.capital_at_risk_usd > 1.05 * risk ? 'warn' : ''}"${v.capital_at_risk_usd > 1.05 * risk ? ` title="More than the ${usd(risk)} you set"` : ''}>${usd(v.capital_at_risk_usd||0)}</td>
       <td class="num">${Number(v.friction_pct_of_reward||0).toFixed(1)}%</td>
       <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">${usd(v.ev_view_net_usd||0)}</td>
       <td class="num">${(Number(v.pop_view||0)*100).toFixed(0)}%</td></tr>`).join('');
@@ -148,9 +160,9 @@ async function runSandbox() {
     window._SB_ROWS = rows;
     const recIdx = Math.max(0, rows.findIndex(v => v.recommended));
     showTicket(recIdx);
-    setToast(`Sandbox ready: ${d.ticker}`);
+    setToast(`${d.ticker}: ${rows.length} ways compared`);
   } catch (err) {
-    setToast('Sandbox error: ' + err);
+    if (run === SB_RUN) setToast('Could not compare: ' + whyText(err));
   }
 }
 
@@ -161,7 +173,7 @@ function showTicket(idx) {
     document.getElementById('sb-svg').innerHTML = renderSandboxSVG(window._SB_DATA, idx);
     const sbReadEl = document.getElementById('sb-chart-read');
     const sbRead = (window._SB_DATA.chart_reads || [])[idx] || null;
-    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'Sandbox Payoff & Density Read', factorsOpen: false }) : '';
+    if (sbReadEl) sbReadEl.innerHTML = sbRead ? renderChartReadCard(sbRead, { compact: true, title: 'What this chart says', factorsOpen: false }) : '';
   }
   const lines = [
     `ORDER TICKET // ${v.vehicle} (${v.tfsa_legal ? 'TFSA LEGAL' : 'TAXABLE ONLY'})`,
@@ -207,9 +219,9 @@ function renderSandboxSVG(d, vehIdx = 0) {
   const tgtAnchor = xTgtN < pL + 56 ? 'start' : xTgtN > W - pR - 56 ? 'end' : 'middle';
   window._SB_SVG_STATE = { px, pdf, pnl, spot: Number(d.spot || 0), vehName, W, H, pL, pR, pT, pB, loX, hiX, minP, maxP };
   return `<div class="svg-legend">
-      <span style="color:var(--info)"><i style="background:var(--info)"></i>Market Density (${esc(d.rnd_source)})</span>
-      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)} P&amp;L (${usd(minP)} to ${usd(maxP)})</span>
-      <span class="muted" style="margin-left:auto;font-size:11px">Hover to scrub</span>
+      <span style="color:var(--info)"><i style="background:var(--info)"></i>${/^svi/.test(d.rnd_source || '') ? 'Where option prices put it' : 'Where usual movement would take it'}</span>
+      <span style="color:var(--primary)"><i style="background:var(--primary)"></i>${esc(vehName)}: ${usd(minP)} to ${usd(maxP)}</span>
+      <span class="muted" style="margin-left:auto;font-size:11px">Point at the chart for exact figures</span>
     </div><svg class="chart-svg" viewBox="0 0 ${W} ${H}" onmousemove="sbHover(event,this)" onmouseleave="sbLeave(this)">
     <polygon points="${areaPts}" fill="var(--info)" opacity="0.18"/>
     <polygon points="${posPts}" fill="var(--good)" opacity="0.13"/>
@@ -350,8 +362,8 @@ function setCardTimeframe(tf) {
   const read = (d.chart_reads || {})[key] || (d.chart_reads || {})['1Y'] || null;
   if (readEl) {
     const acts = `<button type="button" class="btn good-btn" onclick="stageActiveCardStock()">Stage Shares</button>` +
-      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Sandbox</button>` +
-      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">Inspect Option Chain</button>`;
+      `<button type="button" class="btn go" onclick="document.getElementById('sb-tk').value='${esc(tk)}';showTab('sandbox');runSandbox()">Open in Payoff</button>` +
+      `<button type="button" class="btn" onclick="openWebChainFromScan('${esc(tk)}','');showTab('options')">See the option chain</button>`;
     readEl.innerHTML = read ? renderChartReadCard(read, {
       title: 'Personalized Chart Read',
       activeIv: key,
@@ -386,7 +398,7 @@ function stageActiveCardStock() {
 async function openCard(ticker) {
   const seq = ++_cardSeq;
   showTab('card');
-  document.getElementById('c-title').innerHTML = `EVIDENCE CARD // ${esc(ticker)}`;
+  document.getElementById('c-title').innerHTML = `Ticker card: ${esc(ticker)}`;
   document.getElementById('c-body').innerHTML = `<div class="card"><h3><span>Price</span></h3>${pcSkeleton(400, 'Loading ' + ticker + '…')}</div>`;
   try {
     const resp = await fetch('/desk/api/card/' + encodeURIComponent(ticker));
@@ -416,7 +428,7 @@ async function openCard(ticker) {
         </div>
         ${d.both_sides ? `<div class="card c12" id="c-sides">${sidesPanel(d.both_sides)}</div>` : ''}
         <div class="card c6">
-          <h3>Verdict &amp; Structure <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Sandbox</button></h3>
+          <h3>The answer, and how to trade it <button class="btn" onclick="document.getElementById('sb-tk').value='${esc(ticker)}';showTab('sandbox');runSandbox()">Open in Payoff</button></h3>
           <p><span class="pill ${d.verdict_style === 'green' ? 'good' : d.verdict_style === 'red' ? 'bad' : 'warn'}">${esc(d.verdict)}</span>
           <b>${esc(ticker)}</b> $${Number(dos.spot || 0).toFixed(2)} ${flags}</p>
           <ul>${(d.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}${(d.warnings || []).map(w => `<li class="warn">⚠ ${esc(w)}</li>`).join('')}</ul>
@@ -431,7 +443,7 @@ async function openCard(ticker) {
     setCardTimeframe('1Y');
   } catch (err) {
     if (seq !== _cardSeq) return;
-    document.getElementById('c-body').innerHTML = `<span class="bad">Failed to load card: ${esc(err)}</span>`;
+    document.getElementById('c-body').innerHTML = `<span class="bad">Could not load this card: ${esc(whyText(err))}</span>`;
   }
 }
 
@@ -625,7 +637,7 @@ function toggleRadarDiversify() {
   RADAR_DIVERSIFY = !RADAR_DIVERSIFY;
   const btn = document.getElementById('btn-radar-div');
   if (btn) {
-    btn.textContent = 'Diversify: ' + (RADAR_DIVERSIFY ? 'ON' : 'OFF');
+    btn.textContent = 'One per sector: ' + (RADAR_DIVERSIFY ? 'on' : 'off');
     btn.classList.toggle('active', RADAR_DIVERSIFY);
   }
   renderRadarTable();
@@ -688,6 +700,7 @@ function stageRadarOpp(idx) {
   if (isOpt) {
     openStageTicket({
       asset_type: 'option',
+      stored_quote: true,
       ticker: o.ticker,
       strategy: o.playbook_label || 'Bull Put',
       direction: o.direction || '',
@@ -748,6 +761,7 @@ function stageBestActionDte(idx) {
     asset_type: 'option',
     ticker: r.ticker,
     strategy: r.bucket_key === '60_120D' ? 'O1 Bull Put' : 'Bull Put',
+    stored_quote: /^archive:/.test(r.quote_source || ''), quote_day: (r.quote_source || '').replace(/^archive:/, ''),
     is_credit: true,
     tfsa_legal: false,
     ...creditQuote(r.credit_mid, r.credit_cross),
@@ -774,9 +788,9 @@ function showDiscSub(sub) {
 
 async function loadDiscover(force = false) {
   if (DISCOVER_DATA && !force) { renderBroadScreener(); renderDiscoverLenses(); return; }
-  if (BUSY_OPS.discover) { setToast('Discovery scan already running…'); return; }
+  if (BUSY_OPS.discover) { setToast('Discover is already loading'); return; }
   BUSY_OPS.discover = true;
-  setToast('Scanning all tracked equities & 11 discovery lenses…');
+  setToast('Loading every tracked stock…');
   try {
     DISCOVER_DATA = await apiFetch('/desk/api/discover');
     const u = DISCOVER_DATA.universe_stats || {};
@@ -788,9 +802,9 @@ async function loadDiscover(force = false) {
       ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click Update options data')}</span>`;
     renderBroadScreener();
     renderDiscoverLenses();
-    setToast(`Discovery ready: ${DISCOVER_DATA.screener_count || 0} liquid tickers screened`);
+    setToast(`${DISCOVER_DATA.screener_count || 0} stocks and funds ready`);
   } catch (err) {
-    setToast('Discovery error: ' + (err?.message || err));
+    setToast('Could not load Discover: ' + whyText(err));
   } finally {
     BUSY_OPS.discover = false;
   }
@@ -822,12 +836,12 @@ document.addEventListener('click', e => {
 
 const _BROAD_PRESET_LABELS = {
   all: 'All',
-  favor_leaders: 'FAVOR Leaders',
+  favor_leaders: 'Strong sectors',
   pullbacks: 'Pullbacks',
-  hot_flow: 'Hot Flow',
-  near_high: 'Near 52wH',
-  oversold: 'RSI(2)≤15',
-  options: 'Has Options',
+  hot_flow: 'Unusual flow',
+  near_high: 'Near 52-week high',
+  oversold: 'Oversold',
+  options: 'Has option quotes',
   etfs: 'ETFs',
 };
 

@@ -389,9 +389,11 @@ def _load_crypto_daily_close(coin: str, *, crypto_db: Optional[str] = None) -> A
     try:
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
+            from src.crypto_desk.db import candles_of
+
+            where, names = candles_of(con, coin)
             rows = con.execute(
-                "SELECT open_time_ms, close FROM perp_candles WHERE upper(coin)=? AND interval='1d' ORDER BY open_time_ms",
-                (coin.upper(),),
+                f"SELECT open_time_ms, close FROM perp_candles WHERE {where} AND interval='1d' ORDER BY open_time_ms, rowid", names,
             ).fetchall()
         finally:
             con.close()

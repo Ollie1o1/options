@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from src.web_chrome import SHARED_CSS
 from src.web_vendor import vendor_asset
+from src import web_pace as pace
 from src.web_desk.builders import (
     build_desk_card,
     build_desk_discover,
@@ -177,6 +178,23 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
             return True
 
         def do_GET(self) -> None:
+            if not self.path.startswith("/health"):
+                pace.ensure_loaded()
+            if self.path.startswith(("/health", "/now/api/data")):      # background checks, nobody is waiting on these
+                self._get()
+                return
+            with pace.request(), pace.turn(self.path):
+                self._get()
+
+        def do_POST(self) -> None:
+            pace.ensure_loaded()
+            with pace.request():
+                self._post()
+
+        def _get(self) -> None:
+            if self.path == "/health":
+                self._send(200, b'{"status":"ok"}', "application/json")
+                return
             if self._crypto("GET") or self._decide("GET") or self._now():
                 return
             parsed = urllib.parse.urlparse(self.path)
@@ -191,9 +209,6 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             if path == "/favicon.ico":
                 self._send(200, _FAVICON_SVG, "image/svg+xml", {"Cache-Control": "public, max-age=86400"})
-                return
-            if path == "/health":
-                self._send(200, b'{"status":"ok"}', "application/json")
                 return
             if path == "/desk/api/overview":
                 ref = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")
@@ -346,7 +361,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
                 return
             self._send(404, b'{"error":"not found"}', "application/json")
 
-        def do_POST(self) -> None:
+        def _post(self) -> None:
             if self._crypto("POST") or self._decide("POST"):
                 return
             parsed = urllib.parse.urlparse(self.path)
@@ -401,6 +416,7 @@ def serve_web_terminal(host: str = "127.0.0.1", port: int = 8000) -> None:
     class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
         allow_reuse_address = True
         daemon_threads = True
+        request_queue_size = 128      # the standard 5 refuses connections when a page asks for several things at a busy moment
 
     srv = _ReusableThreadingHTTPServer((host, int(port)), _Handler)
     try:

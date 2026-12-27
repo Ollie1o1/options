@@ -291,7 +291,7 @@ vm.createContext(ctx);
 vm.runInContext(src + '\n;globalThis.__S = S;', ctx);
 ctx.__S.weeklyReview = wr;
 const html = ctx.weeklyReviewCardHtml();
-for (const tok of ['Weekly Automated Quant Review', 'Deserved Win', 'Disciplined Loss', 'Lucky Win', 'Self-Inflicted Loss', 'Post-Loss Tilt', 'Chart Read Adhere vs Override', 'BREAKS Stop Traps', 'BROKE_RULES Cost', 'BEHAVIORAL TILT GUARD ACTIVE']) {
+for (const tok of ['Your week, and habits to watch', 'Deserved Win', 'Disciplined Loss', 'Lucky Win', 'Self-Inflicted Loss', 'New trades within 4 hours of a loss', 'Followed the chart read, or not', 'BREAKS Stop Traps', 'BROKE_RULES Cost', 'BEHAVIORAL TILT GUARD ACTIVE']) {
   if (!html.includes(tok)) throw new Error('/decide weekly review missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in /decide weekly review');

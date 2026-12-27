@@ -39,7 +39,7 @@ from src.equity_playbooks.rebalance import compute_tfsa_rebalance, parse_holding
 from src.profile import load_profile
 from src.probability_lab.view import apply_view
 from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
-from src.structure.chain_data import load_chain_for_horizon
+from src.structure.chain_data import load_chain_for_horizon, quotes_fit_price
 from src.structure.express import _build_lognormal_density, compare_vehicles
 from src.structure.types import DetailedView, VehicleComparison
 from src.topdown.scenario_review import BOOK_DB
@@ -115,7 +115,7 @@ def build_rnd_comparison_figure(
         allow_live=False,
         build_rnd=True,
     )
-    if sl is not None and sl.rnd_density is not None:
+    if sl is not None and sl.rnd_density is not None and quotes_fit_price(sl, spot):
         q_mkt = sl.rnd_density
         src_lbl = f"{sl.source}/{sl.rnd_source} ({sl.dte}d)"
     else:

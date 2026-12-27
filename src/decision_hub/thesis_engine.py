@@ -351,11 +351,13 @@ def _lookup_close_on_or_after(
             lo_ms = int(dt.datetime.combine(target_date, dt.time.min, tzinfo=dt.timezone.utc).timestamp() * 1000)
             hi_ms = int(dt.datetime.combine(target_date + dt.timedelta(days=max_slip_days + 1), dt.time.min, tzinfo=dt.timezone.utc).timestamp() * 1000)
             with closing(sqlite3.connect(cp.resolve().as_uri() + "?mode=ro", uri=True, timeout=3.0)) as con:
+                from src.crypto_desk.db import candles_of
+
+                where, names = candles_of(con, sym)
                 row = con.execute(
-                    "SELECT open_time_ms, close FROM perp_candles "
-                    "WHERE upper(coin) = ? AND interval = '1d' AND open_time_ms >= ? AND open_time_ms <= ? "
-                    "ORDER BY open_time_ms ASC LIMIT 1",
-                    (sym, lo_ms, hi_ms),
+                    f"SELECT open_time_ms, close FROM perp_candles WHERE {where} AND interval = '1d' "
+                    "AND open_time_ms >= ? AND open_time_ms <= ? ORDER BY open_time_ms ASC, rowid LIMIT 1",
+                    (*names, lo_ms, hi_ms),
                 ).fetchone()
                 if row and _finite(row[1]) is not None and float(row[1]) > 0:
                     d_iso = dt.datetime.fromtimestamp(int(row[0]) / 1000.0, tz=dt.timezone.utc).date().isoformat()

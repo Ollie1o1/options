@@ -80,3 +80,22 @@ def test_the_snapshot_carries_the_view_and_the_terminal_draws_it(env: Dict[str, 
         text = con.export_text()
         assert "LONGS" in text and "SHORTS" in text and "NO TRADE" in text and view["headline"] in text
         assert all(r["coin"] in text for k in ("longs", "shorts", "no_trade") for r in view[k])
+
+
+def test_the_backdrop_is_worked_out_once_per_scan(env: Dict[str, Any], monkeypatch: Any) -> None:  # noqa: F811
+    """The page asks every few seconds. Reading the backdrop from the price database each time took seconds during a scan."""
+    asked: List[int] = []
+
+    def regime() -> Dict[str, Any]:
+        asked.append(1)
+        if len(asked) == 1:
+            raise RuntimeError("database busy")
+        return {"posture": f"P{len(asked)}"}
+
+    monkeypatch.setattr("src.regime_router.build_cross_asset_regime", regime)
+    first = env["desk"].refresh()
+    seen = [snapshot_payload(first)["cross_asset_regime"].get("posture") for _ in range(4)]
+    assert seen == [None, "P2", "P2", "P2"]              # a failed read is tried again, a good one is kept
+    second = env["desk"].refresh(force=True)
+    assert second is not first
+    assert snapshot_payload(second)["cross_asset_regime"]["posture"] == "P3"

@@ -130,6 +130,64 @@ class ChainSlice:
         return min(pool, key=lambda c: abs(abs(c.delta or 0.0) - target_abs_delta))
 
 
+def quotes_fit_price(sl: Optional[ChainSlice], spot: Optional[float]) -> bool:
+    """Whether the quotes in `sl` can be set against the stock at `spot`.
+
+    An option's price belongs to the stock price it was quoted at. After SPY rose from $696 to $740, a stored $0.30 call
+    looked like $1,500 of value for $31. Room is given for half a usual day (never under 0.5%): the two are read minutes
+    apart. A slice that does not know its own price passes, because there is nothing to compare."""
+    if sl is None or not sl.spot or not spot or sl.spot <= 0 or spot <= 0:
+        return True
+    return _price_still_fits(float(sl.spot), float(spot), sl.atm_iv)
+
+
+def _price_still_fits(quoted_at: float, spot: float, iv: Optional[float]) -> bool:
+    return abs(spot / quoted_at - 1.0) <= max(0.005, 0.5 * float(iv or 0.0) / math.sqrt(252.0))
+
+
+def _spot_stored_on(symbol: str, day: str, chain_db: str) -> Optional[float]:
+    full = repo_path(chain_db)
+    if not os.path.exists(full):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT spot FROM chain_snapshots WHERE symbol = ? AND snap_date = ? AND spot > 0 LIMIT 1", (symbol, day)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return float(row[0]) if row else None
+
+
+def old_quote_note(
+    symbol: str,
+    *,
+    quoted_at: Optional[float] = None,
+    quote_day: Optional[str] = None,
+    iv: Optional[float] = None,
+    ohlcv_db: str = "data/equity_ohlcv.db",
+    chain_db: str = "data/chain_archive.db",
+) -> Optional[str]:
+    """Why a stored option price cannot start a trade today, or None when it can.
+
+    `quoted_at` is the stock's price when the option was quoted; `quote_day` finds the one stored with that day's quotes.
+    For stored prices only: a live quote is read together with its stock."""
+    from src.radar.scanners import load_local_ohlcv_safe
+
+    sym = str(symbol or "").upper().strip()
+    got = load_local_ohlcv_safe(ohlcv_db, symbols=[sym]).get(sym)
+    if got is None or not len(got[1]):
+        return None
+    now = float(got[1][-1])
+    if not quoted_at and quote_day:
+        quoted_at = _spot_stored_on(sym, str(quote_day)[:10], chain_db)
+    if not quoted_at or quoted_at <= 0 or now <= 0 or _price_still_fits(float(quoted_at), now, iv):
+        return None
+    return (f"This option price was stored when {sym} was at ${float(quoted_at):,.2f}. {sym} is at ${now:,.2f} now, so the "
+            "option no longer costs that. Scan live, or load the live chain, and use the new price.")
+
+
 def cached_dividend_yield(symbol: str) -> float:
     """Offline trailing dividend yield (decimal) for ETFs & known symbols, else 0.0."""
     sym = str(symbol or "").upper().strip()

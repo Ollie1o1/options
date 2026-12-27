@@ -234,7 +234,7 @@ if (!bHtml.includes('H4 OPEN-SPREAD WARNING') || !bHtml.includes('09:30–10:15 
 if (/NaN|undefined/.test(bHtml)) throw new Error('NaN/undefined in H4 modal banner');
 ctx.renderDeskExecutionCoach(ec);
 const cHtml = byId['b-exec-coach'].innerHTML;
-if (!cHtml.includes('Realized Median k') || !cHtml.includes('0.35 O1 hurdle') || !cHtml.includes('Crypto Maker ALO')) {
+if (!cHtml.includes('Price given up, typical fill') || !cHtml.includes('Aim for 0.35 or less') || !cHtml.includes('Resting crypto orders filled')) {
   throw new Error('Desk Execution Coach missing tokens');
 }
 if (/NaN|undefined/.test(cHtml)) throw new Error('NaN/undefined in Desk Execution Coach');
@@ -277,7 +277,7 @@ ctx.__S.execCoach.data = {
   plan_median_ttf_min: 22.0, status: 'HEALTHY', coaching_note: 'Maker ALO fill rate 70% (7/10)'
 };
 const html = ctx.cryptoExecCoachSection();
-for (const tok of ['Maker ALO vs Missed-Fill Audit', '70%', '80%', '$14.50', '22m']) {
+for (const tok of ['How well your orders fill', '70%', '80%', '$14.50', '22 min']) {
   if (!html.includes(tok)) throw new Error('Crypto exec coach missing ' + tok);
 }
 if (/NaN|undefined/.test(html)) throw new Error('NaN/undefined in Crypto exec coach');

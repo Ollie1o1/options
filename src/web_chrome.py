@@ -20,7 +20,9 @@ from __future__ import annotations
 
 from src.both_sides_ui import SIDES_CSS, SIDES_JS
 from src.price_chart_ui import PRICE_CHART_CSS, PRICE_CHART_JS
+from src.web_feel import FEEL_CSS, FEEL_JS
 from src.web_nav import NAV_CSS, NAV_JS
+from src.web_words import WORDS_CSS, WORDS_JS
 
 SHARED_THEME_KEY = "options-desk-theme"
 SHARED_DENSITY_KEY = "options-desk-density"
@@ -172,7 +174,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
-td.num, td.n, .kpi b, .badge, .pill, .tier, .tag, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
+td.num, td.n, .kpi b, .ctx-pill, .cal-pill, .ticket, .mono, .mono-pre,
 .mchip b, input, select, svg text, dd, code, kbd {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -508,7 +510,6 @@ th {
   font-family: var(--font-ui);
   font-weight: 600;
   font-size: 11px;
-  text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 7px 10px 7px 0;
   border-bottom: 1px solid var(--line);
@@ -791,7 +792,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   margin-bottom: 6px;
 }
 .cr-kicker {
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; 
   color: var(--muted);
 }
 .cr-stance {
@@ -864,7 +865,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   border-radius: 6px; padding: 8px 10px; min-width: 0;
 }
 .cr-col-h {
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.055em;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.055em;
   color: var(--muted); margin: 0 0 5px; display: flex; justify-content: space-between; align-items: center;
 }
 .cr-list { margin: 0; padding-left: 15px; font-size: 12px; color: var(--ink); line-height: 1.45; }
@@ -880,7 +881,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 }
 .cr-fac-wrap summary {
   cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em;
   color: var(--muted); user-select: none; padding: 2px 0;
 }
 .cr-fac-wrap summary::-webkit-details-marker { display: none; }
@@ -935,7 +936,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 .thesis-lock-row {
@@ -976,7 +976,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
 .pf-kpi span {
   display: block;
   font-size: 10px;
-  text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
 }
@@ -1135,7 +1134,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); 
   border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   font-variant-numeric: tabular-nums;
 }
-.up-shock-tbl th { text-align: right; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.up-shock-tbl th { text-align: right; color: var(--muted); font-size: 10.5px; letter-spacing: 0.04em; }
 .up-shock-tbl th:first-child, .up-shock-tbl td:first-child { text-align: left; }
 .up-shock-tbl td { text-align: right; font-family: var(--font-mono); }
 .up-shock-tbl td:first-child { font-family: var(--font-sans); font-weight: 600; color: var(--strong); }
@@ -1652,16 +1651,13 @@ function paintUnifiedHeatBadge(el, u) {
   const st = String(h.status || 'COOL').toLowerCase();
   const tone = st === 'hot' ? 'tone-hot' : st === 'elevated' ? 'tone-elevated' : st === 'normal' ? 'tone-normal' : 'tone-cool';
   el.className = 'up-badge ' + tone;
-  const cPct = typeof h.combined_heat_pct === 'number' && isFinite(h.combined_heat_pct) ? h.combined_heat_pct.toFixed(1) : '0.0';
-  const capPct = typeof h.cap_pct === 'number' && isFinite(h.cap_pct) ? Math.round(h.cap_pct) : 10;
-  el.textContent = 'X-HEAT ' + cPct + '%/' + capPct + '% · ' + String(h.status || 'COOL');
+  el.textContent = heatText(h);
   const g = u.greeks || {};
   const corr = u.correlation || {};
   const c30 = typeof corr.corr_30d === 'number' && isFinite(corr.corr_30d) ? corr.corr_30d.toFixed(2) : 'n/a';
-  el.title = 'Combined Cross-Desk Risk Heat: ' + _upUsd(h.combined_risk_usd, false)
-    + ' (naive sum ' + _upUsd(h.naive_sum_risk_usd, false) + ', 30d BTC-SPY corr ' + c30 + ')'
-    + ' | SPY-Beta Delta ' + _upUsd(g.spy_beta_delta_usd, true)
-    + ' | Crisis -7%/-15%: ' + _upUsd(h.worst_crisis_pnl_usd, true);
+  el.title = 'Risk in every open position, ' + plainWord(h.status || 'COOL') + ': ' + _upUsd(h.combined_risk_usd, false)
+    + ' together (' + _upUsd(h.naive_sum_risk_usd, false) + ' if simply added up; 30-day link between Bitcoin and SPY ' + c30 + ').'
+    + ' It moves like ' + _upUsd(g.spy_beta_delta_usd, true) + ' of SPY. Worst crisis tested: ' + _upUsd(h.worst_crisis_pnl_usd, true) + '.';
 }
 
 function renderUnifiedPortfolioHtml(u, opts) {
@@ -1689,11 +1685,11 @@ function renderUnifiedPortfolioHtml(u, opts) {
     <div class="pf-kpi"><span>Net Vega$ / 1% IV</span><b class="${_upCls(g.vega_1pct_usd)}">${_upUsd(g.vega_1pct_usd, true)}</b><small>Options surface sensitivity</small></div>
     <div class="pf-kpi"><span>Net Gamma$ / 1%</span><b class="${_upCls(g.gamma_1pct_usd)}">${_upUsd(g.gamma_1pct_usd, true)}</b><small>Δ$ shift per +1% spot move</small></div>
     <div class="pf-kpi"><span>Combined Heat</span><b class="${st === 'hot' ? 'bad' : st === 'elevated' ? 'warn' : 'good'}">${typeof h.combined_heat_pct === 'number' ? h.combined_heat_pct.toFixed(1) : '0.0'}% / ${typeof h.cap_pct === 'number' ? h.cap_pct.toFixed(0) : '10'}%</b><small>${_upUsd(h.combined_risk_usd, false)} corr-adj vs ${_upUsd(h.naive_sum_risk_usd, false)} naive</small></div>
-    <div class="pf-kpi"><span>Total Capital Base</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
+    <div class="pf-kpi"><span>Capital counted</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
   </div>`;
 
   const corrStrip = `<div class="up-corr-strip">
-    <span class="up-badge ${tone}">${_pcEsc(h.badge_text || 'X-HEAT')}</span>
+    <span class="up-badge ${tone}">${_pcEsc(heatText(h))}</span>
     <span><b>BTC–SPY Corr:</b> <span class="mono">30d ${c30}</span> · <span class="mono">90d ${c90}</span> · <span class="mono">β ${bSpy}</span> <span class="muted">(${_pcEsc(regLabel)}${corr.overlap_days ? ', ' + corr.overlap_days + 'd' : ''})</span></span>
     <span class="muted" style="margin-left:auto">Eq risk ${_upUsd(h.equity_tactical_risk_usd, false)} · Cr risk ${_upUsd(h.crypto_tactical_risk_usd, false)}${h.diversification_savings_usd > 1 ? ' · Div offset ' + _upUsd(h.diversification_savings_usd, false) : ''}</span>
   </div>`;
@@ -1731,7 +1727,7 @@ function renderUnifiedPortfolioHtml(u, opts) {
   }).join('');
 
   const shockTable = `<div style="overflow-x:auto"><table class="up-shock-tbl">
-    <thead><tr><th>Joint Crisis Scenario</th><th>TFSA Core</th><th>Eq Picks</th><th>Options (BS)</th><th>Crypto</th><th>Total Shock P&amp;L</th></tr></thead>
+    <thead><tr><th>If this happens</th><th>TFSA Core</th><th>Eq Picks</th><th>Options</th><th>Crypto</th><th>All together</th></tr></thead>
     <tbody>${shockRows}</tbody>
   </table></div>`;
 
@@ -1761,8 +1757,8 @@ function renderUnifiedPortfolioHtml(u, opts) {
 }
 // ---- end shared quant UI kit ----
 """.strip()
-UI_KIT_JS = UI_KIT_JS + PRICE_CHART_JS + NAV_JS + SIDES_JS
-SHARED_CSS = SHARED_CSS + PRICE_CHART_CSS + NAV_CSS + SIDES_CSS
+UI_KIT_JS = UI_KIT_JS + WORDS_JS + FEEL_JS + PRICE_CHART_JS + NAV_JS + SIDES_JS
+SHARED_CSS = SHARED_CSS + FEEL_CSS + WORDS_CSS + PRICE_CHART_CSS + NAV_CSS + SIDES_CSS
 
 
 def theme_js(

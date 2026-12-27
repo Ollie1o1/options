@@ -223,7 +223,7 @@ S.replay.stats = {
 };
 ctx.renderReplay();
 const html1 = byId['tab-replay'].innerHTML;
-for (const tok of ['Blind Historical Bar-Replay Gym', 'BLIND-777', 'As-Of Chart Read', 'Rolling 20 Reps', 'Rolling 50 Reps', 'BREAKS Stop Traps']) {
+for (const tok of ['Practise on past charts', 'BLIND-777', 'As-Of Chart Read', 'Rolling 20 Reps', 'Rolling 50 Reps', 'BREAKS Stop Traps']) {
   if (!html1.includes(tok)) throw new Error('Pre-commit replay UI missing ' + tok);
 }
 if (/NaN|undefined/.test(html1)) throw new Error('NaN/undefined in pre-commit replay UI');

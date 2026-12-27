@@ -14,6 +14,13 @@
 - Web app: `opt web` opens the front page `/now` (`src/now_desk/`). Every screen of every page is listed once in `src/web_nav.py`
   under five sections (Now, Ideas, Evaluate, Book, Research); a new screen gets its entry there. The front page
   records no picks and starts no orders; the only rows it changes are paper trades that are due to close.
+- Each market has one colour and one mark, set in `src/web_nav.py` (`data-market` on `<html>`); a row or card on a shared screen gets
+  `mkIcon(kind)`. Engine codes never reach a page as they are: `src/web_words.py` gives the words, and a new code gets an entry there.
+  Button, slider and loading behaviour is shared in `src/web_feel.py`.
+- Page speed is kept in `src/web_pace.py`. A module a page first imports inside a function goes in `ENGINES` (loading from several requests
+  at once deadlocks); a slow request that reads only stored data goes in `STORED`. `CryptoDesk._lock` is held for a whole market scan, so
+  never take it to answer a page. Look coins up with `crypto_desk.db.candles_of`, not `UPPER(coin) = ?`.
+- A stored option quote is only used against the share price it was quoted at: `chain_data.quotes_fit_price` and `old_quote_note`.
 - What needs a refresh before a page is used is decided in one place, `src/data_status.py`, and shown under the tabs of every
   page (`/now/api/data`, drawn by `src/web_nav.py`). A new data source a screen depends on gets an item there. Long updates run
   inside `data_status.refreshing(...)`, which refuses a second run.
