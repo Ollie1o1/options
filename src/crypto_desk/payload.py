@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import time
+import weakref
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from src.crypto_desk.alerts import detect_crypto_events
@@ -286,6 +287,38 @@ def _with_closed(row: Dict[str, Any], closed_research: Mapping[str, str]) -> Dic
     return {**row, "actionable": False, "gates": [*gate_rows((GATE,)), *(row.get("gates") or [])]}
 
 
+# The last scan shown and the backdrop that goes with it.
+_backdrop_of: Tuple[Optional["weakref.ref[DeskSnapshot]"], Dict[str, Any]] = (None, {})
+
+
+def _backdrop(snap: DeskSnapshot) -> Dict[str, Any]:
+    """The market backdrop for one scan, worked out the first time that scan is shown.
+
+    It reads some 8,000 stored prices. The page asks every few seconds, and while the next scan runs each of those rows has
+    to win the interpreter back, so the answer took up to six seconds and the crypto screens stayed empty."""
+    global _backdrop_of
+    held, value = _backdrop_of
+    if held is not None and held() is snap:
+        return dict(value)
+    try:
+        from src.regime_router import build_cross_asset_regime
+
+        xr = build_cross_asset_regime()
+    except Exception:  # noqa: BLE001 - the desk stands without it, and the next request tries again
+        return {}
+    crypto = xr.get("crypto") or {}
+    value = {
+        "posture": xr.get("posture"),
+        "headline": xr.get("headline"),
+        "crypto_playbook": xr.get("crypto_playbook"),
+        "crowding_state": crypto.get("crowding_state"),
+        "crowding_note": crypto.get("crowding_note"),
+        "etf_execution_note": crypto.get("etf_execution_note"),
+    }
+    _backdrop_of = (weakref.ref(snap), value)
+    return dict(value)
+
+
 def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     b = snap.bundle
     p = snap.profile
@@ -317,21 +350,7 @@ def snapshot_payload(snap: DeskSnapshot, closed: Optional[List[Dict[str, Any]]] 
         except Exception:
             return []
 
-    cross_regime: Dict[str, Any] = {}
-    try:
-        from src.regime_router import build_cross_asset_regime
-
-        xr = build_cross_asset_regime()
-        cross_regime = {
-            "posture": xr.get("posture"),
-            "headline": xr.get("headline"),
-            "crypto_playbook": xr.get("crypto_playbook"),
-            "crowding_state": (xr.get("crypto") or {}).get("crowding_state"),
-            "crowding_note": (xr.get("crypto") or {}).get("crowding_note"),
-            "etf_execution_note": (xr.get("crypto") or {}).get("etf_execution_note"),
-        }
-    except Exception:
-        pass
+    cross_regime = _backdrop(snap)
 
     payload = {
         "asof_ms": snap.asof_ms,
