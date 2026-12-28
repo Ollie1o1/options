@@ -386,6 +386,9 @@ def parse_polymarket_macro(
         if bid is None or ask is None or bid <= 0.0 or ask < bid or (ask - bid) > max_spread:
             continue
         mid_pct = round(0.5 * (bid + ask) * 100.0, 1)
+        # Drop near-zero lottery tickets and already-decided markets (<2% or >98%) so real macro odds lead
+        if mid_pct < 2.0 or mid_pct > 98.0:
+            continue
         vol24 = float(m.get("volume24hr") or 0.0)
         shift_pts: Optional[float] = None
         raw_chg = m.get("oneDayPriceChange")
@@ -585,6 +588,14 @@ def usable_policy_markets(
         q = str(m.get("question") or "")
         if unusable_policy_contract(q, m.get("end_date"), on=ref):
             continue
+        p_raw = m.get("prob_pct")
+        if p_raw is not None:
+            try:
+                pf = float(p_raw)
+                if pf < 2.0 or pf > 98.0:
+                    continue
+            except (TypeError, ValueError):
+                pass
         row = {**m, "theme": classify_policy_theme(q)}
         if old:
             row["shift_24h_pts"] = None

@@ -12,13 +12,24 @@ JS_DESK_BOOK = r"""function head(d) {
     ? 'Scanning…'
     : s
       ? `Scanned ${ageSec < 60 ? ageSec + ' s' : Math.round(ageSec / 60) + ' min'} ago${isStale ? ', press Scan now' : ''}`
-      : 'Not scanned yet';
-  $('h-age').className = d.refreshing ? 'muted scanning' : (isStale ? 'warn' : (s ? 'good' : 'muted'));
+      : (d.error ? 'Scan failed' : 'Not scanned yet');
+  $('h-age').className = d.refreshing ? 'muted scanning' : (isStale ? 'warn' : (s ? 'good' : (d.error ? 'bad' : 'muted')));
   $('b-scan').disabled = d.refreshing;
   $('b-scan').classList.toggle('go', isStale || !s);
   let n = '';
-  if (d.error) n += `<div class="notice bad"><b>${esc(d.error)}</b>${s?' Showing the last good scan.':''}</div>`;
-  if (!s) { $('notices').innerHTML = n + `<div class="notice">${d.refreshing?'First scan is running. It downloads price history for each coin, which takes about a minute; later scans take seconds.':'No scan yet. Press Scan now.'}</div>`; return; }
+  if (d.error && (s || !d.refreshing)) {
+    n += `<div class="notice bad"><b>${esc(d.error)}</b>${s ? ' Showing the last good scan.' : ' Check your connection and press Scan now to retry.'}</div>`;
+  }
+  if (!s) {
+    if (d.refreshing) {
+      $('notices').innerHTML = `<div class="notice">${d.error ? 'Retrying crypto scan…' : 'First scan is running. It downloads price history for each coin, which takes about a minute; later scans take seconds.'}</div>`;
+    } else if (n) {
+      $('notices').innerHTML = n;
+    } else {
+      $('notices').innerHTML = '<div class="notice">No scan yet. Press Scan now.</div>';
+    }
+    return;
+  }
   const bad = s.pipes.filter(x => x.status==='error');
   if (bad.length) n += `<div class="notice">Working without: ${bad.map(x=>esc(x.name)).join(', ')}. Anything that depends on them is marked unavailable.</div>`;
   $('notices').innerHTML = n;

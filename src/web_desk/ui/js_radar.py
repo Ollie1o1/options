@@ -155,6 +155,7 @@ async function runSandbox() {
       <td class="num ${v.capital_at_risk_usd > 1.05 * risk ? 'warn' : ''}"${v.capital_at_risk_usd > 1.05 * risk ? ` title="More than the ${usd(risk)} you set"` : ''}>${usd(v.capital_at_risk_usd||0)}</td>
       <td class="num">${Number(v.friction_pct_of_reward||0).toFixed(1)}%</td>
       <td class="num ${v.ev_view_net_usd>=0?'good':'bad'}">${usd(v.ev_view_net_usd||0)}</td>
+      <td class="num muted">${v.pop_mkt != null ? (Number(v.pop_mkt)*100).toFixed(0) + '%' : '—'}</td>
       <td class="num">${(Number(v.pop_view||0)*100).toFixed(0)}%</td></tr>`).join('');
     window._SB_DATA = d;
     window._SB_ROWS = rows;
@@ -488,22 +489,47 @@ function renderRRG(rows) {
   }).join('');
   const placed = pts.map((p, idx) => {
     const cxN = sx(p.x), cyN = sy(p.y);
-    const flip = cxN > W - pR - 56;
-    return { p, idx, cxN, cyN, flip, lx: flip ? cxN - 9 : cxN + 9, ly: cyN + 3.5 };
+    const w = (p.core ? 10 : 0) + String(p.etf || '').length * 6.8 + 4;
+    const flip = cxN > W - pR - w - 14;
+    return { p, idx, cxN, cyN, w, flip, lx: flip ? cxN - 9 : cxN + 9, ly: cyN + 3.5 };
   });
-  for (let pass = 0; pass < 5; pass++) {
+  // For tightly clustered dots, alternate left/right side if room allows so fewer labels stack vertically
+  const byY = placed.slice().sort((a, b) => a.cyN - b.cyN);
+  for (let i = 1; i < byY.length; i++) {
+    const prev = byY[i - 1], cur = byY[i];
+    if (Math.abs(prev.cxN - cur.cxN) < 34 && Math.abs(prev.cyN - cur.cyN) < 16 && prev.flip === cur.flip) {
+      const canFlipLeft = cur.cxN - 9 - cur.w > pL + 4;
+      const canFlipRight = cur.cxN + 9 + cur.w < W - pR - 4;
+      if (!cur.flip && canFlipLeft) { cur.flip = true; cur.lx = cur.cxN - 9; }
+      else if (cur.flip && canFlipRight) { cur.flip = false; cur.lx = cur.cxN + 9; }
+    }
+  }
+  const boxOf = o => ({
+    x0: (o.flip ? o.lx - o.w : o.lx) - 2,
+    x1: (o.flip ? o.lx : o.lx + o.w) + 2,
+    y0: o.ly - 10,
+    y1: o.ly + 3.5,
+  });
+  const yMinL = pT + 22, yMaxL = H - pB - 16;
+  for (let pass = 0; pass < 18; pass++) {
+    let moved = false;
     for (let i = 0; i < placed.length; i++) {
       for (let j = i + 1; j < placed.length; j++) {
         const a = placed[i], b = placed[j];
-        if (Math.abs(a.lx - b.lx) < 38 && Math.abs(a.ly - b.ly) < 12) {
-          const push = (12 - Math.abs(a.ly - b.ly)) / 2 + 0.6;
+        const ba = boxOf(a), bb = boxOf(b);
+        const ox = Math.min(ba.x1, bb.x1) - Math.max(ba.x0, bb.x0);
+        const oy = Math.min(ba.y1, bb.y1) - Math.max(ba.y0, bb.y0);
+        if (ox > 0 && oy > 0) {
+          const push = oy / 2 + 0.8;
           if (a.ly <= b.ly) { a.ly -= push; b.ly += push; }
           else { a.ly += push; b.ly -= push; }
-          a.ly = Math.max(pT + 14, Math.min(H - pB - 6, a.ly));
-          b.ly = Math.max(pT + 14, Math.min(H - pB - 6, b.ly));
+          a.ly = Math.max(yMinL, Math.min(yMaxL, a.ly));
+          b.ly = Math.max(yMinL, Math.min(yMaxL, b.ly));
+          moved = true;
         }
       }
     }
+    if (!moved) break;
   }
   const dots = placed.map(o => {
     const p = o.p, idx = o.idx;
@@ -511,8 +537,8 @@ function renderRRG(rows) {
     const col = p.core ? 'var(--good)' : (p.avoid ? 'var(--bad)' : 'var(--primary)');
     const r = p.core ? 6.2 : 4.2;
     const halo = p.core ? `<circle cx="${cx}" cy="${cy}" r="10.5" fill="${col}" fill-opacity="0.18"/>` : '';
-    const leader = Math.abs(o.ly - (o.cyN + 3.5)) > 6
-      ? `<line x1="${cx}" y1="${cy}" x2="${o.lx.toFixed(1)}" y2="${(o.ly - 3).toFixed(1)}" stroke="${col}" stroke-opacity="0.4" stroke-width="0.8"/>` : '';
+    const leader = Math.abs(o.ly - (o.cyN + 3.5)) > 5
+      ? `<line x1="${cx}" y1="${cy}" x2="${o.lx.toFixed(1)}" y2="${(o.ly - 3).toFixed(1)}" stroke="${col}" stroke-opacity="0.45" stroke-width="0.8"/>` : '';
     return `<g style="cursor:pointer" onclick="openCard('${esc(p.etf)}')" onmousemove="rrgTip(event,${idx})" onmouseleave="hudTip(null)">
       ${halo}${leader}
       <circle cx="${cx}" cy="${cy}" r="12" fill="transparent"/>
@@ -796,7 +822,7 @@ async function loadDiscover(force = false) {
     const u = DISCOVER_DATA.universe_stats || {};
     const hotPreview = (u.hotlist_tickers || []).slice(0, 12).join(', ');
     document.getElementById('d-uni-banner').innerHTML =
-      `<b>OHLCV Coverage:</b> ${u.ohlcv_count || 0} / ${u.expanded_target_count || 800} tickers` +
+      `<b>Stored prices:</b> ${u.ohlcv_count || 0} tickers (target ${u.expanded_target_count || 800}) · <b>Screened (liquid):</b> ${DISCOVER_DATA.screener_count || 0}` +
       ` · <b>Archived Options:</b> ${u.archived_chains_count || 0} (Broad list: ${u.broad_options_count || 190})` +
       ` · <b>OCC Universe:</b> ${(u.occ_symbols_count || 0).toLocaleString()} syms` +
       ` · <b>Dynamic Flow Hotlist (${u.hotlist_count || 0}):</b> <span class="warn">${esc(hotPreview || 'click Update options data')}</span>`;

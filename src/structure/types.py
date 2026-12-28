@@ -3,7 +3,7 @@
 Base rates are measured, not assumed - see docs/OUTLOOK_FINDINGS.md.
 """
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 # docs/OUTLOOK_FINDINGS.md: bullish calls hit 66-72%, bearish calls ~30%.
 # The asymmetry is the whole point - bearish views are anti-predictive here.
@@ -109,3 +109,4 @@ class VehicleComparison:
     recommended: bool = False
     caution: str = ""
     entry_price_context: str = ""
+    pop_mkt: Optional[float] = None

@@ -344,15 +344,15 @@ function dsDraw() {
 let dsSeen = true, dsWatch = null;
 function dsChip(n, act) {
   if (typeof IntersectionObserver !== 'function') return;
-  const bar = document.querySelector('.bar .right'), el = document.getElementById('data-strip');
-  if (!bar || !el) return;
+  const bar = document.querySelector('.bar'), right = document.querySelector('.bar .right'), el = document.getElementById('data-strip');
+  if (!bar || !right || !el) return;
   let chip = document.getElementById('ds-chip');
   if (!chip) {
     chip = document.createElement('button');
     chip.id = 'ds-chip'; chip.type = 'button'; chip.className = 'btn'; chip.hidden = true;
     chip.title = 'Back to the notice at the top of the page';
     chip.onclick = () => window.scrollTo({top: 0, behavior: 'smooth'});
-    bar.prepend(chip);
+    bar.insertBefore(chip, right);
     dsWatch = new IntersectionObserver(es => { dsSeen = es[es.length - 1].isIntersecting; chip.hidden = dsSeen || !chip.dataset.n; });
     dsWatch.observe(el);
   }

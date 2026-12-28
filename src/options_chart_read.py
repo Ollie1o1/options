@@ -848,6 +848,8 @@ def build_position_heatmap_read(
     tfsa_block = (acct == "tfsa" and not tfsa_ok)
     over_budget = max_risk > risk_budget * 1.01
     high_fric = fric >= 0.12
+    legs_list = analysis.get("legs") or []
+    is_multi_leg = len(legs_list) >= 2
 
     factors: List[Dict[str, Any]] = [
         _factor(
@@ -860,14 +862,16 @@ def build_position_heatmap_read(
         ),
     ]
     if worst_cell is not None and best_cell is not None:
+        w_px_pct = worst_cell[1] * 100.0 if abs(worst_cell[1]) <= 2.0 else worst_cell[1]
+        w_iv_pct = worst_cell[2] * 100.0 if abs(worst_cell[2]) <= 2.0 else worst_cell[2]
         factors.append(_factor(
             "2D Heatmap Stress Range",
-            f"Worst {_usd(worst_cell[0])} ({worst_cell[1]:+.0f}% px, {worst_cell[2]:+.0f}% IV) · Best +{_usd(best_cell[0])}",
+            f"Worst {signed_usd(worst_cell[0])} ({w_px_pct:+.0f}% px, {w_iv_pct:+.0f}% IV) · Best {signed_usd(best_cell[0])}",
             "caution" if abs(worst_cell[0]) > risk_budget else "info",
             3,
             "STRUCTURAL",
-            f"Across the 2D Price×IV surface, your steepest drawdown occurs at {worst_cell[1]:+.0f}% spot with {worst_cell[2]:+.0f}% IV shock"
-            + (f"; flat-spot IV shock swings P&L from {_usd(iv_up_at_0)} (IV+) to {_usd(iv_dn_at_0)} (IV-)." if (iv_up_at_0 is not None and iv_dn_at_0 is not None) else "."),
+            f"Across the 2D Price×IV surface, your steepest drawdown occurs at {w_px_pct:+.0f}% spot with {w_iv_pct:+.0f}% IV shock"
+            + (f"; flat-spot IV shock swings P&L from {signed_usd(iv_up_at_0)} (IV+) to {signed_usd(iv_dn_at_0)} (IV-)." if (iv_up_at_0 is not None and iv_dn_at_0 is not None) else "."),
         ))
     if bes and spot > 0:
         near_be = min(bes, key=lambda b: abs(b - spot))
@@ -904,7 +908,9 @@ def build_position_heatmap_read(
             "caution",
             3,
             "STRUCTURAL",
-            "Adjust strike width, switch to a TFSA-legal vehicle, or keep this structure paper-only.",
+            "Adjust strike width, switch to a TFSA-legal vehicle, or keep this structure paper-only."
+            if is_multi_leg else
+            "Choose a lower-cost strike, switch to a defined-risk spread (Taxable), or keep this structure paper-only.",
         ))
 
     if tfsa_block:
@@ -912,19 +918,26 @@ def build_position_heatmap_read(
         primary = f"This {struct_name} cannot be traded in your TFSA. Stage in a Taxable account, log to Paper to study, or rebuild with TFSA-legal long options / covered call."
     elif high_fric and over_budget:
         stance, tone = "SKIP OR REBUILD · HIGH FRICTION + OVER BUDGET", "bad"
-        primary = f"Two red flags: friction ({fric * 100:.1f}%) is high and max risk ({_usd(max_risk)}) exceeds your {_usd(risk_budget)} budget. Narrow strikes or pick a tighter liquid expiry."
+        fix_hint = "Narrow strikes" if is_multi_leg else "Pick a lower-cost strike"
+        primary = f"Two red flags: friction ({fric * 100:.1f}%) is high and max risk ({_usd(max_risk)}) exceeds your {_usd(risk_budget)} budget. {fix_hint} or pick a tighter liquid expiry."
     elif high_fric:
         stance, tone = "WIDE SPREAD · STRICT LIMIT ONLY", "warn"
         primary = f"Friction eats {fric * 100:.1f}% of edge. Do not pay natural cross — rest at {ladder.get('step1_label') or 'mid'} and abort if unfilled."
     elif over_budget:
-        stance, tone = "OVER RISK BUDGET · NARROW WIDTH", "warn"
-        primary = f"Max risk ({_usd(max_risk)}) is above your {_usd(risk_budget)} per-trade budget — tighten wing width or stay paper-only."
+        if is_multi_leg:
+            stance, tone = "OVER RISK BUDGET · NARROW WIDTH", "warn"
+            primary = f"Max risk ({_usd(max_risk)}) is above your {_usd(risk_budget)} per-trade budget — tighten wing width or stay paper-only."
+        else:
+            stance, tone = "OVER RISK BUDGET · LOWER COST STRIKE", "warn"
+            primary = f"Max risk ({_usd(max_risk)}) is above your {_usd(risk_budget)} per-trade budget — choose a cheaper strike, use a debit spread (Taxable), or stay paper-only."
     else:
         stance, tone = f"CLEAN {driver.upper()} STRUCTURE", "good"
         primary = f"Structure fits your {acct_lbl} & {_usd(risk_budget)} budget with clean {fric * 100:.1f}% friction. Enter patiently via the walk-away limit ladder."
 
     rr_txt = f" · Max Profit {_usd(max_prof)}" if max_prof is not None else ""
     headline = f"{tk} {struct_name} is {driver.lower()} ({'credit' if is_credit else 'debit'}, risk {_usd(max_risk)}{rr_txt}, friction {fric * 100:.1f}%)."
+    w_px_txt = (worst_cell[1] * 100.0 if abs(worst_cell[1]) <= 2.0 else worst_cell[1]) if worst_cell else 0.0
+    w_iv_txt = (worst_cell[2] * 100.0 if abs(worst_cell[2]) <= 2.0 else worst_cell[2]) if worst_cell else 0.0
     return {
         "ticker": tk,
         "context_label": "2D RISK SURFACE",
@@ -932,7 +945,7 @@ def build_position_heatmap_read(
         "stance_tone": tone,
         "headline": headline,
         "what_you_see": [
-            f"Heatmap bounds: best {_usd(best_cell[0])} vs worst {_usd(worst_cell[0])} (at {worst_cell[1]:+.0f}% spot, {worst_cell[2]:+.0f}% IV)." if (best_cell and worst_cell) else "2D grid shows instant P&L across simultaneous spot and IV shocks.",
+            f"Heatmap bounds: best {signed_usd(best_cell[0])} vs worst {signed_usd(worst_cell[0])} (at {w_px_txt:+.0f}% spot, {w_iv_txt:+.0f}% IV)." if (best_cell and worst_cell) else "2D grid shows instant P&L across simultaneous spot and IV shocks.",
             driver_why,
         ],
         "course_of_action": {

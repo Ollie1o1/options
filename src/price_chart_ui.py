@@ -28,11 +28,16 @@ PRICE_CHART_CSS = r"""
 .pc-node { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .pc-chart { position: relative; flex: 1 1 auto; min-height: 0; }
 .pc-read {
-  flex: 0 0 auto; min-height: 24px; padding: 0 2px 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px;
-  font: 11.5px/1.5 var(--font-ui); font-variant-numeric: tabular-nums; color: var(--muted);
+  flex: 0 0 44px; height: 44px; overflow: hidden; padding: 0 2px 4px; display: flex; flex-direction: column; justify-content: flex-start; gap: 2px;
+  font: 11.5px/19px var(--font-ui); font-variant-numeric: tabular-nums; color: var(--muted);
 }
+.pc-read-top, .pc-read-sub {
+  display: flex; align-items: baseline; gap: 12px; height: 19px; line-height: 19px; min-width: 0; white-space: nowrap; overflow: hidden;
+}
+.pc-read-top > span, .pc-read-sub > span { flex: 0 0 auto; }
+.pc-read-sub > .pc-near { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pc-read b { color: var(--ink); font-weight: 600; }
-.pc-read .pc-main { color: var(--strong); font-size: 13px; }
+.pc-read .pc-main { color: var(--strong); font-size: 12.5px; }
 .pc-read .up { color: var(--good); }
 .pc-read .dn { color: var(--bad); }
 .pc-read .pc-near { color: var(--ink); }
@@ -122,7 +127,7 @@ function _pcChartOptions(t, spec) {
   const LC = window.LightweightCharts;
   const rightOffset = spec && typeof spec.rightOffset === 'number' ? spec.rightOffset : 3;
   return {
-    layout: { background: { type: LC.ColorType.Solid, color: t.bg }, textColor: t.muted, fontFamily: t.ui, fontSize: 11,
+    layout: { background: { type: LC.ColorType.Solid, color: t.bg }, textColor: t.muted, fontFamily: t.font, fontSize: 11,
               attributionLogo: true, panes: { separatorColor: _pcAlpha(t.line, 0.7), separatorHoverColor: _pcAlpha(t.line, 0.7), enableResize: false } },
     grid: { vertLines: { visible: false }, horzLines: { color: _pcAlpha(t.line, 0.55) } },
     rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.07, bottom: 0.07 } },
@@ -229,8 +234,11 @@ function _pcReadout(e, param) {
     if (v && _pcPos(v.value)) bits.push(`<span>Volume <b>${_pcBig(v.value)}</b>${busy != null && busy >= 1.5 ? ` (${busy.toFixed(1)}× usual)` : ''}</span>`);
     if (hover && i !== e.lastI && _pcPos(c) && _pcPos(now)) bits.push(`<span>Since then <span class="${now >= c ? 'up' : 'dn'}">${_pcPct(now / c - 1)}</span></span>`);
   }
-  if (near) bits.push(`<span class="pc-near"><b>${_pcEsc(near.label)} ${f(near.price)}</b>${near.detail ? ': ' + _pcEsc(near.detail) : ''}</span>`);
-  e.read.innerHTML = bits.join('') + status;
+  const sub = [];
+  if (near) sub.push(`<span class="pc-near"><b>${_pcEsc(near.label)} ${f(near.price)}</b>${near.detail ? ': ' + _pcEsc(near.detail) : ''}</span>`);
+  if (status) sub.push(status);
+  const html = `<div class="pc-read-top">${bits.join('')}</div><div class="pc-read-sub">${sub.join('')}</div>`;
+  if (html !== e.readHtml) { e.readHtml = html; e.read.innerHTML = html; }
 }
 function _pcLines(e, spec) {
   const LC = window.LightweightCharts, styles = [LC.LineStyle.Solid, LC.LineStyle.Dotted, LC.LineStyle.Dashed];
@@ -553,12 +561,12 @@ function _pcWatchTheme() {
 function _pcCreate(host, key, spec) {
   const LC = window.LightweightCharts, t = _pcTheme();
   const node = document.createElement('div'), box = document.createElement('div'), read = document.createElement('div');
-  node.className = 'pc-node'; box.className = 'pc-chart'; read.className = 'pc-read'; read.setAttribute('aria-hidden', 'true');
+  node.className = 'pc-node'; box.className = 'pc-chart'; read.className = 'pc-read'; read.setAttribute('aria-hidden', 'true'); read.setAttribute('data-raw', '1');
   node.appendChild(read); node.appendChild(box);
   host.innerHTML = ''; host.appendChild(node);
   const opts = Object.assign({ autoSize: true }, _pcChartOptions(t, spec), {});
   const chart = LC.createChart(box, opts);
-  const e = { key, node, chart, series: null, read, lines: [], ov: [], ovSig: '', spSig: '', sig: '', spec: null, last: null, lastI: -1, rows: [], count: 0,
+  const e = { key, node, chart, series: null, read, readHtml: '', plotW: 0, lines: [], ov: [], ovSig: '', spSig: '', sig: '', spec: null, last: null, lastI: -1, rows: [], count: 0,
               vol: null, volSig: '', hits: [], fade: 1, mode: '', touched: false, layer: null };
   /* the range ahead widens the price scale only while the last bar is in view */
   e.live = () => { try { const r = chart.timeScale().getVisibleLogicalRange(); return !r || r.to >= e.lastI; } catch { return true; } };
@@ -574,9 +582,16 @@ function _pcCreate(host, key, spec) {
   if ((spec.marks || []).length || _pcAhead(spec).length) _pcFadeIn(e);
   /* a drag or a scroll moves the view; a plain click only picks a price */
   ['wheel', 'touchmove', 'mousemove'].forEach(ev => box.addEventListener(ev, m => { if (ev !== 'mousemove' || m.buttons) e.touched = true; }, { passive: true }));
-  /* the plot has no width until its first layout, and a phone can turn: fit again unless the user moved the view */
+  /* the plot has no width until its first layout, and a phone can turn: fit again only when width genuinely changes */
   const ts = chart.timeScale();
-  if (ts.subscribeSizeChange) ts.subscribeSizeChange(() => { if (!e.touched && _PC[key] === e) _pcApplyRange(e, e.mode); });
+  e.plotW = _pcPlotW(e);
+  if (ts.subscribeSizeChange) ts.subscribeSizeChange(() => {
+    const pw = _pcPlotW(e);
+    if (!e.touched && _PC[key] === e && pw > 0 && Math.abs(pw - (e.plotW || 0)) >= 2) {
+      e.plotW = pw;
+      _pcApplyRange(e, e.mode);
+    }
+  });
   chart.subscribeCrosshairMove(p => _pcReadout(e, p));
   /* spec.onPick(price, info): the page decides what a click near a price means (Levels inspects the nearest line) */
   chart.subscribeClick(p => {

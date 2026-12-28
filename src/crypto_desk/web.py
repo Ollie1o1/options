@@ -131,6 +131,7 @@ class CryptoWebApp:
         self._flag = threading.Lock()
         self._refreshing = False
         self._started_at: Optional[float] = None
+        self._last_error_at: Optional[float] = None
         self._error: str = ""
         self._allowed_hosts = allowed_hosts
 
@@ -143,6 +144,9 @@ class CryptoWebApp:
                 return False
             self._refreshing = True
             self._started_at = time.time()
+            if force:
+                self._error = ""
+                self._last_error_at = None
 
         def work() -> None:
             try:
@@ -150,11 +154,14 @@ class CryptoWebApp:
                     wait_quiet(5.0)
                 self.desk.refresh(force=force)
                 self._error = ""
+                self._last_error_at = None
             except DeskError as exc:
                 self._error = _clean_user_error(exc)
+                self._last_error_at = time.time()
             except Exception:
                 logger.exception("crypto refresh failed")
                 self._error = "The scan failed unexpectedly; see the server log."
+                self._last_error_at = time.time()
             finally:
                 with self._flag:
                     self._refreshing = False
@@ -165,7 +172,12 @@ class CryptoWebApp:
     def overview(self) -> Dict[str, Any]:
         snap = self.desk.last
         age = self.desk.clock() - snap.asof_ms / 1000.0 if snap is not None else None
-        if snap is None or (age is not None and age > AUTO_REFRESH_SEC):
+        in_backoff = (
+            bool(self._error)
+            and self._last_error_at is not None
+            and (time.time() - self._last_error_at) < 30.0
+        )
+        if not in_backoff and (snap is None or (age is not None and age > AUTO_REFRESH_SEC)):
             self.start_refresh()
             snap = self.desk.last
         closed: List[Dict[str, Any]] = (

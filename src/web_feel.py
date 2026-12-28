@@ -36,7 +36,7 @@ body { background-repeat: no-repeat; }
 
 /* A filled button is the main thing to do here; a tinted one is a strong second. Green stays for "good" and "up". */
 .btn.good-btn, .good-btn { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
-.btn.good-btn:hover:not(:disabled), .good-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 20%, var(--surface)); border-color: var(--primary); }
+.btn.good-btn:hover:not(:disabled), .good-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 20%, var(--surface)); border-color: var(--primary); font-weight: 500; }
 
 /* ── A row of controls: name on top, control under it, all on one line at the bottom ── */
 .ctl-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin: 0 0 12px; }
@@ -121,8 +121,19 @@ function fillRange(el) {
   all();
   if (typeof MutationObserver === 'undefined' || !document.body) return;
   let queued = false;
-  new MutationObserver(() => {
+  new MutationObserver(list => {
     if (queued) return;
+    let hasRange = false;
+    for (const m of list) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if ((n.tagName === 'INPUT' && n.type === 'range') || (n.querySelector && !n.classList.contains('pc-read-top') && !n.classList.contains('pc-read-sub') && n.querySelector('input[type="range"]'))) {
+          hasRange = true; break;
+        }
+      }
+      if (hasRange) break;
+    }
+    if (!hasRange) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; all(); });
   }).observe(document.body, { childList: true, subtree: true });

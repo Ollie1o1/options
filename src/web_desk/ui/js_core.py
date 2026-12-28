@@ -425,7 +425,7 @@ function renderMorningRitual() {
         <div class="bar-wrap"><div class="bar-fill" style="width:${hPct}%;background:${ht.status==='OVER_CAP'?'var(--bad)':ht.status==='ELEVATED'?'var(--warn)':'var(--good)'}"></div></div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Safety checks and data</span><span class="pill ${fCls}">${esc(fb.level || 'CHECK')}</span></div>
+        <div class="pulse-head"><span>Safety checks and data</span><span class="pill ${fCls}">${esc(fb.level === 'FRESH' ? 'Prices current' : (fb.level || 'CHECK'))}</span></div>
         <div class="pulse-main">
           <div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 4px">
@@ -621,10 +621,10 @@ async function loadAll(refresh = false) {
   setFact('tb-macro', plainEvent(s.next_macro_event) || 'nothing dated');
   document.getElementById('t-asof').textContent = stampText(s.generated_at);
 
-  // Said here only when everything is up to date; anything old is in the notice under the tabs, with its button.
+  // Said here only when prices and option quotes are current; any stale side panel is shown in the notice above.
   const fb = STATE.freshness_banner || {}, tbFresh = document.getElementById('tb-fresh');
   if (tbFresh) {
-    setFact('tb-fresh', 'Up to date', 'good', fb.detail || '');
+    setFact('tb-fresh', 'Prices & chains current', 'good', fb.detail || '');
     if (tbFresh.parentElement) tbFresh.parentElement.hidden = fb.level !== 'FRESH';
   }
   const btnPx = document.getElementById('btn-upd-prices'), btnAl = document.getElementById('btn-upd-alpha');

@@ -164,7 +164,7 @@ SHARED_CSS = r"""
 [data-density="compact"] .ctx-row { padding: 6px 12px; }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; scrollbar-gutter: stable; }
 body {
   margin: 0;
   background: var(--bg);
@@ -409,7 +409,6 @@ p { margin: 0 0 8px; max-width: 84ch; }
   background: var(--good);
   border-color: var(--good);
   color: var(--on-amber);
-  font-weight: 700;
 }
 .btn:disabled { opacity: .48; cursor: not-allowed; }
 .seg {
@@ -1392,6 +1391,7 @@ function hudTip(e, html) {
   if (!el) {
     el = document.createElement('div');
     el.id = 'hud-tip';
+    el.setAttribute('data-raw', '1');
     document.body.appendChild(el);
   }
   if (!e || !html) { el.style.display = 'none'; _hudTipHtml = null; return; }
@@ -1435,26 +1435,30 @@ function vixCurveSvg(vc, termLabel) {
   const order = [['vix9d', '9D'], ['vix', '30D'], ['vix3m', '3M'], ['vix6m', '6M']];
   const pts = order.map(([k, lbl], i) => ({ i, k, lbl, v: Number(vc[k]) })).filter(p => isFinite(p.v) && p.v > 0);
   if (pts.length < 2) return '';
-  const W = 270, H = 74, pL = 32, pR = 14, pT = 14, pB = 20;
+  const W = 270, H = 88, pL = 36, pR = 20, pT = 20, pB = 22;
   const vs = pts.map(p => p.v);
-  const yMin = Math.min(...vs) * 0.90, yMax = Math.max(...vs) * 1.10 + 0.5;
-  const xOf = idx => pL + (idx / Math.max(1, pts.length - 1)) * (W - pL - pR);
-  const yOf = v => pT + (1 - (v - yMin) / (yMax - yMin)) * (H - pT - pB);
+  const vLo = Math.min(...vs), vHi = Math.max(...vs);
+  const vPad = Math.max(1.6, (vHi - vLo) * 0.28);
+  const yMin = Math.max(0, vLo - vPad), yMax = vHi + vPad;
+  const xStart = pL + 14, xEnd = W - pR - 6;
+  const xOf = idx => xStart + (idx / Math.max(1, pts.length - 1)) * (xEnd - xStart);
+  const yOf = v => pT + (1 - (v - yMin) / Math.max(0.5, yMax - yMin)) * (H - pT - pB);
   const inv = String(termLabel || '').toUpperCase().includes('BACKWARD') || pts[0].v > pts[pts.length - 1].v * 1.03;
   const col = inv ? 'var(--bad)' : 'var(--good)';
   const path = pts.map((p, idx) => (idx ? 'L' : 'M') + xOf(idx).toFixed(1) + ',' + yOf(p.v).toFixed(1)).join(' ');
   const area = `M${xOf(0).toFixed(1)},${(H - pB).toFixed(1)} ` + pts.map((p, idx) => `L${xOf(idx).toFixed(1)},${yOf(p.v).toFixed(1)}`).join(' ') + ` L${xOf(pts.length - 1).toFixed(1)},${(H - pB).toFixed(1)} Z`;
   const dots = pts.map((p, idx) => {
-    const cx = xOf(idx).toFixed(1), cy = yOf(p.v).toFixed(1);
+    const cx = xOf(idx).toFixed(1), cyNum = yOf(p.v), cy = cyNum.toFixed(1);
+    const lblY = Math.max(11, cyNum - 7).toFixed(1);
     return `<circle cx="${cx}" cy="${cy}" r="3" fill="${col}" stroke="var(--bg)" stroke-width="1.2"/>` +
-      `<text x="${cx}" y="${(yOf(p.v) - 6).toFixed(1)}" text-anchor="middle" style="fill:var(--strong);font-size:9.5px">${p.v.toFixed(1)}</text>` +
-      `<text x="${cx}" y="${H - 4}" text-anchor="middle" style="fill:var(--muted);font-size:9px">${p.lbl}</text>`;
+      `<text x="${cx}" y="${lblY}" text-anchor="middle" style="fill:var(--strong);font-size:9.5px">${p.v.toFixed(1)}</text>` +
+      `<text x="${cx}" y="${H - 5}" text-anchor="middle" style="fill:var(--muted);font-size:9px">${p.lbl}</text>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto" role="img" aria-label="CBOE VIX term structure">` +
     `<line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="var(--line)" stroke-opacity=".4" stroke-dasharray="2,3"/>` +
     `<line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="var(--line)" stroke-opacity=".6"/>` +
-    `<text x="${pL - 5}" y="${pT + 3}" text-anchor="end" style="fill:var(--muted);font-size:9px">${yMax.toFixed(0)}</text>` +
-    `<text x="${pL - 5}" y="${H - pB}" text-anchor="end" style="fill:var(--muted);font-size:9px">${yMin.toFixed(0)}</text>` +
+    `<text x="${pL - 6}" y="${pT + 3}" text-anchor="end" style="fill:var(--muted);font-size:9px">${yMax.toFixed(0)}</text>` +
+    `<text x="${pL - 6}" y="${H - pB + 3}" text-anchor="end" style="fill:var(--muted);font-size:9px">${yMin.toFixed(0)}</text>` +
     `<path d="${area}" fill="${col}" fill-opacity="0.14"/>` +
     `<path d="${path}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>` +
     dots + `</svg>`;
@@ -1520,7 +1524,18 @@ function wireSortableTables(root) {
   else run();
   if (typeof MutationObserver !== 'undefined') {
     let t = null;
-    new MutationObserver(() => {
+    new MutationObserver(list => {
+      let hasTable = false;
+      for (const m of list) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'TABLE' || (n.querySelector && !n.classList.contains('pc-read-top') && !n.classList.contains('pc-read-sub') && n.querySelector('table'))) {
+            hasTable = true; break;
+          }
+        }
+        if (hasTable) break;
+      }
+      if (!hasTable) return;
       clearTimeout(t);
       t = setTimeout(run, 80);
     }).observe(document.body, { childList: true, subtree: true });
@@ -1694,7 +1709,7 @@ function renderUnifiedPortfolioHtml(u, opts) {
     <div class="pf-kpi"><span>Net Vega$ / 1% IV</span><b class="${_upCls(g.vega_1pct_usd)}">${_upUsd(g.vega_1pct_usd, true)}</b><small>Options surface sensitivity</small></div>
     <div class="pf-kpi"><span>Net Gamma$ / 1%</span><b class="${_upCls(g.gamma_1pct_usd)}">${_upUsd(g.gamma_1pct_usd, true)}</b><small>Δ$ shift per +1% spot move</small></div>
     <div class="pf-kpi"><span>Combined Heat</span><b class="${st === 'hot' ? 'bad' : st === 'elevated' ? 'warn' : 'good'}">${typeof h.combined_heat_pct === 'number' ? h.combined_heat_pct.toFixed(1) : '0.0'}% / ${typeof h.cap_pct === 'number' ? h.cap_pct.toFixed(0) : '10'}%</b><small>${_upUsd(h.combined_risk_usd, false)} corr-adj vs ${_upUsd(h.naive_sum_risk_usd, false)} naive</small></div>
-    <div class="pf-kpi"><span>Capital counted</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · Cr ${_upUsd(cap.crypto_desk_usd, false)} (${_pcEsc(cap.wallet_status || 'OFF')})</small></div>
+    <div class="pf-kpi"><span>Capital counted</span><b>${_upUsd(cap.total_capital_usd, false)}</b><small>Eq ${_upUsd(cap.equity_desk_usd, false)} · ${cap.crypto_desk_usd > 0 ? 'Cr ' + _upUsd(cap.crypto_desk_usd, false) + ' (' + _pcEsc(cap.wallet_status || 'PAPER') + ')' : 'Cr not counted (not set up)'}</small></div>
   </div>`;
 
   const corrStrip = `<div class="up-corr-strip">

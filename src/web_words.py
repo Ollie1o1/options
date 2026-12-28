@@ -120,7 +120,8 @@ const factHtml = (name, value, tone, title) =>
 const SCREEN_WORDS = __SCREEN__;
 const LOWER_WORDS = __LOWER__;
 const SCREEN_PHRASES = Object.entries(__PHRASES__);
-const SMALL_WORDS = new Set('OVER UNDER WIDTH FOR TO ROOM CHEAP FAIR RICH POST DRIFT WEAK EDGE TIGHT SKEW ENTRY EXIT STOP AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE TIME DUE IN STACK LENS MOVE COIL CORE CLEAN STUDY PRE PICKS TOP SETUP CURVE ZERO LEAK MODE'.split(' '));
+const SMALL_WORDS = new Set('OVER UNDER WIDTH FOR TO ROOM CHEAP FAIR RICH POST DRIFT WEAK EDGE TIGHT SKEW ENTRY EXIT EXITS STOP STOPS AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE TIME DUE IN STACK LENS MOVE COIL CORE CLEAN STUDY PRE PICKS TOP SETUP CURVE ZERO LEAK MODE LOCKED RULE RULES FILL FILLS ALERT FLAGS LIMIT HEAT PAUSE QUIET CLOSE GUARD LOWER WING WINGS NONE NEED NEEDS STAY KEEP SKIP SAFE FROM WITH INTO WHEN THAN THAT THIS YOUR MORE LESS MOST BEST WORST SAME BOTH EACH SOME USED MADE HELD PAID LOST GAIN LOSS DAYS WEEK YEAR SOON PAST LAST LEFT BACK'.split(' '));
+const PHRASE_WORDS = new Set('COST ALL NOW DAY ON OF IN AT BY AS IS BE DO IF IT UP NEW OLD OUT OFF SET USE RUN'.split(' '));
 const _wLow = s => s.charAt(0) + s.slice(1).toLowerCase();
 function wordsIn(text, tag) {
   let s = String(text);
@@ -141,7 +142,8 @@ function wordsIn(text, tag) {
     const known = SCREEN_WORDS[t] || WORDS[t.replace(/ /g, '_')];
     if (known) return part.replace(t, known);
     if (/[a-z]/.test(t)) return part;
-    const low = part.replace(/\b[A-Z]+\b/g, c => c.length > 5 || SMALL_WORDS.has(c) ? c.toLowerCase() : c), i = low.search(/[a-z]/i);
+    const isPhrase = /[ -]/.test(t);
+    const low = part.replace(/\b[A-Z]+\b/g, c => c.length > 5 || SMALL_WORDS.has(c) || (isPhrase && PHRASE_WORDS.has(c)) ? c.toLowerCase() : c), i = low.search(/[a-z]/i);
     return i < 0 ? low : low.slice(0, i) + low.charAt(i).toUpperCase() + low.slice(i + 1);
   }).join(' · ');
 }
@@ -150,7 +152,7 @@ function wordsIn(text, tag) {
   const isTag = p => /(^|\s)(pill|badge|sig-pill|ev-tag|tag|tier)(\s|$)/.test(p.className || '');
   const one = n => {
     const p = n.parentElement;
-    if (!p || p.closest('script,style,code,pre,textarea,[data-raw],[contenteditable]')) return;
+    if (!p || p.closest('script,style,code,pre,textarea,[data-raw],[contenteditable],.pc-read,#hud-tip,#tip')) return;
     const w = wordsIn(n.data, isTag(p));
     if (w !== n.data) n.data = w;
     if (!/`[^`]+`/.test(w)) return;

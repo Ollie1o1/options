@@ -826,6 +826,16 @@ class DecisionHub:
             + (f" · Broker {broker} (${comm:.2f}/ct)" if is_opt_vehicle else "")
         ).strip(" ·")
 
+        open_heat_eq_usd = float(spy_stress.get("open_journal_heat_usd") or 0.0)
+        if self.journal_db == jmod.DEFAULT_JOURNAL_DB_PATH:
+            try:
+                from src.structure.staging import compute_portfolio_heat
+
+                desk_heat = compute_portfolio_heat(journal_db="")
+                open_heat_eq_usd += float(desk_heat.get("total_heat_usd") or 0.0)
+            except Exception:
+                pass
+
         gate = evaluate_prebuy_gate(
             asset_class="equity", symbol=ticker, direction=direction,
             spot_px=ref_spot, stop_px=stop_px, target_px=target_px,
@@ -837,7 +847,7 @@ class DecisionHub:
             catalyst_block=cat_block, catalyst_warn=cat_warn, catalyst_note=cat_note,
             shock_10_pct_equity=spy_stress.get("shock_m10_equity_pct"),
             asof_date=asof_date,
-            open_heat_usd=float(spy_stress.get("open_journal_heat_usd") or 0.0),
+            open_heat_usd=open_heat_eq_usd,
             max_portfolio_heat_pct=float(prof.max_portfolio_heat_pct),
             tilt_status=tilt,
             walk_away_ladder=chosen_v.get("walk_away_ladder"),
