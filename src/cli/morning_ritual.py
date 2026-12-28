@@ -30,10 +30,16 @@ def _other_open_positions(prov: Any, prof: Any) -> List[Dict[str, Any]]:
     """
     from src.now_desk.positions import open_positions
 
-    paths = {"ohlcv_db": getattr(prov, "ohlcv_db", None), "own_picks_db": getattr(prov, "own_picks_db", None),
-             "paper_trades_db": getattr(prov, "paper_db", None)}
+    ohlcv_db = getattr(prov, "ohlcv_db", None)
+    own_picks_db = getattr(prov, "own_picks_db", None)
+    paper_trades_db = getattr(prov, "paper_db", None)
     try:
-        rows = open_positions(profile=prof, **{k: v for k, v in paths.items() if isinstance(v, str)})
+        rows = open_positions(
+            profile=prof,
+            ohlcv_db=ohlcv_db if isinstance(ohlcv_db, str) else "data/equity_ohlcv.db",
+            own_picks_db=own_picks_db if isinstance(own_picks_db, str) else "data/own_picks.db",
+            paper_trades_db=paper_trades_db if isinstance(paper_trades_db, str) else "paper_trades.db",
+        )
     except Exception:  # noqa: BLE001 - one unreadable book must not take the whole check away
         return []
     return [r for r in rows if r["book"] not in ("core", "picks")]
