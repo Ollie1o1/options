@@ -119,6 +119,7 @@ def side_panel_dates() -> Dict[str, Optional[str]]:
         "options volume": _newest("data/occ_oi.db", "SELECT MAX(trade_date) FROM occ_daily_oi"),
         "short volume": _newest("data/finra_flow.db", "SELECT MAX(trade_date) FROM regsho_daily"),
         "company filings": _newest("data/edgar_events.db", "SELECT MAX(fetched_at) FROM edgar_events"),
+        "insider filings": _newest("data/insider_store.db", "SELECT MAX(as_of) FROM insider_rollup"),
         "VIX curve": _macro_date(),
     }
 

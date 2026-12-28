@@ -1,0 +1,23 @@
+{
+  "note": "Curated SEC 13F-HR CIKs split into multi-manager crowding funds (tail-risk warning) and low-turnover fundamental superinvestors (discount-to-quarter-avg share ideas).",
+  "crowding": [
+    {"name": "Citadel Advisors", "cik": 1423053},
+    {"name": "Millennium Management", "cik": 1273087},
+    {"name": "Point72 Asset Management", "cik": 1603466},
+    {"name": "Balyasny Asset Management", "cik": 1218710},
+    {"name": "D. E. Shaw & Co.", "cik": 1009207},
+    {"name": "Two Sigma Investments", "cik": 1179392},
+    {"name": "Renaissance Technologies", "cik": 1037389},
+    {"name": "Jane Street Group", "cik": 1595888}
+  ],
+  "superinvestor": [
+    {"name": "Berkshire Hathaway", "cik": 1067983},
+    {"name": "Pershing Square Capital", "cik": 1336528},
+    {"name": "Baupost Group", "cik": 1061768},
+    {"name": "Appaloosa LP", "cik": 1656456},
+    {"name": "Third Point LLC", "cik": 1040273},
+    {"name": "Duquesne Family Office", "cik": 1536411},
+    {"name": "Akre Capital Management", "cik": 1112520},
+    {"name": "Greenlight Capital", "cik": 1079114}
+  ]
+}

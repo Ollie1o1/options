@@ -1262,17 +1262,74 @@ def scan_cached_insider_clusters(
     registry: Dict[str, PlaybookMeta],
     ohlcv: Dict[str, Tuple[List[str], np.ndarray, np.ndarray]],
     *,
+    insider_store_db: str = "data/insider_store.db",
     insider_json: str = "data/insider_cache.json",
     insider_db: str = "data/insider_cache.db",
 ) -> List[Opportunity]:
-    """Read cached SEC Form 4 cluster buys (`data/insider_cache.json`, with optional SQLite fallback)."""
+    """Read cached SEC Form 4 opportunistic cluster buys (`data/insider_store.db`, with JSON/legacy DB fallback)."""
     pb = registry.get("insider_cluster")
     if pb is None or not pb.is_default_radar_eligible:
         return []
     as_of = _now_utc()
     opps: List[Opportunity] = []
 
-    # Primary live cache format: data/insider_cache.json
+    # Primary persistent store: data/insider_store.db (10b5-1 excluded, role & stake-% enriched)
+    try:
+        from src.insider.store import load_insider_rollups
+
+        if os.path.exists(repo_path(insider_store_db)):
+            rollups = load_insider_rollups(db_path=insider_store_db, min_score=0.8, max_age_days=60, limit=15)
+            for r in rollups:
+                sym = str(r.get("ticker") or "").upper().strip()
+                n_buyers = int(r.get("n_opportunistic_buyers") or r.get("n_buyers") or 0)
+                if not sym or n_buyers < 2:
+                    continue
+                buy_val = float(r.get("buy_value") or 0.0)
+                seen_dt = str(r.get("latest_filed_date") or r.get("as_of") or "")[:10]
+                spot = float(ohlcv[sym][1][-1]) if sym in ohlcv and len(ohlcv[sym][1]) else 0.0
+                badges_l = [f"INSIDERx{n_buyers}"]
+                if r.get("has_c_suite"):
+                    badges_l.append("C_SUITE_BUY")
+                extra_bits = []
+                if r.get("has_c_suite"):
+                    extra_bits.append("CEO/CFO")
+                if r.get("median_stake_increase_pct") is not None:
+                    extra_bits.append(f"+{float(r['median_stake_increase_pct']):.0f}% stake")
+                tail = f" ({', '.join(extra_bits)})" if extra_bits else ""
+                opps.append(
+                    Opportunity(
+                        ticker=sym,
+                        asset_class="stock",
+                        playbook_id=pb.id,
+                        playbook_label=pb.label,
+                        evidence_tier=pb.evidence_tier,
+                        direction="LONG",
+                        spot=round(spot, 2),
+                        chg_1d_pct=None,
+                        chg_5d_pct=None,
+                        horizon_label=pb.horizon_label,
+                        setup_summary=f"{n_buyers} opportunistic insiders bought ${buy_val:,.0f}{tail} (filed {seen_dt})",
+                        badges=tuple(badges_l),
+                        risk_flags=(),
+                        friction_label="0.30% stk",
+                        friction_value=0.0030,
+                        confluence_count=1,
+                        as_of=seen_dt or as_of,
+                        extra={
+                            "buyer_count": n_buyers,
+                            "buy_value_usd": buy_val,
+                            "seen_date": seen_dt,
+                            "has_c_suite": bool(r.get("has_c_suite")),
+                            "median_stake_increase_pct": r.get("median_stake_increase_pct"),
+                        },
+                    )
+                )
+            if opps:
+                return opps
+    except Exception:
+        pass
+
+    # Fallback live cache format: data/insider_cache.json
     full_json = repo_path(insider_json)
     if os.path.exists(full_json):
         try:

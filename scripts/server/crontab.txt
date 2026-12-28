@@ -20,7 +20,12 @@ J=@REPO@/scripts/server/run_job.sh
 4,34 * * * *      $J crypto_record 10 -m src.cli.main crypto record
 30 16 * * *       $J predmarkets 30 -m src.predmarkets
 35 18 * * 1-5     $J predmarket_gap 15 -m src.scheduled_run src.odds.predmarket_gap_forward record
+50 18 * * 1-5     $J skew_vel_fwd 15 -m src.scheduled_run src.odds.skew_velocity_forward record
 5 18 * * 1-5      $J evening_refresh 60 -m src.cli.main refresh
+25 18 * * 1-5     $J edgar_insiders 45 -m src.cli.main alpha edgar --refresh
+35 18 * * 2,5     $J insider_store 60 -m src.cli.main alpha insiders --refresh --limit 60
+45 18 * * 1,4     $J gov_contracts 30 -m src.cli.main alpha contracts --refresh
+55 18 * * 6       $J inst_13f 45 -m src.cli.main alpha inst13f --refresh
 
 # --- Paper books (were the Mac LaunchAgents) ------------------------------------------------------------------
 # Entry windows, marks and health: src.maintenance decides which windows are due and logs each once a day.

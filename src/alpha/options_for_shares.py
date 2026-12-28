@@ -71,6 +71,15 @@ class OptionShareSignal:
     signal_label: str                     # "BULL_FLOW_SHARES" | "CRASH_SMIRK_AVOID" | "NEUTRAL"
     evidence_label: str = "WATCHLIST"
     source: str = "data/chain_archive.db"
+    # Chain-derived borrow & non-earnings skew/term velocity (zero extra network)
+    implied_borrow_pct: Optional[float] = None
+    htb_flag: bool = False
+    term_slope_vp: Optional[float] = None
+    cw_spread_delta_5d: Optional[float] = None
+    smirk_delta_5d: Optional[float] = None
+    term_slope_delta_5d: Optional[float] = None
+    skew_velocity_label: str = "NONE"     # "CALL_SKEW_SURGE" | "PUT_SMIRK_SURGE" | "TERM_INVERT_NON_EARNINGS" | "NONE"
+    earnings_in_front_window: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -168,18 +177,205 @@ def compute_dealer_gex(
     }
 
 
-def _compute_ticker_signal(
-    symbol: str,
+HTB_BORROW_THRESHOLD_PCT = 5.0        # >= 5% annualized implied borrow spread flags Hard-to-Borrow
+MAX_BORROW_SPREAD_ERR = 0.015         # reject strike pair if bid-ask uncertainty > 150 bps annualized
+MAX_BORROW_PAIR_DISPERSION = 4.0      # reject if cross-strike implied borrow dispersion > 4.0%
+
+
+def estimate_implied_borrow_pct(
+    rows: Sequence[Dict[str, Any]],
+    spot: float,
+    snap_date: str,
+    *,
+    risk_free_rate: float = 0.045,
+    div_yield: float = 0.0,
+    has_ex_div_in_window: bool = False,
+) -> Optional[float]:
+    """Estimate annualized short borrow rate (%) from paired ATM/near-ATM put-call parity.
+
+    Trust guards:
+    - Returns None when an unmodeled ex-dividend falls inside the expiry window (`has_ex_div_in_window`),
+      so ex-div price drops are never misreported as Hard-to-Borrow fees.
+    - Rejects wide/one-sided quotes whose bid-ask uncertainty exceeds `MAX_BORROW_SPREAD_ERR` (150 bps ann.).
+    - Requires >= 2 consistent strike/expiry pairs (IQR/spread <= 4.0%).
+    """
+    if spot <= 0 or not rows or has_ex_div_in_window:
+        return None
+    try:
+        d0 = dt.date.fromisoformat(snap_date[:10])
+    except ValueError:
+        return None
+
+    calls: Dict[Tuple[str, float], Tuple[float, float, int]] = {}
+    puts: Dict[Tuple[str, float], Tuple[float, float, int]] = {}
+
+    for r in rows:
+        k = _clean(r.get("strike"))
+        bid = _clean(r.get("bid"))
+        ask = _clean(r.get("ask"))
+        ot = str(r.get("type") or "").lower()
+        exp = str(r.get("expiration") or "")[:10]
+        if k is None or k <= 0 or bid is None or ask is None or bid <= 0 or ask < bid:
+            continue
+        if abs(k / spot - 1.0) > 0.05:
+            continue
+        try:
+            dte = (dt.date.fromisoformat(exp) - d0).days
+        except ValueError:
+            continue
+        if not (14 <= dte <= 90):
+            continue
+        if ot.startswith("c"):
+            calls[(exp, k)] = (bid, ask, dte)
+        elif ot.startswith("p"):
+            puts[(exp, k)] = (bid, ask, dte)
+
+    estimates: List[float] = []
+    for key, (cb, ca, dte) in calls.items():
+        if key not in puts:
+            continue
+        pb, pa, _ = puts[key]
+        _, k = key
+        t_yr = dte / 365.0
+        half_spread_sum = 0.5 * (ca - cb) + 0.5 * (pa - pb)
+        if half_spread_sum / (spot * t_yr) > MAX_BORROW_SPREAD_ERR:
+            continue
+        c_mid = 0.5 * (cb + ca)
+        p_mid = 0.5 * (pb + pa)
+        fwd = k + (c_mid - p_mid) * math.exp(risk_free_rate * t_yr)
+        if fwd <= 0:
+            continue
+        q_total = risk_free_rate - (1.0 / t_yr) * math.log(fwd / spot)
+        borrow_pct = (q_total - div_yield) * 100.0
+        if -15.0 <= borrow_pct <= 200.0:
+            estimates.append(borrow_pct)
+
+    if len(estimates) < 2:
+        return None
+    med = float(np.median(estimates))
+    q25, q75 = float(np.percentile(estimates, 25)), float(np.percentile(estimates, 75))
+    if (q75 - q25) > MAX_BORROW_PAIR_DISPERSION:
+        return None
+    return round(med, 2)
+
+
+def compute_term_slope_vp(
+    rows: Sequence[Dict[str, Any]],
+    spot: float,
+    snap_date: str,
+) -> Optional[float]:
+    """Front (14-40 DTE) minus Back (50-120 DTE) ATM IV in vol points. Positive = backwardation."""
+    if spot <= 0 or not rows:
+        return None
+    try:
+        d0 = dt.date.fromisoformat(snap_date[:10])
+    except ValueError:
+        return None
+    front: List[float] = []
+    back: List[float] = []
+    for r in rows:
+        k = _clean(r.get("strike"))
+        iv = _clean(r.get("iv"))
+        bid = _clean(r.get("bid"))
+        ask = _clean(r.get("ask"))
+        exp = str(r.get("expiration") or "")[:10]
+        if k is None or iv is None or not (0.03 <= iv <= 3.5):
+            continue
+        if bid is None or ask is None or bid <= 0 or ask < bid:
+            continue
+        if abs(k / spot - 1.0) > 0.04:
+            continue
+        try:
+            dte = (dt.date.fromisoformat(exp) - d0).days
+        except ValueError:
+            continue
+        if 14 <= dte <= 40:
+            front.append(iv)
+        elif 50 <= dte <= 120:
+            back.append(iv)
+    if not front or not back:
+        return None
+    return round((float(np.median(front)) - float(np.median(back))) * 100.0, 2)
+
+
+def compute_skew_velocity(
+    history_points: Sequence[Tuple[str, Optional[float], Optional[float], Optional[float]]],
+    *,
+    days_to_earnings: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Compute 5-session skew & term-structure velocity from archived `(snap_date, cw, smirk, term_slope)` tuples.
+
+    Requires >= 6 sessions so a single noisy snapshot never fabricates a velocity alert.
+    Suppresses velocity alerts when an earnings report falls within the front 35-day window.
+    """
+    earn_in_win = days_to_earnings is not None and 0 <= int(days_to_earnings) <= 35
+    empty = {
+        "cw_spread_delta_5d": None,
+        "smirk_delta_5d": None,
+        "term_slope_delta_5d": None,
+        "skew_velocity_label": "NONE",
+        "earnings_in_front_window": earn_in_win,
+    }
+    if len(history_points) < 6:
+        return empty
+
+    ordered = sorted(history_points, key=lambda x: x[0])
+
+    def _delta_and_z(idx: int) -> Tuple[Optional[float], Optional[float]]:
+        vals: List[float] = []
+        for p in ordered:
+            raw_v = p[idx]
+            if isinstance(raw_v, (int, float)):
+                vals.append(float(raw_v))
+        if len(vals) < 6:
+            return None, None
+        cur = vals[-1]
+        hist = vals[:-1]
+        ref_slice = hist[-5:] if len(hist) >= 5 else hist
+        base = float(np.median(ref_slice))
+        delta = round(cur - base, 2)
+        if len(hist) >= 5:
+            med_h = float(np.median(hist))
+            mad = float(np.median([abs(v - med_h) for v in hist]))
+            scale = max(0.5, 1.4826 * mad)
+            z = (cur - med_h) / scale
+        else:
+            z = None
+        return delta, z
+
+    cw_d, cw_z = _delta_and_z(1)
+    sm_d, sm_z = _delta_and_z(2)
+    tm_d, tm_z = _delta_and_z(3)
+
+    label = "NONE"
+    if not earn_in_win:
+        if tm_d is not None and tm_z is not None and tm_d >= 3.0 and tm_z >= 2.2:
+            label = "TERM_INVERT_NON_EARNINGS"
+        elif sm_d is not None and sm_z is not None and sm_d >= 3.0 and sm_z >= 2.2:
+            label = "PUT_SMIRK_SURGE"
+        elif cw_d is not None and cw_z is not None and cw_d >= 2.0 and cw_z >= 2.2:
+            label = "CALL_SKEW_SURGE"
+
+    return {
+        "cw_spread_delta_5d": cw_d,
+        "smirk_delta_5d": sm_d,
+        "term_slope_delta_5d": tm_d,
+        "skew_velocity_label": label,
+        "earnings_in_front_window": earn_in_win,
+    }
+
+
+def _snapshot_metrics(
     snap_date: str,
     rows: Sequence[Dict[str, Any]],
-) -> Optional[OptionShareSignal]:
+) -> Optional[Tuple[float, Optional[float], Optional[float], Optional[float], Optional[float], List[Dict[str, Any]]]]:
+    """Extract (spot, cw_spread, put_smirk, atm_iv_pct, term_slope_vp, pool) for one snapshot."""
     spots = [_clean(r.get("spot")) for r in rows]
     valid_spots = [s for s in spots if s is not None and s > 0]
     if not valid_spots:
         return None
     spot = float(np.median(valid_spots))
 
-    # Filter to 14-60 DTE slice for clean Cremers-Weinbaum / Xing-Zhang-Zhao measurements
     try:
         d0 = dt.date.fromisoformat(snap_date[:10])
     except ValueError:
@@ -197,7 +393,6 @@ def _compute_ticker_signal(
 
     pool = in_win if len(in_win) >= 6 else list(rows)
 
-    # 1. Cremers-Weinbaum ATM Call-Put IV Spread (matched strikes within +-3% of spot)
     call_atm: Dict[Tuple[str, float], float] = {}
     put_atm: Dict[Tuple[str, float], float] = {}
     all_atm_iv: List[float] = []
@@ -240,10 +435,38 @@ def _compute_ticker_signal(
         p25_iv = put_25d_cands[0][1]
         put_smirk = round((p25_iv - atm_call_iv) * 100.0, 2)
 
+    term_slope = compute_term_slope_vp(rows, spot, snap_date)
+    return spot, cw_spread, put_smirk, atm_iv_pct, term_slope, pool
+
+
+def _compute_ticker_signal(
+    symbol: str,
+    snap_date: str,
+    rows: Sequence[Dict[str, Any]],
+    *,
+    history_points: Optional[Sequence[Tuple[str, Optional[float], Optional[float], Optional[float]]]] = None,
+    days_to_earnings: Optional[int] = None,
+    div_yield: float = 0.0,
+    has_ex_div_in_window: bool = False,
+) -> Optional[OptionShareSignal]:
+    met = _snapshot_metrics(snap_date, rows)
+    if met is None:
+        return None
+    spot, cw_spread, put_smirk, atm_iv_pct, term_slope, pool = met
+
     # 2. Dealer GEX across all near-term expirations (<= 65 DTE)
     gex_info = compute_dealer_gex(pool, spot)
 
-    # 3. Classify signal for TFSA shares execution
+    # 3. Implied borrow rate from put-call parity (guarded against wide spreads & unmodeled ex-divs)
+    implied_borrow = estimate_implied_borrow_pct(
+        rows, spot, snap_date, div_yield=div_yield, has_ex_div_in_window=has_ex_div_in_window
+    )
+    htb_flag = implied_borrow is not None and implied_borrow >= HTB_BORROW_THRESHOLD_PCT
+
+    # 4. Skew & term-structure velocity (suppressed if earnings fall inside front window)
+    vel = compute_skew_velocity(history_points or (), days_to_earnings=days_to_earnings)
+
+    # 5. Classify signal for TFSA shares execution
     if cw_spread is not None and cw_spread >= 1.5 and (put_smirk is None or put_smirk < 8.0):
         sig = "BULL_FLOW_SHARES"
     elif (put_smirk is not None and put_smirk >= 10.0) or (cw_spread is not None and cw_spread <= -2.5):
@@ -264,6 +487,14 @@ def _compute_ticker_signal(
         call_wall=gex_info["call_wall"],
         put_wall=gex_info["put_wall"],
         signal_label=sig,
+        implied_borrow_pct=implied_borrow,
+        htb_flag=htb_flag,
+        term_slope_vp=term_slope,
+        cw_spread_delta_5d=vel["cw_spread_delta_5d"],
+        smirk_delta_5d=vel["smirk_delta_5d"],
+        term_slope_delta_5d=vel["term_slope_delta_5d"],
+        skew_velocity_label=str(vel["skew_velocity_label"]),
+        earnings_in_front_window=bool(vel["earnings_in_front_window"]),
     )
 
 
@@ -321,6 +552,36 @@ def _scan_option_signals_for_shares(
             oldest = (dt.date.fromisoformat(newest[:10]) - dt.timedelta(days=LIST_MAX_LAG_DAYS)).isoformat()
             latest_rows = [r for r in latest_rows if str(r["mx"]) >= oldest]
 
+        # Load trailing 12m cash dividends from equity_ohlcv.db (zero-network) so dividend
+        # payers are not falsely flagged as Hard-to-Borrow in put-call parity inversion.
+        div_cash_12m: Dict[str, float] = {}
+        try:
+            ohlcv_full = repo_path("data/equity_ohlcv.db")
+            if os.path.exists(ohlcv_full):
+                d_cut = (dt.date.today() - dt.timedelta(days=370)).isoformat()
+                with sqlite3.connect(f"file:{ohlcv_full}?mode=ro", uri=True, timeout=2.0) as ocon:
+                    syms_list = [str(lr["symbol"]).upper() for lr in latest_rows]
+                    if syms_list:
+                        ph_d = ",".join("?" * len(syms_list))
+                        for dsym, dsum in ocon.execute(
+                            f"SELECT ticker, SUM(dividend) FROM ohlcv_evidence "
+                            f"WHERE ticker IN ({ph_d}) AND date >= ? AND dividend > 0 GROUP BY ticker",
+                            (*syms_list, d_cut),
+                        ).fetchall():
+                            if dsum is not None and float(dsum) > 0:
+                                div_cash_12m[str(dsym).upper()] = float(dsum)
+        except sqlite3.Error:
+            div_cash_12m = {}
+
+        # Load upcoming earnings days once (zero-network) so non-earnings velocity guard works
+        earn_map: Dict[str, int] = {}
+        try:
+            from src.radar.scanners import _load_upcoming_earnings_map
+
+            earn_map = {str(k).upper(): int(v) for k, v in (_load_upcoming_earnings_map() or {}).items()}
+        except Exception:
+            earn_map = {}
+
         results: List[OptionShareSignal] = []
         for lr in latest_rows:
             sym = str(lr["symbol"]).upper()
@@ -333,7 +594,43 @@ def _scan_option_signals_for_shares(
                     (sym, sdate),
                 ).fetchall()
             ]
-            sig = _compute_ticker_signal(sym, sdate, q_rows)
+            # Build trailing snapshot history (up to 15 sessions) for skew/term velocity
+            hist_dates = [
+                str(r[0])
+                for r in con.execute(
+                    "SELECT DISTINCT snap_date FROM chain_snapshots "
+                    "WHERE symbol = ? AND snap_date <= ? ORDER BY snap_date DESC LIMIT 15",
+                    (sym, sdate),
+                ).fetchall()
+            ]
+            hist_pts: List[Tuple[str, Optional[float], Optional[float], Optional[float]]] = []
+            if len(hist_dates) >= 6:
+                for hd in reversed(hist_dates):
+                    h_rows = (
+                        q_rows
+                        if hd == sdate
+                        else [
+                            dict(r)
+                            for r in con.execute(
+                                "SELECT type, strike, expiration, bid, ask, iv, delta, spot "
+                                "FROM chain_snapshots WHERE symbol = ? AND snap_date = ?",
+                                (sym, hd),
+                            ).fetchall()
+                        ]
+                    )
+                    hm = _snapshot_metrics(hd, h_rows)
+                    if hm is not None:
+                        hist_pts.append((hd, hm[1], hm[2], hm[4]))
+            spot_est = next((float(r["spot"]) for r in q_rows if _clean(r.get("spot")) and float(r["spot"]) > 0), 0.0)
+            est_div_y = min(0.15, div_cash_12m.get(sym, 0.0) / spot_est) if spot_est > 0 else 0.0
+            sig = _compute_ticker_signal(
+                sym,
+                sdate,
+                q_rows,
+                history_points=hist_pts,
+                days_to_earnings=earn_map.get(sym),
+                div_yield=est_div_y,
+            )
             if sig is not None:
                 results.append(sig)
     finally:

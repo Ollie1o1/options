@@ -28,6 +28,34 @@ EFTS_SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
 XBRL_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 COMPANYFACTS_ZIP_URL = "https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip"
 
+LANDMINE_EVENT_TYPES: tuple[str, ...] = (
+    "RESTATEMENT_8K_402",
+    "AUDITOR_CHANGE_8K_401",
+    "EXEC_DEPARTURE_8K_502",
+    "DILUTION_424B5",
+    "MERGER_ARB_DEAL",
+    "FORM_144_SALE",
+    "SHELF_S3",
+)
+LANDMINE_SEVERITY: Dict[str, int] = {
+    "RESTATEMENT_8K_402": 0,
+    "AUDITOR_CHANGE_8K_401": 1,
+    "EXEC_DEPARTURE_8K_502": 2,
+    "DILUTION_424B5": 3,
+    "MERGER_ARB_DEAL": 4,
+    "FORM_144_SALE": 5,
+    "SHELF_S3": 6,
+}
+LANDMINE_DESC: Dict[str, str] = {
+    "RESTATEMENT_8K_402": "Accounting non-reliance / restatement filing (Form 8-K Item 4.02)",
+    "AUDITOR_CHANGE_8K_401": "Auditor resignation or dismissal (Form 8-K Item 4.01)",
+    "EXEC_DEPARTURE_8K_502": "CEO/CFO departure filing (Form 8-K Item 5.02)",
+    "DILUTION_424B5": "Equity offering / ATM dilution prospectus (Form 424B5)",
+    "MERGER_ARB_DEAL": "Active merger / tender offer filing (deal-cap / crushed-IV risk)",
+    "FORM_144_SALE": "Proposed insider restricted-stock sale notice (Form 144)",
+    "SHELF_S3": "New equity shelf registration filed (Form S-3)",
+}
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS edgar_events (
     event_id TEXT PRIMARY KEY,
@@ -867,17 +895,116 @@ def load_cached_edgar_events(
         con.close()
 
 
+def load_edgar_landmines(
+    *,
+    db_path: str = DEFAULT_EDGAR_DB,
+    max_age_days: int = 60,
+    limit: int = 50,
+    today: Optional[dt.date] = None,
+) -> List[EdgarEvent]:
+    """Zero-network load of recent SEC EDGAR landmine/overhang filings with resolved tickers."""
+    full = repo_path(db_path)
+    if not os.path.exists(full):
+        return []
+    ref = today or dt.date.today()
+    cutoff = (ref - dt.timedelta(days=max(1, int(max_age_days)))).isoformat()
+    ph = ",".join("?" * len(LANDMINE_EVENT_TYPES))
+    con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            f"SELECT * FROM edgar_events "
+            f"WHERE event_type IN ({ph}) AND ticker != '' AND filed_date >= ? "
+            f"ORDER BY filed_date DESC LIMIT ?",
+            (*LANDMINE_EVENT_TYPES, cutoff, int(limit) * 2),
+        ).fetchall()
+        evs = [
+            EdgarEvent(
+                event_id=str(r["event_id"]),
+                event_type=str(r["event_type"]),
+                ticker=str(r["ticker"]).upper(),
+                entity_name=str(r["entity_name"] or ""),
+                filed_date=str(r["filed_date"]),
+                summary=str(r["summary"]),
+                metric_value=r["metric_value"],
+                source=str(r["source"]),
+                fetched_at=str(r["fetched_at"]),
+                evidence_label="AVOID",
+            )
+            for r in rows
+        ]
+        evs.sort(key=lambda e: (LANDMINE_SEVERITY.get(e.event_type, 99), -int(e.filed_date.replace("-", "") or "0"), e.ticker))
+        return evs[: int(limit)]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def load_ticker_edgar_landmines(
+    ticker: str,
+    *,
+    db_path: str = DEFAULT_EDGAR_DB,
+    max_age_days: int = 60,
+    today: Optional[dt.date] = None,
+) -> List[EdgarEvent]:
+    """Zero-network lookup of recent SEC EDGAR landmines/overhangs for one ticker."""
+    full = repo_path(db_path)
+    if not os.path.exists(full):
+        return []
+    sym = ticker.upper().strip()
+    if not sym:
+        return []
+    ref = today or dt.date.today()
+    cutoff = (ref - dt.timedelta(days=max(1, int(max_age_days)))).isoformat()
+    ph = ",".join("?" * len(LANDMINE_EVENT_TYPES))
+    con = sqlite3.connect(f"file:{full}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            f"SELECT * FROM edgar_events "
+            f"WHERE ticker = ? AND event_type IN ({ph}) AND filed_date >= ? "
+            f"ORDER BY filed_date DESC",
+            (sym, *LANDMINE_EVENT_TYPES, cutoff),
+        ).fetchall()
+        evs = [
+            EdgarEvent(
+                event_id=str(r["event_id"]),
+                event_type=str(r["event_type"]),
+                ticker=str(r["ticker"]).upper(),
+                entity_name=str(r["entity_name"] or ""),
+                filed_date=str(r["filed_date"]),
+                summary=str(r["summary"]),
+                metric_value=r["metric_value"],
+                source=str(r["source"]),
+                fetched_at=str(r["fetched_at"]),
+                evidence_label="AVOID",
+            )
+            for r in rows
+        ]
+        evs.sort(key=lambda e: (LANDMINE_SEVERITY.get(e.event_type, 99), e.filed_date))
+        return evs
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
 def refresh_edgar_events(
     *,
     db_path: str = DEFAULT_EDGAR_DB,
     buyback_tickers: Sequence[str] = ("AAPL", "META", "GOOGL", "MSFT", "NVDA", "XOM", "CVX", "JPM", "BAC", "V", "MA", "HD"),
     getter: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Fetch fresh SEC Form 10 spinoffs, Schedule 13D activists, and XBRL net buybacks."""
+    """Fetch fresh SEC Form 10 spinoffs, 13D activists, 8-K guidance, landmine/overhang filings & XBRL net buybacks."""
     fetch = getter or _edgar_get_json
     today = dt.date.today()
     start_90 = (today - dt.timedelta(days=90)).isoformat()
+    start_60 = (today - dt.timedelta(days=60)).isoformat()
+    start_45 = (today - dt.timedelta(days=45)).isoformat()
+    start_30 = (today - dt.timedelta(days=30)).isoformat()
     start_21 = (today - dt.timedelta(days=21)).isoformat()
+    start_14 = (today - dt.timedelta(days=14)).isoformat()
     end_d = today.isoformat()
     all_ev: List[EdgarEvent] = []
     errors: List[str] = []
@@ -912,7 +1039,6 @@ def refresh_edgar_events(
         errors.append(f"sc13d: {exc}")
 
     # 3. Form 8-K Item 2.02 / 7.01 Guidance Raises vs Cuts (strictly split by polarity, last 14 days)
-    start_14 = (today - dt.timedelta(days=14)).isoformat()
     for ev_kind, q_expr, lbl in (
         ("GUIDANCE_RAISE_8K", '"raises guidance" OR "raises full-year" OR "increases guidance"', "SEC EFTS 8-K Guidance Raise"),
         ("GUIDANCE_CUT_8K", '"lowers guidance" OR "cuts guidance" OR "reduces full-year" OR "lowers outlook"', "SEC EFTS 8-K Guidance Cut"),
@@ -937,7 +1063,6 @@ def refresh_edgar_events(
             errors.append(f"{ev_kind.lower()}: {exc}")
 
     # 4. Form 10-K Major Customer / Supply-Chain Concentration Disclosures (last 60 days)
-    start_60 = (today - dt.timedelta(days=60)).isoformat()
     try:
         q = urllib.parse.urlencode(
             {
@@ -957,7 +1082,69 @@ def refresh_edgar_events(
     except Exception as exc:
         errors.append(f"supply_chain_10k: {exc}")
 
-    # 5. XBRL Net Share Buyback Yield + GP/A on liquid TFSA universe
+    # 5. SEC EDGAR Structural Landmines & Corporate-Action Overhangs
+    landmine_specs = (
+        (
+            "RESTATEMENT_8K_402",
+            {"q": '"Item 4.02" OR "non-reliance on previously issued"', "forms": "8-K", "startdt": start_60},
+            "SEC EFTS 8-K Item 4.02",
+            15,
+        ),
+        (
+            "AUDITOR_CHANGE_8K_401",
+            {"q": '"Item 4.01" AND ("resigned" OR "dismissed" OR "declined to stand")', "forms": "8-K", "startdt": start_60},
+            "SEC EFTS 8-K Item 4.01",
+            15,
+        ),
+        (
+            "EXEC_DEPARTURE_8K_502",
+            {
+                "q": '"Item 5.02" AND ("Chief Financial Officer" OR "Chief Executive Officer") AND ("resigned" OR "resignation" OR "terminated" OR "stepped down")',
+                "forms": "8-K",
+                "startdt": start_30,
+            },
+            "SEC EFTS 8-K Item 5.02",
+            15,
+        ),
+        (
+            "DILUTION_424B5",
+            {"q": '"at-the-market" OR "equity distribution agreement" OR "sales agreement"', "forms": "424B5", "startdt": start_45},
+            "SEC EFTS Form 424B5 ATM/Offering",
+            20,
+        ),
+        (
+            "SHELF_S3",
+            {"forms": "S-3,S-3ASR", "startdt": start_30},
+            "SEC EFTS Form S-3 Shelf",
+            15,
+        ),
+        (
+            "FORM_144_SALE",
+            {"forms": "144", "startdt": start_21},
+            "SEC EFTS Form 144 Proposed Sale",
+            20,
+        ),
+        (
+            "MERGER_ARB_DEAL",
+            {"forms": "SC TO-T,SC 13E-3,DEFM14A", "startdt": start_45},
+            "SEC EFTS Merger/Tender Filing",
+            15,
+        ),
+    )
+    for ev_kind, spec_params, lbl, cap in landmine_specs:
+        try:
+            params = {"dateRange": "custom", "enddt": end_d, **spec_params}
+            q = urllib.parse.urlencode(params)
+            payload = fetch(f"{EFTS_SEARCH_URL}?{q}")
+            all_ev.extend(
+                parse_efts_hits(
+                    payload, event_type=ev_kind, source_label=lbl, cik_to_ticker=cik_to_tk
+                )[:cap]
+            )
+        except Exception as exc:
+            errors.append(f"{ev_kind.lower()}: {exc}")
+
+    # 6. XBRL Net Share Buyback Yield + GP/A on liquid TFSA universe
     try:
         from src.insider.edgar import cik_for
 
@@ -975,5 +1162,11 @@ def refresh_edgar_events(
     except Exception as exc:
         errors.append(f"xbrl: {exc}")
 
+    unresolved_count = sum(1 for e in all_ev if not e.ticker)
     saved = save_edgar_events(all_ev, db_path=db_path)
-    return {"saved": saved, "errors": errors, "events": [e.to_dict() for e in all_ev]}
+    return {
+        "saved": saved,
+        "unresolved_count": unresolved_count,
+        "errors": errors,
+        "events": [e.to_dict() for e in all_ev],
+    }

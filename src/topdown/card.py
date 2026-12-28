@@ -62,6 +62,13 @@ class EvidenceCard:
     fit: Optional[Any] = None          # portfolio_fit.PortfolioFit when holdings were supplied
     sec_quality: Optional[Dict[str, Any]] = None
     finra_flow: Optional[Dict[str, Any]] = None
+    insider: Optional[Dict[str, Any]] = None
+    edgar_landmines: List[Dict[str, Any]] = field(default_factory=list)
+    option_flow_overlay: Optional[Dict[str, Any]] = None
+    gov_contracts: List[Dict[str, Any]] = field(default_factory=list)
+    inst_13f: Optional[Dict[str, Any]] = None
+    supply_chain: List[Dict[str, Any]] = field(default_factory=list)
+    congress: Optional[Dict[str, Any]] = None
     # "bull" | "bear" | "neutral" | "risk", one per entry of `reasons` / `lens_hits`: which way that line points
     reason_sides: List[str] = field(default_factory=list)
     lens_sides: List[str] = field(default_factory=list)
@@ -81,6 +88,13 @@ class EvidenceCard:
             "portfolio_fit": self.fit.to_dict() if self.fit is not None else None,
             "sec_quality": dict(self.sec_quality) if self.sec_quality else None,
             "finra_flow": dict(self.finra_flow) if self.finra_flow else None,
+            "insider": dict(self.insider) if self.insider else None,
+            "edgar_landmines": [dict(x) for x in self.edgar_landmines],
+            "option_flow_overlay": dict(self.option_flow_overlay) if self.option_flow_overlay else None,
+            "gov_contracts": [dict(x) for x in self.gov_contracts],
+            "inst_13f": dict(self.inst_13f) if self.inst_13f else None,
+            "supply_chain": [dict(x) for x in self.supply_chain],
+            "congress": dict(self.congress) if self.congress else None,
         }
 
 
@@ -276,6 +290,120 @@ def build_evidence_card(
     except Exception:
         finra_flow_rec = None
 
+    # Cached zero-network SEC Form 4 insider rollup, EDGAR landmines, & chain-derived borrow/skew velocity
+    insider_rec: Optional[Dict[str, Any]] = None
+    try:
+        from src.insider.store import DEFAULT_INSIDER_DB, load_ticker_insider
+
+        insider_rec = load_ticker_insider(sym, db_path=DEFAULT_INSIDER_DB, today=today)
+        if insider_rec is not None:
+            prov.append(
+                Provenance(
+                    "Insider filings",
+                    "insider_store.db (SEC Form 4)",
+                    str(insider_rec.get("latest_filed_date") or insider_rec.get("as_of") or ""),
+                    "WATCHLIST — opportunistic open-market buys (10b5-1 excluded)",
+                )
+            )
+    except Exception:
+        insider_rec = None
+
+    edgar_lm_recs: List[Dict[str, Any]] = []
+    try:
+        from src.alpha.edgar_events import LANDMINE_DESC, load_ticker_edgar_landmines
+
+        lm_evs = load_ticker_edgar_landmines(sym, today=today)
+        if lm_evs:
+            edgar_lm_recs = [e.to_dict() for e in lm_evs]
+            prov.append(
+                Provenance(
+                    "EDGAR landmine filings",
+                    "edgar_events.db (SEC EFTS)",
+                    str(lm_evs[0].filed_date),
+                    "Factual SEC filing risk flags",
+                )
+            )
+            high_sev = {"RESTATEMENT_8K_402", "AUDITOR_CHANGE_8K_401", "EXEC_DEPARTURE_8K_502", "DILUTION_424B5", "MERGER_ARB_DEAL"}
+            for ev in lm_evs[:3]:
+                if ev.event_type in high_sev:
+                    msg = f"{LANDMINE_DESC.get(ev.event_type, ev.event_type)} ({ev.filed_date})"
+                    if msg not in warnings:
+                        warnings.append(msg)
+                        if verdict == "TESTED SETUP":
+                            verdict = "SETUP + WARNINGS"
+    except Exception:
+        edgar_lm_recs = []
+
+    opt_flow_rec: Optional[Dict[str, Any]] = None
+    try:
+        from src.alpha.options_for_shares import scan_option_signals_for_shares
+
+        if os.path.exists(repo_path(chain_db)):
+            opt_sigs = scan_option_signals_for_shares(chain_db=chain_db, symbols=(sym,))
+            if opt_sigs:
+                osig = opt_sigs[0]
+                opt_flow_rec = osig.to_dict()
+                if osig.htb_flag and osig.implied_borrow_pct is not None:
+                    htb_msg = (
+                        f"Options imply elevated short borrow (~{osig.implied_borrow_pct:.1f}%/yr) "
+                        "— hard-to-borrow / squeeze & gap risk"
+                    )
+                    if htb_msg not in warnings:
+                        warnings.append(htb_msg)
+                        if verdict == "TESTED SETUP":
+                            verdict = "SETUP + WARNINGS"
+    except Exception:
+        opt_flow_rec = None
+
+    # Phase 3 cached zero-network overlays: Federal contracts, 13F crowding/superinvestors, supply-chain lag, Congress clusters
+    gov_contract_recs: List[Dict[str, Any]] = []
+    try:
+        from src.alpha.gov_contracts import load_ticker_gov_contracts
+
+        gc_rows = load_ticker_gov_contracts(sym, max_age_days=45, today=today)
+        if gc_rows:
+            gov_contract_recs = [a.to_dict() for a in gc_rows[:3]]
+            prov.append(Provenance("Federal contract awards", "gov_contracts.db (USAspending.gov)", gc_rows[0].action_date, "WATCHLIST"))
+    except Exception:
+        gov_contract_recs = []
+
+    inst_13f_rec: Optional[Dict[str, Any]] = None
+    try:
+        from src.alpha.inst_13f import scan_13f_signals
+
+        i_rows = scan_13f_signals(symbols=(sym,), ohlcv_db=ohlcv_db, limit=1)
+        if i_rows:
+            inst_13f_rec = i_rows[0].to_dict()
+            prov.append(Provenance("Institutional 13F", "inst_13f.db (SEC 13F-HR)", i_rows[0].latest_filed_date, "WATCHLIST"))
+            if i_rows[0].signal_label == "CROWDED_HF_RISK":
+                c_msg = f"High multi-manager hedge-fund crowding ({i_rows[0].crowding_count} tracked funds) — deleveraging gap risk"
+                if c_msg not in warnings:
+                    warnings.append(c_msg)
+    except Exception:
+        inst_13f_rec = None
+
+    supply_chain_recs: List[Dict[str, Any]] = []
+    try:
+        from src.alpha.supply_chain import scan_supply_chain_lead_lag
+
+        sc_rows = scan_supply_chain_lead_lag(ohlcv_db=ohlcv_db, supplier_filter=sym)
+        if sc_rows:
+            supply_chain_recs = [s.to_dict() for s in sc_rows[:3]]
+            prov.append(Provenance("Supply-chain lead-lag", "supply_chain_links.json + equity_ohlcv.db", sc_rows[0].as_of, "WATCHLIST"))
+    except Exception:
+        supply_chain_recs = []
+
+    congress_rec: Optional[Dict[str, Any]] = None
+    try:
+        from src.alpha.congress import scan_congress_clusters
+
+        cg_rows = scan_congress_clusters(ticker=sym, today=today)
+        if cg_rows:
+            congress_rec = cg_rows[0].to_dict()
+            prov.append(Provenance("Congressional cluster", "congress.db (STOCK Act PTR)", cg_rows[0].latest_disclosure_date, "WATCHLIST"))
+    except Exception:
+        congress_rec = None
+
     for p in prov:
         p.age_days = _age(p.as_of, today)
 
@@ -286,6 +414,8 @@ def build_evidence_card(
         reasons=reasons, warnings=warnings, dossier=dossier, sector=sector_row, peers=strip,
         lens_hits=hits, provenance=prov, prob_label=probability_label(dossier), fit=fit,
         sec_quality=sec_quality, finra_flow=finra_flow_rec,
+        insider=insider_rec, edgar_landmines=edgar_lm_recs, option_flow_overlay=opt_flow_rec,
+        gov_contracts=gov_contract_recs, inst_13f=inst_13f_rec, supply_chain=supply_chain_recs, congress=congress_rec,
         reason_sides=reason_sides, lens_sides=[hit_sides.get(h, "neutral") for h in hits],
     )
 
