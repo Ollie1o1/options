@@ -126,7 +126,7 @@ def format_dossier_markup(dos: Optional[TickerDossier]) -> str:
             lines.append("[bold]60d Tape (Braille · green=Sup / red=Res / dim=200MA):[/]")
             lines.append(chart)
     lines.append("")
-    lines.append("[dim][:] Cmd  [Enter] Workbench  [l] Log  [b] Rebal  [f] Fill  [o] Live Opts[/dim]")
+    lines.append("[dim][:] Cmd  [Enter] Workbench  \\[l] Log  \\[b] Rebal  \\[f] Fill  \\[o] Live Opts[/dim]")
     return "\n".join(lines)
 
 

@@ -169,10 +169,13 @@ for _arg in sys.argv[1:]:
         continue
     _argv.append(_arg)
 
-# Locate venv Python (Windows first, then Unix)
-_venv_python = os.path.join(_project_root, "venv", "Scripts", "python.exe")
-if not os.path.isfile(_venv_python):
-    _venv_python = os.path.join(_project_root, "venv", "bin", "python")
+# Locate venv Python: .venv before venv, like src/__main__.py, and Windows before Unix. An old venv/ beside the current
+# .venv/ used to win here, so the startup catch-up scan ran on another Python than the app that started it.
+_VENV_DIR, _venv_python = next(
+    ((folder, path) for folder in (".venv", "venv") for path in (
+        os.path.join(_project_root, folder, "Scripts", "python.exe"), os.path.join(_project_root, folder, "bin", "python"))
+     if os.path.isfile(path)),
+    ("venv", os.path.join(_project_root, "venv", "bin", "python")))
 
 # ── macOS venv-poisoning guard ────────────────────────────────────────────
 # If the venv was created by a sandboxed shell (e.g. a coding-assistant CLI
@@ -185,7 +188,7 @@ if not os.path.isfile(_venv_python):
 # iTerm / Ghostty). Note: presence of the xattr alone is NOT a failure —
 # what matters is whether imports actually run fast. So we only abort if a
 # real timed probe confirms the hang; a healthy venv sails through.
-_STAMP_PATH = os.path.join(_project_root, "venv", ".provenance_probe_ok")
+_STAMP_PATH = os.path.join(_project_root, _VENV_DIR, ".provenance_probe_ok")
 # Strictness knobs:
 #   _PROBE_BUDGET_S — if the bundled imports take longer than this, treat the venv as
 #                     poisoned. Healthy native venv imports pandas+numpy+yfinance
@@ -201,8 +204,8 @@ _FALLBACK_VENV = os.path.expanduser("~/.venvs/options/bin/python")
 # only when the venv is (re)created), NOT the venv directory mtime — writing a
 # stamp into venv/ bumps the directory's mtime past the stamp, which silently
 # self-invalidated the cache and forced the slow 15s probe on every launch.
-_STAMP_BAD = os.path.join(_project_root, "venv", ".provenance_probe_bad")
-_PYVENV_CFG = os.path.join(_project_root, "venv", "pyvenv.cfg")
+_STAMP_BAD = os.path.join(_project_root, _VENV_DIR, ".provenance_probe_bad")
+_PYVENV_CFG = os.path.join(_project_root, _VENV_DIR, "pyvenv.cfg")
 
 def _venv_problem(python_path: str):
     """A venv whose base Python is gone, or None. A cached "ok" survives a moved folder, so this is never cached."""
@@ -262,7 +265,7 @@ def _probe_stamp_fresh(path: str) -> bool:
     try:
         sm = os.path.getmtime(path)
         anchor = (os.path.getmtime(_PYVENV_CFG) if os.path.exists(_PYVENV_CFG)
-                  else os.path.getmtime(os.path.join(_project_root, "venv")))
+                  else os.path.getmtime(os.path.join(_project_root, _VENV_DIR)))
         return sm >= anchor and sm >= os.path.getmtime(__file__)
     except OSError:
         return False
@@ -279,7 +282,7 @@ def _venv_status() -> str:
         return status
     # macOS: quick sanity check that the venv has a lib tree.
     # Windows uses "Lib" (capital L); skip this check there.
-    if sys.platform == "darwin" and not os.path.isdir(os.path.join(_project_root, "venv", "lib")):
+    if sys.platform == "darwin" and not os.path.isdir(os.path.join(_project_root, _VENV_DIR, "lib")):
         return "error"
     if _probe_stamp_fresh(_STAMP_PATH):
         return "ok"
@@ -365,19 +368,19 @@ def _print_rebuild_instructions():
         print()
         print("Or by hand (run from PowerShell or CMD — NOT a coding-CLI):")
         print(f"  cd \"{_project_root}\"")
-        if os.path.isdir(os.path.join(_project_root, "venv")):
-            print("  rmdir /s /q venv")
-        print("  python -m venv venv")
-        print(f"  venv\\Scripts\\pip install -r {_lock}")
+        if os.path.isdir(os.path.join(_project_root, _VENV_DIR)):
+            print(f"  rmdir /s /q {_VENV_DIR}")
+        print(f"  python -m venv {_VENV_DIR}")
+        print(f"  {_VENV_DIR}\\Scripts\\pip install -r {_lock}")
         print()
         print("Verify by re-running: python run.py")
     else:
         print("Fix (run from Terminal.app / iTerm / Ghostty — NOT a coding-CLI):")
         print(f"  cd {_project_root}")
-        if os.path.isdir(os.path.join(_project_root, "venv")):
-            print("  rm -rf venv")
-        print("  python3 -m venv venv")
-        print(f"  venv/bin/pip install -r {_lock}")
+        if os.path.isdir(os.path.join(_project_root, _VENV_DIR)):
+            print(f"  rm -rf {_VENV_DIR}")
+        print(f"  python3 -m venv {_VENV_DIR}")
+        print(f"  {_VENV_DIR}/bin/pip install -r {_lock}")
         print()
         print("Verify by re-running: python3 run.py")
 

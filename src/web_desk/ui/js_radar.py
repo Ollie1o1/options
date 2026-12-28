@@ -857,6 +857,12 @@ function _matchBroadPreset(r, preset) {
   return true;
 }
 
+/* One price-change cell; a change that is not known is a dash, never +0.0%. */
+function chgCell(v) {
+  if (v === null || v === undefined) return '<td class="num muted">—</td>';
+  const t = Number(v).toFixed(1), zero = Number(t) === 0;
+  return `<td class="num${zero ? '' : v > 0 ? ' good' : ' bad'}">${zero ? '0.0' : (v > 0 ? '+' : '') + t}%</td>`;
+}
 function _fmtDollarVol(m) {
   if (m == null || !isFinite(m)) return '—';
   const v = Number(m);
@@ -913,7 +919,7 @@ function renderBroadScreener(keepLimit = false) {
   const sumEl = document.getElementById('ds-summary');
   if (sumEl) {
     if (filtered.length) {
-      const d1 = filtered.map(r => Number(r.chg_1d_pct)).filter(isFinite).sort((a, b) => a - b);
+      const d1 = filtered.filter(r => r.chg_1d_pct != null).map(r => Number(r.chg_1d_pct)).filter(isFinite).sort((a, b) => a - b);
       const med1d = d1.length ? d1[Math.floor(d1.length / 2)] : null;
       const with200 = filtered.filter(r => r.dist_sma200_pct != null);
       const pctAbove200 = with200.length ? Math.round((with200.filter(r => r.dist_sma200_pct >= 0).length / with200.length) * 100) : null;
@@ -956,9 +962,9 @@ function renderBroadScreener(keepLimit = false) {
       <td>${sidesCell(r.signs)}</td>
       <td class="${r.sector_posture==='FAVOR'?'good':r.sector_posture==='AVOID'?'bad':'muted'}">${esc(r.sector_etf)}</td>
       <td class="spark-box">${sp || '<span class="muted">—</span>'}</td>
-      <td class="num">$${Number(r.spot||0).toFixed(2)}</td>
-      <td class="num ${(r.chg_1d_pct||0)>=0?'good':'bad'}">${r.chg_1d_pct>=0?'+':''}${Number(r.chg_1d_pct||0).toFixed(1)}%</td>
-      <td class="num ${(r.chg_5d_pct||0)>=0?'good':'bad'}">${r.chg_5d_pct>=0?'+':''}${Number(r.chg_5d_pct||0).toFixed(1)}%</td>
+      <td class="num">${usd(r.spot||0, 2)}</td>
+      ${chgCell(r.chg_1d_pct)}
+      ${chgCell(r.chg_5d_pct)}
       <td class="num cbar ${(r.mom_12_1_pct||0)>=0?'good':'bad'}" style="--p:${Math.min(100,Math.round(Math.abs(Number(r.mom_12_1_pct||0))*1.4))}%;--cbar-c:${(r.mom_12_1_pct||0)>=0?'var(--good)':'var(--bad)'}">${r.mom_12_1_pct!=null?(r.mom_12_1_pct>=0?'+':'')+r.mom_12_1_pct+'%':'—'}</td>
       <td class="num ${(r.dist_sma200_pct||0)>=0?'good':'bad'}">${r.dist_sma200_pct!=null?(r.dist_sma200_pct>=0?'+':'')+r.dist_sma200_pct+'%':'—'}</td>
       <td class="num" data-sort="${r.dist_52w_high_pct!=null?r.dist_52w_high_pct:''}">${rngHtml}</td>

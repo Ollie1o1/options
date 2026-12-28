@@ -20,6 +20,7 @@ import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+from src.structure.chain_data import days_left
 from src.utils import signed_usd
 
 EQUITY_TIMEFRAMES: Tuple[Tuple[str, str, Optional[int]], ...] = (
@@ -639,11 +640,11 @@ def build_chain_surface_read(
         ))
 
     # 5. Earnings Catalyst Check
-    straddles_earn = earn_days is not None and 0 <= earn_days <= max(dte, 1)
+    straddles_earn = earn_days is not None and 0 <= earn_days <= max(days_left(exp, dte), 1)
     if straddles_earn:
         factors.append(_factor(
             "Earnings Straddle Warning",
-            f"Earnings in {int(earn_days or 0)}d (inside {dte}d exp)",
+            f"Earnings in {int(earn_days or 0)}d (this expiry has {days_left(exp, dte)} days left)",
             "caution",
             3,
             "STRUCTURAL",
@@ -798,8 +799,9 @@ def build_position_heatmap_read(
     risk_budget = float(_get(profile, "risk_budget_usd", 300.0) or 300.0)
 
     # Scan 2D Price × IV grid directly for worst/best cells & pure IV sensitivity
-    p_shocks = [float(x) for x in (analysis.get("grid_price_shocks") or [])]
-    iv_shocks = [float(x) for x in (analysis.get("grid_iv_shocks") or [])]
+    # The grid's axes are fractions (0.15 is a 15% move); every sentence below speaks in percent.
+    p_shocks = [float(x) * 100.0 for x in (analysis.get("grid_price_shocks") or [])]
+    iv_shocks = [float(x) * 100.0 for x in (analysis.get("grid_iv_shocks") or [])]
     grid = analysis.get("grid_pnl") or []
     worst_cell: Optional[Tuple[float, float, float]] = None  # (pnl, p_shk, iv_shk)
     best_cell: Optional[Tuple[float, float, float]] = None

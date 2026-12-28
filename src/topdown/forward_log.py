@@ -113,16 +113,20 @@ def due(state: Optional[dict], today: str, hhmm: int) -> bool:
 def run_snapshot(*, db_path: Optional[str] = None, record_date: Optional[str] = None,
                  expected_session: Optional[str] = None, **hub_kwargs: Any) -> Dict[str, Any]:
     """Record the hub only once the expected session is available for scheduled runs."""
+    from src.paths import repo_path
     from src.topdown.hub import build_hub
 
     hub = build_hub(**hub_kwargs)
     if expected_session:
-        if hub.board.as_of != expected_session or any(
-            not series[0] or series[0][-1] != expected_session for series in hub.ohlcv.values()
-        ):
+        from src.breakout.refresh import inactive_ohlcv_tickers
+
+        # A company that was bought out has no price tonight or ever again. Waiting for eight of them kept this record
+        # empty from 2026-11-26 to 2026-12-27.
+        gone = inactive_ohlcv_tickers(repo_path(hub_kwargs.get("ohlcv_db", "data/equity_ohlcv.db")), through=expected_session)
+        lagging = sorted(ticker for ticker, series in (getattr(hub, "ohlcv", None) or {}).items()
+                         if ticker not in gone and (not series[0] or series[0][-1] != expected_session))
+        if hub.board.as_of != expected_session or lagging:
             # Name what is behind so a scheduled receipt says what to wait for; nothing is recorded or filled in.
-            lagging = sorted(ticker for ticker, series in (getattr(hub, "ohlcv", None) or {}).items()
-                             if not series[0] or series[0][-1] != expected_session)
             return {"complete": False, "reason": "equity archive has not settled for the expected session",
                     "board_as_of": hub.board.as_of, "lagging_count": len(lagging), "lagging": lagging[:LAGGING_SHOWN]}
         if hub.snapshot is None or hub.snapshot.ohlcv_as_of != expected_session or hub.snapshot.degraded_scanners:

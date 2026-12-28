@@ -22,7 +22,7 @@ import math
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
@@ -30,6 +30,7 @@ from src.paths import repo_path
 
 DEFAULT_DB = repo_path(os.path.join("data", "chain_archive.db"))
 FOLLOW_DAYS = 10     # calendar days a contract may go unquoted and still be picked up again
+CLOSED_FROM = time(16, 15)      # New York time; options on broad ETFs trade until 16:15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chain_snapshots (
@@ -96,6 +97,33 @@ _COLUMNS = ["symbol", "snap_date", "contract", "type", "strike", "expiration",
             "bid", "ask", "bid_size", "ask_size", "iv", "delta", "gamma",
             "theta", "vega", "rho", "open_interest", "volume",
             "last_trade_time", "spot", "snapshot_ts", "source"]
+
+
+def quotes_closed_at(day: str) -> str:
+    """The UTC moment from which quotes fetched for `day` are its closing quotes."""
+    closed = datetime.combine(datetime.strptime(day, "%Y-%m-%d").date(), CLOSED_FROM, ZoneInfo("America/New_York"))
+    return closed.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def daytime_symbols(conn: sqlite3.Connection, day: str) -> set[str]:
+    """Symbols whose stored quotes for `day` were fetched while the market was still open.
+
+    "Update options data" stores quotes during the day so the screens can use them. A study may not read them as that
+    day's close, and the evening run replaces them. Quotes stored without a time (before 2026-11-29) are not counted.
+    """
+    have = {n for n, in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"chain_snapshots", "archive_quote_times"} <= have:
+        return set()
+    return {str(s) for s, in conn.execute(
+        "SELECT s.symbol FROM chain_snapshots s JOIN archive_quote_times t ON t.contract=s.contract AND t.snap_date=s.snap_date "
+        "WHERE s.snap_date=? GROUP BY s.symbol HAVING MIN(t.fetched_at) < ?", (day, quotes_closed_at(day)))}
+
+
+def drop_daytime_quotes(conn: sqlite3.Connection, day: str, symbol: str) -> None:
+    """Make room for the closing quotes of `symbol`. The caller commits both steps together."""
+    conn.execute("DELETE FROM archive_quote_times WHERE snap_date=? AND contract IN "
+                 "(SELECT contract FROM chain_snapshots WHERE symbol=? AND snap_date=?)", (day, symbol, day))
+    conn.execute("DELETE FROM chain_snapshots WHERE symbol=? AND snap_date=?", (symbol, day))
 
 
 def _record_attempt(conn: sqlite3.Connection, snap_date: str, symbol: str,
@@ -494,9 +522,14 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                     max_consecutive_failures: int = 6,
                     earnings_db: str = "data/dolt_options.db",
                     earnings_source: str = "DoltHub earnings cache",
-                    can_continue: Optional[Callable[[], bool]] = None) -> int:
+                    can_continue: Optional[Callable[[], bool]] = None,
+                    now: Optional[datetime] = None) -> int:
     """Snapshot each symbol once for `today`. Idempotent per (symbol, day);
     per-symbol failures are isolated. Returns rows written.
+
+    Once the market has closed, symbols stored earlier the same day are fetched again and their daytime quotes are
+    replaced, including symbols only the daytime update asked for. Until 2026-12-28 they counted as done, so pressing
+    "Update options data" at noon would have left midday quotes as that day's record in every study.
 
     `stats`, when given, is filled with how the run went: symbols requested,
     already archived, archived now, failed, and whether the run stopped early.
@@ -507,7 +540,8 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
     2026-11-18 the run fired with the Mac asleep and offline: 1 of 22 symbols
     archived, the day was stamped done, and the other 21 were lost for good.
     """
-    current_session = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    live_clock, now = now is None, now or datetime.now(timezone.utc)
+    current_session = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
     today = today or current_session
     if fetcher is None:
         held = study_expirations(today)
@@ -517,8 +551,15 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                                              keep_expirations=held.get(s.upper(), ()))
         fetcher = _default_fetch
     scheduled = _archivable_earnings(today, earnings_db) if today == current_session else {}
-    calendar_observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    calendar_observed_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
     ensure_db(db_path)
+    closed = today == current_session and calendar_observed_at >= quotes_closed_at(today)
+    if closed:
+        with closing(sqlite3.connect(db_path)) as con:
+            daytime = daytime_symbols(con, today)
+        symbols = [*symbols, *sorted(daytime - {s.upper() for s in symbols})]
+    else:
+        daytime = set()
     written = 0
     st: Dict[str, Any] = {"symbols": len(symbols), "already": 0, "archived": 0,
                           "failed": [], "aborted": False}
@@ -534,8 +575,8 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                 st["aborted"] = True
                 for rest in symbols[symbols.index(sym):]:
                     rest = rest.upper()
-                    if not conn.execute("SELECT 1 FROM chain_snapshots WHERE symbol=? AND snap_date=? LIMIT 1",
-                                        (rest, today)).fetchone():
+                    if rest in daytime or not conn.execute(
+                            "SELECT 1 FROM chain_snapshots WHERE symbol=? AND snap_date=? LIMIT 1", (rest, today)).fetchone():
                         _record_attempt(conn, today, rest, "feed_down",
                                         f"run stopped after {streak} consecutive failures")
                 conn.commit()
@@ -544,7 +585,7 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                 done = conn.execute(
                     "SELECT 1 FROM chain_snapshots WHERE symbol=? AND snap_date=? LIMIT 1",
                     (sym, today)).fetchone()
-                if done:
+                if done and sym not in daytime:
                     st["already"] += 1
                     streak = 0
                     continue
@@ -554,7 +595,10 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                 if can_continue is not None and not can_continue():
                     st.update(aborted=True, window_closed=True)
                     break
-                fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds") if live_clock else calendar_observed_at
+                if rows and sym in daytime:
+                    drop_daytime_quotes(conn, today, sym)
+                    daytime.discard(sym)
                 for r in rows:
                     values = [sym, today] + [r.get(c) for c in _COLUMNS[2:]]
                     saved = conn.execute(
@@ -581,6 +625,7 @@ def archive_symbols(symbols: List[str], db_path: str = DEFAULT_DB,
                     st["failed"].append(sym)
                     streak += 1
             except Exception as exc:
+                conn.rollback()      # a replacement is saved whole or not at all
                 st["failed"].append(sym)
                 streak += 1
                 try:

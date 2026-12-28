@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from src.chain_archive import daytime_symbols
 from src.odds import equity_model as em
 from src.odds.earnings import reaction_date, reaction_indices
 from src.odds.equity_study import ETFS
@@ -148,6 +149,13 @@ def _puts(con: sqlite3.Connection, symbol: str, snap: str) -> List[Dict[str, Any
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
+def closing_quotes(con: sqlite3.Connection, snap: str) -> List[str]:
+    """Symbols archived for `snap` after its close; quotes a daytime update stored are not that day's snapshot."""
+    daytime = daytime_symbols(con, snap)
+    return [r[0] for r in con.execute("SELECT DISTINCT symbol FROM chain_snapshots WHERE snap_date=? ORDER BY symbol", (snap,))
+            if r[0] not in daytime]
+
+
 def _earnings_on(con: sqlite3.Connection, symbol: str, snap: str) -> Optional[str]:
     try:
         r = con.execute("SELECT event_date FROM archive_earnings WHERE symbol=? AND snap_date=?", (symbol, snap)).fetchone()
@@ -177,10 +185,9 @@ def record(today: Optional[dt.date] = None, *, archive_db: Optional[str] = None,
     new: List[Dict[str, Any]] = []
     counts = {"logged": 0, "no_contract": 0, "no_history": 0, "waiting_for_sec": 0, "waiting_for_prices": 0}
     with closing(_connect(archive_db)) as con:
-        snaps = [r[0] for r in con.execute("SELECT DISTINCT snap_date FROM chain_snapshots")]
+        snaps = [r[0] for r in con.execute("SELECT DISTINCT snap_date FROM chain_snapshots") if closing_quotes(con, r[0])]
         for origin in origin_weeks(snaps, today).values():
-            symbols = [r[0] for r in con.execute(
-                "SELECT DISTINCT symbol FROM chain_snapshots WHERE snap_date=? ORDER BY symbol", (origin,))]
+            symbols = closing_quotes(con, origin)
             for sym in symbols:
                 if (origin, sym) in have:
                     continue
@@ -246,7 +253,11 @@ def outcomes(rows: Sequence[Mapping[str, Any]], archive_db: str) -> List[Optiona
     """1 when the archived spot on the expiration date is below the strike, 0 when not, None when not archived."""
     out: List[Optional[int]] = []
     with closing(_connect(archive_db)) as con:
+        daytime = {day: daytime_symbols(con, day) for day in {r["expiration"] for r in rows}}
         for r in rows:
+            if r["symbol"] in daytime[r["expiration"]]:      # a share price from midday is not the close
+                out.append(None)
+                continue
             got = con.execute("SELECT spot FROM chain_snapshots WHERE symbol=? AND snap_date=? AND spot IS NOT NULL "
                               "AND spot > 0 LIMIT 1", (r["symbol"], r["expiration"])).fetchone()
             out.append(None if got is None else int(float(got[0]) < float(r["strike"])))

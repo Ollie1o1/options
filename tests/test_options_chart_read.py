@@ -111,8 +111,8 @@ def test_position_heatmap_read_detects_greek_driver_worst_cell_and_tfsa_gate() -
         "pop_mkt": 0.72,
         "breakevens": [563.5],
         "ladder": {"step1_label": "Step 1: Limit $1.50", "abort_label": "Abort below $1.35"},
-        "grid_price_shocks": [-10.0, 0.0, 10.0],
-        "grid_iv_shocks": [20.0, 0.0, -20.0],
+        "grid_price_shocks": [-0.10, 0.0, 0.10],
+        "grid_iv_shocks": [0.20, 0.0, -0.20],
         "grid_pnl": [[-410.0, -90.0, 80.0], [-360.0, 0.0, 120.0], [-290.0, 65.0, 145.0]],
     }
     r_tfsa = ocr.build_position_heatmap_read(analysis, profile=UserProfile(account_type="tfsa", risk_budget_usd=300.0))

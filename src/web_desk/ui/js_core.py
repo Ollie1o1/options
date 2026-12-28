@@ -204,6 +204,12 @@ function daysLeft(day, fallback) {
   const t = Date.parse(String(day || '').slice(0, 10) + 'T00:00:00Z'), n = new Date();
   return isFinite(t) ? Math.max(0, Math.round((t - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5)) : fallback;
 }
+/* An option row's expiry and the days it has left. A calendar is named by two short dates and its first one comes from the legs. */
+function expiryCell(r) {
+  const name = String(r.expiration || ''), two = name.includes('/');
+  const first = two ? (r.legs || []).map(l => String(l.expiration || '').slice(0, 10)).filter(Boolean).sort()[0] : name;
+  return [two ? name : name.slice(5), daysLeft(first, r.dte)];
+}
 /* A credit spread's own quote: the bid is what crossing brings in, the ask is as far on the other side of the middle.
    Blank when the crossing price is not known. A limit is not a quote, and Test O1 measures fills from these two. */
 function creditQuote(mid, cross) {
@@ -211,6 +217,12 @@ function creditQuote(mid, cross) {
   return {mid_price: m, bid: real ? Number(c.toFixed(2)) : null, ask: real ? Number((2 * m - c).toFixed(2)) : null};
 }
 /* Dollars with the sign first: -$1,623, never $-1,623. `plus` also marks gains with a +. */
+/* "2026-12-27T23:13" as a person writes it. A stamp with no zone is this computer's own time. */
+function stampText(s) {
+  const d = new Date(String(s || ''));
+  return !s || isNaN(d) ? String(s || '') : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 function usd(v, d = 0, plus = false) {
   if (v == null || v === '' || !isFinite(Number(v))) return '—';
   const n = Number(v), t = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
@@ -336,7 +348,7 @@ function renderMorningRitual() {
     const clean0 = (mr.clean_setups || [])[0];
     const quickCtas = [
       (fb.prices_need_update || grade === 'STALE_DATA') ? `<button class="btn go" onclick="updatePricesLive(false)">Update prices Now</button>` : '',
-      grade === 'ACTION_REQUIRED' ? `<button class="btn go" onclick="showTab('book')">Handle Open Exits →</button>` : '',
+      grade === 'ACTION_REQUIRED' ? `<button class="btn go" onclick="location.href='/now#tab=positions'">See the open exits</button>` : '',
       grade === 'REBALANCE_DUE' ? `<button class="btn go" onclick="showTab('book')">Review TFSA Rebalance →</button>` : '',
       clean0 ? `<button class="btn good-btn" onclick="openCard('${esc(clean0.ticker)}')">Inspect ${esc(clean0.ticker)}</button>` : '',
       `<button class="btn" onclick="scanLiveEtfs('bull_put')">Scan ETF spreads</button>`,
@@ -362,7 +374,7 @@ function renderMorningRitual() {
   const progTxt = document.getElementById('r-prog-txt');
   if (progTxt) progTxt.textContent = `${doneCnt} / ${totalSteps} reviewed`;
   const asofEl = document.getElementById('r-asof');
-  if (asofEl) asofEl.textContent = mr.generated_at ? `Snapshot ${String(mr.generated_at).slice(0, 16)}` : '';
+  if (asofEl) asofEl.textContent = mr.generated_at ? `Worked out ${stampText(mr.generated_at)}` : '';
 
   // 4-Tile Pre-Flight Telemetry Strip
   const kpiEl = document.getElementById('r-kpis');
@@ -403,7 +415,7 @@ function renderMorningRitual() {
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Your risk, and the options market</span><span class="pill ${ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info')}">${esc(ew.flag || ew.window || 'OK')}</span></div>
+        <div class="pulse-head"><span title="Risk in your open stock picks and paper options. All risk, at the top of the page, counts every book.">Stock risk, and the options market</span><span class="pill ${ew.flag ? 'bad' : (ew.window === 'OPTIMAL' ? 'good' : 'info')}">${esc(ew.flag || ew.window || 'OK')}</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${Number(ht.heat_pct||0).toFixed(1)}% <span class="muted" style="font-size:12px">/ ${Number(ht.heat_cap_pct||10)}%</span></div>
@@ -475,7 +487,7 @@ function renderMorningRitual() {
       return `<div class="ritual-step-body">
         ${alertsHtml}
         ${rowsHtml ? `<div class="scroll"><table class="no-sort"><thead><tr><th>Position</th><th>Playbook</th><th class="num">Entry / Risk</th><th class="num">P&amp;L / Qty</th><th>Status</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : ''}
-        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn" onclick="showTab('book')">Open Picks and trades</button></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="btn" onclick="location.href='/now#tab=positions'">Open All positions</button></div>
       </div>`;
     }
     if (st.step === 3) {
@@ -607,7 +619,7 @@ async function loadAll(refresh = false) {
       `${xr.headline || ''} Press to open Theses.`);
   }
   setFact('tb-macro', plainEvent(s.next_macro_event) || 'nothing dated');
-  document.getElementById('t-asof').textContent = (s.generated_at || '').slice(0, 16);
+  document.getElementById('t-asof').textContent = stampText(s.generated_at);
 
   // Said here only when everything is up to date; anything old is in the notice under the tabs, with its button.
   const fb = STATE.freshness_banner || {}, tbFresh = document.getElementById('tb-fresh');
@@ -676,7 +688,7 @@ async function loadAll(refresh = false) {
         </div>
       </div>
       <div class="pulse-tile">
-        <div class="pulse-head"><span>Money in the system, and your risk</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
+        <div class="pulse-head"><span title="Risk in your open stock picks and paper options. All risk, at the top of the page, counts every book.">Money in the system, and stock risk</span><span class="pill ${ht.status==='OVER_CAP'?'bad':ht.status==='ELEVATED'?'warn':'good'}">${Number(ht.heat_pct||0).toFixed(1)}% / ${Number(ht.heat_cap_pct||10)}%</span></div>
         <div class="pulse-main">
           <div>
             <div class="pulse-val">${liqB ? esc(liqB) : ('$' + Number(ht.remaining_heat_usd||0).toFixed(0))}</div>
@@ -955,10 +967,10 @@ async function loadAll(refresh = false) {
     <td class="num">${Number(m.win_rate_pct||0).toFixed(0)}%</td>
     <td class="num ${m.avg_ret_pct>=0?'good':'bad'}">${m.avg_ret_pct>=0?'+':''}${Number(m.avg_ret_pct||0).toFixed(1)}%</td>
     <td class="num ${m.pnl_usd>=0?'good':'bad'}">${usd(m.pnl_usd||0)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Close picks with Post-Mortem tags to measure mistake costs.</td></tr>';
-  document.getElementById('l-clocks').innerHTML = (STATE.health?.readouts || []).map(r => `<p style="margin:6px 0">⏱ ${esc(r)}</p>`).join('');
+  document.getElementById('l-clocks').innerHTML = (STATE.health?.readouts || []).map(r => `<p style="margin:6px 0">⏱ ${esc(String(r).replace(/([a-z0-9])-(?=[a-z])/g, '$1 '))}</p>`).join('');
   document.querySelector('#l-playbooks tbody').innerHTML = (STATE.playbooks || []).map(p => `<tr>
     <td><span class="pill ${p.evidence_tier==='VALIDATED'?'good':p.evidence_tier==='LEAD'?'info':'warn'}">${esc(p.evidence_tier)}</span></td>
-    <td><b>${esc(p.id)}</b></td><td>${esc((p.accounts||[]).join(', '))}</td><td>${esc(p.horizon_label)}</td></tr>`).join('');
+    <td title="${esc(p.id)}"><b>${esc(p.label || p.id)}</b></td><td>${esc((p.accounts||[]).map(a => a === 'tfsa' ? 'TFSA' : a).join(', '))}</td><td>${esc(p.horizon_label || '—')}</td></tr>`).join('');
   loadUnifiedPortfolio();
   loadExecutionCoach();
   loadMissionControl(false);

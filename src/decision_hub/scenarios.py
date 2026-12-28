@@ -8,11 +8,13 @@ Shows exact net USD P&L across five plain-English market paths (-2 sigma, -1 sig
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import math
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.crypto_desk.vehicle import black76_greeks, deribit_option_fee_usd
 from src.decision_hub.chain_loader import option_commission_per_contract
+from src.structure.chain_data import days_left
 from src.structure.execution_plan import build_walk_away_ladder, calibrated_limit_k
 
 DERIBIT_ORDER_STEP: Dict[str, float] = {"BTC": 0.1, "ETH": 1.0}     # smallest option order, and the step above it
@@ -259,7 +261,7 @@ def build_long_option_vehicle(
         if is_bull
         else max(0.0, k_atm - opt_mid - one_contract_rt_cost / EQUITY_MULT)
     )
-    exp_tag = f"{opt_exp} ({opt_dte:.0f} DTE)" if opt_exp else f"~{opt_dte:.0f} DTE"
+    exp_tag = _expiry_words(opt_exp, opt_dte)
     src_note = (
         f"Real {opt_qsrc.replace('_', ' ')} quote (bid ${opt_bid:.2f} / ask ${opt_ask:.2f}, OI {opt_oi:,})."
         if has_real_long and opt_oi is not None
@@ -437,7 +439,7 @@ def build_debit_vertical_vehicle(
         if is_bull
         else max(0.0, k_long - net_debit - sp_rt_cost / EQUITY_MULT)
     )
-    sp_exp_tag = f"{sp_exp} ({sp_dte:.0f} DTE)" if sp_exp else f"~{sp_dte:.0f} DTE"
+    sp_exp_tag = _expiry_words(sp_exp, sp_dte)
     sp_src_note = (
         f"Real {sp_qsrc.replace('_', ' ')} quotes (mid ${net_debit:.2f}, natural ${sp_net_ask:.2f})."
         if has_real_sp
@@ -569,7 +571,7 @@ def build_credit_spread_vehicle(
         be_bp = bp_ks + entry_cr - (4.0 * comm / EQUITY_MULT)
         ot_ch = "C"
         kind_lbl = "bear call"
-    bp_exp_tag = f"{bp_exp} ({bp_dte:.0f} DTE)" if bp_exp else f"~{bp_dte:.0f} DTE"
+    bp_exp_tag = _expiry_words(bp_exp, bp_dte)
     prefix = "O1 " if is_o1_rule else ""
     bp_ladder = _ladder_dict(
         structure=f"{prefix}{symbol} {bp_exp} {bp_ks:g}/{bp_kl:g}{ot_ch} {kind_lbl}",
@@ -637,6 +639,14 @@ def build_credit_spread_vehicle(
             + (f" Note: 1 spread risks ${one_bp_max_loss:,.0f} (above your ${risk_usd:,.0f} risk budget)." if bp_over_budget else "")
         ),
     }
+
+
+def _expiry_words(expiration: Any, quoted_dte: float, *, today: Optional[dt.date] = None) -> str:
+    """An option's expiry as a person reads it. `quoted_dte` counts from the day of the quote and stays for the pricing."""
+    if not expiration:
+        return f"about {quoted_dte:.0f} days"
+    left = days_left(expiration, int(round(quoted_dte)), today=today)
+    return f"{expiration}, {left} day{'' if left == 1 else 's'} left"
 
 
 def build_equity_scenario_matrix(

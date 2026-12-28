@@ -190,7 +190,7 @@ def weather_cmd() -> None:
         o = CryptoDesk().coin_odds("BTC")
         r = o["regime"]
         calm = r["calmer_than"]
-        click.echo(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually {r['vol_daily_usual'] * 100:.1f}%); "
+        click.echo(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (long-run average {r['vol_daily_usual'] * 100:.1f}%); "
                    f"{_mood(calm)}. ({o['evidence']['label']} odds)")
     except Exception as exc:          # noqa: BLE001
         click.echo(f"Bitcoin weather unavailable: {exc}", err=True)

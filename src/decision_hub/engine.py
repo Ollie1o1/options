@@ -87,6 +87,19 @@ def _cap_book_impact(impact: Mapping[str, Any], max_loss_usd: float) -> Dict[str
     return out
 
 
+PRICE_BEHIND_SESSIONS = 3      # one missed night is not a dead stock; four sessions of others trading without it is
+
+
+def price_behind_note(symbol: str, last_day: str, newest_day: str) -> str:
+    """What to say when other stocks have newer prices than this one, as after a buyout; empty when it is current."""
+    from src.data_status import sessions_behind
+
+    if sessions_behind(last_day, newest_day) <= PRICE_BEHIND_SESSIONS:
+        return ""
+    return (f"{symbol} has no price after {last_day}, while other stocks have prices to {newest_day}. It may have been bought out or "
+            "stopped trading, so nothing here can be traded on.")
+
+
 class DecisionHubError(RuntimeError):
     """User-safe error returned as HTTP 400 by `DecisionWebApp`."""
 
@@ -730,6 +743,7 @@ class DecisionHub:
             quote_as_of=chain_bundle.get("quote_as_of"),
             svi_fits=svi_fits,
             selected_vehicle=chosen_v,
+            today=asof_date,
         )
 
         # History odds: the registered move-size model (docs/RESULT_EQUITY_ODDS_CALIBRATION_20261204.md)
@@ -866,6 +880,7 @@ class DecisionHub:
             "hold_break_even": hold_be,
             "spot_as_of": chain_day if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_as_of,
             "spot_source": "option chain" if (is_opt_vehicle and chosen_v.get("chain_spot") and chain_day) else spot_source,
+            "price_note": price_behind_note(ticker, spot_as_of, max(str(h[0][-1])[:10] for h in hub.ohlcv.values() if len(h[0]))),
             "chain_spot_px": chain_spot,
             "quote_source": scenarios.get("quote_source"),
             "quote_as_of": scenarios.get("quote_as_of"),

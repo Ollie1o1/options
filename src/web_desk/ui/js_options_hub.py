@@ -262,7 +262,7 @@ function renderOptScanRows() {
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
     <td><span class="tk-sym">${esc(r.ticker)}</span></td>
     <td>${esc(r.strategy)}</td>
-    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc((r.expiration||'').slice(5))}</span> <span class="${dteCls}">(${daysLeft(r.expiration, r.dte)}d)</span></td>
+    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc(expiryCell(r)[0])}</span> <span class="${dteCls}">(${expiryCell(r)[1]}d)</span></td>
     <td class="mono">${esc(r.strikes_label)}</td>
     <td class="num ${r.is_credit?'good':''}" data-sort="${r.is_credit ? mid : -mid}">${r.is_credit?'+':'-'}$${mid.toFixed(2)}${ror != null ? `<span class="sub-num">${ror.toFixed(1)}% RoR</span>` : ''}</td>
     <td class="num">$${Number(r.walk_away_limit||0).toFixed(2)}</td>
@@ -400,7 +400,7 @@ async function inspectOptRow(idx) {
         <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
     </div>
-    <p class="muted">Quoted with the stock at $${r.spot} · Expires ${esc(r.expiration)}, ${daysLeft(r.expiration, r.dte)} days · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">Taxable account only</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
+    <p class="muted">Quoted with the stock at $${r.spot} · Expires ${esc(r.expiration)}, ${expiryCell(r)[1]} days · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">Taxable account only</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
     ${thesisLockHtml}${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 

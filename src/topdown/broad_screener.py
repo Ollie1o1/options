@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -80,13 +80,20 @@ def _occ_symbol_count(occ_db: str = "data/occ_oi.db") -> int:
 def get_universe_coverage_stats(
     *,
     ohlcv_count: Optional[int] = None,
+    ohlcv_tickers: Optional[Iterable[str]] = None,
     ohlcv_db: str = "data/equity_ohlcv.db",
     chain_db: str = "data/chain_archive.db",
     occ_db: str = "data/occ_oi.db",
 ) -> Dict[str, Any]:
-    """Return live counts of symbols covered across OHLCV, Options Archive, OCC & Dynamic Hotlist."""
+    """Return live counts of symbols covered across OHLCV, Options Archive, OCC & Dynamic Hotlist.
+
+    With `ohlcv_tickers`, only those on the target list count, so the coverage can never pass the target ("819 / 817").
+    """
     from src.alpha.options_for_shares import CORE_CHAIN_UNIVERSE, EXPANDED_CHAIN_UNIVERSE
 
+    target = {str(s).upper() for s in build_expanded_universe()}
+    if ohlcv_tickers is not None:
+        ohlcv_count = len(target & {str(s).upper() for s in ohlcv_tickers})
     if ohlcv_count is None:
         full_o = repo_path(ohlcv_db)
         ohlcv_count = 0
@@ -105,7 +112,7 @@ def get_universe_coverage_stats(
 
     archived_syms = _archived_chain_symbols(chain_db)
     hotlist = build_dynamic_hotlist(limit=40, occ_db=occ_db)
-    expanded_target = len(build_expanded_universe())
+    expanded_target = len(target)
 
     return {
         "ohlcv_count": int(ohlcv_count),

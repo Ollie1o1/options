@@ -304,7 +304,7 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
     ]
     r = o["regime"]
     lines.append(f"Volatility: a typical day now moves about {_pct(r['vol_daily'], 1)} either way, against "
-                 f"{_pct(r['vol_daily_usual'], 1)} usually; {mood(r['calmer_than'])}.")
+                 f"a long-run average of {_pct(r['vol_daily_usual'], 1)}; {mood(r['calmer_than'])}.")
     ns = o["noise_stop"]
     lines.append(f"Stops: a stop {_pct(ns['long'], 1)} below (long) or {_pct(ns['short'], 1)} above (short) gets hit by "
                  f"ordinary swings about 1 time in 5 {span}. Closer than that, you are mostly paying to be shaken out.")

@@ -1047,7 +1047,7 @@ def publish(db_path: str = "paper_trades.db", reports_dir: str = "reports",
     )
     os.makedirs(reports_dir, exist_ok=True)
     out_path = os.path.join(reports_dir, "TRACK_RECORD.md")
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(md)
     return out_path
 

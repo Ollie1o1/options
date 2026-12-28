@@ -243,8 +243,8 @@ def analyze_gex(
     top_strikes.sort(key=lambda r: -r["px"])
 
     def _m(v: float) -> str:
-        av = abs(v)
-        return f"${v / 1e6:,.1f}M" if av >= 1e6 else f"${v / 1e3:,.0f}k"
+        av, sign = abs(v), "-" if v < 0 else ""
+        return f"{sign}${av / 1e6:,.1f}M" if av >= 1e6 else f"{sign}${av / 1e3:,.0f}k"
 
     def _p(v: float) -> str:
         return f"${v:,.0f}" if v >= 1000 else f"${v:,.2f}"

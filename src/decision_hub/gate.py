@@ -1027,6 +1027,7 @@ def evaluate_prebuy_gate(
     total_heat_pct = (total_heat_usd / eq) * 100.0
     heat_breach = max_portfolio_heat_pct is not None and total_heat_pct > float(max_portfolio_heat_pct) + 1e-9
     heat_near = max_portfolio_heat_pct is not None and total_heat_pct > 0.80 * float(max_portfolio_heat_pct)
+    market_word = "stock" if asset_class == "equity" else "crypto"
     tfsa_blocked = bool(selected_vehicle.get("tfsa_blocked"))
     shock_txt = (
         f"; -10% {'SPY' if asset_class == 'equity' else 'BTC'} shock moves book {shock_10_pct_equity * 100:+.1f}%."
@@ -1034,7 +1035,7 @@ def evaluate_prebuy_gate(
         else "."
     )
     heat_txt = (
-        f" Total heat ${total_heat_usd:,.0f} ({total_heat_pct:.1f}% vs {float(max_portfolio_heat_pct):.0f}% cap)"
+        f" Open {market_word} risk with this trade ${total_heat_usd:,.0f} ({total_heat_pct:.1f}% of the account, limit {float(max_portfolio_heat_pct):.0f}%)"
         if max_portfolio_heat_pct is not None
         else ""
     )
@@ -1057,16 +1058,16 @@ def evaluate_prebuy_gate(
             r_head = "Liquidation trap (leverage too high)"
             r_det = "Liquidation sits within 3 stop-distances of entry. Lower leverage or switch vehicle."
     elif heat_breach and max_portfolio_heat_pct is not None:
-        r_st, r_head = "red", f"Portfolio heat cap breached ({total_heat_pct:.1f}% > {float(max_portfolio_heat_pct):.0f}%)"
+        r_st, r_head = "red", f"Too much open {market_word} risk: {total_heat_pct:.1f}% of your {market_word} account, limit {float(max_portfolio_heat_pct):.0f}%"
         r_det = (
-            f"Open risk ${open_heat_usd:,.0f} + candidate ${max_loss:,.0f} = ${total_heat_usd:,.0f} "
-            f"exceeds {float(max_portfolio_heat_pct):.0f}% of ${eq:,.0f}{shock_txt}"
+            f"Open {market_word} risk ${open_heat_usd:,.0f} + this trade ${max_loss:,.0f} = ${total_heat_usd:,.0f}, "
+            f"over {float(max_portfolio_heat_pct):.0f}% of ${eq:,.0f}{shock_txt}"
         )
     elif risk_pct_eq > 4.0:
         r_st, r_head = "red", f"Oversized ({risk_pct_eq:.1f}% of equity at risk)"
         r_det = f"Max loss ${max_loss:,.0f} exceeds {MAX_TRADE_RISK_FRAC:.0%} of ${eq:,.0f} account equity{shock_txt}"
     elif risk_pct_eq > 2.0 or heat_near or (shock_10_pct_equity is not None and shock_10_pct_equity <= -0.08):
-        r_st, r_head = "amber", f"Elevated risk ({risk_pct_eq:.1f}% trade / {total_heat_pct:.1f}% heat)" if max_portfolio_heat_pct is not None else f"Elevated risk ({risk_pct_eq:.1f}% of equity)"
+        r_st, r_head = "amber", f"Elevated risk ({risk_pct_eq:.1f}% on this trade, {total_heat_pct:.1f}% on all {market_word} trades)" if max_portfolio_heat_pct is not None else f"Elevated risk ({risk_pct_eq:.1f}% of equity)"
         r_det = f"Max loss ${max_loss:,.0f}.{heat_txt}{shock_txt}"
     else:
         r_st, r_head = "green", f"Bounded loss (${max_loss:,.0f} = {risk_pct_eq:.2f}% of equity)"
@@ -1082,7 +1083,9 @@ def evaluate_prebuy_gate(
     if isinstance(book_impact, Mapping) and book_impact.get("available"):
         m_usd = book_impact.get("marginal_bad_week_usd")
         if isinstance(m_usd, (int, float)) and math.isfinite(float(m_usd)):
-            r_det = f"{r_det} Marginal 1-in-20 book week: {float(m_usd):+,.0f}."
+            size = abs(float(m_usd))
+            effect = f"adds about ${size:,.0f} to" if float(m_usd) >= 0 else f"takes about ${size:,.0f} off"
+            r_det = f"{r_det} In a bad week (1 in 20) this trade {effect} what the whole book loses."
 
     # Tilt / Cooldown Circuit Breaker downgrade (never hides data; lets paper practice continue)
     tilt_triggered = bool(tilt_status and tilt_status.get("triggered"))

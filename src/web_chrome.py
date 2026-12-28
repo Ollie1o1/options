@@ -500,6 +500,15 @@ p { margin: 0 0 8px; max-width: 84ch; }
   vertical-align: middle;
 }
 .spark-svg { display: block; overflow: visible; flex-shrink: 0; }
+td.spark-box { display: table-cell; }
+/* Phones: wrap what would otherwise run past the edge, where the page cannot be scrolled to it. */
+@media (max-width: 720px) {
+  div.btn-pair { flex-wrap: wrap; }
+  .seg { flex-wrap: wrap; max-width: 100%; }
+  .cr-fac, .cr-compact .cr-fac { grid-template-columns: minmax(0, 1fr) auto; }
+  .cr-ev { white-space: normal; }
+  .cr-fac > * { min-width: 0; overflow-wrap: anywhere; }
+}
 
 /* ── Tables, sortable headers & in-cell magnitude bars ── */
 .scroll { overflow-x: auto; max-width: 100%; }
@@ -528,10 +537,10 @@ td {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
   vertical-align: middle;
 }
-tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--panel) 26%, transparent); }
+tbody tr:nth-child(even) td { background-color: color-mix(in srgb, var(--panel) 26%, transparent); }
 tbody tr:last-child td { border-bottom: 0; }
 td.n, th.n, td.num, th.num { text-align: right; white-space: nowrap; }
-tr.row:hover td, tr.clickable:hover td { background: color-mix(in srgb, var(--panel) 78%, transparent); }
+tr.row:hover td, tr.clickable:hover td { background-color: color-mix(in srgb, var(--panel) 78%, transparent); }
 tr.clickable { cursor: pointer; }
 tr.clickable td:first-child { border-left: 2px solid transparent; padding-left: 6px; transition: border-color .12s ease; }
 tr.clickable:hover td:first-child { border-left-color: color-mix(in srgb, var(--amber) 65%, transparent); }

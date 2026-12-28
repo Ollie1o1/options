@@ -219,23 +219,62 @@ def _connect_thesis_log(db_path: str = DEFAULT_THESIS_LOG_DB) -> Iterator[sqlite
         con.close()
 
 
+_RATE_CUT = re.compile(r"\b(?:cuts?|cutting|decreases?|lowers?|eases?|easing)\b", re.I)
+_RATE_HIKE = re.compile(r"\b(?:hikes?|hiking|increases?|raises?|raising)\b", re.I)
+_CALM = re.compile(r"\b(?:cease-?fires?|truce|peace)\b", re.I)
+POLICY_IDEA_MAX_DAYS = 120       # a contract that ends later is no reason for a trade held about three weeks
+
+
+def policy_question_side(question: str, theme: str) -> Optional[str]:
+    """Which way the theme's own symbol goes if the contract comes true; None where its words do not say.
+
+    Every Fed contract was read as a rate cut, so "Will the Fed increase interest rates?" at 90% was a reason to buy bonds.
+    """
+    default = str(TRANSMISSION_MAP.get(theme, TRANSMISSION_MAP["macro_other"])["default_direction"])
+    if theme == "fed_rates":
+        cut, hike = bool(_RATE_CUT.search(question)), bool(_RATE_HIKE.search(question))
+        if cut == hike:
+            return None              # "no change", a person's job, or both words at once
+        return default if cut else _other_side(default)
+    if theme == "geopolitics" and _CALM.search(question):
+        return None                  # a ceasefire holding is no reason to buy gold
+    return default
+
+
+def _other_side(direction: str) -> str:
+    return "bear" if direction == "bull" else "bull"
+
+
+def _transmission_for(theme: str, symbol: str, direction: str) -> Dict[str, Any]:
+    """The theme's helped and hurt lists, swapped when the idea runs against the theme's usual side."""
+    trans = dict(TRANSMISSION_MAP.get(theme, TRANSMISSION_MAP["macro_other"]))
+    if symbol == trans["default_symbol"] and direction == _other_side(str(trans["default_direction"])) and trans.get("pressured"):
+        trans["beneficiaries"], trans["pressured"] = list(trans["pressured"]), list(trans["beneficiaries"])
+    return trans
+
+
 def thesis_void_reason(row: Mapping[str, Any]) -> Optional[str]:
     """Why a logged thesis is not a real one and must not be graded, from the row's own text alone.
 
     Until 2026-12-24 themes were matched on parts of words, so "Warriors vs. Bucks" was logged as a geopolitics trade in
     gold, and a bet on Bitcoin's price level as a crypto policy event. The rule reads the contract's wording and never
-    a price or an outcome; it was written before the first row's horizon ended (2027-01-03).
+    a price or an outcome; it was written before the first row's horizon ended (2027-01-03). So was the second part
+    (2026-12-28): a Fed contract logged on the opposite side of what it asks is not the idea the contract stands for.
     """
     if str(row.get("trigger_type") or "") not in ("POLICY_ODDS_SHOCK", "ACTIVE_POLICY_EVENT"):
         return None
     quoted = re.search(r'prices \\?"(.+?)\\?" at ', str(row.get("summary_json") or ""))
     question = quoted.group(1) if quoted else str(row.get("title") or "").partition(": ")[2]
-    return unusable_policy_contract(question)
+    why = unusable_policy_contract(question)
+    side = policy_question_side(question, "fed_rates") if classify_policy_theme(question) == "fed_rates" else None
+    if why is None and side is not None and str(row.get("trigger_type")) == "ACTIVE_POLICY_EVENT" and row.get("direction") == _other_side(side):
+        return "logged on the opposite side of what the contract asks"
+    return why
 
 
 def void_unusable_theses(con: sqlite3.Connection) -> int:
     """Flag logged rows that `thesis_void_reason` rejects. Rows are kept, never deleted or changed otherwise."""
-    rows = con.execute("SELECT id, trigger_type, title, summary_json FROM thesis_log WHERE void_reason IS NULL "
+    rows = con.execute("SELECT id, trigger_type, direction, title, summary_json FROM thesis_log WHERE void_reason IS NULL "
                        "AND trigger_type IN ('POLICY_ODDS_SHOCK', 'ACTIVE_POLICY_EVENT')").fetchall()
     bad = [(why, int(r["id"])) for r in rows if (why := thesis_void_reason(dict(r)))]
     con.executemany("UPDATE thesis_log SET void_reason = ? WHERE id = ?", bad)
@@ -1138,7 +1177,7 @@ def _make_card(
     account_type: str = "tfsa",
     use_ai: bool = False,
 ) -> Dict[str, Any]:
-    trans = TRANSMISSION_MAP.get(theme, TRANSMISSION_MAP["macro_other"])
+    trans = _transmission_for(theme, primary_symbol, direction)
     priced_in = _priced_in_assessment(
         primary_symbol,
         asset_class,
@@ -1424,6 +1463,8 @@ def build_catalyst_theses(
     pm_sources = policy_shocks[:2] if policy_shocks else [
         m for m in policy_markets
         if float(m.get("volume_24h") or 0) >= 25_000 and 10.0 <= float(m.get("prob_pct") or 0.0) <= 90.0
+        # one Fed meeting has a contract per outcome; only the likeliest says what is expected
+        and (str(m.get("theme")) != "fed_rates" or float(m.get("prob_pct") or 0.0) >= 50.0)
     ][:2]
     for pm in pm_sources:
         q = str(pm.get("question") or "").strip()
@@ -1435,19 +1476,16 @@ def build_catalyst_theses(
         trig = "POLICY_ODDS_SHOCK" if is_shock else "ACTIVE_POLICY_EVENT"
         sym = str(trans["default_symbol"])
         asset_cls = "crypto" if sym in KNOWN_CRYPTO_COINS else "equity"
-        default_dir = str(trans["default_direction"])
-        # If shock dropped odds sharply, flip the default directional lean
-        direction = (
-            ("bull" if default_dir == "bear" else "bear")
-            if (shift is not None and shift <= -8.0)
-            else default_dir
-        )
+        side = policy_question_side(q, theme) or str(trans["default_direction"])
+        # If the odds dropped sharply, the case runs the other way
+        direction = _other_side(side) if (shift is not None and shift <= -8.0) else side
+        trans = _transmission_for(theme, sym, direction)
         shift_txt = f" ({shift:+.1f} pts in 24h)" if shift is not None else ""
         prob_txt = f"{prob:.0f}%" if prob is not None else "n/a"
         _push(_make_card(
             trigger_type=trig,
             theme=theme,
-            title=f"{trans['label']}: {q[:68]}",
+            title=f"{trans['label']}: {q if len(q) <= 84 else q[:83].rsplit(' ', 1)[0] + '…'}",
             what_changed=(
                 f"Polymarket liquid book ({pm.get('spread_pts', '?')}pt spread, ${float(pm.get('volume_24h') or 0):,.0f} 24h vol) "
                 f"prices \"{q}\" at {prob_txt}{shift_txt}."
@@ -1823,7 +1861,16 @@ def build_catalyst_theses(
 def _policy_contract_usable(m: Mapping[str, Any], today: Optional[dt.date]) -> bool:
     q = str(m.get("question") or "")
     return (unusable_policy_contract(q, m.get("end_date"), on=today) is None
-            and str(m.get("theme") or classify_policy_theme(q)) != "macro_other")
+            and (theme := str(m.get("theme") or classify_policy_theme(q))) != "macro_other"
+            and policy_question_side(q, theme) is not None and not _ends_too_late(m.get("end_date"), today))
+
+
+def _ends_too_late(end_date: Any, today: Optional[dt.date]) -> bool:
+    try:
+        end = dt.date.fromisoformat(str(end_date)[:10])
+    except ValueError:
+        return False
+    return (end - (today or dt.date.today())).days > POLICY_IDEA_MAX_DAYS
 
 
 def _extract_symbol_from_prompt(prompt: str, known_equities: Sequence[str]) -> Tuple[Optional[str], Optional[str]]:

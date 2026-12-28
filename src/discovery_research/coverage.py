@@ -184,6 +184,6 @@ def write_report(data: dict, output_dir: str) -> Path:
     encoded = json.dumps(data, indent=2, sort_keys=True, allow_nan=False)
     stamp = data["generated_at"][:19].replace("-", "").replace(":", "").replace("T", "_")
     for base in ("coverage_" + stamp, "coverage"):
-        (output / (base + ".json")).write_text(encoded)
-        (output / (base + ".html")).write_text(html)
+        (output / (base + ".json")).write_text(encoded, encoding="utf-8")
+        (output / (base + ".html")).write_text(html, encoding="utf-8")
     return output / "coverage.html"

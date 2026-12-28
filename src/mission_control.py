@@ -29,6 +29,7 @@ from src.paths import repo_path
 
 LEDGER_PATH = "configs/research_ledger.json"
 GAP_THRESHOLD_HOURS: float = 24.0
+DAY_ONLY_AT = dt.time(21, 0, tzinfo=dt.timezone.utc)     # the hour assumed for a record that holds only a day
 WEEKEND_MARKET_GAP_HOURS: float = 80.0   # Fri 20:00 UTC -> Mon 21:00 UTC (~73h) without false weekend alarms
 
 
@@ -310,7 +311,7 @@ def _parse_ts_utc(raw: Any) -> Optional[dt.datetime]:
         if len(s) == 10 and s[4] == "-" and s[7] == "-":
             # Date-only snapshot (assume end of US market session 21:00 UTC)
             d = dt.date.fromisoformat(s)
-            return dt.datetime.combine(d, dt.time(21, 0), tzinfo=dt.timezone.utc)
+            return dt.datetime.combine(d, DAY_ONLY_AT)
         parsed = dt.datetime.fromisoformat(s.replace("Z", "+00:00").replace(" ", "T"))
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=dt.timezone.utc)
@@ -445,6 +446,14 @@ def _evaluate_gap_alert(
     if age_hours > GAP_THRESHOLD_HOURS + 2.0:
         return True, "GAP_ALERT", f"24/7 capture gap >24h ({age_hours:.0f}h since last snapshot)"
     return False, "OK", f"Fresh ({age_hours:.0f}h ago)"
+
+
+def _capture_label(last: Optional[dt.datetime]) -> Optional[str]:
+    """When a study last recorded. A record that holds only a day (read as its US close, 21:00 UTC) is shown as that day:
+    with the assumed hour, a record made this morning claimed to come from tonight."""
+    if last is None:
+        return None
+    return last.strftime("%Y-%m-%d" if last.timetz() == DAY_ONLY_AT else "%Y-%m-%d %H:%M UTC")
 
 
 def _age_hours(then: Optional[dt.datetime], now: dt.datetime) -> Optional[float]:
@@ -646,7 +655,7 @@ def build_mission_control(
             "archive_exists": bool(cap["exists"]),
             "row_count": int(cap["row_count"]),
             "source_note": str(cap["source_note"]),
-            "last_capture_utc": last_ts.strftime("%Y-%m-%d %H:%M UTC") if last_ts else None,
+            "last_capture_utc": _capture_label(last_ts),
             "age_hours": age_hours,
             "stale_over_24h": bool(age_hours is not None and age_hours > GAP_THRESHOLD_HOURS),
             "gap_alert": gap_alert,

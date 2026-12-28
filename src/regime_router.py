@@ -316,7 +316,7 @@ def _load_crypto_state(
                 )
             else:
                 state["crowding_state"] = "NEUTRAL"
-                state["crowding_note"] = f"BTC funding is balanced ({btc_f:+.1f}% APR)."
+                state["crowding_note"] = f"BTC funding is balanced ({btc_f:+.1f}% a year, average of the last 8 stored hours)."
     except Exception:
         pass
     return state

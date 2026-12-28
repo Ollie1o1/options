@@ -28,7 +28,7 @@ from src.equity_playbooks.indicators import (
     wilder_rsi,
 )
 from src.paths import repo_path
-from src.structure.chain_data import load_archived_chain_slice, quotes_fit_price
+from src.structure.chain_data import days_left, load_archived_chain_slice, quotes_fit_price
 from src.structure.execution_plan import build_walk_away_ladder
 from .playbooks import PlaybookMeta
 from .schema import FRICTION_UNKNOWN, Opportunity
@@ -906,7 +906,7 @@ def scan_cached_etf_bear_calls(
                 spot=round(spot, 2),
                 chg_1d_pct=None,
                 chg_5d_pct=None,
-                horizon_label=f"{dte_int}d",
+                horizon_label=f"{days_left(exp, dte_int)}d",
                 setup_summary=(
                     f"Bear Call {k_s:g}/{k_l:g} exp {exp}{cr_str}{ev_str} (scan {scan_day})"
                     if k_s is not None and k_l is not None
@@ -1046,7 +1046,7 @@ def scan_archived_etf_wide_spreads(
                 spot=round(chain_spot, 2),
                 chg_1d_pct=None,
                 chg_5d_pct=None,
-                horizon_label=f"{sl.dte}d",
+                horizon_label=f"{days_left(sl.expiration, sl.dte)}d",
                 setup_summary=(
                     f"Bull Put {legs.short.strike:g}/{legs.long.strike:g} ({short_delta:+.2f}Δ) "
                     f"exp {sl.expiration} · Mid ${cr_mid:.2f} · Min Limit ${ladder.p_walk:.2f} "

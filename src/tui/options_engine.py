@@ -30,6 +30,7 @@ from src.radar.scanners import LIQUID_ETF_UNIVERSE
 from src.structure.chain_data import (
     ChainContract,
     ChainSlice,
+    days_left,
     load_archived_chain_slice,
     load_live_chain_slice,
     load_live_chain_slices,
@@ -38,6 +39,26 @@ from src.structure.execution_plan import WalkAwayLadder, build_walk_away_ladder
 from src.utils import bs_delta, bs_gamma, bs_price, bs_theta, bs_vega
 
 # ── Data Structures ──────────────────────────────────────────────────────────
+
+
+def front_expiry(expiration: str, legs: Sequence[Any] = ()) -> str:
+    """The date a position first expires. A calendar is named by two short dates, "01-15/03-19", and its legs hold the full ones."""
+    if "/" not in str(expiration):
+        return str(expiration)[:10]
+    return min((str(lg.expiration)[:10] for lg in legs), default="")
+
+
+def expiry_label(expiration: str, dte: Any, legs: Sequence[Any] = (), *, today: Optional[dt.date] = None) -> str:
+    """An expiry and the days it has left from today, short enough for a table cell."""
+    name = str(expiration) if "/" in str(expiration) else str(expiration)[5:] or "—"
+    return f"{name} ({days_left(front_expiry(expiration, legs), dte, today=today)}d)"
+
+
+def clip_words(text: str, width: int) -> str:
+    """Shorten at a space, so a table never shows half a number: "+38.5%" used to read "+38."."""
+    if len(text) <= width:
+        return text
+    return text[:width].rsplit(" ", 1)[0].rstrip(" ·") + "…"
 
 
 @dataclass(frozen=True)
@@ -405,7 +426,7 @@ def _build_candidates_for_slice(
 
     k_cap = calibrated_limit_k()
     base_flags: List[str] = []
-    if earnings_days is not None and 0 <= earnings_days <= sl.dte:
+    if earnings_days is not None and 0 <= earnings_days <= days_left(sl.expiration, sl.dte):
         base_flags.append(f"EARN_{earnings_days}d")
     elif earnings_days is None and sl.symbol not in LIQUID_ETF_UNIVERSE:
         base_flags.append("EARN_UNKNOWN")
@@ -1010,7 +1031,7 @@ def surface_verticals_to_scan_rows(
         iv_pct = round(float(atm_iv) * 100.0, 1) if atm_iv is not None else None
         iv_vs_rv = round(float(atm_iv) / rv20, 2) if (atm_iv is not None and rv20 is not None and rv20 > 0.02) else None
         flags = list(c.get("flags") or [])
-        if earnings_days is not None and 0 <= earnings_days <= int(c["dte"]):
+        if earnings_days is not None and 0 <= earnings_days <= days_left(c["expiration"], int(c["dte"])):
             flags.append(f"EARN_{earnings_days}d")
         is_spy_o1 = c["ticker"] == "SPY" and 60 <= int(c["dte"]) <= 120 and float(c["friction_pct"]) <= 0.25
         max_risk = max(1.0, (float(c["width"]) - float(c["walk_away_limit"])) * 100.0)
@@ -1101,7 +1122,7 @@ def _live_calendars_from_slices(
                 strategy_key="calendar",
                 expiration=f"{front.expiration[5:]}/{back.expiration[5:]}",
                 dte=front.dte,
-                strikes_label=f"${fc.strike:g}{opt_type[0].upper()} {front.dte}d/{back.dte}d",
+                strikes_label=f"${fc.strike:g}{opt_type[0].upper()} {days_left(front.expiration, front.dte)}d/{days_left(back.expiration, back.dte)}d",
                 spot=round(spot, 2),
                 short_delta=abs(fc.delta) if fc.delta is not None else None,
                 mid_price=debit_mid,
@@ -1122,7 +1143,7 @@ def _live_calendars_from_slices(
                 legs=legs,
                 source=front.source,
                 as_of=front.snap_date,
-                summary=f"Sell {front.dte}d / Buy {back.dte}d ${fc.strike:g}{opt_type[0].upper()} · Front +{iv_diff:.1f}vp",
+                summary=f"Sell {days_left(front.expiration, front.dte)}d / Buy {days_left(back.expiration, back.dte)}d ${fc.strike:g}{opt_type[0].upper()} · Front +{iv_diff:.1f}vp",
             )
         )
         break
@@ -1188,7 +1209,7 @@ def scan_options_desk(
                         strategy_key="calendar",
                         expiration=f"{c.front_exp[5:]}/{c.back_exp[5:]}",
                         dte=c.front_dte,
-                        strikes_label=f"${c.strike:g}{c.opt_type[0].upper()} {c.front_dte}d/{c.back_dte}d",
+                        strikes_label=f"${c.strike:g}{c.opt_type[0].upper()} {days_left(c.front_exp, c.front_dte)}d/{days_left(c.back_exp, c.back_dte)}d",
                         spot=c.spot,
                         short_delta=abs(c.front_quote.delta) if c.front_quote.delta is not None else None,
                         mid_price=c.net_debit_mid,
@@ -1209,7 +1230,7 @@ def scan_options_desk(
                         legs=legs,
                         source="chain_archive",
                         as_of=c.snap_date,
-                        summary=f"Sell {c.front_dte}d / Buy {c.back_dte}d ${c.strike:g}{c.opt_type[0].upper()} · Front +{c.iv_diff_vp:.1f}vp",
+                        summary=f"Sell {days_left(c.front_exp, c.front_dte)}d / Buy {days_left(c.back_exp, c.back_dte)}d ${c.strike:g}{c.opt_type[0].upper()} · Front +{c.iv_diff_vp:.1f}vp",
                     )
                 )
         except Exception:
@@ -1933,7 +1954,8 @@ def analyze_custom_legs(
     strike_pts = [float(lg.strike) for lg in leg_list if lg.strike > 0]
     lo_dom = min(max(0.01, spot * 0.25), *(k * 0.85 for k in strike_pts)) if strike_pts else max(0.01, spot * 0.25)
     hi_dom = max(spot * 2.25, *(k * 1.15 for k in strike_pts)) if strike_pts else spot * 2.25
-    wide = np.unique(np.concatenate([np.linspace(max(0.01, lo_dom), hi_dom, 1200), np.asarray(strike_pts, dtype=float)]))
+    # A share price of zero is where a put pays most and a short put costs most, so the exact figures need it.
+    wide = np.unique(np.concatenate([[0.01], np.linspace(max(0.01, lo_dom), hi_dom, 1200), np.asarray(strike_pts, dtype=float)]))
     wide_pnl = np.zeros_like(wide)
     for lg in leg_list:
         sq = lg.signed_qty * 100.0

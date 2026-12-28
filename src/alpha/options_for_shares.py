@@ -268,6 +268,7 @@ def _compute_ticker_signal(
 
 
 _SCAN_CACHE = StampedCache(max_age_s=3600.0)
+LIST_MAX_LAG_DAYS = 7     # how far behind the newest stored day a row may be and still stand in a market-wide list
 
 
 def scan_option_signals_for_shares(
@@ -314,6 +315,11 @@ def _scan_option_signals_for_shares(
                 "WHERE snap_date >= ? GROUP BY symbol",
                 (cutoff,),
             ).fetchall()
+            # A stock stored once weeks ago is history beside the rest: rows from 29 November stood among those of
+            # 16 December and lifted COP into the ideas list.
+            newest = max((str(r["mx"]) for r in latest_rows), default=cutoff)
+            oldest = (dt.date.fromisoformat(newest[:10]) - dt.timedelta(days=LIST_MAX_LAG_DAYS)).isoformat()
+            latest_rows = [r for r in latest_rows if str(r["mx"]) >= oldest]
 
         results: List[OptionShareSignal] = []
         for lr in latest_rows:

@@ -295,8 +295,7 @@ SHELL_BODY = """</style>
       <div class="card c12" id="l-mission-control-card">
         <h3>
           <span>Running studies: is the data arriving?</span>
-          <span style="display:flex;align-items:center;gap:8px">
-            <span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
+          <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
             <button class="btn" onclick="loadMissionControl(true)">Check again</button>
           </span>
         </h3>

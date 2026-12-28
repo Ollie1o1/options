@@ -302,7 +302,7 @@ def rank_unpriced_ripples(
             "iv_term_ratio": round(iv_slope, 2) if iv_slope is not None else None,
             "unpriced_label": unpriced_label,
             "flow_note": flow_note,
-            "rationale": rationale,
+            "rationale": rationale if intensifying else f"The reverse of: {rationale[:1].lower()}{rationale[1:]}",
             "score": round(score, 1),
         })
 

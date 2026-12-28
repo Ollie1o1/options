@@ -35,9 +35,17 @@ const axp = x => !ok(x) ? na : Math.abs(x)>=1000 ? '$'+Math.round(x).toLocaleStr
 const px = x => !ok(x) ? na : '$'+(x>=1000 ? x.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : Number(x.toPrecision(5)).toString());
 /*UI_KIT_JS*/
 /*FAN_JS*/
-const pct = (x,d=1) => ok(x) ? (x*100).toFixed(d)+'%' : na;
+const fix = (x,d) => { const s = x.toFixed(d); return /^-0\.?0*$/.test(s) ? s.slice(1) : s; };      // no "-0.00"
+const pct = (x,d=1) => ok(x) ? fix(x*100,d)+'%' : na;
 const spct = (x,d=1) => ok(x) ? (x>=0?'+':'')+pct(x,d) : na;
-const num = (x,d=2) => ok(x) ? x.toFixed(d) : na;
+/* A break-even arrives as the move the trade needs in its favour. A put's was shown as +6.4% beside a lower price. */
+const evTxt = m => {        // a simulated average within two standard errors of zero is chance, so it gets no colour
+  if (!ok(m.ev_usd)) return na;
+  const se = ok(m.ev_se_usd) ? m.ev_se_usd : 0, x = Math.abs(m.ev_usd) < 0.005 ? 0 : m.ev_usd;
+  return `<span class="${Math.abs(x) > 2 * se ? sgn(x) : ''}"${se ? ` title="Average of ${m.n_paths} simulated paths. Chance alone moves it by about ${usd(se, 0)} either way."` : ''}>${susd(x, 2)}${se ? ` <span class="muted">± ${usd(2 * se, 0)}</span>` : ''}</span>`;
+};
+const beMove = (x,down,d=1) => ok(x) ? spct(down ? -x : x, d) : na;
+const num = (x,d=2) => ok(x) ? fix(x,d) : na;
 const sgn = x => !ok(x) ? 'muted' : x>0 ? 'good' : x<0 ? 'warn' : '';
 const hrs = h => !ok(h) ? na : h>=72 ? (h/24).toFixed(1)+' days' : h.toFixed(0)+'h';
 const when = ms => ok(ms) ? new Date(ms).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : na;

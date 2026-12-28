@@ -16,6 +16,9 @@ JS_ODDS = r"""function cryptoFlagLabel(fl) {
   if (id === 'equities_conflict') return `EQUITIES CONFLICT (${String(fl.benchmark || 'QQQ')})`;
   if (id === 'spot_perp_flow') {
     const m = {spot_absorbing:'SPOT ABSORBING', spot_distributing:'SPOT DISTRIBUTING', spot_inflows:'5D SPOT INFLOWS', spot_outflows:'5D SPOT OUTFLOWS'};
+    const fundsIn = ok(fl.etf_5d_sum_usd_m) ? fl.etf_5d_sum_usd_m > 0 : null;      // the Coinbase price alone can set the regime
+    if (fl.regime === 'spot_outflows' && fundsIn !== false) return 'COINBASE BELOW OTHER EXCHANGES';
+    if (fl.regime === 'spot_inflows' && fundsIn !== true) return 'COINBASE ABOVE OTHER EXCHANGES';
     const lbl = m[String(fl.regime || '')] || 'SPOT FLOW';
     const amt = ok(fl.etf_5d_sum_usd_m) ? ` ${(fl.etf_5d_sum_usd_m>=0?'+':'-')}$${Math.abs(fl.etf_5d_sum_usd_m)>=1000?(Math.abs(fl.etf_5d_sum_usd_m)/1000).toFixed(1)+'B':Math.abs(fl.etf_5d_sum_usd_m).toFixed(0)+'M'}` : '';
     return lbl + amt;

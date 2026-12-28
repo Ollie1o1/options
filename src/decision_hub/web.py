@@ -269,7 +269,7 @@ class DecisionWebApp:
             desk = self.hub._get_crypto_desk()
             if desk is not None:
                 r = desk.coin_regime("BTC")
-                lines.append(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually "
+                lines.append(f"BTC: a typical day moves about {r['vol_daily'] * 100:.1f}% (long-run average "
                              f"{r['vol_daily_usual'] * 100:.1f}%); {_mood(r['calmer_than'])}.")
         except Exception:             # noqa: BLE001
             pass

@@ -177,6 +177,21 @@ def _quote_greeks(
     return (spot, iv, float(delta), float(gamma), float(theta), float(vega))
 
 
+def realized_pnl_usd(trade: Mapping[str, Any]) -> Optional[float]:
+    """Dollars a closed trade made: the stored figure, or its own entry and exit price where a row has none."""
+    stored = _opt_float(trade.get("pnl_usd"))
+    if stored is not None:
+        return stored
+    is_credit = _is_credit_trade(trade, _legs_for_trade(trade)[0])
+    entry = (_opt_float(trade.get("net_credit")) or 0.0) if is_credit else 0.0
+    if entry <= 0:
+        entry = _opt_float(trade.get("entry_price")) or 0.0
+    exit_px, qty = _opt_float(trade.get("exit_price")), _opt_float(trade.get("quantity")) or 1.0
+    if exit_px is None or entry <= 0:
+        return None
+    return ((entry - exit_px) if is_credit else (exit_px - entry)) * 100.0 * (qty if qty > 0 else 1.0)
+
+
 def reconstruct_trade_forensics(
     trade: Mapping[str, Any],
     quotes_by_leg: Mapping[LegKey, Mapping[str, Mapping[str, Any]]],
@@ -198,14 +213,11 @@ def reconstruct_trade_forensics(
     entry_px = float(raw_entry)
     exit_px = _opt_float(trade.get("exit_price"))
 
-    realized_pnl_usd = _opt_float(trade.get("pnl_usd"))
-    if realized_pnl_usd is None and exit_px is not None and entry_px > 0:
-        per_sh = (entry_px - exit_px) if is_credit else (exit_px - entry_px)
-        realized_pnl_usd = per_sh * 100.0 * qty
+    realized_usd = realized_pnl_usd(trade)
 
     realized_pnl_pct = _opt_float(trade.get("pnl_pct"))
-    if realized_pnl_pct is None and realized_pnl_usd is not None and entry_px > 0:
-        realized_pnl_pct = realized_pnl_usd / (entry_px * 100.0 * qty)
+    if realized_pnl_pct is None and realized_usd is not None and entry_px > 0:
+        realized_pnl_pct = realized_usd / (entry_px * 100.0 * qty)
 
     car = _opt_float(trade.get("capital_at_risk"))
     if car is None:
@@ -232,7 +244,7 @@ def reconstruct_trade_forensics(
         "quantity": round(qty, 4),
         "entry_price": round(entry_px, 4),
         "exit_price": round(exit_px, 4) if exit_px is not None else None,
-        "realized_pnl_usd": round(realized_pnl_usd, 2) if realized_pnl_usd is not None else None,
+        "realized_pnl_usd": round(realized_usd, 2) if realized_usd is not None else None,
         "realized_pnl_pct": round(realized_pnl_pct, 4) if realized_pnl_pct is not None else None,
         "capital_at_risk": round(car, 2) if car is not None else None,
         "exit_reason": str(trade.get("exit_reason") or ""),
@@ -373,13 +385,13 @@ def reconstruct_trade_forensics(
     mfe_pct = (mfe_usd / denom) if denom > 0 else None
     mae_pct = (mae_usd / denom) if denom > 0 else None
     edge_eff = (
-        realized_pnl_usd / mfe_usd
-        if (realized_pnl_usd is not None and mfe_usd > 1e-6)
+        realized_usd / mfe_usd
+        if (realized_usd is not None and mfe_usd > 1e-6)
         else None
     )
     giveback = (
-        max(0.0, mfe_usd - realized_pnl_usd)
-        if realized_pnl_usd is not None
+        max(0.0, mfe_usd - realized_usd)
+        if realized_usd is not None
         else None
     )
 
@@ -412,16 +424,16 @@ def reconstruct_trade_forensics(
                 "dte": int(pt["dte"]),
                 "pnl_usd": round(cf_pnl, 2),
                 "delta_vs_actual_usd": (
-                    round(cf_pnl - realized_pnl_usd, 2) if realized_pnl_usd is not None else None
+                    round(cf_pnl - realized_usd, 2) if realized_usd is not None else None
                 ),
             }
-        elif realized_pnl_usd is not None:
+        elif realized_usd is not None:
             cf = {
                 "available": True,
                 "trigger": "ACTUAL_EXIT",
                 "date": exit_s or str(post_entry[-1]["date"]),
                 "dte": int(post_entry[-1]["dte"]),
-                "pnl_usd": round(realized_pnl_usd, 2),
+                "pnl_usd": round(realized_usd, 2),
                 "delta_vs_actual_usd": 0.0,
             }
 

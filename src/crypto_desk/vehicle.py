@@ -335,6 +335,10 @@ def compare_perp_vs_option(
     # IV/RV richness & exact Black-76 dollar vol tax
     iv_rv_ratio: Optional[float] = (bench_iv / rv_clean) if rv_clean is not None else None
     opt_iv_rv_ratio: Optional[float] = (iv / rv_clean) if rv_clean is not None else None
+    # The verdict compares the coin's 30-day volatility index with what the coin did, not this one option's own figure, so
+    # the text names both: "0.99" stood beside the option's 60% against 64%, which is 0.94.
+    ratio_txt = "" if iv_rv_ratio is None else f"IV/RV = {iv_rv_ratio:.2f}" + (
+        f", index {bench_iv:.0%} against {rv_clean:.0%}" if abs(bench_iv - iv) > 0.005 and rv_clean is not None else "")
     vol_tax_usd: Optional[float] = None
     if rv_clean is not None:
         fair_at_rv = black76_greeks(opt, fwd, strike, t_years, rv_clean)["price"] * qty_contracts
@@ -479,7 +483,7 @@ def compare_perp_vs_option(
     elif vol_regime == "CHEAP":
         verdict = "DERIBIT_OPTION"
         verdict_reason = (
-            f"IV is CHEAP (IV/RV = {iv_rv_ratio:.2f} < {iv_rv_cheap_threshold:.2f}): "
+            f"IV is CHEAP ({ratio_txt}; cheap is under {iv_rv_cheap_threshold:.2f}): "
             "buy Deribit option convexity + defined risk with zero liquidation wick."
         )
     elif vol_regime == "RICH":
@@ -490,13 +494,13 @@ def compare_perp_vs_option(
                 f"option vol tax (${vol_tax_usd:,.0f}) over {hrs / 24.0:.1f}d hold."
             )
             verdict_reason = (
-                f"IV is RICH (IV/RV = {iv_rv_ratio:.2f}), but punishing perp funding+fees "
+                f"IV is RICH ({ratio_txt}), but punishing perp funding+fees "
                 f"({_cost_usd(perp_total_cost_usd)}) eat the ${vol_tax_usd:,.0f} vol tax."
             )
         else:
             verdict = "HYPERLIQUID_PERP"
             verdict_reason = (
-                f"IV is RICH (IV/RV = {iv_rv_ratio:.2f} > {iv_rv_rich_threshold:.2f}) with no binary "
+                f"IV is RICH ({ratio_txt}; rich is over {iv_rv_rich_threshold:.2f}) with no binary "
                 f"macro catalyst: skip the option vol tax via Hyperliquid perp"
                 + (" (WARNING: de-lever risk-matched size to clear LIQ_TRAP)." if liq_trap else ".")
             )
@@ -505,7 +509,7 @@ def compare_perp_vs_option(
         if (not liq_trap) and stop_d <= 0.05 and perp_total_cost_usd < 0.5 * theta_drag_hold:
             verdict = "PERP_IF_TIGHT_STOP"
             verdict_reason = (
-                f"IV is FAIR (IV/RV = {iv_rv_ratio:.2f}) with tight {stop_d * 100.0:.1f}% stop "
+                f"IV is FAIR ({ratio_txt}) with tight {stop_d * 100.0:.1f}% stop "
                 f"({stop_to_liq_ratio:.1f}x liq buffer) and lower carry ({_cost_usd(perp_total_cost_usd)}) "
                 f"than option theta drag ({_cost_usd(theta_drag_hold)})."
                 if iv_rv_ratio is not None
@@ -513,7 +517,7 @@ def compare_perp_vs_option(
             )
         else:
             verdict = "TOSS_UP"
-            iv_txt = f"IV/RV = {iv_rv_ratio:.2f}" if iv_rv_ratio is not None else "IV/RV unavailable"
+            iv_txt = ratio_txt if iv_rv_ratio is not None else "IV/RV unavailable"
             verdict_reason = (
                 f"Vol regime {vol_regime} ({iv_txt}): weigh Deribit option defined-risk convexity "
                 f"(theta drag {_cost_usd(theta_drag_hold)}) against Hyperliquid perp carry ({_cost_usd(perp_total_cost_usd)})."
