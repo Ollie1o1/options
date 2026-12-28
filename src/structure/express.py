@@ -291,6 +291,7 @@ def compare_vehicles(
         ev_mkt = q_mkt.expected_payoff(_sh_payoff) - fric
         ev_view = q_view.expected_payoff(_sh_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_sh_payoff, fric)
+        pop_m = q_mkt.prob_payoff_exceeds(_sh_payoff, fric)
         tgt_gain = shares * abs(spot * view.target_move_pct)
         rr = tgt_gain / max(car, 1.0)
         results.append(
@@ -307,6 +308,7 @@ def compare_vehicles(
                 ev_mkt_net_usd=round(ev_mkt, 2),
                 ev_view_net_usd=round(ev_view, 2),
                 pop_view=round(pop, 3),
+                pop_mkt=round(pop_m, 3),
                 rr_ratio=round(rr, 2),
                 theta_per_day_usd=0.0,
                 delta_dollars=round(sign * shares * spot, 2),
@@ -359,6 +361,7 @@ def compare_vehicles(
         ev_mkt = q_mkt.expected_payoff(_leaps_payoff) - fric
         ev_view = q_view.expected_payoff(_leaps_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_leaps_payoff, fric)
+        pop_m = q_mkt.prob_payoff_exceeds(_leaps_payoff, fric)
         ladder = build_walk_away_ladder(
             structure="Deep-ITM LEAPS",
             is_credit=False,
@@ -382,6 +385,7 @@ def compare_vehicles(
                 ev_mkt_net_usd=round(ev_mkt, 2),
                 ev_view_net_usd=round(ev_view, 2),
                 pop_view=round(pop, 3),
+                pop_mkt=round(pop_m, 3),
                 rr_ratio=round(max(0.0, spot * abs(view.target_move_pct) * abs(dl) * 100.0) / max(car, 1.0), 2),
                 theta_per_day_usd=round(th * 100.0, 2),
                 delta_dollars=round(dl * 100.0 * spot, 2),
@@ -447,6 +451,7 @@ def compare_vehicles(
         ev_mkt = q_mkt.expected_payoff(_dv_payoff) - fric
         ev_view = q_view.expected_payoff(_dv_payoff) - fric
         pop = q_view.prob_payoff_exceeds(_dv_payoff, fric)
+        pop_m = q_mkt.prob_payoff_exceeds(_dv_payoff, fric)
         ladder = build_walk_away_ladder(
             structure="Debit Vertical",
             is_credit=False,
@@ -475,6 +480,7 @@ def compare_vehicles(
                 ev_mkt_net_usd=round(ev_mkt, 2),
                 ev_view_net_usd=round(ev_view, 2),
                 pop_view=round(pop, 3),
+                pop_mkt=round(pop_m, 3),
                 rr_ratio=round(max_prof / max(car, 1.0), 2),
                 theta_per_day_usd=round((th_l - th_s) * 100.0, 2),
                 delta_dollars=round((dl_l - dl_s) * 100.0 * spot, 2),
@@ -586,6 +592,7 @@ def compare_vehicles(
     ev_mkt_cr = q_cr_mkt.expected_payoff(_cr_payoff) - fric_cr
     ev_view_cr = q_cr_view.expected_payoff(_cr_payoff) - fric_cr
     pop_cr = q_cr_view.prob_payoff_exceeds(_cr_payoff, fric_cr)
+    pop_cr_m = q_cr_mkt.prob_payoff_exceeds(_cr_payoff, fric_cr)
     ladder_cr = build_walk_away_ladder(
         structure="Wide Credit Spread",
         is_credit=True,
@@ -616,6 +623,7 @@ def compare_vehicles(
             ev_mkt_net_usd=round(ev_mkt_cr, 2),
             ev_view_net_usd=round(ev_view_cr, 2),
             pop_view=round(pop_cr, 3),
+            pop_mkt=round(pop_cr_m, 3),
             rr_ratio=round(max_prof_cr / car_cr, 2),
             theta_per_day_usd=round((-th_sh + th_lg) * 100.0, 2),
             delta_dollars=round((-d_sh + d_lg) * 100.0 * spot, 2),
@@ -661,6 +669,7 @@ def compare_vehicles(
         ev_mkt_cc = q_cc_mkt.expected_payoff(_cc_payoff) - fric_cc
         ev_view_cc = q_cc_view.expected_payoff(_cc_payoff) - fric_cc
         pop_cc = q_cc_view.prob_payoff_exceeds(_cc_payoff, fric_cc)
+        pop_cc_m = q_cc_mkt.prob_payoff_exceeds(_cc_payoff, fric_cc)
         ladder_cc = build_walk_away_ladder(
             structure="Covered Call",
             is_credit=True,
@@ -683,6 +692,7 @@ def compare_vehicles(
                 ev_mkt_net_usd=round(ev_mkt_cc, 2),
                 ev_view_net_usd=round(ev_view_cc, 2),
                 pop_view=round(pop_cc, 3),
+                pop_mkt=round(pop_cc_m, 3),
                 rr_ratio=0.0,
                 theta_per_day_usd=round(-th_cc * 100.0, 2),
                 delta_dollars=round(-d_cc * 100.0 * spot, 2),
@@ -727,6 +737,7 @@ def compare_vehicles(
         ev_mkt_o = q_mkt.expected_payoff(_so_payoff) - fric_o
         ev_view_o = q_view.expected_payoff(_so_payoff) - fric_o
         pop_o = q_view.prob_payoff_exceeds(_so_payoff, fric_o)
+        pop_o_m = q_mkt.prob_payoff_exceeds(_so_payoff, fric_o)
         ladder_o = build_walk_away_ladder(
             structure="Single Option",
             is_credit=False,
@@ -750,6 +761,7 @@ def compare_vehicles(
                 ev_mkt_net_usd=round(ev_mkt_o, 2),
                 ev_view_net_usd=round(ev_view_o, 2),
                 pop_view=round(pop_o, 3),
+                pop_mkt=round(pop_o_m, 3),
                 rr_ratio=round(max(0.0, ev_view_o) / max(car_o, 1.0), 2),
                 theta_per_day_usd=round(th_o * 100.0, 2),
                 delta_dollars=round(d_o * 100.0 * spot, 2),

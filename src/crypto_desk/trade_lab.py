@@ -891,6 +891,7 @@ def _eval_mc_paths(
         "p_time_exit": float(np.sum(is_time) / n),
         "p_profit": float(np.mean(pnls > 0.0)),
         "ev_usd": float(np.mean(pnls)),
+        "ev_se_usd": float(np.std(pnls) / math.sqrt(n)),       # how far chance alone moves the mean of this many paths
         "ev_r": float(np.mean(r_mults)),
         "avg_hold_hours": float(np.mean(realized_hours)),
         "quantiles_r": _quantiles_summary(r_mults),
@@ -1540,8 +1541,8 @@ def build_evidence_compass(
             f_desc = {
                 "spot_absorbing": "Spot ETF/Coinbase bid absorbing pessimistic perp positioning.",
                 "spot_distributing": "Spot ETF/Coinbase outflows selling into crowded perp longs.",
-                "spot_inflows": "Multi-day institutional spot inflows supporting bids.",
-                "spot_outflows": "Multi-day institutional spot outflows weighing on bids.",
+                "spot_inflows": f"{im.spot_flow_label(flow)}, which supports bids.",
+                "spot_outflows": f"{im.spot_flow_label(flow)}, which weighs on bids.",
                 "mixed": "Spot flows and Coinbase basis are balanced or mixed.",
             }.get(f_regime, "Institutional spot flow snapshot.")
             pillars.append({

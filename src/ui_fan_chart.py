@@ -13,7 +13,7 @@ FAN_JS = r"""
 const FAN_SRC = new Map();
 let fanSeq = 0;
 let fanGradSeq = 0;
-const FAN_FONT = 10.5, FAN_CHAR = FAN_FONT * 0.62, FAN_GAP = 13;
+const FAN_FONT = 10.5, FAN_CHAR = FAN_FONT * 0.72, FAN_GAP = 13;
 const fanTextW = s => String(s).length * FAN_CHAR;
 const fpx = v => '$' + Number(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
@@ -144,8 +144,9 @@ function fanSvg(spec, W) {
   const endDate = spec.endDate || lastFan.date || '';
 
   const narrow = W < 420;
-  const padL = Math.ceil(Math.max(...ticks.map(v => fanTextW(tpx(v))))) + 10;
-  const padR = narrow ? 8 : Math.ceil(Math.max(fanTextW(endDate), ...right.map(r => fanTextW(r.text)))) + 12;
+  const padL = Math.ceil(Math.max(...ticks.map(v => fanTextW(tpx(v))))) + 12;
+  const rawPadR = Math.ceil(Math.max(fanTextW(endDate), ...right.map(r => fanTextW(r.text)))) + 18;
+  const padR = narrow ? 8 : Math.min(rawPadR, Math.max(96, Math.floor(W * 0.32)));
   const H = Math.round(Math.min(300, Math.max(210, W * 0.36)));
   const padT = 30, padB = 24;
   const x0 = padL, x1 = W - padR, plotW = x1 - x0, yTop = padT, yBot = H - padB, plotH = yBot - yTop;
@@ -216,9 +217,10 @@ function fanSvg(spec, W) {
   const nowX = Math.max(splitX - 4, x0 + fanTextW(nowText));
   const showStart = startText && x0 + fanTextW(startText) + 12 < nowX - fanTextW(nowText);
   const yLab = H - 6;
+  const endFitsRight = !narrow && (x1 + 6 + fanTextW(endDate) <= W - 2);
   const bottom = (showStart ? `<text x="${x0}" y="${yLab}">${esc(startText)}</text>` : '') +
     `<text x="${nowX.toFixed(1)}" y="${yLab}" text-anchor="end" style="fill:var(--strong)">${esc(nowText)}</text>` +
-    (narrow ? `<text x="${x1}" y="${yLab}" text-anchor="end">${esc(endDate)}</text>` : `<text x="${x1 + 6}" y="${yLab}">${esc(endDate)}</text>`);
+    (endFitsRight ? `<text x="${x1 + 6}" y="${yLab}">${esc(endDate)}</text>` : `<text x="${W - 4}" y="${yLab}" text-anchor="end">${esc(endDate)}</text>`);
 
   const gid = 'fhg' + (++fanGradSeq);
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" data-x0="${x0}" data-pw="${plotW}" data-hn="${histN}" data-sl="${slots}" data-yt="${yTop}" data-ph="${plotH}" data-ymin="${yMin}" data-ymax="${yMax}" style="cursor:crosshair" role="img" aria-label="${esc(spec.aria || 'Price history and probability cone')}">

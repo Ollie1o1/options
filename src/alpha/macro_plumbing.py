@@ -61,6 +61,9 @@ _VERSUS = re.compile(r"\bvs\.?\s", re.I)       # "Trump v. Slaughter" is a court
 _PRICE_LEVEL = re.compile(
     r"\b(?:reach|hit|dip|fall|drop|rise|close|trade|above|below|between|over|under)\b[^?]*"
     r"\$\s?\d[\d.,]*(?![\d.,])(?!\s?(?:[bmt]n?|billion|million|trillion)\b)", re.I)     # "$48,000", not "$50 billion"
+_SIDE_BET = re.compile(r"\bturnout\b|\bsatoshi\b", re.I)      # how many people vote, or a legend's coins, set no policy
+_ELECTION = re.compile(r"\belections?\b", re.I)
+_US = re.compile(r"\b(?:u\.?s\.?a?|united states|americans?|midterms?|senate|congress|house|trump|democrats?|republicans?)(?![a-z])", re.I)
 _SHIFT_MAX_AGE_DAYS = 2     # a "24h" odds move saved longer ago than this is history, not news
 
 
@@ -69,6 +72,8 @@ def unusable_policy_contract(question: str, end_date: Optional[str] = None, *, o
     q = str(question or "")
     if _VERSUS.search(q):
         return "a match-up between two teams or players, not a policy event"
+    if _SIDE_BET.search(q):
+        return "a side bet that changes no policy"
     if _PRICE_LEVEL.search(q):
         return "a bet on a price level, whose odds move with the price itself"
     if end_date:
@@ -94,6 +99,8 @@ def classify_policy_theme(question: str) -> str:
         ("earnings_tech", ("semiconductor", "chip", "ai", "nvidia", "nasdaq", "s&p")),
         ("recession_growth", ("recession", "gdp", "unemployment", "payroll", "jobs")),
     )
+    if _ELECTION.search(q) and not _US.search(q):
+        return "macro_other"       # another country's vote says nothing about US taxes or a shutdown
     for theme, keys in theme_rules:
         if mentions_any(q, keys):
             return theme
@@ -379,6 +386,9 @@ def parse_polymarket_macro(
         if bid is None or ask is None or bid <= 0.0 or ask < bid or (ask - bid) > max_spread:
             continue
         mid_pct = round(0.5 * (bid + ask) * 100.0, 1)
+        # Drop near-zero lottery tickets and already-decided markets (<2% or >98%) so real macro odds lead
+        if mid_pct < 2.0 or mid_pct > 98.0:
+            continue
         vol24 = float(m.get("volume24hr") or 0.0)
         shift_pts: Optional[float] = None
         raw_chg = m.get("oneDayPriceChange")
@@ -578,6 +588,14 @@ def usable_policy_markets(
         q = str(m.get("question") or "")
         if unusable_policy_contract(q, m.get("end_date"), on=ref):
             continue
+        p_raw = m.get("prob_pct")
+        if p_raw is not None:
+            try:
+                pf = float(p_raw)
+                if pf < 2.0 or pf > 98.0:
+                    continue
+            except (TypeError, ValueError):
+                pass
         row = {**m, "theme": classify_policy_theme(q)}
         if old:
             row["shift_24h_pts"] = None

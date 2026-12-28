@@ -29,6 +29,7 @@ ADJUSTMENT = "Adj Close; High/Low scaled by Adj Close / Close; provider split-ad
 OVERLAP_DAYS = 35
 FULL_REFRESH_DAYS = 30
 PRICE_TOLERANCE = 1e-6
+GONE_AFTER_ANSWERS = 3    # days in a row the provider served almost none of a stored history before a ticker counts as gone
 GAP_HOLD_SESSIONS = 5     # how long a skipped session holds back the bars after it (a halted stock really has none)
 NOT_READY_AFTER = 8       # unfinished New York bars in a row, none finished, before the run stops asking for more
 REQUEST_DEADLINE = 60.0   # seconds; a safeguard so one stuck provider call cannot hold the evening job
@@ -218,16 +219,29 @@ def _different(old: tuple, row: dict, *, settled: bool = True) -> bool:
                for a, k in zip(old, ("close", "high", "low", "volume")))
 
 
+def _no_longer_served(con: sqlite3.Connection) -> set[str]:
+    """Tickers refused as "likely delisted/acquired" on each of the last days they were asked for, with no price since."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='price_fetches'").fetchone():
+        return set()
+    return {str(tk).upper() for tk, in con.execute(
+        "SELECT f.ticker FROM price_fetches f WHERE f.error LIKE '%likely delisted/acquired%' AND f.id > COALESCE("
+        "(SELECT MAX(a.id) FROM price_fetches a WHERE a.ticker=f.ticker AND a.accepted=1), 0) "
+        "GROUP BY f.ticker HAVING COUNT(DISTINCT substr(f.fetched_at,1,10)) >= ?", (GONE_AFTER_ANSWERS,))}
+
+
 def inactive_ohlcv_tickers(
     db_path: str,
     *,
     through: Optional[str] = None,
     stale_days: int = 14,
 ) -> set[str]:
-    """Tickers that should not be re-fetched nightly: known delistings plus stale <=2-row stubs.
+    """Tickers that should not be re-fetched nightly: known delistings, stale <=2-row stubs, and tickers the provider
+    has stopped serving.
 
-    Historical rows in ``ohlcv`` are never deleted (preserving survivorship history), and any active
-    ticker with >2 rows is never excluded automatically unless listed in ``DELISTED_OR_ACQUIRED``.
+    Historical rows in ``ohlcv`` are never deleted (preserving survivorship history). A ticker with >2 rows leaves only
+    when it is listed in ``DELISTED_OR_ACQUIRED``, or when the provider sent back no more than two bars of its long
+    history on `GONE_AFTER_ANSWERS` different days since the last accepted answer. A halted stock keeps its history at
+    the provider, so it stays.
     """
     from src.equity_playbooks.universe import DELISTED_OR_ACQUIRED
 
@@ -245,8 +259,13 @@ def inactive_ohlcv_tickers(
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
             rows = con.execute("SELECT ticker, COUNT(*), MAX(date) FROM ohlcv GROUP BY ticker").fetchall()
+            gone = _no_longer_served(con)
         for tk, cnt, last_d in rows:
-            if not tk or int(cnt or 0) > 2 or not last_d:
+            if not tk or not last_d:
+                continue
+            if int(cnt or 0) > 2:
+                if str(tk).upper() in gone and str(last_d)[:10] < ref_day:
+                    inactive.add(str(tk).upper())
                 continue
             try:
                 if (ref_date - date.fromisoformat(str(last_d)[:10])).days > stale_days:

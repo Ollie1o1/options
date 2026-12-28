@@ -1065,7 +1065,14 @@ def build_unified_portfolio(
 
     # ── Combined Cross-Desk Risk Heat (BTC-SPY Correlation Adjusted) ────────
     equity_desk_capital = float(prof.tfsa_usd) + float(prof.taxable_usd)
-    crypto_desk_capital = float(wallet_equity) if (wallet_equity is not None and wallet_equity > 0) else float(c_prof.bankroll_usd)
+    # Only count crypto capital when a live wallet is connected or crypto positions are open;
+    # an unconfigured default paper bankroll must never dilute equity-only risk heat.
+    crypto_active = (wallet_equity is not None and wallet_equity > 0) or sleeves["crypto"]["count"] > 0
+    crypto_desk_capital = (
+        float(wallet_equity)
+        if (wallet_equity is not None and wallet_equity > 0)
+        else (float(c_prof.bankroll_usd) if crypto_active else 0.0)
+    )
     total_capital_usd = max(100.0, equity_desk_capital + crypto_desk_capital)
 
     eq_tactical_risk = float(sleeves["equity_picks"]["open_risk_usd"]) + float(sleeves["options"]["open_risk_usd"])
@@ -1178,6 +1185,7 @@ def build_unified_portfolio(
             "taxable_usd": round(float(prof.taxable_usd), 2),
             "equity_desk_usd": round(equity_desk_capital, 2),
             "crypto_desk_usd": round(crypto_desk_capital, 2),
+            "crypto_paper_bankroll_usd": round(float(c_prof.bankroll_usd), 2),
             "total_capital_usd": round(total_capital_usd, 2),
             "wallet_status": wallet_status,
         },

@@ -369,10 +369,10 @@ def plain_lines(o: Mapping[str, Any]) -> List[str]:
     else:
         mood = "about usual for the last four years"
     lines.append(f"Volatility: a typical day right now moves about {_pct(r['vol_daily'], 1)} either way, against "
-                 f"{_pct(r['vol_daily_usual'], 1)} usually; {mood}. "
+                 f"a long-run average of {_pct(r['vol_daily_usual'], 1)}; {mood}. "
                  + ("Big moves cluster, then fade: the model expects this to calm over the coming days if nothing new "
                     "happens." if r["vol_daily"] > r["vol_daily_usual"] else
-                    "Quiet spells end: the model expects swings to drift back up toward usual."))
+                    "Quiet spells end: the model expects swings to drift back up toward that average."))
     t = o.get("trade")
     stops = o["noise_stop"]
     tables = {tbl["side"]: tbl for tbl in o["leverage"]}

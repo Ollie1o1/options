@@ -513,6 +513,25 @@ def compute_spot_flow_context(
     }
 
 
+def spot_flow_label(flow_ctx: Mapping[str, Any]) -> str:
+    """The spot flow in words, naming what is buying or selling.
+
+    US funds and the Coinbase price are two separate signs, and either one alone can set the regime. "Persistent spot
+    outflows (5d ETF +$20M)" was the Coinbase discount speaking while the funds were taking money in.
+    """
+    regime = str(flow_ctx.get("regime") or "unavailable")
+    etf, up = flow_ctx.get("etf_5d_sum_usd_m"), regime in ("spot_absorbing", "spot_inflows")
+    funds_agree = etf is not None and (float(etf) > 0.0 if up else float(etf) < 0.0)
+    if regime in ("spot_inflows", "spot_outflows") and not funds_agree:
+        return "Coinbase pays more than other exchanges" if up else "Coinbase pays less than other exchanges"
+    return {
+        "spot_absorbing": "Spot absorbing perp selling (potential squeeze fuel)",
+        "spot_distributing": "Spot distributing into crowded perp longs",
+        "spot_inflows": "Persistent spot inflows",
+        "spot_outflows": "Persistent spot outflows",
+    }.get(regime, regime.replace("_", " "))
+
+
 def check_spot_flow_alignment(side: str, flow_ctx: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     """Evaluate whether a directional crypto `side` aligns or conflicts with spot-vs-perp institutional flow."""
     s = str(side).lower().strip()
@@ -523,13 +542,7 @@ def check_spot_flow_alignment(side: str, flow_ctx: Mapping[str, Any]) -> Optiona
     if lean_val not in ("long", "short"):
         return None
     summary = str(flow_ctx.get("summary") or "")
-    labels = {
-        "spot_absorbing": "Spot absorbing perp selling (potential squeeze fuel)",
-        "spot_distributing": "Spot distributing into crowded perp longs",
-        "spot_inflows": "Persistent spot inflows",
-        "spot_outflows": "Persistent spot outflows",
-    }
-    label = labels.get(regime, regime.replace("_", " "))
+    label = spot_flow_label(flow_ctx)
     conflict = s != lean_val
     if conflict:
         txt = f"Spot flow conflict: {label} ({summary}) runs against a {s} [CONTEXT]."

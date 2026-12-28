@@ -295,8 +295,7 @@ SHELL_BODY = """</style>
       <div class="card c12" id="l-mission-control-card">
         <h3>
           <span>Running studies: is the data arriving?</span>
-          <span style="display:flex;align-items:center;gap:8px">
-            <span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
+          <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span id="l-mc-meta" class="sub-note">14 locked studies · zero forward returns read</span>
             <button class="btn" onclick="loadMissionControl(true)">Check again</button>
           </span>
         </h3>
@@ -356,7 +355,7 @@ SHELL_BODY = """</style>
       </div>
       <div class="card c6">
         <h3>Ways to trade it <button class="btn" onclick="copyTicket()">Copy the order</button></h3>
-        <div class="scroll"><table id="sb-table"><thead><tr><th>Way</th><th>TFSA</th><th class="num">At risk</th><th class="num" title="Cost to get in and out, as a share of the possible gain">Cost</th><th class="num" title="Average result if the stock does what you said above. It is your view worked through, not evidence that the view is right.">If you are right</th><th class="num" title="Chance of a gain if the stock does what you said above">Wins</th></tr></thead><tbody></tbody></table></div>
+        <div class="scroll"><table id="sb-table"><thead><tr><th>Way</th><th>TFSA</th><th class="num">At risk</th><th class="num" title="Cost to get in and out, as a share of the possible gain">Cost</th><th class="num" title="Average result if the stock does what you said above. It is your view worked through, not evidence that the view is right.">If you are right</th><th class="num" title="Market-implied chance of profit before your directional view">Mkt PoP</th><th class="num" title="Chance of a gain if the stock moves by your target above (conditional on your view)">View wins</th></tr></thead><tbody></tbody></table></div>
         <pre id="sb-ticket" class="mono-pre" style="margin-top:10px;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:6px"></pre>
       </div>
     </div>

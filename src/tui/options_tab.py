@@ -13,6 +13,8 @@ from .charts import (
     gex_profile_bars,
     risk_heatmap_grid,
 )
+from src.structure.chain_data import days_left
+
 from .options_engine import (
     ChainMatrix,
     MultiLegAnalysis,
@@ -21,6 +23,8 @@ from .options_engine import (
     OptionsIntelBundle,
     analyze_custom_legs,
     describe_cal_pop_for_row,
+    expiry_label,
+    front_expiry,
 )
 from src.utils import signed_usd
 
@@ -92,7 +96,7 @@ def fill_options_scan_table(tbl: DataTable, rows: Sequence[OptionScanRow]) -> No
             _badge_text(r.evidence_badge),
             Text(r.ticker, style="bold"),
             r.strategy,
-            f"{r.expiration[5:]} ({r.dte}d)" if len(r.expiration) >= 10 else f"{r.expiration} ({r.dte}d)",
+            expiry_label(r.expiration, r.dte, r.legs or ()),
             r.strikes_label[:18],
             Text(mid_lbl, style="#5ec98d" if r.is_credit else ""),
             f"${r.walk_away_limit:.2f}",
@@ -134,7 +138,7 @@ def format_scan_inspector(
 
     lines: List[str] = [
         f"[bold]{row.ticker} {row.strategy}[/]  [{b_col}][{row.evidence_badge}][/]  ·  {tfsa_s}",
-        f"Spot ${row.spot:.2f} · Exp {row.expiration} ({row.dte}d) · {row.strikes_label}  [dim][{data_s} {row.as_of}][/]",
+        f"Spot ${row.spot:.2f} · Exp {row.expiration} ({days_left(front_expiry(row.expiration, row.legs or ()), row.dte)}d) · {row.strikes_label}  [dim][{data_s} {row.as_of}][/]",
         "─" * 56,
         f"[bold]Pricing[/]   {'Credit' if row.is_credit else 'Debit'} Mid ${row.mid_price:.2f} · "
         f"Ref Price ${row.walk_away_limit:.2f} · Friction {row.friction_pct * 100:.1f}%",
@@ -174,7 +178,7 @@ def format_scan_inspector(
             pass
 
     lines.append("")
-    lines.append("[dim][Enter/c] Chain  [w] Workbench  [p] Paper Log  [f] Fill  [,/.] Time ±5d  [{/}] IV ±5%[/]")
+    lines.append("[dim][Enter/c] Chain  \\[w] Workbench  \\[p] Paper Log  \\[f] Fill  [,/.] Time ±5d  [{/}] IV ±5%[/]")
     return "\n".join(lines)
 
 
@@ -262,10 +266,10 @@ def format_chain_inspector(
     spr_s = f"{matrix.median_spread_pct:.1f}%" if matrix.median_spread_pct is not None else "—"
     gex_col = "#5ec98d" if matrix.gex_regime == "POSITIVE_GEX" else ("#e06c75" if matrix.gex_regime == "NEGATIVE_GEX" else "dim")
     gex_s = f"[{gex_col}]{signed_usd(matrix.net_gex_m, 1)}M ({matrix.gex_regime})[/]" if matrix.net_gex_m is not None else "[dim]—[/]"
-    earn_s = f" · [#e06c75]EARNINGS IN {matrix.earnings_days}d[/]" if (matrix.earnings_days is not None and matrix.earnings_days <= matrix.dte) else ""
+    earn_s = f" · [#e06c75]EARNINGS IN {matrix.earnings_days}d[/]" if (matrix.earnings_days is not None and matrix.earnings_days <= days_left(matrix.expiration, matrix.dte)) else ""
 
     lines: List[str] = [
-        f"[bold]{matrix.ticker} ${matrix.spot:.2f}[/] · Exp {matrix.expiration} ({matrix.dte}d) "
+        f"[bold]{matrix.ticker} ${matrix.spot:.2f}[/] · Exp {matrix.expiration} ({days_left(matrix.expiration, matrix.dte)}d) "
         f"[dim][{matrix.source} {matrix.snap_date}][/]{earn_s}",
         f"ATM IV {iv_s} vs RV20 {rv_s}{ratio_s} · 25Δ Skew {sk_s} · Med Spread {spr_s}",
         f"Expected Move (1σ): [bold]{em_s}[/] · Net GEX: {gex_s}",
@@ -287,7 +291,7 @@ def format_chain_inspector(
             scol = "#5ec98d" if lg.side == "BUY" else "#e06c75"
             lines.append(
                 f"  {i}. [{scol}]{lg.side:<4}[/] {lg.opt_type.upper():<4} ${lg.strike:g} "
-                f"{lg.expiration[5:]} ({lg.dte}d) @ ${lg.mid:.2f} [dim](bid {lg.bid:.2f}/ask {lg.ask:.2f})[/]"
+                f"{expiry_label(lg.expiration, lg.dte)} @ ${lg.mid:.2f} [dim](bid {lg.bid:.2f}/ask {lg.ask:.2f})[/]"
             )
         be_s = ", ".join(f"${b:.2f}" for b in an.breakevens) or "—"
         mp_s = "Unbounded" if an.max_profit_usd is None else f"${an.max_profit_usd:,.0f}"
@@ -322,7 +326,7 @@ def format_chain_inspector(
             )
         )
         lines.append(f"[dim]{an.ladder.abort_label}[/]")
-        lines.append("[dim]Clear = IV/GEX · [p] Paper Log · [,/.] Time ±5d · [{/}] IV ±5%[/]")
+        lines.append("[dim]Clear = IV/GEX · \\[p] Paper Log · [,/.] Time ±5d · [{/}] IV ±5%[/]")
         return "\n".join(lines)
 
     # Otherwise show IV Smile + Term Structure + Dealer GEX Profile
@@ -510,5 +514,5 @@ def format_intel_inspector(item: Optional[Dict[str, Any]]) -> str:
         lines.append(f"Read:        [bold]{raw.get('signal_label', 'NEUTRAL')}[/]")
 
     lines.append("")
-    lines.append(f"[dim][Enter] Open {sym} Chain Matrix  ·  [w] Open {sym} Workbench  ·  [:] Evidence Card[/]")
+    lines.append(f"[dim][Enter] Open {sym} Chain Matrix  ·  \\[w] Open {sym} Workbench  ·  [:] Evidence Card[/]")
     return "\n".join(lines)

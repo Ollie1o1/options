@@ -127,6 +127,7 @@ _DELISTED_OR_ACQUIRED = frozenset({
     "JNPR", "IPG", "SKX", "PKI", "FI", "CFLT", "CYBR", "DAY", "EXAS", "HOLX",
     # Late-2026 delistings/acquisitions where Yahoo stopped serving full history and returned only 1-2 terminal bars:
     "AES", "VAL", "ROKU", "KVUE", "WBD", "QRVO", "EQR", "EA",
+    "MKTX",     # bought by Intercontinental Exchange, closed 2026-12-18
 })
 DELISTED_OR_ACQUIRED = _DELISTED_OR_ACQUIRED
 

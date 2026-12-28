@@ -57,7 +57,7 @@ def collect(*, config_path: str = repo_path("configs/discovery_research_v1.json"
             analysts_path: str = repo_path("data/estimates_archive.db"),
             output_dir: str = repo_path("reports/discovery"), update: bool = True,
             now: Optional[datetime] = None) -> dict:
-    spec = json.loads(Path(config_path).read_text())
+    spec = json.loads(Path(config_path).read_text(encoding="utf-8"))
     explicit = [str(s).upper() for s in spec["universe"]]
     explicit_set = set(explicit)
     symbols = list(explicit)

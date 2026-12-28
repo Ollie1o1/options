@@ -44,7 +44,7 @@ function marketOddsHtml(mo) {
   const iv = mo.iv_surface || {};
   const exps = mo.expirations || [];
   const expTbl = exps.length
-    ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Expiry</th><th class="n">DTE</th><th class="n">ATM IV</th><th class="n">25Δ Skew</th><th class="n">Med Spread</th><th>SVI Fit</th><th>Event / Earnings</th></tr></thead><tbody>
+    ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Expiry</th><th class="n">Days left</th><th class="n">ATM IV</th><th class="n">25Δ Skew</th><th class="n">Med Spread</th><th>SVI Fit</th><th>Event / Earnings</th></tr></thead><tbody>
       ${exps.map(r => {
         const isTgt = mo.target_expiration && r.expiration === mo.target_expiration;
         const evCell = r.earnings_inflated
@@ -55,7 +55,7 @@ function marketOddsHtml(mo) {
           : '<span class="muted">unavail</span>';
         return `<tr${isTgt ? ' style="background:color-mix(in srgb,var(--amber) 9%,transparent)"' : ''}>
           <td><b>${esc(r.expiration)}</b>${isTgt ? ' <span class="badge b-blue">horizon</span>' : ''}</td>
-          <td class="n">${r.dte}d</td>
+          <td class="n">${ok(r.days_left) ? r.days_left : r.dte}</td>
           <td class="n">${ok(r.atm_iv) ? pct(r.atm_iv,1) : na}</td>
           <td class="n">${ok(r.skew_25d_vp) ? (r.skew_25d_vp >= 0 ? '+' : '') + num(r.skew_25d_vp,1) + ' vp' : na}</td>
           <td class="n">${ok(r.median_spread_bps) ? num(r.median_spread_bps,0) + ' bps' : na}</td>
@@ -86,7 +86,7 @@ function marketOddsHtml(mo) {
   return `<div class="c6 box">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <h2 style="margin:0">Market-Implied Outcome Distribution (SVI)</h2>
-      <span class="badge b-blue">${esc(mo.target_expiration)} (${mo.target_dte} DTE)</span>
+      <span class="badge b-blue">${esc(mo.target_expiration)} (${(exps.find(r => r.expiration === mo.target_expiration) || {}).days_left ?? mo.target_dte} days left)</span>
       <span class="badge ${ivCls}">IV ${esc(iv.iv_regime || 'N/A')}</span>
       <span class="muted" style="margin-left:auto;font-size:12px">SVI fit ${ok(mo.fit_quality) ? num(mo.fit_quality,2) : na} · ${mo.smile_strikes_used || 0} OTM strikes · ${esc(words(mo.quote_source || ''))}</span>
     </div>
@@ -804,7 +804,7 @@ function renderScorecard() {
           <td>${words(r.vehicle)}<br/><span class="muted" style="font-size:11px">risk ${usd(r.max_risk_usd,0)}</span></td>
           <td class="n">${px(r.entry_px)}</td>
           <td class="n">${ok(r.mark_px) ? px(r.mark_px) : na}<br/><span class="muted" style="font-size:11px">${esc(r.mark_as_of || '')}</span></td>
-          <td class="n ${sgn(r.unrealized_usd)}"><b>${ok(r.unrealized_usd) ? susd(r.unrealized_usd, 2) : na}</b></td>
+          <td class="n ${sgn(r.unrealized_usd)}"${r.mark_basis === 'option_not_priced' ? ' title="The journal has no live price for this option. Check your broker, or Close and type what you made or lost."' : ''}><b>${ok(r.unrealized_usd) ? susd(r.unrealized_usd, 2) : na}</b></td>
           <td class="n ${sgn(r.live_r)}">${ok(r.live_r) ? (r.live_r>=0?'+':'') + num(r.live_r, 2) + 'R' : na}</td>
           <td class="n ${dCls}">${dStop}</td>
           <td class="n ${ok(r.days_to_exit) && r.days_to_exit <= 0 ? 'warn' : ''}">${dExit}</td>
@@ -906,6 +906,7 @@ function _oddsSnapshot(d) {
 
 function openLogModal() {
   const d = S.evalRes; if (!d) return;
+  S.evalLogFor = d;
   const g = d.gate, wp = g.walk_away_plan;
   const os = _oddsSnapshot(d);
   const tctx = S.evalThesisCtx || {};

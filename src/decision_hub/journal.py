@@ -752,16 +752,15 @@ def mark_open_decisions(
             if stop_px is not None and stop_px > 0.0 and abs(entry_px - stop_px) > 1e-12:
                 dist_stop = sign * (mark_px - stop_px) / mark_px
                 raw_r = sign * (mark_px - entry_px) / abs(entry_px - stop_px)
-                is_opt = veh in ("long_option_90d", "debit_vertical", "credit_spread", "deribit_option")
-                if is_opt:
-                    # Honest underlying-R proxy capped at defined option loss (-1.0R)
-                    live_r = max(-1.0, raw_r)
-                    mark_basis = "underlying_r_proxy"
+                if veh in OPTION_JOURNAL_VEHICLES:
+                    # The row holds the share price, not the option's, so the trade has no P&L here. Scaling the share
+                    # move by the money at risk showed a put spread up $1,045 that can never earn more than its $480.
+                    mark_basis = "option_not_priced"
                 else:
                     live_r = raw_r
                     mark_basis = "r_multiple_from_stop"
-                if max_risk > 0.0:
-                    unrealized_usd = live_r * max_risk
+                    if max_risk > 0.0:
+                        unrealized_usd = live_r * max_risk
             else:
                 mark_basis = "price_move_only"
             if target_px is not None and target_px > 0.0:

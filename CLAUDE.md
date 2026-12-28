@@ -21,6 +21,8 @@
   at once deadlocks); a slow request that reads only stored data goes in `STORED`. `CryptoDesk._lock` is held for a whole market scan, so
   never take it to answer a page. Look coins up with `crypto_desk.db.candles_of`, not `UPPER(coin) = ?`.
 - A stored option quote is only used against the share price it was quoted at: `chain_data.quotes_fit_price` and `old_quote_note`.
+- A stored quote's `dte` counts from the evening it was taken and is for pricing only. Anything a person reads, and any comparison with
+  days to earnings or a holding period, uses `chain_data.days_left`.
 - What needs a refresh before a page is used is decided in one place, `src/data_status.py`, and shown under the tabs of every
   page (`/now/api/data`, drawn by `src/web_nav.py`). A new data source a screen depends on gets an item there. Long updates run
   inside `data_status.refreshing(...)`, which refuses a second run.
@@ -58,6 +60,9 @@
 - `chain_snapshots` is what the locked selector and PoP studies choose expirations from: never add rows to it. Later
   quotes of dropped contracts go to `chain_followups`. The 22:30 ET research run is the one that gets US prices; a
   missed evening is caught up at the next start (`src/research_capture.py::catch_up`), never by back-filling picks.
+- Quotes stored during the day ("Update options data") are for the screens. After 16:15 ET the evening run fetches those symbols again and
+  replaces them; a study skips them through `chain_archive.daytime_symbols`. A bought-out ticker leaves the nightly run by itself
+  (`breakout.refresh.inactive_ohlcv_tickers`), so one dead company no longer holds up a record.
 - Cloud recording (`docs/CLOUD_RECORDING.md`): the private `options-data` repo records chains, estimates and the crypto
   studies each night with this repo's code from `main`, so a change to `daily_archive`, `chain_archive`, `estimates_archive`,
   `crowding_archive`, `crowding_forward`, `liq_map` or `pullback_forward` also changes those jobs.

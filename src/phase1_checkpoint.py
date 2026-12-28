@@ -672,7 +672,7 @@ def _ensure_history_header(hist_path: Path) -> None:
     if not hist_path.exists():
         _atomic_write(hist_path, HISTORY_HEADER)
         return
-    text = hist_path.read_text()
+    text = hist_path.read_text(encoding="utf-8")
     if not text.strip():
         _atomic_write(hist_path, HISTORY_HEADER)
         return
@@ -683,7 +683,7 @@ def _ensure_history_header(hist_path: Path) -> None:
         _atomic_write(hist_path, text)
     if not text.endswith("\n"):
         # A truncated last row would otherwise be fused with the new one.
-        with hist_path.open("a") as f:
+        with hist_path.open("a", encoding="utf-8") as f:
             f.write("\n")
 
 
@@ -695,7 +695,7 @@ def _atomic_write(path: Path, text: str) -> None:
     """
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -718,7 +718,7 @@ def _last_history_row(hist_path: Path) -> Optional[list]:
     if not hist_path.exists():
         return None
     try:
-        text = hist_path.read_text()
+        text = hist_path.read_text(encoding="utf-8")
     except OSError:
         return None
     for line in reversed(text.splitlines()):
@@ -753,13 +753,13 @@ def _history_append_is_redundant(hist_path: Path, today: str, n_trades: int) -> 
 def write_checkpoint(result: dict, output_dir: str = "reports") -> dict:
     out = Path(output_dir); out.mkdir(parents=True, exist_ok=True)
     md_path = out / f"checkpoint_{result['today']}.md"
-    md_path.write_text(_format_markdown(result))
+    md_path.write_text(_format_markdown(result), encoding="utf-8")
 
     hist_path = out / "checkpoint_history.tsv"
     _ensure_history_header(hist_path)
     appended = not _history_append_is_redundant(hist_path, result["today"], result["n_trades"])
     if appended:
-        with hist_path.open("a") as f:
+        with hist_path.open("a", encoding="utf-8") as f:
             f.write(f"{result['today']}\t{result['weeks_elapsed']}\t{result['n_trades']}\t"
                     f"{result['ic_pearson']:.4f}\t{result['p_pearson']:.4f}\t{result['decision']}\t"
                     f"{result['ic_spearman']:.4f}\t{result['p_spearman']:.4f}\n")
@@ -781,7 +781,7 @@ def write_checkpoint(result: dict, output_dir: str = "reports") -> dict:
             f"{result['ic_spearman']:+.3f} (p={result['p_spearman']:.3f})\n"
             f"v1 says {result.get('decision_v1')}, v2 says {result.get('decision_v2')}"
             f" — {result.get('decision_v2_reason', '')}\n"
-            f"See `{md_path.name}` for details.\n"
+            f"See `{md_path.name}` for details.\n", encoding="utf-8",
         )
     return {"md": str(md_path), "history": str(hist_path), "history_appended": appended}
 

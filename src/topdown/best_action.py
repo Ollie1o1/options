@@ -29,6 +29,7 @@ from src.fill_experiment import DEFAULT_FILLS_DB, o1_fill_verdict, o1_progress_l
 from src.paths import repo_path
 from src.profile import DEFAULT_PROFILE_PATH, load_profile, rebalance_due_status
 from src.radar.live_options import OPRA_O1_LIQUIDITY_TIER, options_execution_window_guidance
+from src.structure.chain_data import days_left
 from src.structure.execution_plan import cent_inside
 
 DEFAULT_EVIDENCE_PATH = "configs/calibrated_evidence.json"
@@ -751,7 +752,7 @@ def build_best_action(
         if top_opt.ticker and (top_opt.bucket_key != "60_120D" or top_opt.ticker == "SPY"):
             quote_context = top_opt.quote_context
             hl = (
-                f"{top_opt.ticker} {top_opt.strikes} exp {top_opt.expiration} ({top_opt.dte}d) · "
+                f"{top_opt.ticker} {top_opt.strikes} exp {top_opt.expiration} ({days_left(top_opt.expiration, top_opt.dte)}d) · "
                 f"Mid ${top_opt.credit_mid:.2f} · Fric {(top_opt.friction_pct or 0)*100:.1f}%"
             )
             tks: Tuple[str, ...] = (top_opt.ticker,)

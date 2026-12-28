@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 import numpy as np
 import pandas as pd
 
+from src.chain_archive import daytime_symbols
 from src.odds import equity_model as em
 from src.odds.earnings import reaction_date, reaction_indices
 from src.odds.pop_forward import ARCHIVE_DB, FUNDS, ReadLocked, _sec_accepted, is_session
@@ -236,6 +237,7 @@ def record(
     existing = {(r["symbol"], r["earnings_date"]) for r in read_log(str(log))}
     hist_cache: Dict[str, pd.DataFrame] = {}
     sec_cache: Dict[str, Optional[List[str]]] = {}
+    daytime: Dict[str, set[str]] = {}
     new_rows: List[Dict[str, Any]] = []
     skipped = 0
     waiting_sec = 0
@@ -263,6 +265,11 @@ def record(
                 continue
             lead = (ed - sd).days
             if not is_session(sd) or not (MIN_LEAD_DAYS <= lead <= MAX_LEAD_DAYS):
+                continue
+
+            if snap not in daytime:
+                daytime[snap] = daytime_symbols(con, snap)
+            if sym in daytime[snap]:      # stored while the market was open, not that day's close
                 continue
 
             if sym not in sec_cache:

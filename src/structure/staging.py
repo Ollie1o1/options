@@ -35,8 +35,9 @@ def compute_portfolio_heat(
     own_picks_db: str = OWN_PICKS_DB,
     paper_db: str = "paper_trades.db",
     ohlcv_db: str = "data/equity_ohlcv.db",
+    journal_db: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Compute live open risk (Portfolio Heat) across stocks + options vs `profile.max_portfolio_heat_pct`."""
+    """Compute live open risk (Portfolio Heat) across stocks, journal equity & options vs `profile.max_portfolio_heat_pct`."""
     prof = load_profile(profile_path)
     total_acct = max(100.0, float(prof.tfsa_usd) + float(prof.taxable_usd))
     heat_cap_pct = float(prof.max_portfolio_heat_pct or 10.0)
@@ -44,8 +45,10 @@ def compute_portfolio_heat(
 
     # 1. Open equity pick stop-risk (flagging NO_STOP with a conservative 7% modeled loss)
     eq_risk_usd = 0.0
+    journal_risk_usd = 0.0
     no_stop_tickers: List[str] = []
     open_eq_count = 0
+    open_journal_count = 0
     try:
         for p in list_equity_picks(status="OPEN", db_path=own_picks_db):
             open_eq_count += 1
@@ -62,6 +65,38 @@ def compute_portfolio_heat(
             eq_risk_usd += stop_dist * sh
     except Exception:
         pass
+
+    # 1B. Open equity decisions logged in decision_journal.db (so /desk, /decide and Unified Book agree)
+    eff_jdb = journal_db
+    if eff_jdb is None and own_picks_db == OWN_PICKS_DB and paper_db == "paper_trades.db":
+        eff_jdb = "data/decision_journal.db"
+    if eff_jdb:
+        full_jdb = repo_path(eff_jdb)
+        if os.path.exists(full_jdb):
+            try:
+                con_j = sqlite3.connect(f"file:{full_jdb}?mode=ro", uri=True, timeout=15.0)
+                con_j.row_factory = sqlite3.Row
+                try:
+                    j_tables = {r[0] for r in con_j.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if "decisions" in j_tables:
+                        for jr in con_j.execute(
+                            "SELECT symbol, max_risk_usd, stop_px FROM decisions "
+                            "WHERE LOWER(status) = 'open' AND LOWER(asset_class) = 'equity'"
+                        ).fetchall():
+                            open_journal_count += 1
+                            open_eq_count += 1
+                            rk = float(jr["max_risk_usd"] or 0.0)
+                            if math.isfinite(rk) and rk > 0.0:
+                                journal_risk_usd += rk
+                                eq_risk_usd += rk
+                            if jr["stop_px"] in (None, "", 0, 0.0):
+                                sym_j = str(jr["symbol"] or "").upper().strip()
+                                if sym_j:
+                                    no_stop_tickers.append(sym_j)
+                finally:
+                    con_j.close()
+            except Exception:
+                pass
 
     # 2. Open paper/tracked option capital at risk + exit alerts (50% TP / 21 DTE / expiring)
     opt_risk_usd = 0.0
@@ -148,12 +183,14 @@ def compute_portfolio_heat(
         "heat_cap_pct": heat_cap_pct,
         "heat_cap_usd": heat_cap_usd,
         "equity_risk_usd": round(eq_risk_usd, 2),
+        "journal_risk_usd": round(journal_risk_usd, 2),
         "option_risk_usd": round(opt_risk_usd, 2),
         "total_heat_usd": total_heat_usd,
         "heat_pct": heat_pct,
         "remaining_heat_usd": remaining_heat_usd,
         "status": status,
         "open_equity_count": open_eq_count,
+        "open_journal_count": open_journal_count,
         "open_option_count": len(open_opt_rows),
         "open_options": open_opt_rows,
         "no_stop_tickers": sorted(set(no_stop_tickers)),
@@ -740,12 +777,13 @@ def build_pnl_attribution(
             try:
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "trades" in tables:
-                    row = con.execute(
-                        "SELECT COUNT(*), COALESCE(SUM(pnl_usd), 0.0) FROM trades WHERE status = 'CLOSED'"
-                    ).fetchone()
-                    if row:
-                        closed_opt_count = int(row[0] or 0)
-                        closed_opt_pnl = round(float(row[1] or 0.0), 2)
+                    from src.options_forensics import realized_pnl_usd
+
+                    # Older rows hold prices but no dollar result; summing the stored column alone left 12 of 28 out.
+                    con.row_factory = sqlite3.Row
+                    closed_rows = [dict(r) for r in con.execute("SELECT * FROM trades WHERE status = 'CLOSED'")]
+                    closed_opt_count = len(closed_rows)
+                    closed_opt_pnl = round(sum(realized_pnl_usd(r) or 0.0 for r in closed_rows), 2)
             finally:
                 con.close()
         except Exception:

@@ -12,6 +12,7 @@ Strict honesty rules (docs/PICK_TRUST.md C4):
 """
 from __future__ import annotations
 
+import datetime as dt
 import math
 from statistics import median
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -20,6 +21,7 @@ import numpy as np
 
 from src.probability_lab.rnd import Density, rnd_from_smile
 from src.probability_lab.structures import Structure, evaluate as eval_structure
+from src.structure.chain_data import days_left
 
 HONEST_MARKET_ODDS_LABEL: str = (
     "Market-implied (risk-neutral) pricing — what your thesis must beat, not a directional forecast."
@@ -231,8 +233,13 @@ def summarize_expiry_surface(
     spot_px: float,
     earnings_days: Optional[int] = None,
     svi_fits: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    today: Optional[dt.date] = None,
 ) -> List[Dict[str, Any]]:
-    """Compute per-expiry ATM IV, 25-delta skew, median spread, and earnings/event-inflation flags."""
+    """Compute per-expiry ATM IV, 25-delta skew, median spread, and earnings/event-inflation flags.
+
+    `dte` counts from the day the quote was taken and prices it. `days_left` counts from `today`, as `earnings_days` does;
+    only those two can be compared. Without `today` the quote is taken to be today's.
+    """
     all_exps = sorted(set(by_exp_calls.keys()) | set(by_exp_puts.keys()))
     rows: List[Dict[str, Any]] = []
     for exp in all_exps:
@@ -242,6 +249,7 @@ def summarize_expiry_surface(
         if not all_c:
             continue
         dte = int(all_c[0].get("dte") or 0)
+        left = int(days_left(exp, dte, today=today)) if today is not None else dte
 
         near_ivs: List[Tuple[float, float]] = []
         near_spreads: List[float] = []
@@ -272,13 +280,14 @@ def summarize_expiry_surface(
         rows.append({
             "expiration": exp,
             "dte": dte,
+            "days_left": left,
             "two_sided_count": len(all_c),
             "atm_iv": round(atm_iv, 4) if atm_iv is not None else None,
             "skew_25d_vp": skew_vp,
             "median_spread_bps": med_sp_bps,
             "svi_available": bool(fit_info.get("available")),
             "svi_fit_quality": fit_info.get("fit_quality"),
-            "contains_earnings": bool(earnings_days is not None and 0 <= earnings_days <= dte),
+            "contains_earnings": bool(earnings_days is not None and 0 <= earnings_days <= left),
             "earnings_inflated": False,
             "inflation_reason": "",
         })
@@ -292,11 +301,11 @@ def summarize_expiry_surface(
     ref_back_iv: Optional[float] = float(median(back_ivs)) if back_ivs else None
 
     for r in rows:
-        dte = int(r["dte"])
+        dte, left = int(r["dte"]), int(r["days_left"])
         iv_here = _finite(r.get("atm_iv"))
         reasons: List[str] = []
-        if earnings_days is not None and 0 <= earnings_days <= dte and dte <= earnings_days + 35:
-            reasons.append(f"Earnings in {earnings_days}d sits inside this {dte} DTE expiry")
+        if earnings_days is not None and 0 <= earnings_days <= left <= earnings_days + 35:
+            reasons.append(f"Earnings in {earnings_days} days, and this expiry has {left} days left")
         if (
             iv_here is not None
             and ref_back_iv is not None
@@ -404,6 +413,7 @@ def analyze_equity_market_odds(
     svi_fits: Optional[Mapping[str, Mapping[str, Any]]] = None,
     selected_vehicle: Optional[Mapping[str, Any]] = None,
     risk_free_rate: float = RISK_FREE_RATE,
+    today: Optional[dt.date] = None,
 ) -> Dict[str, Any]:
     """Build the full `/decide` Market-Implied Outcome Distribution payload from real option chains."""
     is_bull = str(direction).strip().lower() in ("bull", "bullish", "long", "up")
@@ -423,27 +433,28 @@ def analyze_equity_market_odds(
         spot_px=spot_px,
         earnings_days=earnings_days,
         svi_fits=fits,
+        today=today,
     )
     inflated_exps = [str(r["expiration"]) for r in surface_rows if r.get("earnings_inflated")]
 
     # Choose the horizon-matched expiry that has a valid SVI fit
     min_target_dte = max(5, int(math.floor(horizon_days)))
     valid_rows = [r for r in surface_rows if r.get("svi_available")]
-    ge_rows = [r for r in valid_rows if int(r["dte"]) >= min_target_dte]
+    ge_rows = [r for r in valid_rows if int(r["days_left"]) >= min_target_dte]
     chosen_row: Optional[Dict[str, Any]] = None
     horizon_note = ""
     if ge_rows:
-        chosen_row = min(ge_rows, key=lambda r: (abs(int(r["dte"]) - horizon_days), int(r["dte"])))
-        if abs(int(chosen_row["dte"]) - horizon_days) > 7:
+        chosen_row = min(ge_rows, key=lambda r: (abs(int(r["days_left"]) - horizon_days), int(r["days_left"])))
+        if abs(int(chosen_row["days_left"]) - horizon_days) > 7:
             horizon_note = (
                 f"Nearest liquid listed expiry >= {horizon_days:.0f}d horizon is "
-                f"{chosen_row['expiration']} ({chosen_row['dte']} DTE)."
+                f"{chosen_row['expiration']} ({chosen_row['days_left']} days left)."
             )
     elif valid_rows:
-        chosen_row = min(valid_rows, key=lambda r: (abs(int(r["dte"]) - horizon_days), -int(r["dte"])))
+        chosen_row = min(valid_rows, key=lambda r: (abs(int(r["days_left"]) - horizon_days), -int(r["days_left"])))
         horizon_note = (
             f"No SVI-valid expiry >= {horizon_days:.0f}d; showing closest SVI expiry "
-            f"{chosen_row['expiration']} ({chosen_row['dte']} DTE)."
+            f"{chosen_row['expiration']} ({chosen_row['days_left']} days left)."
         )
 
     # Term-structure summary across expiries
@@ -452,7 +463,7 @@ def analyze_equity_market_odds(
     if inflated_exps:
         first_inf = next(r for r in surface_rows if r.get("earnings_inflated"))
         term_read = (
-            f"Event-inflated expiry detected: {first_inf['expiration']} ({first_inf['dte']} DTE) — "
+            f"Event-inflated expiry detected: {first_inf['expiration']} ({first_inf['days_left']} days left) — "
             f"{first_inf['inflation_reason']}."
         )
     elif len(iv_rows) >= 2:
@@ -461,21 +472,21 @@ def analyze_equity_market_odds(
         diff_vp = (front_iv - back_iv) * 100.0
         if diff_vp >= 2.5:
             term_read = (
-                f"Backwardated term structure: front {iv_rows[0]['dte']} DTE IV ({front_iv * 100:.1f}%) "
-                f"is {diff_vp:+.1f} vol pts above {iv_rows[-1]['dte']} DTE ({back_iv * 100:.1f}%)."
+                f"Backwardated term structure: front {iv_rows[0]['days_left']}-day IV ({front_iv * 100:.1f}%) "
+                f"is {diff_vp:+.1f} vol pts above {iv_rows[-1]['days_left']} days ({back_iv * 100:.1f}%)."
             )
         elif diff_vp <= -2.5:
             term_read = (
-                f"Normal contango term structure: front {iv_rows[0]['dte']} DTE IV ({front_iv * 100:.1f}%) "
-                f"sits {abs(diff_vp):.1f} vol pts below {iv_rows[-1]['dte']} DTE ({back_iv * 100:.1f}%)."
+                f"Normal contango term structure: front {iv_rows[0]['days_left']}-day IV ({front_iv * 100:.1f}%) "
+                f"sits {abs(diff_vp):.1f} vol pts below {iv_rows[-1]['days_left']} days ({back_iv * 100:.1f}%)."
             )
         else:
             term_read = (
-                f"Flat term structure across {iv_rows[0]['dte']}–{iv_rows[-1]['dte']} DTE "
+                f"Flat term structure across {iv_rows[0]['days_left']} to {iv_rows[-1]['days_left']} days "
                 f"(~{front_iv * 100:.1f}%–{back_iv * 100:.1f}% ATM IV)."
             )
     elif len(iv_rows) == 1:
-        term_read = f"Single expiry available: {iv_rows[0]['expiration']} ({iv_rows[0]['dte']} DTE, ATM IV {float(iv_rows[0]['atm_iv']) * 100:.1f}%)."
+        term_read = f"Single expiry available: {iv_rows[0]['expiration']} ({iv_rows[0]['days_left']} days left, ATM IV {float(iv_rows[0]['atm_iv']) * 100:.1f}%)."
 
     if chosen_row is None:
         if not surface_rows:

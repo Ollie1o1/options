@@ -226,7 +226,7 @@ document.addEventListener('submit', async e => {
     S.evalReq = {...S.evalReq, symbol:sym, asset_class:v.asset_class, direction:v.direction, horizon_days:+v.horizon_days||3, risk_usd:+v.risk_usd||'', stop_pct:+v.stop_pct||5, target_pct:v.target_pct||'', account_type:v.account_type, refresh_live_quotes:fd.has('refresh_live_quotes'), vehicle_id:null, ...(changedIdea ? {signal_id:null, source:'my_idea'} : {})};
     runEvaluate();
   } else if (f.id === 'f-jlog') {
-    const d = S.evalRes; if (!d) return;
+    const d = S.evalLogFor; if (!d) return;      // the idea the form was opened for; another one may have finished since
     const v = Object.fromEntries(new FormData(f));
     try {
       await api('journal/log', journalBody(d, v));

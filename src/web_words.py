@@ -31,7 +31,7 @@ WORDS: Dict[str, str] = {
 SCREEN_WORDS: Dict[str, str] = {
     "RISK_ON": "Risk on", "RISK_OFF": "Risk off", "EXEC_AFTER_HOURS_INDICATIVE": "Market closed", "AFTER_HOURS": "After hours",
     "TAXABLE_ONLY": "Taxable account only", "LIMIT_ONLY_NO_MKT": "Limit orders only", "OPTIMAL_OPRA_WINDOW": "Best time for option orders",
-    "TESTED_ON_SPY_ONLY": "Tested on SPY only",
+    "TESTED_ON_SPY_ONLY": "Tested on SPY only", "DECISION_HUB_PICKS": "Ideas picks, forward",
     "STUDY5A_11YR_CLOSED": "Failed an 11-year test", "VM_OUTLOOK_TOP3": "Core sleeve", "VM_OUTLOOK": "Core sleeve",
     "FAVOR_SEC": "Strong sector", "NEAR_52W_HIGH": "Near 52-week high", "BELOW_200D": "Below 200-day average",
     "HOT_FLOW": "Unusual flow", "NEAR_PULLBACK": "Near a pullback", "GAP_ALERT": "Gap in the data",
@@ -45,6 +45,15 @@ SCREEN_WORDS: Dict[str, str] = {
     "CONTEXT": "Context only", "COLLECTING": "Collecting data", "PAPER ONLY": "Paper only", "DESCRIPTIVE": "Describes only",
     # what history found at a price level (crypto Levels, Coin page)
     "DRAW": "Reached more often", "BREAKS": "Breaks more often", "LEAD": "Promising", "FAILED": "Failed its test",
+}
+
+# Codes the engines write in lower case. Only these: any other word_with_underscores may be a file, a command or a field.
+LOWER_WORDS: Dict[str, str] = {
+    "no_receipt": "no record", "never_scheduled": "never ran", "skipped_job": "skipped job", "provider_failure": "data provider failed",
+    "missing_stock_prices": "missing stock prices", "unusable_exit_quote": "no usable exit quote", "stale_running": "stopped part-way",
+    "caught_up": "caught up late", "window_closed": "evening window missed", "vol_managed_outlook": "core sleeve rotation", "equity_pullback": "uptrend pullback",
+    "etf_wide_spread": "ETF wide spread", "cross_asset_diversifier": "cross-asset diversifier",
+    "covered_call_holdings": "covered calls on holdings",
 }
 
 # Phrases the engines shout in the middle of a sentence.
@@ -109,16 +118,19 @@ const factHtml = (name, value, tone, title) =>
    a single word in capitals is a code too. Files (RESULT_..., PREREG_...) keep their names; so does anything of five
    letters or fewer, which may be a ticker. */
 const SCREEN_WORDS = __SCREEN__;
+const LOWER_WORDS = __LOWER__;
 const SCREEN_PHRASES = Object.entries(__PHRASES__);
-const SMALL_WORDS = new Set('OVER UNDER WIDTH FOR TO ROOM CHEAP FAIR RICH POST DRIFT WEAK EDGE TIGHT SKEW ENTRY EXIT STOP AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE'.split(' '));
+const SMALL_WORDS = new Set('OVER UNDER WIDTH FOR TO ROOM CHEAP FAIR RICH POST DRIFT WEAK EDGE TIGHT SKEW ENTRY EXIT EXITS STOP STOPS AND OR NOT NO ONLY PAPER BULL BEAR PUT PUTS CALL CALLS LONG SHORT VOL TREND SHOCK SIGN TOO PERP SPOT FLOW BOOK WALL PIN CALM EST CLEAR HIGH LOW WAIT OPEN CASH BUY SELL HOLD LIVE WARN GOOD FRESH STALE FULL HALF SIZE RISK DATA TEST AVOID WATCH READY LEAD NEXT DONE EARLY LATE FLAT MIXED CHECK EVENT TODAY PASS FAIL ACTIVE WIDE TIME DUE IN STACK LENS MOVE COIL CORE CLEAN STUDY PRE PICKS TOP SETUP CURVE ZERO LEAK MODE LOCKED RULE RULES FILL FILLS ALERT FLAGS LIMIT HEAT PAUSE QUIET CLOSE GUARD LOWER WING WINGS NONE NEED NEEDS STAY KEEP SKIP SAFE FROM WITH INTO WHEN THAN THAT THIS YOUR MORE LESS MOST BEST WORST SAME BOTH EACH SOME USED MADE HELD PAID LOST GAIN LOSS DAYS WEEK YEAR SOON PAST LAST LEFT BACK'.split(' '));
+const PHRASE_WORDS = new Set('COST ALL NOW DAY ON OF IN AT BY AS IS BE DO IF IT UP NEW OLD OUT OFF SET USE RUN'.split(' '));
 const _wLow = s => s.charAt(0) + s.slice(1).toLowerCase();
 function wordsIn(text, tag) {
   let s = String(text);
+  if (s.includes('_')) s = s.replace(/(?<![\w./-])[a-z]+(?:_[a-z]+)+(?![\w./(-])/g, c => LOWER_WORDS[c] || c);
   if (!/[A-Z]{3}|[A-Z]_[A-Z0-9]/.test(s)) return s;
   s = s.replace(/\[(CONTEXT|UNCHECKED|UNTESTED|VALIDATED|TESTED|PROVEN|PROMISING|COLLECTING)\]/g, (m, c) => '(' + (SCREEN_WORDS[c] || c).toLowerCase() + ')');
   s = s.replace(/TEST O1 FILLS (\d+)\/(\d+) \(\d+ att\) · med k (\S+) \/ mean k \S+ \(target ≤ ([\d.]+)\)(?: · [A-Z]+)?/, (m, n, of, k, t) => `O1 real fills: ${n} of ${of}${k === '—' ? '' : ', typical k ' + k}. Aim for k at most ${t}`);
   s = s.replace(/\bWING_([\d.]+)PCT_NOT_5\b/g, 'Wing $1% wide, not 5%');
-  s = s.replace(/\b(?!(?:RESULT|PREREG|AMENDMENT|DECISION|HANDOFF)_)[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b(?!\.)/g, c => SCREEN_WORDS[c] || _wLow(c.replace(/_/g, ' ')));
+  s = s.replace(/\b(?!(?:RESULT|PREREG|AMENDMENT|DECISION_RULE|HANDOFF)_)[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b(?!\.)/g, c => SCREEN_WORDS[c] || _wLow(c.replace(/_/g, ' ')));
   s = s.replace(/\bFAILED (?=(?:its|their|a|the|at)\b)/g, 'failed ');
   if (/[a-z]/.test(s)) {
     s = s.replace(/\bFAILED\b/g, 'failed its test');
@@ -130,7 +142,8 @@ function wordsIn(text, tag) {
     const known = SCREEN_WORDS[t] || WORDS[t.replace(/ /g, '_')];
     if (known) return part.replace(t, known);
     if (/[a-z]/.test(t)) return part;
-    const low = part.replace(/\b[A-Z]+\b/g, c => c.length > 5 || SMALL_WORDS.has(c) ? c.toLowerCase() : c), i = low.search(/[a-z]/i);
+    const isPhrase = /[ -]/.test(t);
+    const low = part.replace(/\b[A-Z]+\b/g, c => c.length > 5 || SMALL_WORDS.has(c) || (isPhrase && PHRASE_WORDS.has(c)) ? c.toLowerCase() : c), i = low.search(/[a-z]/i);
     return i < 0 ? low : low.slice(0, i) + low.charAt(i).toUpperCase() + low.slice(i + 1);
   }).join(' · ');
 }
@@ -139,7 +152,7 @@ function wordsIn(text, tag) {
   const isTag = p => /(^|\s)(pill|badge|sig-pill|ev-tag|tag|tier)(\s|$)/.test(p.className || '');
   const one = n => {
     const p = n.parentElement;
-    if (!p || p.closest('script,style,code,pre,textarea,[data-raw],[contenteditable]')) return;
+    if (!p || p.closest('script,style,code,pre,textarea,[data-raw],[contenteditable],.pc-read,#hud-tip,#tip')) return;
     const w = wordsIn(n.data, isTag(p));
     if (w !== n.data) n.data = w;
     if (!/`[^`]+`/.test(w)) return;
@@ -159,6 +172,6 @@ function wordsIn(text, tag) {
   new MutationObserver(list => list.forEach(m => m.type === 'characterData' ? one(m.target) : m.addedNodes.forEach(all)))
     .observe(document.body, { childList: true, characterData: true, subtree: true });
 })();
-""".replace("__WORDS__", json.dumps(WORDS)).replace("__SCREEN__", json.dumps(SCREEN_WORDS)).replace("__PHRASES__", json.dumps(SCREEN_PHRASES))
+""".replace("__WORDS__", json.dumps(WORDS)).replace("__SCREEN__", json.dumps(SCREEN_WORDS)).replace("__LOWER__", json.dumps(LOWER_WORDS)).replace("__PHRASES__", json.dumps(SCREEN_PHRASES))
 
-__all__ = ["SCREEN_PHRASES", "SCREEN_WORDS", "WORDS", "WORDS_CSS", "WORDS_JS"]
+__all__ = ["LOWER_WORDS", "SCREEN_PHRASES", "SCREEN_WORDS", "WORDS", "WORDS_CSS", "WORDS_JS"]

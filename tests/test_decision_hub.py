@@ -564,7 +564,7 @@ def test_spy_beta_stress_portfolio_heat_and_tilt_circuit_breaker(tmp_path: Path)
         open_heat_usd=900.0, max_portfolio_heat_pct=10.0,
     )
     chk4 = next(c for c in g_heat["checks"] if c["id"] == "risk_budget")
-    assert chk4["status"] == "red" and "heat" in chk4["headline"].lower()
+    assert chk4["status"] == "red" and "11.0% of your stock account" in chk4["headline"]
 
     # Tilt / Cooldown Circuit Breaker: 2 poor-process trades (<60%) + -3.5R 7d drawdown
     db = str(tmp_path / "tilt.db")

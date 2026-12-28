@@ -342,7 +342,8 @@ def scan_finra_flow_signals(
             SELECT r.* FROM regsho_daily r
             INNER JOIN (SELECT symbol, MAX(trade_date) AS mx FROM regsho_daily GROUP BY symbol) m
             ON r.symbol = m.symbol AND r.trade_date = m.mx
-            """
+            WHERE ? OR m.mx >= date((SELECT MAX(trade_date) FROM regsho_daily), '-7 day')
+            """, (sym_filter is not None,)       # a market-wide list holds one week; a stock asked for by name shows its last day
         ).fetchall()
 
         ats_map: Dict[str, tuple[str, float]] = {}

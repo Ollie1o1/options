@@ -8,7 +8,7 @@ import datetime as dt
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.data_status import option_quotes_recordable, refreshing, typical_chain_date
 from src.web_desk.freshness import (
@@ -57,6 +57,11 @@ def build_desk_overview(
         lambda: _build_desk_overview_uncached(refresh=refresh, provider=None),
         refresh=refresh,
     )
+
+
+def _playbook_rows(playbooks: Iterable[Any]) -> List[Dict[str, Any]]:
+    """Playbooks for the Studies table. The horizon is worked out by the object, so copying its fields left the column empty."""
+    return [{**asdict(p), "horizon_label": p.horizon_label} for p in playbooks]
 
 
 def _build_desk_overview_uncached(
@@ -164,7 +169,7 @@ def _build_desk_overview_uncached(
         f_guard = pool.submit(_safe_call, _build_sleeve_guard, {"state": "UNAVAILABLE", "as_of": None, "sessions": 0, "rules": "docs/CORE_SLEEVE_STOP_RULES.md"})
         f_uni = pool.submit(_safe_call, _build_universe_stats, {})
         f_xreg = pool.submit(_safe_call, _build_cross_regime, {})
-        f_pb = pool.submit(_safe_call, lambda: [asdict(p) for p in prov.get_playbooks()], [])
+        f_pb = pool.submit(_safe_call, lambda: _playbook_rows(prov.get_playbooks()), [])
         f_ritual = pool.submit(_safe_call, lambda: build_morning_ritual(provider=prov, refresh=False), {})
 
         sector_board, spot_lookup, best_action_data, spy_spark = f_hub.result()
@@ -786,7 +791,7 @@ def build_desk_discover(*, provider: Optional[Any] = None) -> Dict[str, Any]:
         limit=650,
     )
     stats = get_universe_coverage_stats(
-        ohlcv_count=len(hub.ohlcv),
+        ohlcv_tickers=hub.ohlcv,
         ohlcv_db=prov.ohlcv_db,
         chain_db=prov.chain_db,
     )

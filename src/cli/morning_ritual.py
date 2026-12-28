@@ -23,6 +23,28 @@ from src.tfsa_tax import compute_tfsa_safety_report
 from src.utils import signed_usd
 
 
+def _other_open_positions(prov: Any, prof: Any) -> List[Dict[str, Any]]:
+    """Open trades outside the stock picks (journal, paper options, crypto paper), from the list the front page shows.
+
+    The check looked at stock picks alone and said "Clear" on the morning two journal trades were due to close.
+    """
+    from src.now_desk.positions import open_positions
+
+    ohlcv_db = getattr(prov, "ohlcv_db", None)
+    own_picks_db = getattr(prov, "own_picks_db", None)
+    paper_trades_db = getattr(prov, "paper_db", None)
+    try:
+        rows = open_positions(
+            profile=prof,
+            ohlcv_db=ohlcv_db if isinstance(ohlcv_db, str) else "data/equity_ohlcv.db",
+            own_picks_db=own_picks_db if isinstance(own_picks_db, str) else "data/own_picks.db",
+            paper_trades_db=paper_trades_db if isinstance(paper_trades_db, str) else "paper_trades.db",
+        )
+    except Exception:  # noqa: BLE001 - one unreadable book must not take the whole check away
+        return []
+    return [r for r in rows if r["book"] not in ("core", "picks")]
+
+
 def build_morning_ritual(
     *,
     provider: Optional[Any] = None,
@@ -54,7 +76,9 @@ def build_morning_ritual(
 
     # Step 2: Open Book Exits
     exit_alerts = list(book.get("exit_alerts") or [])
-    open_picks = [p for p in (book.get("equity_picks") or []) if str(p.get("status") or "").upper() == "OPEN"]
+    others = _other_open_positions(prov, prof)
+    exit_alerts += [f"{r['symbol']} ({r['book_label']}): {n['text']}" for r in others for n in r["needs"] if n["level"] == "act"]
+    n_open = len(others) + sum(1 for p in (book.get("equity_picks") or []) if str(p.get("status") or "").upper() == "OPEN")
 
     # Step 3: TFSA Core Rebalance + CRA Safety
     rebal_due = False
@@ -150,7 +174,7 @@ def build_morning_ritual(
             "step": 2,
             "title": "Open Book Exit Checks",
             "status": "ALERT" if exit_alerts else "CLEAR",
-            "headline": f"{len(exit_alerts)} exit trigger(s) across {len(open_picks)} open stock/ETF position(s)",
+            "headline": f"{len(exit_alerts)} exit trigger(s) across {n_open} open position(s)",
             "detail": " | ".join(exit_alerts) if exit_alerts else "All open positions inside stop/target bounds.",
         },
         {

@@ -220,7 +220,7 @@ def main() -> None:
 
     report = build_report(args.db, phase1_start)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.output).write_text(report)
+    Path(args.output).write_text(report, encoding="utf-8")
     print(f"Wrote {args.output}")
     print(report)
 

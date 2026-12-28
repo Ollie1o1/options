@@ -35,6 +35,7 @@ from textual.widgets import (
 from src.cli.guide import TIER_PLAIN, plain_english_action_plan, plain_english_vehicle_verdict
 from src.radar.engine import merge_confluence
 from src.radar.schema import Opportunity, RadarSnapshot, TickerDossier
+from src.structure.chain_data import days_left
 from src.structure.express import MODELED_PRICE, no_workbench_text, workbench_inputs
 from src.structure.staging import package_quote
 from src.structure.types import DetailedView, VehicleComparison
@@ -61,7 +62,10 @@ from .options_engine import (
     OptionScanRow,
     OptionsIntelBundle,
     classify_legs,
+    clip_words,
+    expiry_label,
     filter_option_rows,
+    front_expiry,
 )
 from .options_tab import (
     OPT_CHAIN_COLUMNS,
@@ -531,11 +535,11 @@ class DeskApp(App[None]):
             tbl.add_row(
                 TIER_PLAIN.get(o.evidence_tier, o.evidence_tier),
                 o.ticker,
-                o.playbook_label[:22],
+                clip_words(o.playbook_label, 28),
                 "▲ BUY" if o.direction == "LONG" else ("▼ SELL" if o.direction == "SHORT" else "• FLAT"),
                 str(o.confluence_count),
                 o.friction_label or f"{o.friction_value*100:.2f}%",
-                o.setup_summary[:55],
+                clip_words(o.setup_summary, 90),
                 key=f"{idx}|{o.ticker}|{o.playbook_id}",
             )
 
@@ -563,7 +567,7 @@ class DeskApp(App[None]):
             tbl.add_row(
                 TIER_PLAIN.get(o.evidence_tier, o.evidence_tier),
                 o.ticker,
-                o.playbook_label[:20],
+                clip_words(o.playbook_label, 28),
                 "▲ BUY" if o.direction == "LONG" else ("▼ SELL" if o.direction == "SHORT" else "• FLAT"),
                 str(o.confluence_count),
                 o.friction_label or f"{o.friction_value*100:.2f}%",
@@ -814,12 +818,12 @@ class DeskApp(App[None]):
         bot.clear()
         self._book_paper_opts = list(paper_opts[:30])
         self.query_one("#book-options-head", Static).update(
-            f"OPEN PAPER OPTIONS ({len(paper_opts)}) · [dim]Enter → Chain · [p] Paper Log[/]"
+            f"OPEN PAPER OPTIONS ({len(paper_opts)}) · [dim]Enter → Chain · \\[p] Paper Log[/]"
         )
         for r in self._book_paper_opts:
             exp_s = str(r.get("expiration") or "")[:10]
             dte_v = r.get("dte")
-            exp_lbl = f"{exp_s[5:]} ({dte_v}d)" if (len(exp_s) >= 10 and dte_v is not None) else exp_s
+            exp_lbl = expiry_label(exp_s, dte_v) if len(exp_s) >= 10 else exp_s
             k_main = r.get("strike")
             k_long = r.get("long_strike")
             if k_main is not None and k_long:
@@ -842,7 +846,7 @@ class DeskApp(App[None]):
         extra_lines: List[str] = []
         if paper_opts:
             extra_lines.append(
-                f"[bold]OPEN PAPER OPTIONS ({len(paper_opts)}):[/] [dim]Inspect in table above · Enter → Chain · [p] Paper Log[/dim]"
+                f"[bold]OPEN PAPER OPTIONS ({len(paper_opts)}):[/] [dim]Inspect in table above · Enter → Chain · \\[p] Paper Log[/dim]"
             )
         else:
             extra_lines.append("[bold]OPEN PAPER OPTIONS:[/] [dim]0 open in paper_trades.db · press [p] to paper-log[/dim]")
@@ -1272,7 +1276,7 @@ class DeskApp(App[None]):
                     self._opt_chain_syncing_exp = False
                 self._render_chain_matrix()
                 self._set_opt_status(
-                    f"{mat.ticker} ${mat.spot:.2f} · {mat.expiration} ({mat.dte}d) · {len(mat.rows)} strikes [{mat.source}]"
+                    f"{mat.ticker} ${mat.spot:.2f} · {mat.expiration} ({days_left(mat.expiration, mat.dte)}d) · {len(mat.rows)} strikes [{mat.source}]"
                 )
 
             self.call_from_thread(_apply)
@@ -1383,7 +1387,7 @@ class DeskApp(App[None]):
             ),
         ]
         self._set_opt_status(
-            f"Staged 5%-wide Bull Put {sp.strike:g}/{lp.strike:g}P ({mat.dte}d)"
+            f"Staged 5%-wide Bull Put {sp.strike:g}/{lp.strike:g}P ({days_left(mat.expiration, mat.dte)}d)"
         )
         self.query_one("#opt-chain-inspector", Static).update(
             format_chain_inspector(
@@ -1791,7 +1795,7 @@ class DeskApp(App[None]):
                         iv_shock_pct=self._iv_shock_pct,
                     )
                     legs_s = "\n".join(
-                        f"• `{lg.side}` {lg.opt_type.upper()} `${lg.strike:g}` ({lg.expiration} · {lg.dte}d) @ `${lg.mid:.2f}`"
+                        f"• `{lg.side}` {lg.opt_type.upper()} `${lg.strike:g}` ({lg.expiration} · {days_left(lg.expiration, lg.dte)}d) @ `${lg.mid:.2f}`"
                         for lg in self._opt_staged_legs
                     )
                     be_s = ", ".join(f"${b:.2f}" for b in an.breakevens) or "—"
@@ -1820,7 +1824,7 @@ class DeskApp(App[None]):
                         r.ticker,
                         r.strategy,
                         spot=r.spot,
-                        legs_summary=f"`{r.strikes_label}` · Exp `{r.expiration}` ({r.dte}d)\n{r.summary}",
+                        legs_summary=f"`{r.strikes_label}` · Exp `{r.expiration}` ({days_left(front_expiry(r.expiration, r.legs or ()), r.dte)}d)\n{r.summary}",
                         net_label=f"{'Credit' if r.is_credit else 'Debit'} `${r.mid_price:.2f}`",
                         friction_pct=r.friction_pct,
                         max_risk_usd=r.max_risk_usd,
@@ -2182,7 +2186,7 @@ class DeskApp(App[None]):
             r = self._opt_selected_scan
             tk = r.ticker
             strat = r.strategy
-            exp = r.expiration[:10]
+            exp = front_expiry(r.expiration, r.legs or ())
             price = r.mid_price
             max_loss = r.max_risk_usd
             iv = (r.iv_pct / 100.0) if r.iv_pct else None

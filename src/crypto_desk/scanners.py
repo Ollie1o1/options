@@ -428,7 +428,7 @@ class BtcRegimeGate:
         if self.state == "unknown" or self.rvol_pct is None or self.trend_sigma is None:
             return "Bitcoin regime unknown"
         name = {"trend_expansion": f"Bitcoin trending {self.direction}", "compressed": "Bitcoin compressed"}.get(
-            self.state, "Bitcoin neutral")
+            self.state, "Bitcoin has no short-term trend")
         return f"{name} (volatility percentile {self.rvol_pct * 100:.0f}, 14-day move {self.trend_sigma:+.1f} sd)"
 
 

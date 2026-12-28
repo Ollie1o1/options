@@ -50,7 +50,7 @@ function renderActionBanner() {
   const urgent = (S.actionAlerts || []).filter(a => a.severity === 'CRITICAL' || a.severity === 'WARN');
   if (!urgent.length) { el.innerHTML = ''; return; }
   const hasCrit = urgent.some(a => a.severity === 'CRITICAL');
-  const pills = urgent.slice(0, 5).map(a => `<span class="pill pill-${esc(a.severity)}">${esc(a.symbol)}: ${esc(a.title)}</span>`).join('');
+  const pills = urgent.slice(0, 5).map(a => `<span class="pill pill-${esc(a.severity)}">${esc(a.symbol)}: ${esc(a.title)}</span>`).join(' ');
   const extra = urgent.length > 5 ? `<span class="muted">+${urgent.length - 5} more</span>` : '';
   el.innerHTML = `<div class="action-banner ${hasCrit ? '' : 'warn-only'}">
     <b style="color:var(--strong)">Action Required (${urgent.length})</b>
@@ -343,7 +343,7 @@ function renderThesisTab() {
     ok(mac.fed_liq_chg_4w_b) ? `Fed Liq 4w ${mac.fed_liq_chg_4w_b >= 0 ? '+' : ''}${num(mac.fed_liq_chg_4w_b,0)}B` : null,
     eq.spy_above_200 !== null && eq.spy_above_200 !== undefined ? `SPY ${eq.spy_above_200 ? '> 200d' : '< 200d'}` : null,
     cr.btc_lean && cr.btc_lean !== 'unavailable' ? `BTC lean ${esc(String(cr.btc_lean).toUpperCase())}` : null,
-    cr.crowding_state && cr.crowding_state !== 'UNAVAILABLE' ? `Crypto ${esc(words(cr.crowding_state))}` : null,
+    cr.crowding_state && cr.crowding_state !== 'UNAVAILABLE' ? `Crypto ${esc(plainWord(cr.crowding_state).toLowerCase())}` : null,
   ].filter(Boolean).map(c => `<span class="cal-pill">${c}</span>`).join('');
 
   const allList = th.theses || [];
@@ -399,10 +399,10 @@ function renderThesisTab() {
     </div>
     ${playbooks.length ? `<div class="c12 box">
       <details ${hasImminent ? 'open' : ''}>
-        <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <summary style="cursor:pointer"><span style="display:inline-flex;width:calc(100% - 24px);vertical-align:middle;align-items:center;gap:8px;flex-wrap:wrap">
           <h2 style="margin:0;display:inline">Plans for dated events (${playbooks.length})</h2>
           ${hasImminent ? '<span class="badge b-amber">IMMINENT &lt;= 7D</span>' : '<span class="badge b-muted">NEXT 14D</span>'}
-          <span class="muted" style="font-size:12px;margin-left:auto">Pre-commit all 3 branches calmly before the release</span>
+          <span class="muted" style="font-size:12px;margin-left:auto">Pre-commit all 3 branches calmly before the release</span></span>
         </summary>
         ${playbooks.map(ifThenTreeHtml).join('')}
       </details>
@@ -459,7 +459,7 @@ function finderCard(it, tierCls) {
   const spSvg = Array.isArray(it.spark) && it.spark.length >= 2 ? sparkSvg(it.spark, {w: 92, h: 24}) : '';
   const r20 = ok(it.ret_20d_pct) ? `<span class="${sgn(it.ret_20d_pct)}" style="font-size:11.5px;font-weight:600">${it.ret_20d_pct>=0?'+':''}${num(it.ret_20d_pct,1)}% 20d</span>` : '';
   const tapeHtml = (spSvg || ok(it.ref_px))
-    ? `<div class="item-tape"><div class="item-px">${ok(it.ref_px) ? `<b style="color:var(--strong)">${px(it.ref_px)}</b>` : ''}${r20}</div>${spSvg}</div>`
+    ? `<div class="item-tape"><div class="item-px">${ok(it.ref_px) ? `<b style="color:var(--strong)">${it.ref_px >= 1 ? '$' + it.ref_px.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : px(it.ref_px)}</b>` : ''}${r20}</div>${spSvg}</div>`
     : '';
   const chips = metricChipsHtml(String(it.headline || '') + ' ' + String(it.why || ''));
   return `<div class="item ${tierCls}" data-mk="${it.asset_class === 'crypto' ? 'crypto' : 'stocks'}">

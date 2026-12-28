@@ -186,8 +186,9 @@ def test_attention_list_puts_what_is_due_first_and_says_each_thing_once() -> Non
 
 class _Desk:
     last: Optional[Any] = None
-    market_db = "missing-market.db"
-    paper_db = "missing-paper.db"
+
+    def __init__(self, folder: Path) -> None:      # reading a store that is not there makes the file, so never in the repo
+        self.market_db, self.paper_db = str(folder / "missing-market.db"), str(folder / "missing-paper.db")
 
 
 def _app(tmp_path: Path) -> Any:
@@ -197,7 +198,7 @@ def _app(tmp_path: Path) -> Any:
     prices = _ohlcv(tmp_path / "px.db", {"SPY": [("2026-12-23", 95, 93, 94)]})
     hub = SimpleNamespace(ohlcv_db=prices, journal_db=journal, open_position_alerts=lambda **_: [])
     started: List[int] = []
-    crypto = SimpleNamespace(desk=_Desk(), _refreshing=False, _error="", start_refresh=lambda **_: started.append(1))
+    crypto = SimpleNamespace(desk=_Desk(tmp_path), _refreshing=False, _error="", start_refresh=lambda **_: started.append(1))
     return NowWebApp(decide=SimpleNamespace(hub=hub), crypto=crypto), started
 
 

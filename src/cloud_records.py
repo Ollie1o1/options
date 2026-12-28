@@ -153,7 +153,13 @@ def merging(db_path: PathLike, night: PathLike) -> Iterator[sqlite3.Connection]:
 
 
 def merge_chain_day(conn: sqlite3.Connection, day: str, *, note: str = "") -> dict[str, int]:
-    """Copy the attached night for each symbol this database lacks or already took from the same capture."""
+    """Copy the attached night for each symbol this database lacks or already took from the same capture.
+
+    Quotes this PC stored while the market was open are replaced: the night holds that day's closing quotes.
+    """
+    in_night = {s for s, in conn.execute("SELECT DISTINCT symbol FROM night.chain_snapshots WHERE snap_date=?", (day,))}
+    for symbol in sorted(chain_archive.daytime_symbols(conn, day) & in_night):
+        chain_archive.drop_daytime_quotes(conn, day, symbol)
     stamps = "SELECT symbol, MIN(snapshot_ts) AS stamp FROM {}.chain_snapshots WHERE snap_date=:day GROUP BY symbol"
     taken = conn.execute(f"SELECT n.symbol, h.symbol IS NULL FROM ({stamps.format('night')}) n LEFT JOIN "
                          f"({stamps.format('main')}) h ON h.symbol=n.symbol WHERE h.symbol IS NULL OR h.stamp IS n.stamp",

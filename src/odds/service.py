@@ -349,7 +349,7 @@ def stock_weather(*, ohlcv_db: Optional[str] = None, vix: Optional[Tuple[str, fl
         if o.get("stale") and o.get("stale_days")
         else ""
     )
-    text = (f"{stale_prefix}SPY: a typical day moves about {r['vol_daily'] * 100:.1f}% (usually {r['vol_daily_usual'] * 100:.1f}%), "
+    text = (f"{stale_prefix}SPY: a typical day moves about {r['vol_daily'] * 100:.1f}% (long-run average {r['vol_daily_usual'] * 100:.1f}%), "
             f"{mood(calm)}. 4 weeks in 5 it ends the week between ${lo:,.0f} and ${hi:,.0f}.")
     ratio = None
     v = vix if vix is not None else latest_vix()

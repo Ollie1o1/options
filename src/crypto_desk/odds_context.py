@@ -180,14 +180,8 @@ def build_crypto_odds_context(
             sev = flow_chk["severity"]
             txt = flow_chk["text"]
         else:
-            regime_lbl = {
-                "spot_absorbing": "Spot absorbing perp selling",
-                "spot_distributing": "Spot distributing into perp longs",
-                "spot_inflows": "Persistent spot inflows",
-                "spot_outflows": "Persistent spot outflows",
-            }[str(flow["regime"])]
             sev = "info"
-            txt = f"Institutional spot flow: {regime_lbl} ({flow['summary']}) [CONTEXT]."
+            txt = f"Institutional spot flow: {im.spot_flow_label(flow)} ({flow['summary']}) [CONTEXT]."
         flags.append({
             "id": "spot_perp_flow",
             "severity": sev,

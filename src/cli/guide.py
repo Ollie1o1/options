@@ -95,7 +95,7 @@ def plain_english_action_plan(snap: RadarSnapshot) -> List[str]:
         )
     else:
         steps.append(
-            "3. Active Swing Ideas: None firing right now (that's normal in a choppy/defensive tape). "
+            "3. Active Swing Ideas: None firing right now, which is common. "
             "Your best move today is sticking to your Core ETFs above, or reviewing TFSA-legal Covered Calls / IBKR 60–120d SPY spreads."
         )
     return steps

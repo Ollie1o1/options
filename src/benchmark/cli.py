@@ -76,7 +76,7 @@ def run(args: argparse.Namespace) -> str:
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(md)
+    out_path.write_text(md, encoding="utf-8")
     print(f"[benchmark] wrote {out_path}", file=sys.stderr)
     print(f"[benchmark] book P&L: ${cumulative.book_pnl_usd:,.2f} | "
           f"SPY-equiv (primary): ${cumulative.spy_equiv_primary_usd:,.2f} | "

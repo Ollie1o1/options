@@ -178,6 +178,12 @@ async function resolveOptionsReplay() {
 
 async function loadOptionsIntel() {
   setToast('Loading flow and volatility…');
+  const metaEl = document.getElementById('oh-intel-meta');
+  if (metaEl) metaEl.textContent = 'Reading stored flow, short volume, skew and volatility…';
+  for (const [id, cols] of [['oi-vol', 6], ['oi-uoa', 5], ['oi-finra', 5], ['oi-skew', 6]]) {
+    const tb = document.querySelector(`#${id} tbody`);
+    if (tb && !tb.rows.length) tb.innerHTML = `<tr><td colspan="${cols}" class="muted">Loading stored data…</td></tr>`;
+  }
   try {
     const resp = await fetch('/desk/api/options/intel');
     const d = await resp.json();
@@ -211,6 +217,7 @@ async function loadOptionsIntel() {
   }
 }
 
+let OH_SCAN_TOTAL = 0;
 async function loadOptionsScan(live = false) {
   if (BUSY_OPS.optScan) { setToast('A scan is already running'); return; }
   BUSY_OPS.optScan = true;
@@ -222,10 +229,12 @@ async function loadOptionsScan(live = false) {
     const url = `/desk/api/options/scan?strategy=${encodeURIComponent(strat)}&live=${live ? 1 : 0}&scope=${encodeURIComponent(scope)}&tickers=${encodeURIComponent(customTk)}`;
     const d = await apiFetch(url);
     OH_SCAN_ROWS = d.rows || [];
+    OH_SCAN_TOTAL = Number(d.total || OH_SCAN_ROWS.length);
     OH_SCAN_LIVE = !!live;
-    document.getElementById('oh-scan-note').textContent = d.note || '';
+    const capNote = OH_SCAN_TOTAL > OH_SCAN_ROWS.length ? ` (top ${OH_SCAN_ROWS.length} of ${OH_SCAN_TOTAL} returned)` : '';
+    document.getElementById('oh-scan-note').textContent = (d.note || '') + capNote;
     renderOptScanRows();
-    setToast(`${OH_SCAN_ROWS.length} option trades found in ${live ? 'live' : 'stored'} prices`);
+    setToast(`${OH_SCAN_ROWS.length} option trades loaded${OH_SCAN_TOTAL > OH_SCAN_ROWS.length ? ' (of ' + OH_SCAN_TOTAL + ' scanned)' : ''}`);
   } catch (err) {
     setToast('Could not scan: ' + whyText(err));
   } finally {
@@ -251,7 +260,7 @@ function renderOptScanRows() {
   }));
   window._OH_VIEW_ROWS = filtered;
   OH_SELECTED_IDX = 0;
-  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.slice(0, 120).map((r, i) => {
+  document.querySelector('#oh-scan-tbl tbody').innerHTML = filtered.map((r, i) => {
     const fVal = Number(r.friction_pct || 0) * 100;
     const fCol = fVal <= 12 ? 'var(--good)' : fVal <= 22 ? 'var(--warn)' : 'var(--bad)';
     const mid = Number(r.mid_price || 0);
@@ -262,7 +271,7 @@ function renderOptScanRows() {
     <td><span class="pill ${r.evidence_badge==='PROMISING'?'good':r.evidence_badge==='CAUTION'?'bad':'warn'}">${esc(r.evidence_badge)}</span></td>
     <td><span class="tk-sym">${esc(r.ticker)}</span></td>
     <td>${esc(r.strategy)}</td>
-    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc((r.expiration||'').slice(5))}</span> <span class="${dteCls}">(${daysLeft(r.expiration, r.dte)}d)</span></td>
+    <td data-sort="${r.dte ?? ''}"><span class="mono">${esc(expiryCell(r)[0])}</span> <span class="${dteCls}">(${expiryCell(r)[1]}d)</span></td>
     <td class="mono">${esc(r.strikes_label)}</td>
     <td class="num ${r.is_credit?'good':''}" data-sort="${r.is_credit ? mid : -mid}">${r.is_credit?'+':'-'}$${mid.toFixed(2)}${ror != null ? `<span class="sub-num">${ror.toFixed(1)}% RoR</span>` : ''}</td>
     <td class="num">$${Number(r.walk_away_limit||0).toFixed(2)}</td>
@@ -400,7 +409,7 @@ async function inspectOptRow(idx) {
         <button class="btn" onclick="paperLogWebScan(${idx})">Paper</button>
       </span>
     </div>
-    <p class="muted">Quoted with the stock at $${r.spot} · Expires ${esc(r.expiration)}, ${daysLeft(r.expiration, r.dte)} days · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">Taxable account only</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
+    <p class="muted">Quoted with the stock at $${r.spot} · Expires ${esc(r.expiration)}, ${expiryCell(r)[1]} days · ${r.tfsa_legal?'<span class="good">TFSA OK</span>':'<span class="warn">Taxable account only</span>'} · Flags: ${esc((r.risk_flags||[]).join(', ')||'Clean')}</p>
     ${thesisLockHtml}${calHtml}${greekHtml}${heatHtml}${ladHtml}${readHtml}`;
 }
 

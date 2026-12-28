@@ -53,6 +53,18 @@ class ChainContract:
         return None
 
 
+def days_left(expiration: Any, fallback: Any = None, *, today: Optional[dt.date] = None) -> Any:
+    """Calendar days from today to an expiry, for anything a person reads.
+
+    A stored quote's own `dte` counts from the evening it was taken, which is right for pricing it and wrong for telling
+    someone how long the option still runs: quotes from 16 December read "93d" on the 28th, with 81 days left.
+    """
+    try:
+        return max(0, (dt.date.fromisoformat(str(expiration)[:10]) - (today or dt.date.today())).days)
+    except ValueError:
+        return fallback
+
+
 @dataclass
 class ChainSlice:
     symbol: str

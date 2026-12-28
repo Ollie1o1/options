@@ -37,9 +37,10 @@ function evalAnswerHtml(d) {
   const done = S.evalLogged && S.evalLogged.key === evalKey(d) ? S.evalLogged : null;
   const self = CLOSES_ITSELF.includes(d.selected_vehicle_id);
   const log = done ? `<span class="good">Logged on paper as #${done.id}. ${done.auto ? 'It closes itself at the stop or on the exit date.' : 'You close this one: options have no stored exit price to use.'}</span> <a class="btn" href="/now#tab=positions">See it in the book</a>`
-    : `<button class="btn go" id="b-quick-paper" ${S.evalLogBusy ? 'disabled' : ''}>Log on paper</button><button class="btn" id="b-log-decision">Log with details</button>`;
+    : d.price_note ? '' : `<button class="btn go" id="b-quick-paper" ${S.evalLogBusy ? 'disabled' : ''}>Log on paper</button><button class="btn" id="b-log-decision">Log with details</button>`;
   return `<div class="c12 box ans">
     <div class="ans-top"><span class="badge ${cls}">${esc(word)}</span><h2>${esc(d.symbol)} ${d.direction === 'bear' ? 'down' : 'up'}, ${esc(String(d.horizon_days))} day${d.horizon_days === 1 ? '' : 's'}: ${esc(f.v.name || d.selected_vehicle_id)}</h2><span class="muted">${px(d.spot_px)}${d.asset_class === 'crypto' ? ' now' : d.spot_as_of ? `, ${d.spot_source === 'option chain' ? 'with the option quotes of' : 'the close of'} ${esc(d.spot_as_of)}` : ''}</span></div>
+    ${d.price_note ? `<p class="ans-head bad" role="alert">${esc(d.price_note)}</p>` : ''}
     <p class="ans-head">${esc(g.headline)}</p>
     <div class="ans-facts">${f.cells.map(([k, v, t]) => `<div><span>${k}</span><b>${v}</b><small>${t}</small></div>`).join('')}</div>
     ${against.length ? `<ul class="ans-against">${against.map(c => `<li><b class="${c.status === 'red' ? 'bad' : 'warn'}">${esc(c.headline)}</b><span class="muted">${esc(c.detail)}</span></li>`).join('')}</ul>` : '<p class="good">Every check passed.</p>'}

@@ -45,7 +45,7 @@ def _print_gate_banner() -> None:
     if not p.exists():
         return
     try:
-        lines = p.read_text().splitlines()[:5]
+        lines = p.read_text(encoding="utf-8").splitlines()[:5]
     except Exception:
         return
     if not lines:

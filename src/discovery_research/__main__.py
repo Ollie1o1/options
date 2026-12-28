@@ -54,8 +54,8 @@ def run(config_path: str, prices_path: str, news_path: str, analysts_path: str,
     html = render(report)
     base = "discovery_" + stamp[:10].replace("-", "")
     for name in (base, "latest"):
-        (output / f"{name}.json").write_text(encoded)
-        (output / f"{name}.html").write_text(html)
+        (output / f"{name}.json").write_text(encoded, encoding="utf-8")
+        (output / f"{name}.html").write_text(html, encoding="utf-8")
     return report
 
 
@@ -109,9 +109,9 @@ def main(argv=None) -> int:
             if not snapshot.exists():
                 print("No saved discovery research yet. Run python -m src.discovery_research --no-open first.")
                 return 1
-            saved = json.loads(snapshot.read_text())
+            saved = json.loads(snapshot.read_text(encoding="utf-8"))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(render(saved))
+            path.write_text(render(saved), encoding="utf-8")
             print("Opening the dated, packaged research snapshot; this is not a live market update.")
     else:
         try:
