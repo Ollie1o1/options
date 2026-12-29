@@ -436,6 +436,14 @@ def _refresh_alpha(*, chain_limit: int, include_hotlist: bool) -> Dict[str, Any]
     except Exception as exc:
         out["edgar"] = {"error": str(exc)}
     try:
+        from src.insider.store import refresh_insider_store
+
+        # Refresh core single-name equities (indices 24..60) so insider filings stay current without stalling UI refresh
+        ins_syms = list(EXPANDED_CHAIN_UNIVERSE[24 : min(60, max(24, int(chain_limit)))])
+        out["insiders"] = refresh_insider_store(ins_syms, max_filings=12) if ins_syms else {"checked": 0}
+    except Exception as exc:
+        out["insiders"] = {"error": str(exc)}
+    try:
         out["occ"] = archive_occ_daily()
     except Exception as exc:
         out["occ"] = {"error": str(exc)}

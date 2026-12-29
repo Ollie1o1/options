@@ -164,10 +164,19 @@ def flow_summary(symbol: str) -> Optional[Dict[str, Any]]:
 
 def insider_summary(ticker: str, cache_path: str = INSIDER_CACHE,
                     fetch: bool = True) -> Optional[Dict[str, Any]]:
-    """Cluster-score summary, cached per (ticker, day). One EDGAR round-trip
-    per ticker per day at most; None on any failure."""
+    """Cluster-score summary, checked in `insider_store.db` first, then daily JSON cache.
+    One EDGAR round-trip per ticker per day at most; None on any failure."""
     ticker = (ticker or "").upper()
     today = datetime.now().strftime("%Y-%m-%d")
+    if cache_path == INSIDER_CACHE:
+        try:
+            from src.insider.store import load_ticker_insider
+
+            stored = load_ticker_insider(ticker, max_age_days=7)
+            if stored is not None:
+                return stored
+        except Exception:
+            pass
     cache: Dict[str, Any] = {}
     try:
         with open(cache_path) as f:
@@ -185,13 +194,24 @@ def insider_summary(ticker: str, cache_path: str = INSIDER_CACHE,
         from src.insider.signal import cluster_score
         cik = edgar.cik_for(ticker)
         summary = None
+        txs: List[Dict[str, Any]] = []
         if cik:
-            txs: List[Dict[str, Any]] = []
             for filing in edgar.recent_form4(cik, max_filings=10, since_days=120):
                 xml = edgar.fetch_form4_xml(cik, filing["accession"], filing["document"])
                 if xml:
-                    txs.extend(parse_form4(xml))
+                    parsed = parse_form4(xml, filed_date=str(filing.get("filed") or ""))
+                    for idx, p in enumerate(parsed):
+                        p["accession"] = str(filing.get("accession") or "")
+                        p["tx_idx"] = idx
+                        txs.append(p)
             summary = cluster_score(txs)
+            if cache_path == INSIDER_CACHE:
+                try:
+                    from src.insider.store import save_ticker_form4
+
+                    save_ticker_form4(ticker, txs, summary, as_of=today, cik=cik, filings_checked=10)
+                except Exception:
+                    pass
         cache[ticker] = {"as_of": today, "summary": summary}
         os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
         with open(cache_path, "w") as f:
@@ -281,7 +301,54 @@ def context_lines(row: Dict[str, Any], today: Optional[str] = None,
                        + (f", {f['n_unusual']} unusual" if f["n_unusual"] else ""))
         ins = insider_summary(symbol, fetch=with_insider) if symbol else None
         if ins and ins.get("label") not in (None, "NONE"):
-            sig.append(f"Insider: {ins['label']} (${ins['buy_value']:,.0f}, 90d)")
+            role_tag = " CEO/CFO" if ins.get("has_c_suite") else ""
+            stake_tag = (
+                f", +{float(ins['median_stake_increase_pct']):.0f}% stake"
+                if ins.get("median_stake_increase_pct") is not None else ""
+            )
+            bearish_strat = strategy in ("Long Put", "Bear Call")
+            conflict = " ⚠ opposes bearish bet" if bearish_strat and ins.get("label") == "CLUSTER BUY" else ""
+            sig.append(f"Insider: {ins['label']}{role_tag} (${ins['buy_value']:,.0f}, 90d{stake_tag}){conflict}")
+        # Zero-network SEC EDGAR structural landmine warning (424B5 dilution, 8-K 4.02/4.01/5.02, merger cap)
+        if symbol:
+            try:
+                from src.alpha.edgar_events import load_ticker_edgar_landmines
+
+                lms = load_ticker_edgar_landmines(symbol, max_age_days=45)
+                if lms:
+                    top_lm = lms[0]
+                    sig.append(f"⚠ EDGAR {top_lm.event_type} ({top_lm.filed_date})")
+            except Exception:
+                pass
+            try:
+                from src.alpha.options_for_shares import scan_option_signals_for_shares
+
+                osigs = scan_option_signals_for_shares(symbols=(symbol,))
+                if osigs:
+                    osig = osigs[0]
+                    if osig.htb_flag and osig.implied_borrow_pct is not None:
+                        sig.append(f"⚠ HTB ~{osig.implied_borrow_pct:.1f}%/yr")
+                    if osig.skew_velocity_label != "NONE":
+                        sig.append(f"Skew Δ: {osig.skew_velocity_label}")
+            except Exception:
+                pass
+            try:
+                from src.alpha.inst_13f import scan_13f_signals
+
+                i_sigs = scan_13f_signals(symbols=(symbol,), limit=1)
+                if i_sigs and i_sigs[0].signal_label == "CROWDED_HF_RISK":
+                    sig.append(f"⚠ 13F HF crowded ({i_sigs[0].crowding_count} funds)")
+            except Exception:
+                pass
+            try:
+                from src.alpha.gov_contracts import load_ticker_gov_contracts
+
+                gc = load_ticker_gov_contracts(symbol, max_age_days=30)
+                if gc:
+                    tot_m = sum(a.award_amount_usd for a in gc) / 1e6
+                    sig.append(f"Fed award: ${tot_m:,.0f}M ({gc[0].action_date[5:]})")
+            except Exception:
+                pass
         if sig:
             out.append("Signals:   " + "  |  ".join(sig))
 

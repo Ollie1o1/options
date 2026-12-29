@@ -40,16 +40,19 @@ def alpha_skew(ctx: click.Context, as_json: bool) -> None:
     tbl.add_column("Spot", justify="right")
     tbl.add_column("CW IV Spread", justify="right")
     tbl.add_column("Put Smirk", justify="right")
+    tbl.add_column("Implied Borrow", justify="right")
     tbl.add_column("Net GEX ($M)", justify="right")
-    tbl.add_column("Read")
+    tbl.add_column("Skew Δ / Read")
     for r in rows[:25]:
         cw = f"{r.cw_iv_spread_vp:+.2f}vp" if r.cw_iv_spread_vp is not None else "—"
         sm = f"{r.put_smirk_vp:+.2f}vp" if r.put_smirk_vp is not None else "—"
+        br = f"{r.implied_borrow_pct:+.1f}%" + (" HTB" if r.htb_flag else "") if r.implied_borrow_pct is not None else "—"
         gx = f"{r.net_gex_m:+.1f}" if r.net_gex_m is not None else "—"
         col = "#5ec98d" if r.signal_label == "BULL_FLOW_SHARES" else ("#e06c75" if r.signal_label == "CRASH_SMIRK_AVOID" else "dim")
-        tbl.add_row(r.ticker, r.snap_date, f"${r.spot:.2f}", cw, sm, gx, f"[{col}]{r.signal_label}[/{col}]")
+        vel = f" · {r.skew_velocity_label}" if r.skew_velocity_label != "NONE" else ""
+        tbl.add_row(r.ticker, r.snap_date, f"${r.spot:.2f}", cw, sm, br, gx, f"[{col}]{r.signal_label}{vel}[/{col}]")
     console.print(tbl)
-    console.print("[dim]Source: data/chain_archive.db · Label: WATCHLIST (literature signal; harvest in $0-comm TFSA shares).[/dim]")
+    console.print("[dim]Source: data/chain_archive.db · Label: WATCHLIST (borrow adjusted for trailing dividends; velocity excludes earnings windows).[/dim]")
 
 
 @alpha_group.command("gex")
@@ -86,12 +89,21 @@ def alpha_gex(ctx: click.Context, ticker: str, as_json: bool) -> None:
 
 
 @alpha_group.command("edgar")
-@click.option("--refresh", is_flag=True, help="Fetch live SEC EDGAR Form 10 spinoffs, 13D activists, 8-K guidance, 10-K supply chain & XBRL buybacks.")
-@click.option("--type", "ev_type", type=click.Choice(["all", "SPINOFF_FORM10", "ACTIVIST_13D", "GUIDANCE_8K", "SUPPLY_CHAIN_10K", "NET_BUYBACK_QUALITY"]), default="all")
+@click.option("--refresh", is_flag=True, help="Fetch live SEC EDGAR Form 10 spinoffs, 13D activists, 8-K guidance, landmines, 10-K supply chain & XBRL buybacks.")
+@click.option(
+    "--type",
+    "ev_type",
+    type=click.Choice([
+        "all", "SPINOFF_FORM10", "ACTIVIST_13D", "GUIDANCE_RAISE_8K", "GUIDANCE_CUT_8K",
+        "SUPPLY_CHAIN_10K", "NET_BUYBACK_QUALITY", "RESTATEMENT_8K_402", "AUDITOR_CHANGE_8K_401",
+        "EXEC_DEPARTURE_8K_502", "DILUTION_424B5", "SHELF_S3", "FORM_144_SALE", "MERGER_ARB_DEAL",
+    ]),
+    default="all",
+)
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def alpha_edgar(ctx: click.Context, refresh: bool, ev_type: str, as_json: bool) -> None:
-    """SEC EDGAR Forced-Flow Events: Form 10 Spinoffs, 5-day 13D Activists & XBRL Net Buybacks."""
+    """SEC EDGAR Forced-Flow Events & Landmines: Spinoffs, 13D Activists, Dilution, 8-K Red Flags."""
     use_json = as_json or bool((ctx.obj or {}).get("json"))
     no_color = bool((ctx.obj or {}).get("no_color"))
     if refresh:
@@ -103,7 +115,7 @@ def alpha_edgar(ctx: click.Context, refresh: bool, ev_type: str, as_json: bool) 
         click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
         return
     console = make_console(no_color=no_color)
-    tbl = Table(title="SEC EDGAR Forced-Flow Corporate Events [WATCHLIST]", pad_edge=False)
+    tbl = Table(title="SEC EDGAR Forced-Flow & Landmine Filings [WATCHLIST / FACT]", pad_edge=False)
     tbl.add_column("Type", style="#d6a452")
     tbl.add_column("Ticker", style=f"bold {accent_color()}")
     tbl.add_column("Filed")
@@ -114,6 +126,89 @@ def alpha_edgar(ctx: click.Context, refresh: bool, ev_type: str, as_json: bool) 
     console.print(tbl)
     if not rows:
         console.print("[dim]Empty cache — run `opt alpha edgar --refresh` (set SEC_EDGAR_CONTACT in .env for best rate limits).[/dim]")
+
+
+@alpha_group.command("landmines")
+@click.option("--days", default=45, show_default=True, help="Lookback window in days.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_landmines(ctx: click.Context, days: int, as_json: bool) -> None:
+    """SEC EDGAR Structural Landmines: 8-K 4.02/4.01/5.02, 424B5 Dilution, Form 144, S-3 & Merger Caps."""
+    from src.alpha.edgar_events import LANDMINE_DESC, load_edgar_landmines
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    rows = load_edgar_landmines(max_age_days=days, limit=40)
+    if use_json:
+        click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title=f"SEC EDGAR Structural Landmines (last {days}d) [AVOID / FACT]", pad_edge=False)
+    tbl.add_column("Ticker", style=f"bold {accent_color()}")
+    tbl.add_column("Type", style="#e06c75")
+    tbl.add_column("Filed")
+    tbl.add_column("Risk Note")
+    for r in rows:
+        tbl.add_row(r.ticker, r.event_type, r.filed_date, LANDMINE_DESC.get(r.event_type, r.summary))
+    console.print(tbl)
+    if not rows:
+        console.print("[dim]No cached landmines — run `opt alpha edgar --refresh`.[/dim]")
+
+
+@alpha_group.command("insiders")
+@click.option("--refresh", is_flag=True, help="Fetch live SEC Form 4 filings into data/insider_store.db.")
+@click.option("--symbols", default=None, help="Comma-separated tickers (defaults to core single-name universe).")
+@click.option("--limit", default=40, show_default=True, help="Max symbols to refresh when --symbols is omitted.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_insiders(ctx: click.Context, refresh: bool, symbols: Optional[str], limit: int, as_json: bool) -> None:
+    """Opportunistic SEC Form 4 Insider Buys (10b5-1 excluded, CEO/CFO & % stake weighted)."""
+    from src.insider.store import load_insider_rollups, refresh_insider_store
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    if refresh:
+        if symbols:
+            syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+        else:
+            # Single-name stocks start at index 24 of EXPANDED_CHAIN_UNIVERSE (0..23 are ETFs)
+            syms = list(EXPANDED_CHAIN_UNIVERSE[24 : 24 + max(1, int(limit))])
+        res = refresh_insider_store(syms)
+        if not use_json:
+            click.echo(
+                f"Insider refresh: checked {res['checked']} · clusters {res['clusters']} · notable {res['notable']}"
+                + (f" · errors: {len(res['errors'])}" if res["errors"] else "")
+            )
+    rows = load_insider_rollups(min_score=0.3, limit=30)
+    if use_json:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title="Opportunistic SEC Form 4 Insider Buys (90d, 10b5-1 Excluded) [WATCHLIST]", pad_edge=False)
+    tbl.add_column("Ticker", style=f"bold {accent_color()}")
+    tbl.add_column("Label")
+    tbl.add_column("Buyers", justify="right")
+    tbl.add_column("Bought $", justify="right")
+    tbl.add_column("C-Suite")
+    tbl.add_column("Stake Δ", justify="right")
+    tbl.add_column("vs 52w Hi", justify="right")
+    tbl.add_column("Filed")
+    for r in rows:
+        st_d = f"+{float(r['median_stake_increase_pct']):.0f}%" if r.get("median_stake_increase_pct") is not None else "—"
+        dd = f"{float(r['dist_52w_high_pct']):.0f}%" if r.get("dist_52w_high_pct") is not None else "—"
+        col = "#5ec98d" if r.get("label") == "CLUSTER BUY" else "#d6a452"
+        tbl.add_row(
+            str(r.get("ticker", "")),
+            f"[{col}]{r.get('label', '')}[/{col}]",
+            str(r.get("n_opportunistic_buyers", 0)),
+            f"${float(r.get('buy_value') or 0):,.0f}",
+            "CEO/CFO" if r.get("has_c_suite") else "—",
+            st_d,
+            dd,
+            str(r.get("latest_filed_date") or r.get("as_of") or ""),
+        )
+    console.print(tbl)
+    console.print("[dim]Source: data/insider_store.db · Multi-month equity context (shares/LEAPS/bear-veto), not short-DTE call timing.[/dim]")
 
 
 @alpha_group.command("macro")
@@ -492,3 +587,140 @@ def alpha_surface(
     console.print(f"[dim]{exec_win['note']}[/dim]")
     if not cands:
         console.print(f"[dim]No two-sided spreads <= {max_friction*100:.0f}% friction across {len(slices)} expiration(s).[/dim]")
+
+
+@alpha_group.command("contracts")
+@click.option("--refresh", is_flag=True, help="Fetch recent >= $25M US federal contract awards from USAspending.gov.")
+@click.option("--days", default=45, show_default=True)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_contracts(ctx: click.Context, refresh: bool, days: int, as_json: bool) -> None:
+    """US Federal Contract Awards mapped strictly via configs/gov_contractor_map.json."""
+    from src.alpha.gov_contracts import load_gov_contracts, refresh_gov_contracts
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    if refresh:
+        res = refresh_gov_contracts(lookback_days=days)
+        if not use_json:
+            click.echo(
+                f"USAspending refresh: saved {res['saved']} · unresolved dropped {res['unresolved_count']}"
+                + (f" · errors: {res['errors']}" if res["errors"] else "")
+            )
+    rows = load_gov_contracts(max_age_days=days, limit=30)
+    if use_json:
+        click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title=f"US Federal Contract Awards (last {days}d) [WATCHLIST]", pad_edge=False)
+    tbl.add_column("Ticker", style=f"bold {accent_color()}")
+    tbl.add_column("Amount", justify="right")
+    tbl.add_column("Date")
+    tbl.add_column("Agency")
+    tbl.add_column("Recipient", style="dim")
+    for r in rows:
+        tbl.add_row(r.ticker, f"${r.award_amount_usd / 1e6:,.1f}M", r.action_date, r.agency, r.recipient_name[:38])
+    console.print(tbl)
+    if not rows:
+        console.print("[dim]No cached awards — run `opt alpha contracts --refresh`.[/dim]")
+
+
+@alpha_group.command("inst13f")
+@click.option("--refresh", is_flag=True, help="Fetch latest SEC 13F-HR XML for curated funds in configs/inst_13f_funds.json.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_inst13f(ctx: click.Context, refresh: bool, as_json: bool) -> None:
+    """Institutional 13F HF Crowding Risk & Low-Turnover Superinvestor Discounts."""
+    from src.alpha.inst_13f import refresh_13f_store, scan_13f_signals
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    if refresh:
+        res = refresh_13f_store()
+        if not use_json:
+            click.echo(
+                f"SEC 13F refresh: funds {res['funds_checked']} · saved {res['saved']} · unresolved {res['unresolved_count']}"
+                + (f" · errors: {len(res['errors'])}" if res["errors"] else "")
+            )
+    rows = scan_13f_signals(limit=30)
+    if use_json:
+        click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title="SEC 13F Crowding & Superinvestor Positioning [WATCHLIST]", pad_edge=False)
+    tbl.add_column("Ticker", style=f"bold {accent_color()}")
+    tbl.add_column("Signal")
+    tbl.add_column("HF Crowd", justify="right")
+    tbl.add_column("Superinv", justify="right")
+    tbl.add_column("vs Q-Avg", justify="right")
+    tbl.add_column("Period")
+    for r in rows:
+        disc = f"{r.discount_pct:+.1f}%" if r.discount_pct is not None else "—"
+        col = "#e06c75" if r.signal_label == "CROWDED_HF_RISK" else ("#5ec98d" if r.signal_label == "SUPERINVESTOR_DISCOUNT" else "dim")
+        tbl.add_row(r.ticker, f"[{col}]{r.signal_label}[/{col}]", str(r.crowding_count), str(r.superinvestor_count), disc, r.latest_period_end)
+    console.print(tbl)
+    if not rows:
+        console.print("[dim]No cached 13F holdings — run `opt alpha inst13f --refresh`.[/dim]")
+
+
+@alpha_group.command("supply-chain")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_supply_chain(ctx: click.Context, as_json: bool) -> None:
+    """Zero-network Customer -> Supplier Lead-Lag Scanner (Cohen-Frazzini economic links)."""
+    from src.alpha.supply_chain import scan_supply_chain_lead_lag
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    rows = scan_supply_chain_lead_lag()
+    if use_json:
+        click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title="Customer -> Supplier 5d Lead-Lag [WATCHLIST]", pad_edge=False)
+    tbl.add_column("Supplier", style=f"bold {accent_color()}")
+    tbl.add_column("Customer")
+    tbl.add_column("Cust 5d (σ)", justify="right")
+    tbl.add_column("Supp 5d", justify="right")
+    tbl.add_column("Lag Gap", justify="right")
+    tbl.add_column("Read")
+    for r in rows[:25]:
+        col = "#5ec98d" if r.signal_label == "SUPPLY_CHAIN_LEAD_BULL" else "#e06c75"
+        tbl.add_row(
+            r.supplier, r.customer,
+            f"{r.customer_5d_pct:+.1f}% ({r.customer_sigma:+.1f}σ)",
+            f"{r.supplier_5d_pct:+.1f}%",
+            f"{r.lag_gap_pct:.1f}pp",
+            f"[{col}]{r.signal_label}[/{col}]",
+        )
+    console.print(tbl)
+    if not rows:
+        console.print("[dim]No >= 2.0σ customer moves with >= 3.0pp supplier lag on the latest session.[/dim]")
+
+
+@alpha_group.command("congress")
+@click.option("--days", default=45, show_default=True)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def alpha_congress(ctx: click.Context, days: int, as_json: bool) -> None:
+    """Congressional STOCK Act Purchase Clusters (>= 2 distinct members in 45d)."""
+    from src.alpha.congress import scan_congress_clusters
+
+    use_json = as_json or bool((ctx.obj or {}).get("json"))
+    no_color = bool((ctx.obj or {}).get("no_color"))
+    rows = scan_congress_clusters(window_days=days)
+    if use_json:
+        click.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        return
+    console = make_console(no_color=no_color)
+    tbl = Table(title=f"Congressional Purchase Clusters (last {days}d) [WATCHLIST]", pad_edge=False)
+    tbl.add_column("Ticker", style=f"bold {accent_color()}")
+    tbl.add_column("Members", justify="right")
+    tbl.add_column("Min Est $", justify="right")
+    tbl.add_column("Disclosed")
+    tbl.add_column("Committees", style="dim")
+    for r in rows[:25]:
+        tbl.add_row(r.ticker, str(r.member_count), f"${r.est_min_usd:,.0f}", r.latest_disclosure_date, ", ".join(r.committees) or "—")
+    console.print(tbl)
+    if not rows:
+        console.print("[dim]No >= 2-member clusters in data/congress.db.[/dim]")

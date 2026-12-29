@@ -1,0 +1,28 @@
+{
+  "note": "Explicit legal-name patterns mapping USAspending.gov prime recipients to US-listed tickers. Never fuzzy-match unmapped entities.",
+  "contractors": {
+    "LMT": ["LOCKHEED MARTIN"],
+    "RTX": ["RAYTHEON", "RTX CORPORATION", "PRATT & WHITNEY", "COLLINS AEROSPACE"],
+    "NOC": ["NORTHROP GRUMMAN"],
+    "GD": ["GENERAL DYNAMICS", "ELECTRIC BOAT", "BATH IRON WORKS", "GULFSTREAM AEROSPACE"],
+    "BA": ["BOEING COMPANY", "THE BOEING"],
+    "LHX": ["L3HARRIS", "AEROJET ROCKETDYNE"],
+    "HII": ["HUNTINGTON INGALLS"],
+    "LDOS": ["LEIDOS"],
+    "SAIC": ["SCIENCE APPLICATIONS INTERNATIONAL"],
+    "BAH": ["BOOZ ALLEN HAMILTON"],
+    "PLTR": ["PALANTIR"],
+    "RKLB": ["ROCKET LAB"],
+    "KTOS": ["KRATOS DEFENSE"],
+    "AVAV": ["AEROVIRONMENT"],
+    "CACI": ["CACI INC", "CACI INTERNATIONAL"],
+    "MSFT": ["MICROSOFT CORPORATION"],
+    "AMZN": ["AMAZON WEB SERVICES", "AMAZON.COM"],
+    "ORCL": ["ORACLE AMERICA", "ORACLE CORPORATION"],
+    "GE": ["GENERAL ELECTRIC", "GE AEROSPACE"],
+    "HON": ["HONEYWELL INTERNATIONAL"],
+    "CAT": ["CATERPILLAR INC"],
+    "ACM": ["AECOM"],
+    "FLR": ["FLUOR CORPORATION", "FLUOR FEDERAL"]
+  }
+}

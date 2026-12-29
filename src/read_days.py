@@ -69,6 +69,10 @@ READS: Tuple[ReadDay, ...] = (
             ("-m", "src.decision_hub.pick_log", "--report")),
     ReadDay("crypto-coin-call", dt.date(2027, 6, 1), "docs/PREREG_CRYPTO_BTC_TREND_20261130.md",
             ("-m", "src.crypto_desk.coin_call_forward", "read"), "Descriptive: can only lower a label or a size."),
+    ReadDay("chain-borrow-skew-velocity-forward", dt.date(2027, 6, 1), "docs/PREREG_CHAIN_BORROW_AND_SKEW_VELOCITY_20261228.md",
+            ("-m", "src.odds.skew_velocity_forward", "read"), "150-symbol chain-derived implied borrow & non-earnings skew velocity."),
+    ReadDay("insider-clusters-edgar-landmines", dt.date(2027, 6, 1), "docs/PREREG_INSIDER_CLUSTERS_AND_EDGAR_LANDMINES_20261228.md",
+            ("-m", "src.insider.study_read", "read"), "Point-in-time Form 4 opportunistic cluster & EDGAR landmine evaluation."),
 )
 # crypto-playbooks-forward (one study per playbook) and crypto-liq-map-forward are read by the two-week reads
 # (src/interim_reads.py), which make their final look on the read date; their decisions are announced above.

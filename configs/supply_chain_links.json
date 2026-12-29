@@ -1,0 +1,13 @@
+{
+  "note": "Curated 10-K-disclosed major customer -> supplier economic links (Cohen & Frazzini 2008 lead-lag).",
+  "links": {
+    "NVDA": ["TSM", "MU", "VRT", "ANET", "SMCI", "AVGO", "MRVL", "AMAT", "LRCX", "KLAC"],
+    "AAPL": ["TSM", "AVGO", "QCOM", "TXN", "HON"],
+    "MSFT": ["NVDA", "ANET", "VRT", "CEG", "VST", "AMD"],
+    "AMZN": ["NVDA", "ANET", "VRT", "MRVL", "UPS"],
+    "META": ["NVDA", "ANET", "AVGO", "VRT", "CEG"],
+    "TSLA": ["ALB", "TXN", "NVDA", "ON"],
+    "BA": ["GE", "RTX", "HON"],
+    "WMT": ["PG", "KO", "PEP"]
+  }
+}

@@ -279,6 +279,30 @@ LOCKED_STUDY_SPECS: Dict[str, _StudySpec] = {
         read_command="python -m src.odds.predmarket_gap_forward status",
         target_note="Daily Kalshi macro entropy/shift vs SPY/TLT 5d band complacency (>=12 weeks)",
     ),
+    "insider-clusters-edgar-landmines": _StudySpec(
+        study_id="insider-clusters-edgar-landmines",
+        short_label="INSIDER_EDGAR_LANDMINES",
+        archive_rel="data/insider_store.db",
+        kind="sqlite",
+        table="insider_rollup",
+        ts_col="as_of",
+        cadence="weekly",
+        read_module="src.insider.study_read",
+        read_entrypoint="read_study",
+        read_command="python -m src.insider.study_read counts",
+        target_note="Point-in-time Form 4 insider clusters & EDGAR landmines (>=40 events, >=12 months)",
+    ),
+    "chain-borrow-skew-velocity-forward": _StudySpec(
+        study_id="chain-borrow-skew-velocity-forward",
+        short_label="CHAIN_BORROW_SKEW_VELOCITY",
+        archive_rel="data/skew_velocity_forward.jsonl",
+        kind="jsonl",
+        cadence="daily_market",
+        read_module="src.odds.skew_velocity_forward",
+        read_entrypoint="read_study",
+        read_command="python -m src.odds.skew_velocity_forward counts",
+        target_note="Nightly option-implied borrow & non-earnings skew/term velocity (>=12 weeks, >=25 flagged/arm)",
+    ),
 }
 
 

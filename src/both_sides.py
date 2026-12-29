@@ -137,7 +137,11 @@ _JUMP_SHARE = 0.35             # one day carrying this much of a month's movemen
 
 
 # Which information a list is built from, so that it is not counted as a second kind.
-_LENS_KIND = {"pullbacks": "price trend", "leaders": "price trend", "revisions": "analysts", "core_rotation": "sector", "opt_skew": "option prices"}
+_LENS_KIND = {
+    "pullbacks": "price trend", "leaders": "price trend", "revisions": "analysts",
+    "core_rotation": "sector", "opt_skew": "option prices", "insiders": "insiders",
+    "edgar_events": "company filings",
+}
 
 
 def _lens_ids() -> Dict[str, str]:
@@ -261,7 +265,14 @@ def stock_sides(card: Mapping[str, Any], *, account_type: str = "tfsa",
 
     # ── Lists it is on, unless the figure behind the list is already a sign of its own
     breadth, posture = fin(d.get("rev_breadth_30d")), str(d.get("sector_posture") or (card.get("sector") or {}).get("posture") or "")
-    said = ({"revisions"} if breadth is not None and abs(breadth) >= 0.2 else set()) | ({"core_rotation"} if posture == "FAVOR" else set()) | ({"leaders"} if mom is not None and mom >= 1.0 else set())
+    ins_card: Optional[Mapping[str, Any]] = card.get("insider") if isinstance(card.get("insider"), Mapping) else None
+    has_insider_sign = bool(ins_card and str(ins_card.get("label") or "NONE") in ("CLUSTER BUY", "NOTABLE BUY", "EXERCISE HOLD"))
+    said = (
+        ({"revisions"} if breadth is not None and abs(breadth) >= 0.2 else set())
+        | ({"core_rotation"} if posture == "FAVOR" else set())
+        | ({"leaders"} if mom is not None and mom >= 1.0 else set())
+        | ({"insiders"} if has_insider_sign else set())
+    )
     lens_id = _lens_ids()
     for h, side in hits:
         name, lab = (str(h[0]), str(h[1])) if isinstance(h, (list, tuple)) and len(h) > 1 else (str(h), "")
@@ -275,6 +286,132 @@ def stock_sides(card: Mapping[str, Any], *, account_type: str = "tfsa",
     if d.get("post_earnings_crash_flag"):
         down.append(sign("Fell sharply after its last earnings report", "Stocks that broke down on earnings lagged the market over the next month in past data here.",
                          "earnings", none))
+
+    # ── SEC Form 4 insider buys (multi-month equity context; 10b5-1 excluded)
+    if ins_card is not None:
+        ins_label = str(ins_card.get("label") or "NONE")
+        ins_val = fin(ins_card.get("buy_value")) or 0.0
+        n_buy = int(ins_card.get("n_opportunistic_buyers") or ins_card.get("n_buyers") or 0)
+        stake_inc = fin(ins_card.get("median_stake_increase_pct"))
+        c_suite = bool(ins_card.get("has_c_suite"))
+        dd_52 = fin(ins_card.get("dist_52w_high_pct"))
+        if ins_label in ("CLUSTER BUY", "NOTABLE BUY"):
+            role_txt = "including CEO/CFO" if c_suite else "by officers or directors"
+            extra_bits = []
+            if stake_inc is not None:
+                extra_bits.append(f"median +{stake_inc:.0f}% stake increase")
+            if dd_52 is not None and dd_52 <= -15.0:
+                extra_bits.append(f"{abs(dd_52):.0f}% off its 52-week high")
+            extra_tail = f" ({', '.join(extra_bits)})" if extra_bits else ""
+            up.append(sign(
+                f"{_n(n_buy, 'insider', 'insiders')} bought ${ins_val:,.0f} on the open market in 90 days ({role_txt}){extra_tail}",
+                "Rule 10b5-1 scheduled plans are excluded. Insider buying is a slow multi-month equity signal (useful for shares, "
+                "LEAPS, or avoiding bearish bets), not a short-term option timing trigger.",
+                "insiders", none,
+            ))
+            ind.append(reading(
+                "Opportunistic insider buys, 90 days",
+                f"{n_buy} buyer{'s' if n_buy != 1 else ''}, ${ins_val:,.0f}",
+                "Cluster buy" if ins_label == "CLUSTER BUY" else "Notable executive buy",
+                UP,
+                "Slow signal (3–12 months); insiders are often early and buy well before a bottom.",
+                none,
+            ))
+        elif ins_label == "EXERCISE HOLD":
+            eh_n = int(ins_card.get("exercise_hold_buyers") or 1)
+            up.append(sign(
+                f"{_n(eh_n, 'insider', 'insiders')} exercised options and held the shares in the last 90 days",
+                "Holding after exercise instead of immediately selling suggests willingness to stay exposed, though it is weaker than cash open-market cluster buying.",
+                "insiders", none,
+            ))
+    elif "insider" in card and tk and str(d.get("sector_etf") or "") and (card.get("sector") or {}).get("etf") != tk:
+        gaps.append({"what": "Insider filings", "why": "No cached SEC Form 4 scan on file for this ticker."})
+
+    # ── SEC EDGAR structural landmines & corporate-action overhangs
+    lm_rows = [x for x in (card.get("edgar_landmines") or []) if isinstance(x, Mapping)]
+    for ev in lm_rows[:3]:
+        etype = str(ev.get("event_type") or "")
+        fdate = str(ev.get("filed_date") or "")
+        if etype == "RESTATEMENT_8K_402":
+            down.append(sign(f"Accounting non-reliance / restatement filed ({fdate})",
+                             "Form 8-K Item 4.02 means prior financials can no longer be relied on; carries severe gap and tail risk.",
+                             "company filings", FACT))
+        elif etype == "AUDITOR_CHANGE_8K_401":
+            down.append(sign(f"Auditor resignation or dismissal filed ({fdate})",
+                             "Form 8-K Item 4.01 signals governance or accounting friction.",
+                             "company filings", FACT))
+        elif etype == "EXEC_DEPARTURE_8K_502":
+            down.append(sign(f"CEO or CFO departure filed ({fdate})",
+                             "Form 8-K Item 5.02 leadership exit adds execution uncertainty and overnight gap risk.",
+                             "company filings", FACT))
+        elif etype == "DILUTION_424B5":
+            down.append(sign(f"Active equity offering / ATM dilution filing ({fdate})",
+                             "Form 424B5 allows shares to be sold into rallies, acting as supply overhang on shares and long calls.",
+                             "company filings", FACT))
+        elif etype == "MERGER_ARB_DEAL":
+            either.append(sign(f"Active merger or tender-offer filing ({fdate})",
+                               "Deal terms usually cap upside near the offer price and crush option implied volatility.",
+                               "company filings", FACT))
+        elif etype == "FORM_144_SALE":
+            either.append(sign(f"Notice of proposed restricted-stock sale filed ({fdate})",
+                               "Form 144 precedes large insider sales; watch for near-term supply overhang.",
+                               "company filings", FACT))
+        elif etype == "SHELF_S3":
+            either.append(sign(f"Equity shelf registration filed ({fdate})",
+                               "Form S-3 enables future share issuance; not immediate dilution, but worth checking before buying long calls.",
+                               "company filings", FACT))
+
+    # ── Phase 3 alt-data context (federal contracts, 13F positioning, supply-chain lag, Congress clusters)
+    gc_rows = [x for x in (card.get("gov_contracts") or []) if isinstance(x, Mapping)]
+    if gc_rows:
+        tot_gc = sum(fin(x.get("award_amount_usd")) or 0.0 for x in gc_rows)
+        ag = str(gc_rows[0].get("agency") or "US Federal")
+        if tot_gc > 0:
+            up.append(sign(
+                f"Won ${tot_gc / 1e6:,.1f}M in recent federal contracts ({ag})",
+                "Large federal awards can support multi-week backlog repricing, especially on mid-cap contractors; check size relative to annual revenue.",
+                "gov contracts", none,
+            ))
+    i13f: Optional[Mapping[str, Any]] = card.get("inst_13f") if isinstance(card.get("inst_13f"), Mapping) else None
+    if i13f is not None:
+        ilbl = str(i13f.get("signal_label") or "")
+        if ilbl == "CROWDED_HF_RISK":
+            nc = int(i13f.get("crowding_count") or 0)
+            either.append(sign(
+                f"Held by {nc} tracked multi-manager hedge funds (13F crowding)",
+                "Heavy hedge-fund overlap raises the risk of sharp forced-deleveraging gaps during market stress.",
+                "institutional", none,
+            ))
+        elif ilbl == "SUPERINVESTOR_DISCOUNT":
+            sups = ", ".join(str(x) for x in (i13f.get("superinvestors") or [])[:2])
+            disc = fin(i13f.get("discount_pct"))
+            disc_txt = f" ({abs(disc):.0f}% below their quarter average)" if disc is not None else ""
+            up.append(sign(
+                f"Held by low-turnover fund {sups or 'superinvestor'}{disc_txt}",
+                "13F filings are 45 days delayed; trading below the fund's quarter-average price avoids paying a stale markup, suited to shares rather than short-dated options.",
+                "institutional", none,
+            ))
+    sc_rows = [x for x in (card.get("supply_chain") or []) if isinstance(x, Mapping)]
+    if sc_rows:
+        top_sc = sc_rows[0]
+        cust = str(top_sc.get("customer") or "")
+        c5 = fin(top_sc.get("customer_5d_pct"))
+        gap = fin(top_sc.get("lag_gap_pct"))
+        lbl_sc = str(top_sc.get("signal_label") or "")
+        if cust and c5 is not None and gap is not None:
+            (up if lbl_sc == "SUPPLY_CHAIN_LEAD_BULL" else down).append(sign(
+                f"Major customer {cust} moved {c5:+.1f}% in 5 days while this supplier lagged by {gap:.1f} pts",
+                "Customer–supplier economic links sometimes reprice with a lag, though company-specific news can break the link.",
+                "supply chain", none,
+            ))
+    cg: Optional[Mapping[str, Any]] = card.get("congress") if isinstance(card.get("congress"), Mapping) else None
+    if cg is not None and int(cg.get("member_count") or 0) >= 2:
+        nm = int(cg.get("member_count") or 0)
+        up.append(sign(
+            f"{nm} members of Congress disclosed purchases within 45 days",
+            "STOCK Act disclosures lag 30–45 days; cluster overlap is descriptive context only, not a short-term options trigger.",
+            "congress", none,
+        ))
 
     # ── Analysts
     if breadth is not None:
@@ -371,6 +508,41 @@ def stock_sides(card: Mapping[str, Any], *, account_type: str = "tfsa",
                                "Puts nearly always cost more. It is normal, not a warning." if skew > 0 else "Unusual: buyers are chasing a rise, and they are paying up for it.", none))
     else:
         gaps.append({"what": "Option prices", "why": "No stored option quotes for this ticker, so cost and expected move cannot be judged. Look at a live chain before buying an option."})
+
+    # ── Chain-derived borrow rate & non-earnings skew velocity (same `option prices` kind)
+    oflow: Optional[Mapping[str, Any]] = card.get("option_flow_overlay") if isinstance(card.get("option_flow_overlay"), Mapping) else None
+    if oflow is not None:
+        imp_borrow = fin(oflow.get("implied_borrow_pct"))
+        if bool(oflow.get("htb_flag")) and imp_borrow is not None:
+            either.append(sign(
+                f"Option prices imply hard-to-borrow short fee (~{imp_borrow:.1f}% a year)",
+                "Derived from put–call parity after trailing dividends. High borrow reflects heavy short demand and increases squeeze and gap risk either way.",
+                "option prices", FACT,
+            ))
+            ind.append(reading("Implied short borrow rate", f"{imp_borrow:.1f}% / yr", "Hard to borrow", "",
+                               "Can be distorted by sudden special dividends or wide spreads; treat as a crowding warning, not a direction forecast.", FACT))
+        vel_lbl = str(oflow.get("skew_velocity_label") or "NONE")
+        if vel_lbl == "CALL_SKEW_SURGE":
+            d_cw = fin(oflow.get("cw_spread_delta_5d"))
+            up.append(sign(
+                f"Call prices jumped relative to puts over 5 sessions ({d_cw:+.1f} vol pts, outside earnings)" if d_cw is not None else "Call prices jumped relative to puts over 5 sessions (outside earnings)",
+                "Rapid call-skew repricing outside earnings can reflect informed positioning or takeover chatter, but chasing elevated IV hurts option buyers.",
+                "option prices", none,
+            ))
+        elif vel_lbl == "PUT_SMIRK_SURGE":
+            d_sm = fin(oflow.get("smirk_delta_5d"))
+            down.append(sign(
+                f"Downside put skew surged over 5 sessions ({d_sm:+.1f} vol pts, outside earnings)" if d_sm is not None else "Downside put skew surged over 5 sessions (outside earnings)",
+                "Institutional hedgers suddenly paying up for 25-delta downside protection outside earnings is a caution sign.",
+                "option prices", none,
+            ))
+        elif vel_lbl == "TERM_INVERT_NON_EARNINGS":
+            d_tm = fin(oflow.get("term_slope_delta_5d"))
+            either.append(sign(
+                f"Near-term option volatility inverted sharply ({d_tm:+.1f} vol pts, outside earnings)" if d_tm is not None else "Near-term option volatility inverted sharply (outside earnings)",
+                "Front-month IV rising well above back months without scheduled earnings usually means the market expects an imminent binary event.",
+                "option prices", none,
+            ))
 
     # ── Things that can hurt either way
     dte = d.get("days_to_earnings")

@@ -379,6 +379,20 @@
      "results": [],
      "status": "LOCKED",
      "read_date": "2027-06-01",
-     "finding": "Forward paper book on the coin study's own Sunday signal (src/crypto_desk/trend_etf_paper.py). First signal 2026-12-27. Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. Opens no real-money path."}
+     "finding": "Forward paper book on the coin study's own Sunday signal (src/crypto_desk/trend_etf_paper.py). First signal 2026-12-27. Two-week sequential looks; counts only until it stops. Needs 12 weeks, 8 with a position. Opens no real-money path."},
+    {"id": "insider-clusters-edgar-landmines",
+     "question": "Do opportunistic Form 4 insider cluster buys (excluding 10b5-1 and routine buyers) outperform EW_UNIV over 60 sessions, and do SEC EDGAR structural landmine filings (8-K 4.02/4.01/5.02, 424B5 dilution) underperform as an avoidance filter?",
+     "prereg": "PREREG_INSIDER_CLUSTERS_AND_EDGAR_LANDMINES_20261228.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Registered point-in-time study (filed_date + 1, EW_UNIV survivorship control, 10b5-1 placebo arm). Surfaced as WATCHLIST / factual filing context until read."},
+    {"id": "chain-borrow-skew-velocity-forward",
+     "question": "On nightly archived option chains (150 symbols), do option-implied hard-to-borrow rates and non-earnings skew/term-structure surges predict larger 5-session moves or net directional excess?",
+     "prereg": "PREREG_CHAIN_BORROW_AND_SKEW_VELOCITY_20261228.md",
+     "results": [],
+     "status": "LOCKED",
+     "read_date": "2027-06-01",
+     "finding": "Forward log from nightly data/chain_archive.db snapshots (src/odds/skew_velocity_forward.py). Two-week sequential looks; counts only until 2027-06-01 (>=12 weeks, >=25 flagged obs per arm)."}
   ]
 }

@@ -382,7 +382,50 @@ def _revisions(ctx: LensContext, *, threshold: float = 0.35, limit: int = 25) ->
 
 def _insiders(ctx: LensContext) -> LensResult:
     res = LensResult(LENS_BY_ID["insiders"])
-    res.rows = _opp_rows(ctx, ("insider_cluster",))
+    rows: List[LensRow] = []
+    seen: set[str] = set()
+    # Primary: persistent opportunistic Form 4 store (`data/insider_store.db`)
+    try:
+        from src.insider.store import load_insider_rollups
+
+        for r in load_insider_rollups(min_score=0.5, limit=25):
+            tk = str(r.get("ticker") or "").upper()
+            if not tk or tk in seen:
+                continue
+            seen.add(tk)
+            n_b = int(r.get("n_opportunistic_buyers") or r.get("n_buyers") or 0)
+            val = float(r.get("buy_value") or 0.0)
+            bits = [f"{r.get('label', 'INSIDER')} · {n_b} buyer{'s' if n_b != 1 else ''} · ${val:,.0f}"]
+            flags: List[str] = [f"INSIDERx{n_b}"] if n_b >= 2 else []
+            if r.get("has_c_suite"):
+                bits.append("CEO/CFO")
+                flags.append("C_SUITE_BUY")
+            if r.get("median_stake_increase_pct") is not None:
+                bits.append(f"+{float(r['median_stake_increase_pct']):.0f}% stake")
+            if r.get("dist_52w_high_pct") is not None and float(r["dist_52w_high_pct"]) <= -15.0:
+                bits.append(f"{float(r['dist_52w_high_pct']):.0f}% vs 52w hi")
+            rows.append(
+                LensRow(
+                    ticker=tk,
+                    sector_etf=get_sector_etf(tk),
+                    why=" · ".join(bits),
+                    metric_label="buy $",
+                    metric=round(val, 0),
+                    flags=tuple(flags),
+                    as_of=str(r.get("latest_filed_date") or r.get("as_of") or "")[:10] or None,
+                    playbook_id="insider_cluster",
+                    side="bull",
+                )
+            )
+    except Exception:
+        pass
+    for opp_row in _opp_rows(ctx, ("insider_cluster",)):
+        if opp_row.ticker not in seen:
+            seen.add(opp_row.ticker)
+            rows.append(opp_row)
+    res.rows = rows
+    if not rows:
+        res.note = "No cached opportunistic insider buys yet — run `opt alpha insiders --refresh`."
     return res
 
 
@@ -394,27 +437,51 @@ def _opt_skew(ctx: LensContext, *, limit: int = 20) -> LensResult:
     if not sigs:
         res.note = "No archived option chains in data/chain_archive.db — run `opt alpha archive-chains`."
         return res
-    interesting = [s for s in sigs if s.signal_label != "NEUTRAL"]
+    interesting = [
+        s for s in sigs
+        if s.signal_label != "NEUTRAL" or s.htb_flag or s.skew_velocity_label != "NONE"
+    ]
     chosen = interesting[:limit] if interesting else [s for s in sigs if s.cw_iv_spread_vp is not None][:10]
     for s in chosen:
         cw = f"{s.cw_iv_spread_vp:+.2f}vp" if s.cw_iv_spread_vp is not None else "—"
         sm = f"{s.put_smirk_vp:+.2f}vp" if s.put_smirk_vp is not None else "—"
         gx = f"GEX {s.net_gex_m:+.1f}M" if s.net_gex_m is not None else ""
+        br = f"Borrow ~{s.implied_borrow_pct:.1f}%" if s.htb_flag and s.implied_borrow_pct is not None else ""
+        vl = s.skew_velocity_label if s.skew_velocity_label != "NONE" else ""
         flags: List[str] = []
         if s.signal_label == "CRASH_SMIRK_AVOID":
             flags.append("CRASH_SMIRK_AVOID")
         if s.gex_regime == "NEGATIVE_GEX":
             flags.append("NEG_GEX")
+        if s.htb_flag:
+            flags.append("HTB_IMPLIED_BORROW")
+        if s.skew_velocity_label != "NONE":
+            flags.append(s.skew_velocity_label)
+        why_parts = [f"{s.signal_label} · CW spread {cw} · Put smirk {sm}"]
+        if gx:
+            why_parts.append(gx)
+        if br:
+            why_parts.append(br)
+        if vl:
+            why_parts.append(vl)
+        row_side = {"BULL_FLOW_SHARES": "bull", "CRASH_SMIRK_AVOID": "bear"}.get(s.signal_label, "neutral")
+        if row_side == "neutral":
+            if s.skew_velocity_label == "CALL_SKEW_SURGE":
+                row_side = "bull"
+            elif s.skew_velocity_label == "PUT_SMIRK_SURGE":
+                row_side = "bear"
+            elif s.htb_flag or s.skew_velocity_label == "TERM_INVERT_NON_EARNINGS":
+                row_side = "risk"
         res.rows.append(
             LensRow(
                 ticker=s.ticker,
                 sector_etf=get_sector_etf(s.ticker),
-                why=f"{s.signal_label} · CW spread {cw} · Put smirk {sm} {gx}".strip(),
+                why=" · ".join(why_parts),
                 metric_label="CW spread vp",
                 metric=s.cw_iv_spread_vp,
                 flags=tuple(flags),
                 as_of=s.snap_date,
-                side={"BULL_FLOW_SHARES": "bull", "CRASH_SMIRK_AVOID": "bear"}.get(s.signal_label, "neutral"),
+                side=row_side,
             )
         )
     if not interesting:
@@ -501,6 +568,32 @@ def _landmines(ctx: LensContext, *, earn_days: int = 7) -> LensResult:
             rows.append(LensRow(ticker=sym, sector_etf=get_sector_etf(sym),
                                 why=f"Earnings in {d} day(s): gap risk — don't hold a swing or short premium through it",
                                 metric_label="days", metric=float(d), flags=(f"EARN:{d}d",), side="risk"))
+    # SEC EDGAR structural landmine filings (4.02 restatement, 4.01 auditor, 5.02 C-suite exit, 424B5 ATM dilution, deal cap)
+    try:
+        from src.alpha.edgar_events import LANDMINE_DESC, load_edgar_landmines
+
+        seen_lm = {r.ticker for r in rows}
+        for ev in load_edgar_landmines(db_path=ctx.edgar_db, max_age_days=45, limit=20):
+            sym = ev.ticker.upper()
+            if not sym or sym in seen_lm:
+                continue
+            if ctx.ohlcv and sym not in ctx.ohlcv:
+                continue
+            seen_lm.add(sym)
+            rows.append(
+                LensRow(
+                    ticker=sym,
+                    sector_etf=get_sector_etf(sym),
+                    why=f"{LANDMINE_DESC.get(ev.event_type, ev.event_type)} ({ev.filed_date})",
+                    metric_label="filing",
+                    metric=1.0,
+                    flags=(ev.event_type,),
+                    side="risk" if ev.event_type in ("MERGER_ARB_DEAL", "FORM_144_SALE", "SHELF_S3") else "bear",
+                    as_of=ev.filed_date,
+                )
+            )
+    except Exception:
+        pass
     # Study 2D anti-dilution landmine overlay (Q1 heavy diluters trailed EW_UNIV by -2.02%/yr)
     try:
         from src.alpha.edgar_events import load_heavy_diluters
