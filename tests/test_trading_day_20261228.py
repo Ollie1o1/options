@@ -266,7 +266,7 @@ def test_the_option_signal_list_leaves_out_a_stock_last_stored_weeks_ago(tmp_pat
             con.execute("INSERT INTO chain_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                         (sym, day.isoformat(), "call", 100.0, "2027-06-18", 1.0, 1.1, 0.3, 0.5, 0.01, 10.0, 100.0))
 
-    def fake(sym: str, day: str, rows: List[Dict[str, Any]]) -> Any:
+    def fake(sym: str, day: str, rows: List[Dict[str, Any]], **_kw: Any) -> Any:
         return SimpleNamespace(ticker=sym, signal_label="NEUTRAL", cw_iv_spread_vp=0.0, put_smirk_vp=0.0)
 
     with patch.object(ofs, "_compute_ticker_signal", side_effect=fake):
